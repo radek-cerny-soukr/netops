@@ -1,0 +1,3 @@
+interface Ethernet14
+   description uplink-lag
+   channel-group 104 mode active

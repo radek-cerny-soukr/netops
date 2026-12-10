@@ -1,0 +1,18 @@
+{
+    "unicastTable": {
+        "tableEntries": [
+            {
+                "vlanId": 304,
+                "macAddress": "00:00:5e:00:53:05",
+                "entryType": "dynamic",
+                "interface": "Port-Channel104",
+                "moves": 1,
+                "lastMove": 1796176473.396344
+            }
+        ]
+    },
+    "multicastTable": {
+        "tableEntries": []
+    },
+    "disabledMacLearningVlans": []
+}

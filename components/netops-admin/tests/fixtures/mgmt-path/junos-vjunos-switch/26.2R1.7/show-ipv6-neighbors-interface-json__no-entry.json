@@ -1,0 +1,9 @@
+{
+    "ipv6-nd-information" : [
+    {
+        "attributes" : {"xmlns" : "http://xml.juniper.net/junos/26.2R0/junos-ipv6-nd", 
+                        "junos:style" : "normal"
+                       }
+    }
+    ]
+}

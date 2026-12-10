@@ -18,6 +18,7 @@ from netops_auditor.management import FORTISWITCH_INTENT, PolicyError, validate_
 from netops_auditor.state import is_not_applicable
 from support.check_gates import SNAPSHOT_FACT_PATHS
 from test_fortiswitch_contract import CATALOG, F60, F80, R60, R80, SN108, SN224, SN224B, derived, session
+from test_fortiswitch_contract import two_neighbor_summary
 from test_fortiswitch_contract import extend_custom_command
 
 HERE = Path(__file__).parent
@@ -726,3 +727,27 @@ def test_idle_port_without_an_lldp_row_is_a_field_gap_of_the_contract():
     state = outcomes(_edited(snapshot, {"ops.lldp": linked}))
     assert state["l2.idle-port-enabled"] == "field-absent"
     assert "field-absent" in l1.RULES[PREFIX + "l2.idle-port-enabled"].reasons
+
+
+# A port with two LLDP neighbours (the live summary of 2026-12-09, test_fortiswitch_contract.two_neighbor_summary)
+# no longer leaves the summary unrecognized: the port rules that read it are evaluated.
+PORT_RULES = ("dhcp.trusted-access-port", "l2.access-default-vlan", "l2.idle-port-enabled", "l2.storm-control-off",
+              "lldp.auto-isl-on-access", "stp.access-port-stp-off", "stp.edge-without-bpdu-guard")
+
+
+def test_port_with_two_lldp_neighbours_leaves_the_port_rules_evaluated():
+    snapshot = project(F80 / "good" / "ro", SN224, {audit.D_LLDP: two_neighbor_summary()})
+    assert not snapshot.gap("ops.lldp")
+    # without a policy the access rules stay limited by the unproven port roles, never by the LLDP answer
+    without = outcomes(snapshot)
+    assert isinstance(without["l2.idle-port-enabled"], list)
+    assert all(without[rule] != "unrecognized-output" for rule in PORT_RULES), without
+    assert all(without[rule] == "port-role-unproven" for rule in PORT_RULES if rule != "l2.idle-port-enabled"), without
+    # with the complete uplink list of the live topology (the second FortiGate on port24) every port rule is
+    # evaluated, port16 with its two neighbours as an access port
+    live = validate_intent({"fortiswitch_uplink_ports": {SN224: {"ports": ["port2", "port13", "port14", "port24"],
+                                                                  "complete": True}}}, "fortiswitch")
+    declared = outcomes(snapshot, live)
+    assert all(isinstance(declared[rule], list) for rule in PORT_RULES), declared
+    assert "port/port16" in declared["lldp.auto-isl-on-access"]
+    assert "port/port16" not in declared["l2.idle-port-enabled"]

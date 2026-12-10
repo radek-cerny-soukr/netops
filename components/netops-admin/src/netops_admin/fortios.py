@@ -2944,7 +2944,7 @@ def _switch_port_voice_vlans(snapshot, port):
             if name in ("voice", "voice-signaling") and node.value("status") == "enable"}
 
 
-def protect_switch_port(key, entry, protected, *, action=False, snapshot=None):
+def protect_switch_port(key, entry, protected, *, action=False, snapshot=None, check_tagged=True):
     port = key.split(":")[1]
     names = {name.casefold() for name in (protected or {}).get("interface", ())}
     flags = ("fortilink-port", "stacking-port", "p2p-port", "mclag-icl-port")
@@ -2952,7 +2952,7 @@ def protect_switch_port(key, entry, protected, *, action=False, snapshot=None):
             or any(entry.value(name, "0") != "0" for name in flags)
             or entry.value("isl-local-trunk-name", "")):
         raise Rejected(["the managed switch port is protected"], reason_codes=["port_protected"])
-    if action:
+    if action and check_tagged:
         untagged = set(entry.values("untagged-vlans")) | set(entry.values("vlan"))
         tagged = set(entry.values("allowed-vlans")) - untagged
         voice = _switch_port_voice_vlans(snapshot, entry) if tagged and snapshot is not None else set()

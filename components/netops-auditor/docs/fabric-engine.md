@@ -1,4 +1,6 @@
-# Fabric Engine audits
+# Extreme Fabric Engine (VOSS) audits
+
+<a name="fabric-engine-audits"></a>
 
 Use the `fabric-engine` Auditor catalog and `fabric_engine` in the shared
 device inventory. Core also accepts `voss` in inventory. The file input takes

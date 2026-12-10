@@ -41,7 +41,7 @@ import hashlib
 import json
 import re
 
-from netops_core import secret_classes, tested
+from netops_core import credential_attributes, secret_classes, tested
 
 from .config_indented import _BLANK, _IndentedStreamRedactor
 from .configuration import ConfigurationRefusedError
@@ -231,6 +231,10 @@ class JunosSetRedactor(_IndentedStreamRedactor):
                 raise ValueError('missing set version')
             self._phase = 'body'
         masked, count = self._masker.line(line)
+        if not self._masker.open:
+            # Class credential-attribute (1.0.19), the last step: the same as project_credential_attributes.
+            masked, found = credential_attributes.mask_set_line(masked, lambda: MASK, platform='junos')
+            count += found
         for _ in range(count):
             self.credential_count += 1
             self._hidden_record(self._SECRET)
@@ -249,6 +253,29 @@ class JunosSetRedactor(_IndentedStreamRedactor):
         super().close()
         if getattr(self, '_masker', None) is not None:
             self._masker.known = ()
+
+
+def project_credential_attributes(text):
+    """(text, values masked, values masked) of a stored display-set record with class credential-attribute
+    (1.0.19, netops_core.credential_attributes) applied as JunosSetRedactor applies it to a capture: a record written
+    before reads as the record of the current capture (docs/security/redaction-versions.md, read projection). The
+    profile does not change. Idempotent.
+
+    The redacted count of a Junos record counts masked values (one hidden record each), so both counts are the
+    number of values masked here."""
+    lines = text.split('\n')
+    masks = 0
+    for index, line in enumerate(lines):
+        if not line.startswith('set '):
+            continue
+        body, cr = (line[:-1], '\r') if line.endswith('\r') else (line, '')
+        masked, found = credential_attributes.mask_set_line(body, lambda: MASK, platform='junos')
+        if found:
+            masks += found
+            lines[index] = masked + cr
+    if not masks:
+        return text, 0, 0
+    return '\n'.join(lines), masks, masks
 
 
 # ----------------------------------------------------------------------------- live comparison
@@ -363,6 +390,11 @@ def compare_lines(output, forbidden=(), *, reverse=False):
         else:
             nested = [word for block in stack for word in block]
             masked, hidden = masker.line(body, header + nested)
+            if parsed is not None and not masker.open:
+                # Class credential-attribute (1.0.19): a leaf `<attribute> <value>;` of the same configuration that the
+                # display-set capture reads (netops_core.credential_attributes).
+                masked, leaf = credential_attributes.mask_junos_leaf(masked, lambda: MASK)
+                hidden += leaf
             masked = sign + found.group(2) + masked
             if parsed is not None:
                 statement, opens, closes = parsed

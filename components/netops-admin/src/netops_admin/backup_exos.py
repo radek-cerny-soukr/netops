@@ -22,17 +22,17 @@ def _identity(data):
     if (not 256 <= len(data) <= EXOS_CONFIG_MAX_BYTES or not data.startswith(b"<?xml version=")
             or not data.rstrip().endswith(b"</xos-configuration>")
             or b"<!DOCTYPE" in data or b"<!ENTITY" in data):
-        raise _reject("backup_incomplete", "ExtremeXOS returned an incomplete native configuration")
+        raise _reject("backup_incomplete", "Switch Engine returned an incomplete native configuration")
     try:
         root = ElementTree.fromstring(data)
     except (ElementTree.ParseError, LookupError, ValueError):
-        raise _reject("backup_incomplete", "ExtremeXOS configuration XML is invalid") from None
+        raise _reject("backup_incomplete", "Switch Engine configuration XML is invalid") from None
     model, version = root.get("platform", ""), root.get("version", "")
     if (root.tag != "xos-configuration" or not REQUIRED_MODULES <= {child.tag for child in root}
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}", model)
             or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}(?:-patch[0-9]+-[0-9]+)?", version)
             or not re.fullmatch(r"[0-9A-Fa-f]{1,64}", root.get("checksum", ""))):
-        raise _reject("backup_incomplete", "ExtremeXOS configuration header or required modules are missing")
+        raise _reject("backup_incomplete", "Switch Engine configuration header or required modules are missing")
     return model, version
 
 
@@ -49,7 +49,7 @@ def firmware(version, model):
     reported as tested.  ``firmware_release`` keeps the base release match apart from a verified build."""
     build_verified = "-patch" in version
     base = version.split("-patch", 1)[0]
-    support = tested.support("ExtremeXOS", version, TESTED_BUILDS, model=model, function="saved configuration backup")
+    support = tested.support("Switch Engine", version, TESTED_BUILDS, model=model, function="saved configuration backup")
     if not build_verified:
         support = {**support, "status": tested.UNTESTED}
     release = {"source": "saved configuration version attribute", "base_release": base,
@@ -78,14 +78,14 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}", host) or not 1 <= port <= 65535
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", login) or not 1 <= keep <= 365
             or not EXOS_CONFIG_FILE.fullmatch(filename)):
-        raise _reject("backup_request_invalid", "Invalid ExtremeXOS backup target, saved filename or retention")
+        raise _reject("backup_request_invalid", "Invalid Switch Engine backup target, saved filename or retention")
     try:
         hostkey.checked_pin(pin)
         legacy_ssh.checked(legacy)
         if host_key is not None:
             hostkey.pinned_line(host, port, pin, host_key)
     except (hostkey.HostKeyError, legacy_ssh.LegacySshError):
-        raise _reject("backup_request_invalid", "Invalid ExtremeXOS SSH pin, host key or legacy profile") from None
+        raise _reject("backup_request_invalid", "Invalid Switch Engine SSH pin, host key or legacy profile") from None
     destination = _backup_destination(directory)
     plan = dict(host=host, port=port, login=login, ssh_sha256=pin, file=filename, directory=str(destination),
                 keep=keep, identity=str(identity.absolute()) if identity is not None else None, legacy_ssh=legacy)
@@ -104,11 +104,11 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
         else:
             pinned = hostkey.scan(host, port, pin, DEFAULT_TIMEOUT_SECONDS, legacy=legacy)
     except hostkey.HostKeyError:
-        raise _reject("backup_identity_mismatch", "Could not verify the ExtremeXOS SSH host key") from None
+        raise _reject("backup_identity_mismatch", "Could not verify the Switch Engine SSH host key") from None
     try:
         data = read_exos_configuration(host, port, credential, pinned, filename, legacy_ssh=legacy)
     except (OSError, SftpError):
-        raise _reject("backup_transport_failed", "ExtremeXOS SFTP configuration transfer failed") from None
+        raise _reject("backup_transport_failed", "Switch Engine SFTP configuration transfer failed") from None
     model, version = _identity(data)
     if _backup_destination(directory) != Path(plan["directory"]):
         raise _reject("backup_destination_unsafe", "The backup destination changed after confirmation")
@@ -139,7 +139,7 @@ def read_saved(host, port, credential, pinned, filename, legacy):
     try:
         return read_exos_configuration(host, port, credential, pinned, filename, legacy_ssh=legacy)
     except (OSError, SftpError):
-        raise _reject("backup_transport_failed", "ExtremeXOS SFTP configuration transfer failed") from None
+        raise _reject("backup_transport_failed", "Switch Engine SFTP configuration transfer failed") from None
 
 
 def unseal(source, output):
@@ -148,11 +148,11 @@ def unseal(source, output):
     data = _read_backup(source, _key(), magic=MAGIC)
     _identity(data)
     if not EXOS_CONFIG_FILE.fullmatch(output.name):
-        raise _reject("backup_request_invalid", "The ExtremeXOS restore filename must end in .cfg")
+        raise _reject("backup_request_invalid", "The Switch Engine restore filename must end in .cfg")
     if _backup_destination(output.parent) != directory:
         raise _reject("backup_destination_unsafe", "The restore destination changed before writing")
     try:
         write_private(directory / output.name, data)
     except (OSError, RuntimeError):
-        raise _reject("backup_storage_failed", "Could not create the private ExtremeXOS restore file") from None
+        raise _reject("backup_storage_failed", "Could not create the private Switch Engine restore file") from None
     return {"result": "confirmed", **_metrics(data)}

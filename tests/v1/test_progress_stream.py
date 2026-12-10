@@ -35,6 +35,9 @@ CALL = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
                    "_meta": {"progressToken": "tok-1"}}}
 HEADERS = {"Authorization": "Bearer " + TOKEN, "Accept": "application/json, text/event-stream",
            "Content-Type": "application/json"}
+# The gateway adds the security modes to every tools/call answer (1.0.19); no modes file: the default.
+MODES = {"admin_gate": "enforce", "admin_gate_source": "default"}
+DELIVERED = {"ok": True, "security_modes": MODES}
 RESULT = {"content": [{"type": "text", "text": json.dumps({"ok": True})}], "structuredContent": {"ok": True},
           "isError": False}
 
@@ -132,7 +135,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["params"]["progress"] for m in progress], [1, 2, 3])
         self.assertTrue(all(m["params"]["progressToken"] == "tok-1" and m["params"]["total"] == 21 for m in progress))
         self.assertEqual(messages[-1]["id"], 7)
-        self.assertEqual(messages[-1]["result"]["structuredContent"], {"ok": True})
+        self.assertEqual(messages[-1]["result"]["structuredContent"], DELIVERED)
         self.assertEqual(len(messages), 4)
         role, sent, on_progress = self.calls[0]
         self.assertEqual((role, sent["name"], sent["progress"]), ("helper", "triage_slb", True))
@@ -160,7 +163,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         del message["params"]["_meta"]
         response = await self.post(message)
         self.assertTrue(response.headers["content-type"].startswith("application/json"))
-        self.assertEqual(response.json()["result"]["structuredContent"], {"ok": True})
+        self.assertEqual(response.json()["result"]["structuredContent"], DELIVERED)
         role, sent, on_progress = self.calls[0]
         self.assertEqual(sent, {"action": "call", "name": "triage_slb",
                                 "arguments": {"target": "fortiadc-a", "virtual_server": "VS"}})
@@ -210,7 +213,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         with patch.object(gateway, "validate_buffered_response", side_effect=ValueError("broken")):
             response = await self.post(CALL)
         last = sse_messages(response.text)[-1]
-        self.assertEqual((last["id"], last["error"]["message"], last["error"]["data"]), (7, "operation_failed", {"automatic_retry": False}))
+        self.assertEqual((last["id"], last["error"]["message"], last["error"]["data"]), (7, "operation_failed", {"automatic_retry": False, "security_modes": MODES}))
         records = self.audit_records()
         self.assertEqual([r["direction"] for r in records], ["request", "progress", "progress", "interrupted", "response", "connection_end"])
         self.assertEqual(records[-2]["payload"], last)
@@ -246,7 +249,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         last = sse_messages(response.text)[-1]
         audited = [r for r in self.audit_records() if r["direction"] == "response"][0]
         self.assertEqual(audited["payload"], last)
-        self.assertEqual(audited["payload"]["result"]["structuredContent"], {"ok": True})
+        self.assertEqual(audited["payload"]["result"]["structuredContent"], DELIVERED)
 
     async def test_a_rotated_token_withholds_the_result_of_a_stream_too(self):
         self.script = self.reports(1)
@@ -319,7 +322,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
                                                 **{**kw, "verify": ssl.create_default_context(cafile=str(self.cert_path))}))
         async with Client(transport, progress_handler=handler) as client:
             result = await client.call_tool("triage_slb", {"target": "fortiadc-a", "virtual_server": "VS"})
-        self.assertEqual(result.structured_content, {"ok": True})
+        self.assertEqual(result.structured_content, DELIVERED)
         self.assertEqual([item[0] for item in seen], [1, 2, 3])
         self.assertEqual(seen[0][1], 21)
         self.assertTrue(seen[0][2].startswith("triage_slb: 1 of at most 21 reads"))

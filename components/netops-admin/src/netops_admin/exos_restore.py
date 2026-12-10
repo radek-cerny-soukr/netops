@@ -34,7 +34,7 @@ from hmac import compare_digest
 import json
 import re
 
-from netops_admin import backup_exos, exos_maintenance, exos_save
+from netops_admin import backup_exos, exos, exos_maintenance, exos_save, gate
 from netops_admin.errors import Rejected
 from netops_core.sftp import EXOS_CONFIG_FILE
 
@@ -74,13 +74,53 @@ def _saved_file(access, device, filename, state, backup):
     try:
         platform, version = backup_exos.identity(data)
     except Rejected:
-        raise _reject("exos_restore_file_invalid", "the saved file is no complete ExtremeXOS configuration") from None
+        raise _reject("exos_restore_file_invalid", "the saved file is no complete Switch Engine configuration") from None
     # measured: the platform attribute of a saved X440-G2 file equals System Type (X440G2-12p-10G4)
     if platform.casefold() != state["system_type"].casefold():
         raise _reject("exos_restore_model_mismatch", "the saved file was created on another switch model")
     if backup is not None and not compare_digest(_digest(backup_exos.sealed_configuration(backup)), _digest(data)):
         raise _reject("exos_restore_backup_mismatch", "the saved file is not the sealed backup")
     return {"sha256": _digest(data), "bytes": len(data), "platform": platform, "version": version}, data
+
+
+def saved_build(runtime, device, state, saved):
+    """The running build Admin recorded when it saved this very file on this switch, or None (not saved by Admin,
+    another switch at this entry, another model, or a file whose release differs from the recorded build)."""
+    mac = state.get("system_mac")
+    if not mac:
+        return None
+    for point in runtime.store.exos_restore_points(device.name):
+        if (compare_digest(point["sha256"], saved["sha256"]) and point["system_mac"] == mac
+                and point["system_type"].casefold() == state["system_type"].casefold()
+                and point["build"].split("-patch", 1)[0] == saved["version"].split("-patch", 1)[0]):
+            return point["build"]
+    return None
+
+
+def record_save(runtime, name, access, filename=None):
+    """After a confirmed exos-save or the automatic save of a confirmed change (``filename`` None: the selected file,
+    which ``save configuration`` writes): remember the saved file with the identity and the running build of the switch
+    (Store.record_exos_restore_point).  Never raises; a file without a record stays gated at its restore."""
+    try:
+        device = runtime.config.devices[name]
+        # one read: show switch names the System MAC, the selected file and the build of the booted partition
+        state = exos_maintenance.switch_state(exos_maintenance._read(access, exos.QUERY_SWITCH))
+        build = state["versions"][state["image_booted"]]
+        if filename is None:
+            filename = state["config_selected"]
+        if not state["system_mac"] or not filename or state["config_selected"] != filename:
+            return False
+        data = backup_exos.read_saved(device.address, device.port, access.credential, access._host_key(), filename,
+                                      device.legacy_ssh)
+        platform, _version = backup_exos.identity(data)
+        if platform.casefold() != state["system_type"].casefold():
+            return False
+        runtime.store.record_exos_restore_point(device.name, {
+            "sha256": _digest(data), "file": filename, "system_mac": state["system_mac"],
+            "system_type": state["system_type"], "build": build})
+        return True
+    except Exception:
+        return False
 
 
 def run(runtime, device, filename, *, backup=None, restart=False, console_verified_at=None, confirm=None,
@@ -90,7 +130,7 @@ def run(runtime, device, filename, *, backup=None, restart=False, console_verifi
     from netops_admin.access import operation
 
     if device.platform != "exos" or not isinstance(filename, str) or not EXOS_CONFIG_FILE.fullmatch(filename):
-        raise _reject("exos_restore_request_invalid", "restore needs an ExtremeXOS device and a saved NAME.cfg")
+        raise _reject("exos_restore_request_invalid", "restore needs an Extreme Switch Engine (EXOS) device and a saved NAME.cfg")
     if confirm is not None and not re.fullmatch(r"[a-f0-9]{64}", confirm):
         raise _reject("exos_restore_request_invalid", "the confirmation is not a plan_sha256")
     if restart:
@@ -119,14 +159,26 @@ def run(runtime, device, filename, *, backup=None, restart=False, console_verifi
                     "image_selected": state["image_selected"], "versions": state["versions"]}
             if restart:
                 plan["boot_count"] = state.get("boot_count")
+            support = exos_maintenance._support(device, state, "restart" if restart else "restore")
+            # admin_gate: only a file that Admin saved on this switch (exos-save: same SHA-256, System MAC and System
+            # Type) passes without the gate, and only on the build Admin recorded at that save; the version attribute
+            # of the file (often only the base release) alone does not establish that build.  Any other file is gated.
+            saved["admin_saved_build"] = saved_build(runtime, device, state, saved)
+            try:
+                decision = gate.decide(gate.restore_kind(saved["admin_saved_build"], state["running"]), support,
+                                       platform="exos", device=device.name, preview=confirm is None)
+            except gate.Refused as refused:
+                return gate.refused_reply(refused, device=device.name, file=filename, saved=saved,
+                                          difference=summary, commands=commands, restart=bool(restart))
+            if decision is not None:
+                plan["security_modes"] = gate.plan_field(decision)
             digest = _digest(plan)
             result = {"device": device.name, "file": filename, "saved": saved,
                       "difference": summary,
                       "state": exos_maintenance.public_state(state), "plan": plan, "plan_sha256": digest,
                       "return": None if not commands else {"file": selected, "command": "use configuration "
                                                            + selected[:-len(".cfg")]},
-                      "firmware_support": exos_maintenance._support(device, state,
-                                                                    "restart" if restart else "restore")}
+                      "firmware_support": support}
             if confirm is None:
                 return {"result": "ready", **result}
             if not compare_digest(confirm, digest):

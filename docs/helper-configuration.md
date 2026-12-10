@@ -72,9 +72,9 @@ Use these names for `helper.ssh_platform` and the `platform` argument to `ssh_re
 
 | Platform | `helper.ssh_platform` | `platform` in tool calls and `ssh_platform` in `target_scope` | Accepted alternative inputs in both places |
 |---|---|---|---|
-| ExtremeXOS / Switch Engine | `extreme_exos` | `extreme_exos` | `exos`, `extreme_switch_engine` |
+| Extreme Switch Engine (EXOS) | `extreme_exos` | `extreme_exos` | `exos`, `extreme_switch_engine` |
 | FortiOS | `fortios` | `fortinet` | Both `fortios` and `fortinet` work in both places |
-| Fabric Engine | `fabric_engine` | `fabric_engine` | `voss`, `vsp`, `extreme_fabric_engine`, `fabric engine` |
+| Extreme Fabric Engine (VOSS) | `fabric_engine` | `fabric_engine` | `voss`, `vsp`, `extreme_fabric_engine`, `fabric engine` |
 
 For example, enroll a Switch Engine target with `"ssh_platform": "extreme_exos"` and enable the `version` query. Call `read_query_catalog` with `{"platform":"extreme_exos","query_prefix":"version"}` and `ssh_read` with `{"target":"switch-a","platform":"extreme_exos","query":"version"}`.
 
@@ -132,7 +132,7 @@ A `helper` section may also hold `read_inventory`, `sftp_roots`, `rate_limit`, `
 The eight `ruckus_zoneflex` queries have no caller parameters. The WLAN and client reads select validated WLAN IDs discovered on the enrolled AP. See [ZoneFlex standalone](../components/netops-helper/docs/vendor-cli-references/ruckus-zoneflex.md).
 
 - Literal parameters (70 queries) are checked against their fixed form. Examples include `vlan_id` (a VLAN number from 1 to 4094), `mac_literal` (a MAC address), `acl_policy` (1–64 ASCII letters, digits, underscore, dot or hyphen, starting with a letter, digit or underscore, excluding the reserved selectors `all`, `any`, `none`, `detail`, `dynamic`, `profile` and `rule` regardless of case), `diagnostic_dns_name` (a lowercase DNS name of at least two labels, at most 253 characters, without a trailing dot, with the last label starting with a letter), and the `lines` (1 to 200) and `mac_literal` (lower-case MAC) of `wifi_events`.
-  EXOS `policy_details` takes the literal policy name, `dns_lookup` takes the literal DNS name and sends a DNS lookup from the switch, `mac_address` takes a literal MAC, and `mac_vlan` / `arp_vlan` take a literal VLAN ID. These literals do not enroll targets or authorize other reads. EXOS `dhcp_server`, `dhcp_snooping` and `dhcp_snooping_violations` require an enrolled VLAN name; `netlogin_port` requires an enrolled physical port. Every query still requires its own opt-in.
+  Switch Engine `policy_details` takes the literal policy name, `dns_lookup` takes the literal DNS name and sends a DNS lookup from the switch, `mac_address` takes a literal MAC, and `mac_vlan` / `arp_vlan` take a literal VLAN ID. These literals do not enroll targets or authorize other reads. Switch Engine `dhcp_server`, `dhcp_snooping` and `dhcp_snooping_violations` require an enrolled VLAN name; `netlogin_port` requires an enrolled physical port. Every query still requires its own opt-in.
 - Fabric Engine literal selectors are `fabric_engine_account`, `fabric_engine_mlt`, `fabric_engine_syslog_host` and `fabric_engine_vlan`. The catalog lists the allowed syntax for each selector.
 - Fabric Engine `vrfs` lists named VRFs only. The switch refuses `GlobalRouter` by name (`Error: The GlobalRouter cannot be accessed by name.`, measured on 9.3.3.0), so the inventory is refused when `vrfs` contains it; read the global routing table with the query without `vrf`. A VRF name the switch does not have returns `not_applicable`, and another `Error:` reply of the switch returns `unsupported`.
 - NX-OS `upgrade_impact` requires explicit opt-in via the target's `enabled_queries`. The installer precheck can run for minutes and notify services. SSH interruption and installer-lock cleanup are unverified. The `image` of kind `nxos_image_name` is a local basename of up to 128 characters starting with an ASCII letter or digit, allowing ASCII letters, digits, dot, underscore and hyphen, and ending in `.bin`. The fixed command supplies the `bootflash:` prefix.
@@ -162,8 +162,8 @@ Each category holds at most 256 unique, non-empty strings (`schema_paths`: 4096)
 | `managed_switches` | `S` followed by 11 to 15 uppercase letters or digits | 21 FortiOS queries |
 | `managed_switch_ports` | `port` followed by a decimal number from 1 to 999 without leading zeros | 4 FortiOS queries |
 | `wireless_clients` | MAC address in six colon-delimited hexadecimal octets | 2 FortiOS queries |
-| `services` | letters, digits and `_ . @ -`, starting with a letter or digit, at most 128 characters | 4 queries (Linux services, EXOS STP domains) |
-| `vlans` | a letter followed by up to 31 letters, digits, `_` or `-`; not `all`, `any`, `none`, `detail`, `ipv4`, `ipv6`, `tag`, `ports`, `virtual-router` or `statistics` | 7 queries (5 EXOS, 2 Junos ELS) |
+| `services` | letters, digits and `_ . @ -`, starting with a letter or digit, at most 128 characters | 4 queries (Linux services, Switch Engine STP domains) |
+| `vlans` | a letter followed by up to 31 letters, digits, `_` or `-`; not `all`, `any`, `none`, `detail`, `ipv4`, `ipv6`, `tag`, `ports`, `virtual-router` or `statistics` | 7 queries (5 Switch Engine, 2 Junos ELS) |
 | `certificates` | a letter followed by up to 78 letters, digits, `_`, `.` or `-`; not `all`, `any`, `none`, `detail` or `details` | 1 FortiOS query |
 | `switches` | letters, digits and `_ . : -`, starting with a letter or digit, at most 64 characters | 1 FortiOS query |
 | `schema_paths` | up to 32 words separated by single spaces, each word of letters, digits and `_ . + -` starting with a letter or digit | `schema_read` (FortiOS with `system_status` enabled) |
@@ -246,8 +246,9 @@ It renders `show <section>` from a fixed map. Whole `show` requires
 `section="all", include_all=true`. Other combinations are refused before device access.
 It has no schema-registry dependency and does not add arbitrary CLI execution.
 
-`redaction="full"` is the default. Since 1.0.18 `redaction="minimal"` is accepted as
-an alias of `full`: the call keeps working and the reply reports `redaction: "full"`.
+`redaction="full"` is the default and the only accepted value. Since 1.0.19 a FortiOS
+call with `redaction="minimal"` is refused with `-32602`, category
+`redaction_profile_removed`: use `full`.
 The read returns the configuration as the device prints it and masks only the value
 of a secret (see [secret classes](security/secret-classes.md)): the secret fields of
 the field policy, the SNMP community (`set name` in an SNMP community block; the
@@ -292,7 +293,9 @@ capture with all sections. FortiADC captures include defaults. Both
 permissions. Ruckus Unleashed also needs `system_info` to verify firmware
 before retaining a backup. A backup returns `status: complete` and `history_retained: true`
 after its private archive is durable. The response carries an archive ID,
-timestamp, byte count and retention metadata. `capture_busy` supplies a
+timestamp, byte count and retention metadata. It carries no `firmware` or
+`firmware_support`; `config_read` with the backup's `snapshot_id` reports the
+firmware and its support status. `capture_busy` supplies a
 30-second retry interval. Storage failures include `history_not_retained`
 and `history_capacity`. A saved archive with limited visibility returns
 `status: incomplete`, `history_retained: true` and no `identical_to`.
@@ -400,7 +403,7 @@ an added or removed hidden line is one `+`/`-` line and later unchanged hidden l
 are not reported, while the listed lines keep the numbers of their own capture. The
 full profile does not show a changed hidden value (it keeps no `secrets_changed`
 records, so a pair differing only in a hidden value is `identical`). Since 1.0.18
-the former minimal profile is an alias of full, so this applies to every FortiOS
+every new FortiOS read uses the full profile, so this applies to every FortiOS
 read; the five additional platforms use the line comparison described below.
 The separate secret_offset cursor starts at zero; next_secret_offset advances
 through secrets_changed, while secrets_changed_count gives its complete count.
@@ -409,7 +412,9 @@ Configuration capture passes SSH stdout bytes directly to a strict incremental U
 
 Configuration SSH reads default to a 30-second idle timeout, reset only by received stdout or stderr bytes. The configuration SSH command defaults to a 600-second timeout; this is not a deadline for the complete API call. The proxy allows 670 seconds for configuration tools, including the identity probe and connection pacing; other tools keep their existing pending-response timeout. After the configuration command starts, failures withhold the output and publish no snapshot. Consumer/redaction failures report `redaction-unverifiable` with the failing line where it can be verified, and no partial output; capture limit failures report `capture-limit-exceeded`; a per-target or process memory refusal keeps its own `configuration memory budget exhausted` category, also inside a nested auto-script. A consumer or capture-limit failure does not invalidate the pinned host-key cache. Transport failures remain separate, and raw device error details are withheld.
 
-## Configuration captures on EXOS, Cisco and Arista
+<a name="configuration-captures-on-exos-cisco-and-arista"></a>
+
+## Configuration captures on Switch Engine, Cisco and Arista
 
 The same `config_access` opt-in supports `extreme_exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`,
 `cisco_nxos`, `arista_eos`, `juniper_junos` and `juniper_junos_els`. For a whole capture use
@@ -418,7 +423,7 @@ omitted (`full` is the default, other values are refused; before 1.0.18 an omitt
 with `-32602`). Cisco also supports
 [structured interface and VLAN reads](../components/netops-helper/docs/tools.md#cisco-configuration-sections)
 under the same access grant. The command for a whole capture is `show configuration`
-on EXOS, `show configuration | display set | no-more` on Junos and `show running-config` on the other four platforms. Identities are
+on Switch Engine, `show configuration | display set | no-more` on Junos and `show running-config` on the other four platforms. Identities are
 read before capture; these are the tested identities:
 
 | Platform | Tested identity |
@@ -438,7 +443,7 @@ platforms return every line (redaction version 2). The Cisco IOS, IOS XE, NX-OS 
 every line as the device printed it, banners and descriptions included; only the values of the
 [secret classes](security/secret-classes.md) and the known secrets of the target are replaced by
 `<REDACTED>` before storage, paging and comparison (`snmp-server community <REDACTED> RO`,
-`ntp authentication-key 1 md5 <REDACTED> 7`). The ExtremeXOS redactor also returns every
+`ntp authentication-key 1 md5 <REDACTED> 7`). The Switch Engine redactor also returns every
 line, including comments, banners, descriptions and unknown commands, and replaces only the value of a secret
 with `<REDACTED>`: account passwords and hashes, SNMP communities (also the `snmpv3 add community` index),
 SNMPv3 authentication and privacy keys, RADIUS and TACACS+ shared secrets, NTP, OSPF, VRRP, BGP and MACsec
@@ -462,9 +467,9 @@ read; numeric privilege alone is insufficient. On the measured cEOS 4.36.1F, pri
 so verify device command authorization before declaring the account read-only.
 A dedicated cEOS account limited to `show version` and `show running-config` by
 local command authorization retained a backup on 2026-11-27.
-EXOS read-only accounts refused `show configuration` (X440G2-12p-10G4 33.7.1.6-patch1-11, 2026-11-14)
+Switch Engine read-only accounts refused `show configuration` (X440G2-12p-10G4 33.7.1.6-patch1-11, 2026-11-14)
 and Helper returns `device-refused`.
-Enroll an EXOS administrator for configuration tools only with `account_role: "admin-bounded"`,
+Enroll a Switch Engine administrator for configuration tools only with `account_role: "admin-bounded"`,
 `role_boundary: "catalogue"`, an empty `enabled_queries` list, and `read_inventory.config_access`
 set to `["read", "compare"]` for backups and drift. Give general catalogue reads their own
 read-only enrollment. A Junos account in the built-in `read-only` class
@@ -485,12 +490,12 @@ the bounded comparison work limit or exhausted configuration memory budget
 returns `config_diff_limit_exceeded` without a partial diff. No device is read.
 `hidden_lines_compared:false` and an empty `secrets_changed` mean hidden content
 is never compared or hashed; insertion/removal/movement of a hidden line can only
-show the line with its secret value masked (ExtremeXOS, Cisco, Arista and Junos). On these version 2
+show the line with its secret value masked (Switch Engine, Cisco, Arista and Junos). On these version 2
 platforms every line is compared; a changed secret value is not visible, because
 both captures show `<REDACTED>` in its place. An IOS/IOS XE `Current configuration : N bytes` header can
 still reveal that the device-reported size changed. A saved snapshot, backup or baseline of
 the earlier Cisco or Arista allowlist profile (redaction version 1) is refused with
-`config_snapshot_redaction_changed` (`redaction_changed` in `config_drift`); ExtremeXOS snapshots, backups and
+`config_snapshot_redaction_changed` (`redaction_changed` in `config_drift`); Switch Engine snapshots, backups and
 baselines written by 1.0.17 (redaction version 1) have another redaction profile and are not compared with new
 captures; a Junos baseline of the earlier allowlist profile is not used (`config_baseline_unavailable`).
 Take fresh captures or backups and approve a new baseline. `identical:true` means equal
@@ -506,13 +511,14 @@ FortiOS (line comparison since 1.0.10) and FortiADC (positional comparison)
 retain their earlier metadata comparability rules, except that a FortiOS
 full-profile pair may differ in `credential_redactions`.
 
-**Approved baselines and live comparisons.** With `read` and `compare`, `config_read(..., snapshot_id=<id>, content_sha256=<hash>, approve_baseline=true)` approves an existing completed, unfiltered capture (offset 0, no `contains`/`filter_sha256`) as the target's baseline; no device is contacted. The redacted text, never hidden lines, is stored privately in `config-baselines` beside the Helper audit log and survives cache eviction and restart; the latest approval replaces the baseline of the same target, section and defaults option. `config_diff(..., base_snapshot="baseline", other_snapshot=<id>)` compares a fresh capture with it. Ruckus Unleashed keeps in-memory comparison only. For `cisco_ios`, `cisco_xe`, `cisco_nxos` and `arista_eos`, `base_snapshot="startup"` with `other_snapshot="running"` captures both configurations live (first page only; continue with the returned snapshot IDs). On EXOS, `other_snapshot="running"` with `base_snapshot` `saved`, `booted` or `saved:<name>` reads the switch's change counts and unsaved-change indicator. The comparison is read as `show configuration difference <file> context 256 | count` and counts only with its last line `Total lines: N` matching the lines before it (`Total lines: 0` = no change); an empty or uncounted answer, which X440-G2 with ExtremeXOS 33.7.1.6-patch1-11 gives without the filter whenever the comparison is longer than about 8 KB, is `difference_unverified` (`comparison_complete: false`), never no change. Before 1.0.18 such an answer was reported as `content_changed: false`. Exception: a changed line that only moved within module `exsshd` (an identical `create sshd2 user-key <name> <key>` or `configure sshd2 user-key <name> add user <user>` line removed in one place and added in another) is not counted as a change, because ExtremeXOS prints the user keys in another order after a reboot (X435-8P-4S with 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines). The switch's `| count` then reports lines while `config_diff` reports `content_changed: false`; a changed key, key name or bound user is a change. The exception holds only when the comparison shows the module header, which the `context 256` read does for the keys near the top of the configuration. Admin and Auditor use the same rule. Junos compares the shared candidate with running in either order (`candidate`/`running`), or a rollback selector `rollback:<1-49>` with `running`.
+**Approved baselines and live comparisons.** With `read` and `compare`, `config_read(..., snapshot_id=<id>, content_sha256=<hash>, approve_baseline=true)` approves an existing completed, unfiltered capture (offset 0, no `contains`/`filter_sha256`) as the target's baseline; no device is contacted. The redacted text, never hidden lines, is stored privately in `config-baselines` beside the Helper audit log and survives cache eviction and restart; the latest approval replaces the baseline of the same target, section and defaults option. `config_diff(..., base_snapshot="baseline", other_snapshot=<id>)` compares a fresh capture with it. Ruckus Unleashed keeps in-memory comparison only. For `cisco_ios`, `cisco_xe`, `cisco_nxos` and `arista_eos`, `base_snapshot="startup"` with `other_snapshot="running"` captures both configurations live (first page only; continue with the returned snapshot IDs). On Switch Engine, `other_snapshot="running"` with `base_snapshot` `saved`, `booted` or `saved:<name>` reads the switch's change counts and unsaved-change indicator. The comparison is read as `show configuration difference <file> context 256 | count` and counts only with its last line `Total lines: N` matching the lines before it (`Total lines: 0` = no change); an empty or uncounted answer, which X440-G2 with Switch Engine 33.7.1.6-patch1-11 gives without the filter whenever the comparison is longer than about 8 KB, is `difference_unverified` (`comparison_complete: false`), never no change. Before 1.0.18 such an answer was reported as `content_changed: false`. Exception: a changed line that only moved within module `exsshd` (an identical `create sshd2 user-key <name> <key>` or `configure sshd2 user-key <name> add user <user>` line removed in one place and added in another) is not counted as a change, because Switch Engine prints the user keys in another order after a reboot (X435-8P-4S with 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines). The switch's `| count` then reports lines while `config_diff` reports `content_changed: false`; a changed key, key name or bound user is a change. The exception holds only when the comparison shows the module header, which the `context 256` read does for the keys near the top of the configuration. Admin and Auditor use the same rule. Junos compares the shared candidate with running in either order (`candidate`/`running`), or a rollback selector `rollback:<1-49>` with `running`.
 
 ## Privileged Cisco and Junos reads
 
 Some catalogue reads are refused by the measured read-only accounts and are answered only by a privileged login. Enrollment does not grant these rights, and a privileged login is not read-only.
 
 - **IOS and IOS XE probes.** The `ping*` and `traceroute*` queries (five echo requests or at most five hops, one-second timeout, enrolled `addresses`, source `interfaces` and `vrfs`) were refused by the privilege-1 account and answered by a privilege-15 login on IOSv 15.9(3)M12; the IOS XE probes were measured with a privilege-15 login enrolled as `admin-bounded` on IOL XE 17.18.2. On IOS XE enroll them for a separate alias with `account_role: "admin-bounded"` and `role_boundary: "catalogue"`; that role on IOS XE accepts only the probe queries, the IOS XE security reads, `log_history`, `clock`, `ip_interface_details` and `snmp_engine_id`, optionally with configuration access; with no enabled queries, `config_access` must contain `read`. On IOS the `admin-bounded` role accepts only `log_history`, `clock` and `snmp_engine_id` (with `interfaces` only for `log_history`, no SFTP roots and no SNMP credential), so it does not cover the IOS probes; leave them disabled on IOS unless device command authorization lets the read-only account run exactly these templates (not measured).
+- **IOS configuration reads.** On IOS the `admin-bounded` role accepts no `config_access` (any non-empty `read_inventory` category other than `interfaces` for `log_history` is refused; on IOS XE it is accepted), and a privilege-1 account is refused `show running-config` (see **Device rights** under [Configuration captures](#configuration-captures-on-exos-cisco-and-arista)). For `config_read` on IOS, enroll a separate alias of an account that the device lets run `show running-config` (for example privilege 15) with `account_role: "read-only"` and `read_inventory.config_access` `["read"]`; add `compare` for `config_diff` and for `config_backup`, which retains history only with `compare`. `read-only` is the operator's declaration and Helper sends only its fixed commands, but a privilege-15 account can write on the device: restrict it by device command authorization where possible, enable only the queries it needs and keep the general catalogue reads on a privilege-1 alias.
 - **IOS SNMP engine ID.** The privilege-1 account was refused `show snmp engineID` (measured with the SNMP agent disabled); enroll `snmp_engine_id` under a separate `admin-bounded` alias with `enabled_queries: ["snmp_engine_id"]`. The other management reads (`show aaa servers`, `show radius statistics`, `show tacacs`, `show snmp`, `show hosts`, `show users`, `show ssh`, `show line`) stay on the read-only alias; community strings, keys and AAA secrets are redacted before hashing and paging.
 - **Cisco operational reads (measured 2026-12-02).** On IOSv 15.9(3)M12, privilege 1 received `Line has invalid autocommand` for `show file systems` (`flash_capacity`) and privilege 15 returned the filesystem listing. Privilege 15 also returned a listing on IOL XE 17.18.2. The same text answered both accounts for commands that these images lack (license, StackPower, StackWise Virtual and Aironet reads, `show redundancy states` on IOSvL2 and IOL, snooping and SPAN on the IOSv and IOL XE routers), so Helper reports `permission_denied` for a refused and for a missing command alike. On Nexus 9000v 9.3(12) the `network-operator` role was refused `show boot` (`boot_variables`) and `show install all impact` (`upgrade_impact`) with `% Permission denied for the role`; `network-admin` answered both. Enroll these queries only for an account that the device permits to run them, or leave them disabled.
 - **NX-OS.** `admin-bounded` is accepted only with no `enabled_queries`, no SFTP roots, no SNMP credential, `config_access` containing `read` and no other non-empty inventory category, that is for the configuration tools alone. With `read`, the additional fixed command `show running-config interface Ethernet<slot>/<port> all` reads a named Ethernet interface with defaults. The interface must match the validated NX-OS Ethernet form.
@@ -522,11 +528,11 @@ Some catalogue reads are refused by the measured read-only accounts and are answ
 
 Use `ssh_read`, not `switch_read`, for the enrolled MLAG/vPC queries. NX-OS
 `vpc_status` (`show vpc brief`) adds a structured `vpc` summary; EOS `mlag_detail`
-and `mlag_interfaces`, and EXOS `mlag_peer` and `mlag_ports`, add their structured
+and `mlag_interfaces`, and Switch Engine `mlag_peer` and `mlag_ports`, add their structured
 MLAG summaries/members alongside the bounded output. Enable only the required
 catalogue queries. These are not new normalized `switch_read` tables. Active
 peer topologies are not established by the inactive/empty captures: active NX-OS
-vPC, EOS MLAG and EXOS MLAG remain documentation-derived coverage; a refusal is
+vPC, EOS MLAG and Switch Engine MLAG remain documentation-derived coverage; a refusal is
 not an empty successful topology. Existing FortiSwitch MCLAG reads keep their
 separately measured 224E-POE scope.
 
@@ -585,7 +591,7 @@ administrator asks for data beyond its VDOM. The status read can still be return
 is incomplete; triage then stops with incomplete evidence. A refused diagnose
 command is `permission_denied` with `diagnose_not_permitted`, never an empty
 result. Multi-VDOM `triage_flow` stays refused.
-`config_read` (full; `minimal` is its alias since 1.0.18) reads the global/VDOM structure as visible to the account,
+`config_read` (full) reads the global/VDOM structure as visible to the account,
 with `config_scope: device-account-visible` and `vdom-coverage-not-verified`,
 without selecting a VDOM context or assigning the capture to a single VDOM. The sessions
 recipe verifies interface ownership, applies the VDOM-index filter and refuses
@@ -839,7 +845,7 @@ and device query authorization are unchanged. See the
 
 ### Semantic full configuration redaction
 
-The full view (the default; `minimal` is its alias since 1.0.18) masks only the
+The full view (the default) masks only the
 value of a secret class ([secret classes](security/secret-classes.md)). The field
 policy of the exact platform and firmware names the secret fields; a credential
 classification takes priority over a public one. Passwords, authentication and
@@ -1041,7 +1047,7 @@ See the [SLB read plan](../components/netops-helper/docs/tools.md#fortiadc-load-
 ## Find lines in a redacted configuration
 
 config_read accepts contains and context for FortiOS and FortiADC captures
-(redaction="full", the default, or its alias "minimal" on FortiOS; with or
+(redaction="full", the default on FortiOS and required explicitly on FortiADC; with or
 without include_defaults). contains is a literal, case-sensitive substring of 1–64
 printable ASCII characters; it is neither a regular expression nor a device
 command. context is an integer from 0 to 10 and requires contains. Only already
@@ -1213,7 +1219,7 @@ command with these files and the variable available) is up to the administrator.
 
 Verification of 1.0.12: plan evaluation was checked live and read-only through
 the public HTTPS MCP endpoint with delivery disabled, 9 checks in total: LAG,
-VLAN and PoE on three EXOS switches (3 + 2 + 2) and VLAN on a FortiSwitch
+VLAN and PoE on three Switch Engine switches (3 + 2 + 2) and VLAN on a FortiSwitch
 managed by FortiOS 8.0.2 (2). Cisco IOSvL2 added 2 VLAN checks separately through the Helper SSH
 transport; physical PoE on Cisco is covered by a documentation fixture only.
 Discord delivery is covered by automated tests only (stubbed HTTP, fixture
@@ -1234,13 +1240,13 @@ Named queries against enrolled targets, using a catalogue of **1,299 query templ
 | `icmp_probe` | Explicitly permitted bounded diagnostics |
 | `tls_probe` | Verified peer certificate and enrolled SNI/port |
 | `network_overview` | Operational snapshot of enrolled targets with per-device read coverage. See [network overview](../components/netops-helper/docs/network-overview.md). |
-| `switch_read` | Normalized interface, IP interface, interface error counters, port VLAN tagging/mode, VLAN, MAC, ARP/ND, LLDP, route, OSPF neighbour, BGP peer, LAG and STP records for EXOS, IOS/IOS XE, NX-OS, EOS and Junos (the tables of each OS in [coverage matrix](verified-support.md#helper-coverage-by-os-normalized-tables-and-endpoint-location)), Fabric Engine interface, VLAN, MAC, ARP/ND, LLDP, routing, IS-IS and aggregation records (see [Fabric Engine tables](../components/netops-helper/docs/tools.md#normalized-tables-switch_read), which do not include STP selectors), CDP neighbour records of IOS, IOS XE and NX-OS, interface, IP interface, IPv4 route, ARP/ND and bridge FDB records of a Linux host, ARP/ND, IPv4 routes, IP interfaces, physical interfaces, VLAN interfaces, LLDP and bridge MAC of a FortiGate and managed FortiSwitch MAC/LLDP, link/speed, errors/drops and configured VLANs via an enrolled `managed_switch` serial; source hashes, coverage and explicit unparsed lines ([coverage](../components/netops-helper/docs/tools.md#normalized-tables-switch_read)) |
+| `switch_read` | Normalized interface, IP interface, interface error counters, port VLAN tagging/mode, VLAN, MAC, ARP/ND, LLDP, route, OSPF neighbour, BGP peer, LAG and STP records for Switch Engine, IOS/IOS XE, NX-OS, EOS and Junos (the tables of each OS in [coverage matrix](verified-support.md#helper-coverage-by-os-normalized-tables-and-endpoint-location)), Fabric Engine interface, VLAN, MAC, ARP/ND, LLDP, routing, IS-IS and aggregation records (see [Fabric Engine tables](../components/netops-helper/docs/tools.md#normalized-tables-switch_read), which do not include STP selectors), CDP neighbour records of IOS, IOS XE and NX-OS, interface, IP interface, IPv4 route, ARP/ND and bridge FDB records of a Linux host, ARP/ND, IPv4 routes, IP interfaces, physical interfaces, VLAN interfaces, LLDP and bridge MAC of a FortiGate and managed FortiSwitch MAC/LLDP, link/speed, errors/drops and configured VLANs via an enrolled `managed_switch` serial; source hashes, coverage and explicit unparsed lines ([coverage](../components/netops-helper/docs/tools.md#normalized-tables-switch_read)) |
 | `locate_endpoint` | Correlates 1–64 enrolled targets by IP, MAC or exact hostname. The 59.5-second deadline includes up to 40 reads for at most eight targets, or up to 8 reads per alias for a larger search. Reports the port, VLAN, vantage and any missing evidence. See [endpoint location](../components/netops-helper/docs/tools.md#endpoint-location-locate_endpoint). |
 | `ssh_read` | Enabled named query, pinned SSH host key, bounded/paginated output; FortiOS and FortiADC targets are first checked to be the selected product (`product_identity`) |
 | `sftp_stat` | Metadata within enrolled roots; no file content |
 | `schema_read` | Not a supported workflow in 1.0 (see [Known limitations](compatibility-boundaries.md#known-limitations)) |
 | `fortios_diagnostics` | Opt-in bounded FortiOS and FortiADC recipes. Identity, VDOM, account and recipe permissions apply. See [Helper tools](../components/netops-helper/docs/tools.md). |
-| `config_read` / `config_diff` | Opt-in redacted configuration capture and comparison for FortiOS, FortiADC, ExtremeXOS, Cisco IOS, IOS XE, NX-OS, Arista EOS, Junos, Ruckus and Fabric Engine. See [Helper tools](../components/netops-helper/docs/tools.md). |
+| `config_read` / `config_diff` | Opt-in redacted configuration capture and comparison for FortiOS, FortiADC, Switch Engine, Cisco IOS, IOS XE, NX-OS, Arista EOS, Junos, Ruckus and Fabric Engine. See [Helper tools](../components/netops-helper/docs/tools.md). |
 | `snmp_get` | SNMPv3 authPriv GET (SHA256, AES128) with the target's `snmp_credential`, 1 to 20 OIDs, and a UDP port within the target egress scope. |
 | `snmp_walk` | Bounded GETBULK for one supported IF-MIB or LLDP-MIB table or a subtree within it, using the same SNMPv3 credential and egress scope. [SNMP table reads](../components/netops-helper/docs/tools.md#snmp-table-reads) |
 | `ftp_list` | FTP and FTPS refused in the shipped profile |

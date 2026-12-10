@@ -333,7 +333,8 @@ def test_admin_state_on_untested_firmware_is_planned_without_a_warning():
     assert plan["commands"] == ["disable ports 10"] and plan["inverse"] == ["enable ports 10"]
     support = plan["firmware_support"]
     assert support["status"] == "untested" and support["device_version"] == "33.7.2"
-    assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"] and support["message"] is None
+    # the measured releases and the X435 build with live Admin evidence (live_admin_builds, 1.0.19)
+    assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14", "33.7.1.6-patch1-11"] and support["message"] is None
     tested_plan = engine.build_plan("exos", text, port_request(), firmware=FIRMWARE)
     assert tested_plan["firmware_support"]["status"] == "tested"
     assert plan["prechecks"] == tested_plan["prechecks"]

@@ -43,7 +43,7 @@ def refuse(message, code=SCOPE):
 
 
 def unreadable(table):
-    refuse("The ExtremeXOS operational output for %s is incomplete or unsupported" % table, UNREADABLE)
+    refuse("The Switch Engine operational output for %s is incomplete or unsupported" % table, UNREADABLE)
 
 
 def _lower(command):
@@ -109,7 +109,7 @@ def _vr_vlan_names(snapshot):
 
 def entries(snapshot, table, entry_type):
     if "vlan" not in snapshot.configuration.modules:
-        refuse("The ExtremeXOS snapshot is missing the vlan module")
+        refuse("The Switch Engine snapshot is missing the vlan module")
     vr_vlans = _vr_vlan_names(snapshot) if table == VR_VLAN else None
     kind = getattr(snapshot, "vr_type", LOCAL_ONLY)
     found = {}
@@ -230,7 +230,7 @@ class _Entry:
 def validate(snapshot, table, key, before, after, *, impact, undo, protected=None):
     protected = protected or {}
     if not NAME.fullmatch(key):
-        refuse("The name must be an ExtremeXOS object name")
+        refuse("The name must be a Switch Engine object name")
     guarded = {str(name).casefold() for name in protected.get("vlan", ())} | {
         str(name).casefold() for name in protected.get(table, ())}
     if key.casefold() in guarded:

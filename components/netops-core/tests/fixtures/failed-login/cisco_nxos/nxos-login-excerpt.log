@@ -1,0 +1,11 @@
+2026 Dec  7 06:31:09 host01 %KERN-3-SYSTEM_MSG: [436729.249164]  read_from_sysconf: No Valid sysconf - kernel
+2026 Dec  7 06:31:09 host01 %KERN-3-SYSTEM_MSG: [436729.250288] biosinfo checksum failed expected 0 Got ff   - kernel
+2026 Dec  7 06:31:09 host01 %KERN-3-SYSTEM_MSG: [436729.250288]  read_from_biosinfo: No Valid biosinfo - kernel
+2026 Dec  7 06:31:10 host01 %KERN-3-SYSTEM_MSG: [436730.263436] sysconf checkum failed expected 30 Got 0   - kernel
+2026 Dec  7 06:31:10 host01 %KERN-3-SYSTEM_MSG: [436730.263436]  read_from_sysconf: No Valid sysconf - kernel
+2026 Dec  8 23:46:13 host01 %AUTHPRIV-3-SYSTEM_MSG: pam_aaa:Authentication failed from 192.0.2.36    - dcos_sshd[23010]
+2026 Dec  8 23:46:13 host01 %DAEMON-3-SYSTEM_MSG: error: PAM: Authentication failure for illegal user netops-nouser-1019 from 192.0.2.36    - dcos_sshd[23004]
+2026 Dec  8 23:46:16 host01 %AUTHPRIV-3-SYSTEM_MSG: pam_aaa:Authentication failed from 192.0.2.36    - dcos_sshd[23004]
+2026 Dec  8 23:46:20 host01 %AUTHPRIV-3-SYSTEM_MSG: pam_aaa:Authentication failed from 192.0.2.36    - dcos_sshd[23018]
+2026 Dec  8 23:46:20 host01 %DAEMON-3-SYSTEM_MSG: error: PAM: Authentication failure for netops-check from 192.0.2.36    - dcos_sshd[23016]
+2026 Dec  8 23:46:23 host01 %AUTHPRIV-3-SYSTEM_MSG: pam_aaa:Authentication failed from 192.0.2.36    - dcos_sshd[23016]

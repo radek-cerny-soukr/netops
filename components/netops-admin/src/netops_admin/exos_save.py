@@ -14,12 +14,12 @@ TABLE = "startup-config"
 KIND = "exos-save"
 COMMAND = "save configuration"
 VERSIONS = ("33.6.1.14", "33.7.1.6")
-EVIDENCE = ("ExtremeXOS overwrites the selected startup configuration with the entire running configuration. "
+EVIDENCE = ("Switch Engine overwrites the selected startup configuration with the entire running configuration. "
             "The previous saved configuration cannot be restored by Admin undo.")
 SELECTED = re.compile(r"^Config Selected:[^\S\n]+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.cfg\s*$", re.MULTILINE)
 PREVIEW_LIMIT = 100
 RUNNING_HEADER = re.compile(r"^\+\+\+ Running Configuration\s+\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4}\s*$")
-# The public form of the save diff (docs/security/redaction-versions.md, §83): every changed line as the switch printed
+# The public form of the save diff (docs/security/redaction-versions.md): every changed line as the switch printed
 # it, with only the values of the secret classes masked by the ExtremeXOS dialect rules
 # (netops_helper.secret_syntax.exos, the rules of the Helper configuration capture); the user, engine id, algorithms,
 # server, VR and every other word stay visible. A plan previewed with another form (1.0.17 and earlier replaced the
@@ -86,7 +86,7 @@ def _reject(code, message):
 def validate(platform, request):
     if (platform != "exos" or request.table != TABLE or request.key != TABLE
             or request.endpoint_impact is not None or request.changes):
-        raise _reject("action_unsupported", "ExtremeXOS save requires startup-config for both table and key, with empty changes")
+        raise _reject("action_unsupported", "Switch Engine save requires startup-config for both table and key, with empty changes")
 
 
 def _digest(text):
@@ -101,12 +101,12 @@ def _read(access, command, *, check=False):
         status, text = reader(command)
     except AccessError as exc:
         if "timeout" in str(exc).casefold() or "timed out" in str(exc).casefold():
-            raise _reject("exos_save_read_timeout", "ExtremeXOS save read timed out") from None
+            raise _reject("exos_save_read_timeout", "Switch Engine save read timed out") from None
         code = "exos_save_check_denied" if check else "exos_save_diff_unreadable"
-        raise _reject(code, "ExtremeXOS save state could not be read") from None
+        raise _reject(code, "Switch Engine save state could not be read") from None
     if status or "\ufffd" in text or exos.cli_error(text) is not None:
         code = "exos_save_check_denied" if check else "exos_save_diff_unreadable"
-        raise _reject(code, "ExtremeXOS save state could not be read")
+        raise _reject(code, "Switch Engine save state could not be read")
     return text
 
 
@@ -114,7 +114,7 @@ def _selected(access, *, check=False):
     fields = SELECTED.findall(_read(access, "show switch", check=check))
     if len(fields) != 1:
         code = "exos_save_check_denied" if check else "exos_save_diff_unreadable"
-        raise _reject(code, "The selected ExtremeXOS startup configuration is unclear")
+        raise _reject(code, "The selected Switch Engine startup configuration is unclear")
     return fields[0]
 
 
@@ -126,7 +126,7 @@ def _diff(access, selected, *, check=False):
         return comparison(read, selected)
     except IncompleteComparison:
         code = "exos_save_check_denied" if check else "exos_save_diff_unreadable"
-        raise _reject(code, "The switch did not confirm the complete comparison with the selected ExtremeXOS "
+        raise _reject(code, "The switch did not confirm the complete comparison with the selected Switch Engine "
                             "configuration (no matching Total lines of | count)") from None
 
 
@@ -168,7 +168,7 @@ def _preview_lines(diff, changes):
             continue
         lines.append(line[0] + " " + masker.line(line[1:].strip()))
     if diff.strip() and not lines:
-        raise _reject("exos_save_diff_unreadable", "The selected ExtremeXOS configuration diff is unrecognized")
+        raise _reject("exos_save_diff_unreadable", "The selected Switch Engine configuration diff is unrecognized")
     return lines[:PREVIEW_LIMIT], len(lines)
 
 
@@ -184,7 +184,7 @@ def _read_pending(access, spec):
     except AccessError as exc:
         code = ("exos_save_read_timeout" if "timed out" in str(exc).casefold() or "timeout" in str(exc).casefold()
                 else "exos_save_diff_unreadable")
-        raise _reject(code, "The ExtremeXOS unsaved indicator could not be read") from None
+        raise _reject(code, "The Switch Engine unsaved indicator could not be read") from None
     before = {"selected": selected + ".cfg", "prompt_dirty": dirty, "unsaved_changes": bool(diff.strip()),
               "changed_lines": count, "diff": lines, "snapshot_input": SNAPSHOT_INPUT}
     return selected, diff, before, earlier
@@ -234,7 +234,7 @@ def prewrite(access, spec, plan):
     selected, diff, before, _earlier = _read_pending(access, spec)
     if (before != plan["predicted"]["before"] or _digest(diff) != plan["rest_sha256"]
             or _digest(access.snapshot()) != plan["snapshot_sha256"]):
-        raise _reject("plan_changed", "The ExtremeXOS running or saved configuration changed since the approved preview")
+        raise _reject("plan_changed", "The Switch Engine running or saved configuration changed since the approved preview")
     _independent(access, selected, diff)
 
 
@@ -243,5 +243,5 @@ def readback(access, spec, plan):
     _independent(access, selected, "")
     if (b"*" in access.login_prefix(spec) or _selected(access) != selected
             or _diff(access, selected)[0].strip() or _digest(access.snapshot()) != plan["snapshot_sha256"]):
-        raise _reject("exos_save_diff_mismatch", "ExtremeXOS save did not produce the expected clean state")
+        raise _reject("exos_save_diff_mismatch", "Switch Engine save did not produce the expected clean state")
     return plan["predicted"]["after"]

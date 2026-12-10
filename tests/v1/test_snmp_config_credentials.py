@@ -26,7 +26,12 @@ class SNMPCredentials(TestCase):
                 self.assertNotIn((path, field), policy.public_fields)
 
     def test_real_engine_path_full_and_minimal_and_response_chain(self):
-        for platform, modes, status in (('fortios', ('minimal','full'), STATUS),
+        # Since 1.0.19 minimal is refused on FortiOS (redaction_profile_removed), before any device read.
+        with mock.patch.object(engine, 'read_from_device') as device, \
+                self.assertRaisesRegex(ValueError, 'redaction_profile_removed'):
+            engine.config_read(replace(enrolled(), ssh_platform='fortinet'), 'fortios', 'all', True, redaction='minimal')
+        device.assert_not_called()
+        for platform, modes, status in (('fortios', ('full',), STATUS),
                                         ('fortiadc', ('full',), ADC_STATUS)):
             for mode in modes:
                 with self.subTest(platform=platform, mode=mode):

@@ -1,0 +1,14 @@
+{
+    "ipV4Neighbors": [
+        {
+            "address": "198.51.100.1",
+            "age": 3736,
+            "hwAddress": "0000.5e00.5301",
+            "interface": "Vlan10, Ethernet1"
+        }
+    ],
+    "totalEntries": 1,
+    "staticEntries": 0,
+    "dynamicEntries": 1,
+    "notLearnedEntries": 0
+}

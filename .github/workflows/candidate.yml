@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.18-candidate
+      - release/1.0.19-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.18
+  VERSION: 1.0.19
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
@@ -177,33 +177,42 @@ jobs:
     env:
       # the candidate tests its own tree with its own tools (the run block is shared with ci.yml)
       CI_TOOLS: "."
-      UNIT_SHARDS: "5"
+      UNIT_SHARDS: "8"
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
-        # The estimates of the ci.yml unit shards times 1.16, the arm64/amd64 ratio of the whole
-        # installed unit suite (1932/1669 s); timeout max(5, ceil(1.5 x estimate)) minutes
-        # (job_estimate_seconds()). A manual run keeps the whole redaction corpus in shard 1.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # The estimates of the ci.yml unit shards times 0.94, the arm64/amd64 ratio of the unit test
+        # steps of the 1.0.18 candidate 3 (1874/1994 s); timeout max(5, ceil(2.0 x estimate)) minutes
+        # (job_estimate_seconds(), UNIT_TIMEOUT_FACTOR). A manual run keeps the whole redaction corpus in shard 1.
         include:
           - shard: 1
-            timeout: 15 # 575 s estimate
-            legacy_timeout: 32 # 1263 s estimate
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 35 # 1025 s estimate
           - shard: 2
-            timeout: 15 # 575 s estimate
-            legacy_timeout: 7 # 262 s estimate
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
           - shard: 3
-            timeout: 15 # 575 s estimate
-            legacy_timeout: 7 # 262 s estimate
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
           - shard: 4
-            timeout: 15 # 575 s estimate
-            legacy_timeout: 7 # 262 s estimate
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
           - shard: 5
-            timeout: 15 # 575 s estimate
-            legacy_timeout: 7 # 262 s estimate
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
+          - shard: 6
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
+          - shard: 7
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
+          - shard: 8
+            timeout: 10 # 286 s estimate
+            legacy_timeout: 8 # 212 s estimate
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

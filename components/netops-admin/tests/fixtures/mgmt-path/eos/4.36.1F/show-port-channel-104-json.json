@@ -1,0 +1,18 @@
+{
+    "portChannels": {
+        "Port-Channel104": {
+            "activePorts": {
+                "Ethernet14": {},
+                "Ethernet15": {}
+            },
+            "rxPorts": {},
+            "inactivePorts": {},
+            "recircFeature": [],
+            "inactiveLag": false,
+            "minLinks": 0,
+            "minSpeed": "0 gbps",
+            "currWeight": 0,
+            "maxWeight": 16
+        }
+    }
+}

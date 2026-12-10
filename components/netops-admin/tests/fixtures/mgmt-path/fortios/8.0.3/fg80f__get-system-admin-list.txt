@@ -1,0 +1,4 @@
+username             local          device                         vdom     profile               remote                 started     
+admin                https          VPN-T1:192.0.2.1:443           root     super_admin           198.51.100.88:57759    2026-12-09 12:42:23
+netops-rw            ssh            VPN-T1:192.0.2.1:22            root     super_admin           198.51.100.66:52102    2026-12-09 16:01:00
+

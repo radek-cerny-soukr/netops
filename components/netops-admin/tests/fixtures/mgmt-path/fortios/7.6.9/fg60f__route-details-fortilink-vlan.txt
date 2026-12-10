@@ -1,0 +1,10 @@
+
+
+
+Routing table for VRF=0
+
+Routing entry for 192.0.2.0/24
+
+  Known via "connected", distance 0, metric 0, best
+
+  * is directly connected, _default

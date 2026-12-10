@@ -15,6 +15,7 @@ import time
 from contextlib import contextmanager
 
 from netops_admin import __version__, audit, exec_linux, linux_netplan as netplan
+from netops_admin import gate
 from netops_admin import linux_accounts, linux_firewall, linux_network, linux_network_io, linux_networkmanager as nm
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile, firmware_support, load_profiles
@@ -368,6 +369,11 @@ def _clean_leftovers(writer):
 
 # --- plans -------------------------------------------------------------------------------------------------------
 
+def _gate_kind(original):
+    """admin_gate: a new Linux change is gated, its undo never."""
+    return gate.CHANGE if original is None else gate.UNDO
+
+
 def _digest(plan) -> str:
     body = {name: value for name, value in plan.items() if name != "plan_sha256"}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"),
@@ -572,6 +578,10 @@ def preview(runtime, device, request, *, original=None, issue=False):
         execute._budgets(runtime, device)
         with sessions(runtime, device) as (writer, checker):
             _change, plan = prepared(runtime, device, request, writer, checker, original=original)
+            try:
+                execute.gate_plan(device, plan, _gate_kind(original), preview=True, digest=_digest)
+            except gate.Refused as exc:
+                return execute.gate_refused(device, exc)
     if issue and original is not None:
         execute._issue_preview(runtime, device.name, "undo", original["change_id"], plan["plan_sha256"])
     return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
@@ -652,6 +662,7 @@ def apply(runtime, device, request, expected_plan, *, original=None):
         execute._write_preflight(runtime, device)
         with sessions(runtime, device) as (writer, checker):
             change, plan = prepared(runtime, device, request, writer, checker, original=original)
+            execute.gate_plan(device, plan, _gate_kind(original), preview=False, digest=_digest)
             if plan["plan_sha256"] != expected_plan:
                 raise Rejected([execute.PLAN_CHANGED], reason_codes=["plan_changed"])
             if original is not None:

@@ -48,7 +48,7 @@ def refuse(message, code=SCOPE):
 
 
 def unreadable(table):
-    refuse("The ExtremeXOS operational output for %s is incomplete or unsupported" % table, UNREADABLE)
+    refuse("The Switch Engine operational output for %s is incomplete or unsupported" % table, UNREADABLE)
 
 
 def _lower(command):
@@ -91,7 +91,7 @@ def line(table, command):
 
 def entries(snapshot, table, entry_type):
     if MODULES[table] not in snapshot.configuration.modules:
-        refuse("The ExtremeXOS snapshot is missing the %s module" % MODULES[table])
+        refuse("The Switch Engine snapshot is missing the %s module" % MODULES[table])
     found = {}
     for command in snapshot.commands:
         if command.module != MODULES[table] or command.upm_profile:
@@ -240,7 +240,7 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
             refuse("Another mirror is configured; Admin manages one mirror per switch%s"
                    % ("" if after is not None else ", and its undo could not create this mirror again"))
         if port_vlans(snapshot, target):
-            refuse("Monitor port %s is a VLAN member. ExtremeXOS removes the monitor port from its VLANs and does not "
+            refuse("Monitor port %s is a VLAN member. Switch Engine removes the monitor port from its VLANs and does not "
                    "restore them when the mirror is deleted; remove its VLAN membership first" % target)
         if _lag_port(snapshot, target) or _lag_port(snapshot, source):
             refuse("Mirroring a link aggregation port is outside the profile")

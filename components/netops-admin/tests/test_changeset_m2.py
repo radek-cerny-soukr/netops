@@ -57,7 +57,7 @@ class TrunkExtreme(G43Exos):
         text = super().snapshot()
         if self.lag:
             return text.replace("# Module vlan configuration.\n#\n",
-                                "# Module vlan configuration.\n#\nenable sharing 12 grouping 12,13 lacp\n")
+                                "# Module vlan configuration.\n#\nenable sharing 11 grouping 11,12 lacp\n")
         return text
 
 

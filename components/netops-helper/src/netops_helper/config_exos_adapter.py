@@ -14,7 +14,10 @@ Evidence for the tested identities (real captures, anonymized):
   ``ExtremeXOS version 33.7.1.6 33.7.1.6-patch1-11`` (it does not name the model);
 * ``tests/fixtures/real/exos/x440g2-12p-10g4_33.7.1.6/switch.txt`` -- ``show switch``:
   ``System Type: X440G2-12p-10G4`` with primary image 33.7.1.6 patch1-11 booted;
-* ``tests/fixtures/real/exos/switch config-20261118/`` -- real-derived reads from both models.
+* ``tests/fixtures/real/exos/switch-config-20261118/`` -- real-derived reads from both models;
+* ``tests/fixtures/real/exos/switch-engine_33.7.1.6-patch1-32/`` -- ``show version`` and ``show switch`` of a
+  5320-48T-8XE and a 4220-12P-4X with Switch Engine 33.7.1.6-patch1-32 (live config_read and config_diff;
+  no live config_backup, so a backup of these switches stays ``untested``).
 
 The model is never derived from a part number or serial number.  No other model or image is listed as
 tested without captured evidence.
@@ -36,11 +39,16 @@ IDENTITY_COMMANDS = ('show version', 'show switch')
 # Models and images for which config_read has lab evidence.
 TESTED = ('X440G2-12p-10G4', '33.7.1.6', 'patch1-11')
 TESTED_VM = ('EXOS-VM', '33.6.1.14', '')
-TESTED_NAME = 'ExtremeXOS'
+# Universal hardware with the Switch Engine banner, live config_read and config_diff of 2026-12-06 (System Type of
+# show switch). Kept out of POLICY_DESCRIPTOR: another tested identity changes no redaction, so the snapshots and
+# baselines of this profile stay comparable.
+TESTED_SWITCH_ENGINE = (('5320-48T-8XE-SwitchEngine', '33.7.1.6', 'patch1-32'),
+                        ('4220-12P-4X-SwitchEngine', '33.7.1.6', 'patch1-32'))
+TESTED_NAME = 'Switch Engine'
 IDENTITY_MAX_BYTES = 65536
 
 # A small explicit policy version descriptor; a change of any item (consumer policy version, redaction version,
-# mask, tested identity, capture command) is a new profile, and cached snapshots of the old one are refused:
+# mask, first tested identity, capture command) is a new profile, and cached snapshots of the old one are refused:
 # a snapshot, backup or baseline of redaction version 1 (the allowlist of 1.0.17) is neither paged nor compared
 # with a capture of version 2 (config_snapshot_incomparable); take a fresh capture.
 # exos-secret-classes-2: a quoted account password keeps its quotes around the mask; a snapshot,
@@ -204,12 +212,20 @@ def firmware_record(firmware):
             (build == '' or re.fullmatch(r'patch[0-9]+-[0-9]+', build) is not None))
 
 
-def firmware_support(firmware):
-    """Describe whether the model and image have lab evidence."""
+# The tested identities per function. config_read and config_diff have live evidence on Switch Engine
+# 33.7.1.6-patch1-32; config_backup (and the pages of a stored backup) has none there, so it keeps the identities
+# of 1.0.18: a backup of such a switch stays firmware_support untested until a live backup is measured.
+READ_IDENTITIES = (TESTED, TESTED_VM, *TESTED_SWITCH_ENGINE)
+BACKUP_IDENTITIES = (TESTED, TESTED_VM)
+
+
+def firmware_support(firmware, *, backup=False):
+    """Describe whether the model and image have lab evidence for config_read/config_diff or, with backup, config_backup."""
     model, number, build = firmware
-    identities = [(label, (release + ' ' + patch).strip()) for label, release, patch in (TESTED, TESTED_VM)]
+    identities = [(label, (release + ' ' + patch).strip())
+                  for label, release, patch in (BACKUP_IDENTITIES if backup else READ_IDENTITIES)]
     return tested.support(TESTED_NAME, (number + ' ' + build).strip(), identities,
-                          model=model, function='config_read')
+                          model=model, function='config_backup' if backup else 'config_read')
 
 
 def metadata():

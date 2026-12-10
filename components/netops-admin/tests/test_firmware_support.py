@@ -74,7 +74,9 @@ def test_untested_plan_binds_its_status_in_the_digest(firmware, exos_snapshot):
     plan = _plan("exos", exos_snapshot, firmware)
     support = plan["firmware_support"]
     assert support["status"] == "untested" and support["device_version"] == firmware
-    assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"]
+    # the profile versions and the builds with live Admin evidence of the table (live_admin_builds, 1.0.19)
+    assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14", "33.7.1.6-patch1-11",
+                                          "4220-12P-4X-SwitchEngine 33.7.1.6-patch1-32"]
     assert support["message"] is None  # §54: no qualifying sentence (int-a9-r4)
     content = _content_1011(plan)
     assert plan["plan_sha256"] != content

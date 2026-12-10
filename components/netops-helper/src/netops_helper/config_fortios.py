@@ -102,7 +102,26 @@ def _policy(version):
     return configuration.FullConfigPolicy('fortios', fields, edits, opaque, _HEADERS, True,
                                          secret_fields=secret_fields, unverified_fields=unverified,
                                          sibling_header_fields=siblings,
-                                         secret_names=frozenset(data['secret_names']))
+                                         secret_names=frozenset(data['secret_names']),
+                                         empty_public_fields=_moved_fields())
+
+
+# The secret fields of the current policies that 1.0.17 and 1.0.18 (value rules RELEASED_VALUE_RULES) published: the
+# FortiToken Mobile activation code (class token). Their identifiers list it as public; a record of 1.0.18 is read
+# with its value masked (configuration.project_released), and its empty value stays visible.
+RELEASED_PUBLIC_FIELDS = ((('user fortitoken',), 'activation-code'),)
+
+
+def _moved_fields():
+    return frozenset((prefix + path, field) for prefix in _PREFIXES for path, field in RELEASED_PUBLIC_FIELDS)
+
+
+def _released_fields(fields, secret_fields):
+    """(fields, secret_fields) of a policy of 1.0.18 or earlier: RELEASED_PUBLIC_FIELDS published."""
+    moved = _moved_fields()
+    if not moved <= secret_fields or moved & fields:
+        raise ValueError('configuration policy release mismatch')
+    return fields | moved, secret_fields - moved
 
 
 @lru_cache(maxsize=4)
@@ -110,6 +129,7 @@ def _legacy_policy(version, backup=False):
     """The 1.0.17 allowlist policy (redaction version 1), kept only for its identifier: records it wrote stay
     readable and are compared only with records of the same version."""
     fields, edits, opaque, secret_fields, unverified, siblings = _groups(_data(version))
+    fields, secret_fields = _released_fields(fields, secret_fields)
     if backup:
         # 1.0.17 backups hid free-form labels as well.
         location_paths = {
@@ -161,6 +181,22 @@ def _predecessor(version, backup=False):
     if not added <= policy.public_fields or earlier & policy.public_fields:
         raise ValueError('configuration policy predecessor mismatch')
     return dataclasses.replace(policy, public_fields=(policy.public_fields - added) | earlier).identifier
+
+
+@lru_cache(maxsize=4)
+def _released(version):
+    policy = _policy(version)
+    fields, secret_fields = _released_fields(policy.public_fields, policy.secret_fields)
+    return dataclasses.replace(policy, secret_fields=secret_fields, public_fields=fields,
+                               value_rules=configuration.RELEASED_VALUE_RULES).identifier
+
+
+def released_identifier(firmware, *, backup=False):
+    """The identifier of the 1.0.18 policy (redaction version 2, value rules RELEASED_VALUE_RULES) of this firmware: a
+    record it wrote is read through configuration.project_released as one of the current policy. Since redaction
+    version 2 an ordinary read and a backup share one policy and so one identifier (fixtures/fortios_values_1_0_18,
+    identifiers.json): ``backup`` is accepted for the symmetry with legacy_identifier and does not change it."""
+    return _released(policy_firmware(firmware))
 
 
 def predecessor_identifier(firmware, *, backup=False):

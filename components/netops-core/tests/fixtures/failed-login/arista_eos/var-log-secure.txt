@@ -1,0 +1,22 @@
+Dec  8 23:46:53 host01 sshd-session[241612]: Invalid user netops-nouser-1019 from 192.0.2.36    port 44064
+Dec  8 23:46:53 host01 sshd-session[241616]: pam_succeed_if(sshd:auth): requirement "service in sshd:remote" was met by user "netops-nouser-1019"
+Dec  8 23:46:53 host01 sshd-session[241612]: Postponed keyboard-interactive for invalid user netops-nouser-1019 from 192.0.2.36    port 44064 ssh2 [preauth]
+Dec  8 23:46:53 host01 sshd-session[241616]: pam_unix(sshd:auth): check pass; user unknown
+Dec  8 23:46:53 host01 sshd-session[241616]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.36    
+Dec  8 23:46:55 host01 sshd-session[241612]: error: PAM: User not known to the underlying authentication module for illegal user netops-nouser-1019 from 192.0.2.36
+Dec  8 23:46:55 host01 sshd-session[241612]: Failed keyboard-interactive/pam for invalid user netops-nouser-1019 from 192.0.2.36    port 44064 ssh2
+Dec  8 23:46:55 host01 sshd-session[241612]: Connection closed by invalid user netops-nouser-1019 192.0.2.36    port 44064 [preauth]
+Dec  8 23:46:55 host01 sshd-session[241621]: error: PAM: Authentication failure for netops-check from 192.0.2.36
+Dec  8 23:46:55 host01 sshd-session[241621]: Connection closed by authenticating user netops-check 192.0.2.36    port 44080 [preauth]
+Dec  8 23:46:56 host01 unix_chkpwd[241629]: could not obtain user info (netops-ro)
+Dec  8 23:46:56 host01 sshd-session[241625]: Accepted keyboard-interactive/pam for netops-ro from 192.0.2.36    port 44092 ssh2
+Dec  8 23:46:57 host01 sshd-session[241625]: pam_unix(sshd:session): session opened for user netops-ro(uid=100787318) by netops-ro(uid=0)
+Dec  8 23:46:57 host01 sshd-session[241631]: Received disconnect from 192.0.2.36    port 44092:11: disconnected by user
+Dec  8 23:46:57 host01 sshd-session[241631]: Disconnected from user netops-ro 192.0.2.36    port 44092
+Dec  8 23:46:57 host01 sshd-session[241625]: pam_unix(sshd:session): session closed for user netops-ro
+Dec  8 23:47:02 host01 unix_chkpwd[241642]: could not obtain user info (netops-ro)
+Dec  8 23:47:02 host01 sshd-session[241638]: Accepted keyboard-interactive/pam for netops-ro from 192.0.2.36    port 50678 ssh2
+Dec  8 23:47:02 host01 sshd-session[241638]: pam_unix(sshd:session): session opened for user netops-ro(uid=100787318) by netops-ro(uid=0)
+Dec  8 23:47:03 host01 sshd-session[241647]: Received disconnect from 192.0.2.36    port 50678:11: disconnected by user
+Dec  8 23:47:03 host01 sshd-session[241647]: Disconnected from user netops-ro 192.0.2.36    port 50678
+Dec  8 23:47:03 host01 sshd-session[241638]: pam_unix(sshd:session): session closed for user netops-ro

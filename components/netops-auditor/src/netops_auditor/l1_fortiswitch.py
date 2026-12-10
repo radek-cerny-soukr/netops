@@ -161,7 +161,8 @@ NAC_FIELDS = {"open_auth": _bool}
 VLAN_FIELDS = {"vlanid": lambda value: type(value) is int and 1 <= value <= 4094, "dhcp_snooping": _bool,
                "ip": TEXT}
 LLDP_FIELDS = {"up": _bool, "neighbor": _one_of(*NEIGHBORS), "bridge": _bool, "system_name": TEXT, "port_id": TEXT,
-               "capability": TEXT, "med_type": TEXT, "ttl": TEXT}
+               "capability": TEXT, "med_type": TEXT, "ttl": TEXT,
+               "neighbor_count": lambda value: type(value) is int and value >= 2}
 # One LLDP neighbour of `neighbors-detail` as printed (network values, never sanitized).
 NEIGHBOR_DETAIL = _record({"chassis_id": TEXT, "port_id": TEXT, "system_name": TEXT,
                            "management_addresses": _list(TEXT, 16)}, ("chassis_id", "port_id", "management_addresses"))
@@ -954,17 +955,27 @@ def _port(node):
 
 def _lldp(rows, controller, switches):
     result = {}
-    for port, row in rows.items():
-        device = row["device"]
-        neighbor = ("none" if device == "-" else "controller" if device in controller
-                    else "managed-switch" if device in switches else "other")
+    for port, neighbors in rows.items():
+        kinds = [("none" if row["device"] == "-" else "controller" if row["device"] in controller
+                  else "managed-switch" if row["device"] in switches else "other") for row in neighbors]
         # Only the exact capability `BR` (bridge and router, as FortiGate and FortiSwitch advertise
         # it) is a candidate for an uplink; `BRWS` of an access point is not.
-        record = {"up": row["up"], "neighbor": neighbor, "bridge": row["capability"] == "BR"}
+        linked = [index for index, kind in enumerate(kinds)
+                  if kind in ("controller", "managed-switch") and neighbors[index]["capability"] == "BR"]
+        # Several neighbours on one port (a host with virtual machines, a hub): one `BR` neighbour that is the
+        # controller or a managed switch keeps the uplink evidence of the port (port_role never takes such a port
+        # for an access port); otherwise the port has other devices. The record keeps the deciding row as printed
+        # and the number of neighbours.
+        index = linked[0] if linked else next(
+            (i for i, kind in enumerate(kinds) if kind in ("controller", "managed-switch")), 0)
+        row = neighbors[index]
+        record = {"up": row["up"], "neighbor": kinds[index], "bridge": bool(linked) or row["capability"] == "BR"}
         for key, name in (("system_name", "device"), ("port_id", "port_id"), ("capability", "capability"),
                           ("med_type", "med"), ("ttl", "ttl")):
             if row[name] != "-":
                 record[key] = row[name]
+        if len(neighbors) > 1:
+            record["neighbor_count"] = len(neighbors)
         result[port] = record
     return result
 

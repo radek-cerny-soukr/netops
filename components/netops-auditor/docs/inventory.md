@@ -78,7 +78,7 @@ index in `devices`, the `auditor` section by its `name`.
 }
 ```
 
-FortiOS SSH collection checks the enrolled OpenSSH public host key against its SHA-256 fingerprint before connecting. Replace both example values with those of the enrolled device. ExtremeXOS SSH collection uses the fingerprint to verify the key obtained by the SSH probe.
+FortiOS SSH collection checks the enrolled OpenSSH public host key against its SHA-256 fingerprint before connecting. Replace both example values with those of the enrolled device. Extreme Switch Engine (EXOS) SSH collection uses the fingerprint to verify the key obtained by the SSH probe.
 
 Inventory examples describe the accepted input structure; validate each source against the documented schema before use. See [compatibility boundaries](../../../docs/compatibility-boundaries.md#catalogue-and-parser-coverage).
 
@@ -116,13 +116,13 @@ loaded, and the refusal names the device and the field:
 | `credential` | `null` | required | required |
 | `address` / `port` | may be `null` | may be `null` | **required** |
 | `host_key_fingerprint` | - | `null` | **required** |
-| `host_key` | - | omitted | **required for FortiOS, FortiADC, Fabric Engine and the `ruckus` catalog (Unleashed and ZoneFlex)**; optional for Linux and ExtremeXOS, which are then not scanned |
+| `host_key` | - | omitted | **required for FortiOS, FortiADC, Extreme Fabric Engine (VOSS) and the `ruckus` catalog (Unleashed and ZoneFlex)**; optional for Linux and Switch Engine, which are not scanned when it is set |
 | `tls_fingerprint` of the section | `null` | **required** | optional for FortiADC, `null` otherwise |
 | `legacy_ssh` | `null` (it needs a host key pin) | `null` (it needs a host key pin) | `null` or a profile |
 
 The two fingerprints are pins: there is no trust on first use anywhere in this tool.
 
-An `ssh` device without `host_key` is scanned for its host key before the collection: one `ssh-keyscan` connection per key type (ed25519, ECDSA, RSA), and the offered key must match the pin. A Linux or ExtremeXOS device with `host_key` is not scanned (ExtremeXOS since 1.0.18): the known-hosts line is the enrolled key. An ExtremeXOS switch with only an RSA host key logs each scan of another key type as a failed key exchange (`exsshd.RejctConnKeyExchgFail`, measured on X435-8P-4S). Take them with
+An `ssh` device without `host_key` is scanned for its host key before the collection: one `ssh-keyscan` connection per key type (ed25519, ECDSA, RSA), and the offered key must match the pin. A Linux or Switch Engine device with `host_key` is not scanned (Switch Engine since 1.0.18): the known-hosts line is the enrolled key. A Switch Engine switch with only an RSA host key logs each scan of another key type as a failed key exchange (`exsshd.RejctConnKeyExchgFail`, measured on X435-8P-4S). Take them with
 `ssh-keygen -lf` for a host key and from the certificate for TLS, over a path you trust.
 
 For FortiADC SSH, a TLS pin enables a supplemental read on the same management address at port
@@ -137,7 +137,7 @@ that record. The credential store is in [`../../netops-core/docs/vault.md`](../.
 ## `required_sections`: the section name, never the header line
 
 A section is named the way the auditor names it, not the way the dump wraps it. FortiOS opens a
-section with `config system global`, so the entry says `system global`. EXOS marks a module with
+section with `config system global`, so the entry says `system global`. Switch Engine marks a module with
 `# Module vlan configuration.`, so the entry says `vlan`. Which header belongs to which platform is
 in [`channels.md`](channels.md).
 

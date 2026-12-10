@@ -43,8 +43,18 @@ def fixture(name):
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def _offer_pinned_key(monkeypatch):
+    """Legacy rsa-sha1 Unleashed pins its host key by a real `ssh` probe, which the scripted PTY does not answer.
+
+    Without this the read dials the target (unreachable under `--network none`); a full run only passed because
+    test_network_overview replaces `core_hostkey.scan` for the whole process at import time.
+    """
+    monkeypatch.setattr(engine.core_hostkey, "scan", lambda *args, **kwargs: "test-pinned-key")
+
+
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch, wire):
+    _offer_pinned_key(monkeypatch)
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     engine._WTP_SEEN.clear()
     engine._SSH_PAGE_CACHE.clear()
@@ -362,6 +372,8 @@ def wlan_fixture():
 @pytest.fixture
 def public_ruckus(tmp_path, monkeypatch):
     import asyncio
+
+    _offer_pinned_key(monkeypatch)
 
     from netops import worker
     from netops_helper import server

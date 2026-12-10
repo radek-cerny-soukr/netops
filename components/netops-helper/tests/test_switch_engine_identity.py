@@ -113,7 +113,7 @@ def test_identity_reads_the_switch_engine_banner(switch):
         normalization.parse_identity(PROFILE, version.replace("Switch Engine version", "Switch Engines version"))
 
 
-def test_log_history_on_switch_engine_returns_data_with_an_untested_warning(public):
+def test_log_history_on_switch_engine_returns_data_of_a_tested_build(public):
     result = log_read(public)
     assert result.get("ok"), result
     coverage = result["log_history"]
@@ -127,10 +127,12 @@ def test_log_history_on_switch_engine_returns_data_with_an_untested_warning(publ
     assert result["status"] == "incomplete" and not result["complete"]
     # Only the window checks remain: the capture is complete and no record is withheld.
     assert set(coverage["incomplete_reasons"]) == {"window_end_after_device_clock", "window_start_not_retained"}
-    assert result["firmware_support"]["status"] == "untested"
-    assert result["firmware_support"]["device_version"] == BUILD
+    # ssh_read log_history ran live on the 4220-12P-4X with 33.7.1.6-patch1-32 (1.0.18): the model of show switch,
+    # read for the clock, makes the build a tested one, and the Core comparison adds no firmware warning.
+    support = result["firmware_support"]
+    assert (support["status"], support["model"], support["device_version"]) == ("tested", MODELS["4220"], BUILD)
     codes = {warning["code"] for warning in result.get("warnings", ())}
-    assert "firmware_untested" in codes and "firmware_version_unknown" not in codes
+    assert not {"firmware_untested", "firmware_version_unknown"} & codes
     # The catalogue date YYYY-MM-DD reaches the switch as MM/DD/YYYY; the switch refuses the ISO form.
     assert public[2][:3] == ["show version", "show switch", LOG]
     assert not any("2026-12-05" in command for command in public[2])
@@ -170,7 +172,11 @@ def test_config_read_identity_of_switch_engine(switch):
                                                       captured(switch + "-switch.out"))
     assert firmware == (MODELS[switch], "33.7.1.6", "patch1-32")
     assert config_exos_adapter.firmware_record(firmware)
-    assert config_exos_adapter.firmware_support(firmware)["status"] == "untested"
+    # live config_read and config_diff of 2026-12-06 on both switches
+    assert config_exos_adapter.firmware_support(firmware)["status"] == "tested"
+    other = (firmware[0].replace(firmware[0].split("-", 1)[0], "5420F"), *firmware[1:])
+    assert config_exos_adapter.firmware_record(other)
+    assert config_exos_adapter.firmware_support(other)["status"] == "untested"
     old = (FIXTURES.parent / "x440g2-12p-10g4_33.7.1.6")
     assert config_exos_adapter.version_identity((old / "version.txt").read_text()) == ("33.7.1.6", "patch1-11")
 
@@ -207,16 +213,30 @@ def test_other_exos_query_timeout_keeps_the_transport_advice(public):
 
 
 @pytest.mark.parametrize("switch", sorted(MODELS))
-def test_catalogue_read_warning_names_the_model(public, switch):
-    # show version prints no model, so firmware_untested of ssh_read had model null (116/119 reads).
+def test_catalogue_read_of_a_tested_switch_engine_model_has_no_warning(public, switch):
+    # show version prints no model; show switch names it, and 33.7.1.6-patch1-32 on the 5320-48T-8XE and the
+    # 4220-12P-4X has live evidence (1.0.18), so the read carries no firmware warning (1.0.19).
     ask, answers, calls = public
     answers["show version"] = captured(switch + "-version.out")
     answers["show switch"] = captured(switch + "-switch.out")
     answers["show vlan"] = "Untagged ports auto-move: Inform\n"
     result = ask("ssh_read", enabled=["version", "switch", "vlan_summary"], platform=PROFILE, query="vlan_summary")
+    assert result["ok"] is True, result
+    assert not [item for item in result.get("warnings", ()) if str(item.get("code", "")).startswith("firmware_")]
+    assert calls == ["show version", "show switch", "show vlan"]
+
+
+def test_catalogue_read_warning_names_an_unmeasured_model(public):
+    # show version prints no model, so firmware_untested of ssh_read had model null (116/119 reads).
+    ask, answers, calls = public
+    model = "5420F-48P-4XE-SwitchEngine"
+    answers["show version"] = captured("5320-version.out")
+    answers["show switch"] = captured("5320-switch.out").replace(MODELS["5320"], model)
+    answers["show vlan"] = "Untagged ports auto-move: Inform\n"
+    result = ask("ssh_read", enabled=["version", "switch", "vlan_summary"], platform=PROFILE, query="vlan_summary")
     warnings = [item for item in result.get("warnings", ()) if item["code"] == "firmware_untested"]
     assert len(warnings) == 1, result
-    assert warnings[0]["model"] == MODELS[switch]
+    assert warnings[0]["model"] == model
     assert warnings[0]["device_version"] == BUILD
     assert calls == ["show version", "show switch", "show vlan"]
 

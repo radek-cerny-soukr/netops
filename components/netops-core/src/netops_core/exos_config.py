@@ -105,7 +105,7 @@ def difference_lines(text, saved, *, allow_untimed_header=False):
     """
     if not text:
         return ()
-    error = "unverified ExtremeXOS difference"
+    error = "unverified Switch Engine difference"
     if not text.endswith("\n") or _CONTROL.search(text):
         raise ValueError(error)
     lines = iter(text.splitlines())

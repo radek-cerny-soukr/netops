@@ -142,7 +142,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_start_upgrades_each_supported_state_predecessor(self):
-        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18")):
+        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19")):
             with self.subTest(previous=previous, version=version):
                 settings = dict(self.settings, product_version=previous)
                 self.store(settings)
@@ -169,6 +169,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
             ("1.0.16", {"version": 1, "product_version": "1.0.14"}),
             ("1.0.17", {"version": 1, "product_version": "1.0.15"}),
             ("1.0.18", {"version": 1, "product_version": "1.0.16"}),
+            ("1.0.19", {"version": 1, "product_version": "1.0.17"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.11"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.4"}),
         ]

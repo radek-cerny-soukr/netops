@@ -18,7 +18,7 @@ from importlib import resources
 from netops_core import tested
 from netops_core.session import SessionError
 
-from netops_admin import __version__, audit, execute, profiles
+from netops_admin import __version__, audit, execute, gate, profiles
 from netops_admin import zoneflex_admin as profile
 from netops_admin import zoneflex_compensation as compensation
 from netops_admin.access import AccessError
@@ -203,6 +203,15 @@ def _prepared(runtime, device, request, *, original=None) -> dict:
                         undo_of=None if original is None else original["change_id"], profile_text=text)
 
 
+def _gate_kind(original):
+    """admin_gate: a new ZoneFlex change is gated, its undo never."""
+    return gate.CHANGE if original is None else gate.UNDO
+
+
+def _digest(document):
+    return profile.digest({name: value for name, value in document.items() if name != "plan_sha256"})
+
+
 def preview(runtime, device, request, *, original=None, issue=False) -> dict:
     execute._target(runtime, device.name, request)
     with runtime.store.lock(device.name), execute._target_lock(device):
@@ -214,6 +223,10 @@ def preview(runtime, device, request, *, original=None, issue=False) -> dict:
                     "reasons": ["request_id already started an operation; apply returns it without running again"]}
         execute._budgets(runtime, device)
         document = _prepared(runtime, device, request, original=original)
+        try:
+            execute.gate_plan(device, document, _gate_kind(original), preview=True, digest=_digest)
+        except gate.Refused as exc:
+            return execute.gate_refused(device, exc)
         if issue:
             execute._issue_preview(runtime, device.name, "undo", original["change_id"], document["plan_sha256"])
     result = profile.preview_result(document, safeguard_seconds=device.safeguard_seconds)
@@ -347,6 +360,7 @@ def apply(runtime, device, request, expected_plan, *, original=None) -> dict:
             return known
         _write_preflight(runtime, device)
         document = _prepared(runtime, device, request, original=original)
+        execute.gate_plan(device, document, _gate_kind(original), preview=False, digest=_digest)
         if expected_plan != document["plan_sha256"]:
             raise Rejected([execute.PLAN_CHANGED], reason_codes=["plan_changed"])
         if original is not None:

@@ -807,6 +807,33 @@ class Store:
     def blocked(self, device: str):
         return self._document(self.blocks / ("%s.json" % device), valid=_block_valid)
 
+    # The Switch Engine saved files that Admin itself saved on a device (exos-save): the SHA-256 of the file read back
+    # over SFTP, the System MAC and System Type of show switch and the exact running build at the save.  exos-restore
+    # passes without the admin gate only for such a file of the same switch and build (the saved file names only the
+    # base release).  The newest RESTORE_POINTS entries are kept.
+    RESTORE_POINTS = 64
+    RESTORE_POINT_FIELDS = ("sha256", "file", "system_mac", "system_type", "build")
+
+    def _restore_points_path(self, device: str) -> Path:
+        if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None:
+            raise Rejected(["the device name cannot name a restore point record"])
+        return _directory(self.root / "restore-points") / ("%s.exos.json" % device)
+
+    def exos_restore_points(self, device: str) -> list:
+        path = self._restore_points_path(device)
+        document = self._document(path, ("device",), lambda found: found["device"] == device and isinstance(
+            found.get("points"), list) and all(isinstance(point, dict) and all(
+                isinstance(point.get(name), str) for name in self.RESTORE_POINT_FIELDS) for point in found["points"]))
+        return [] if document is None else document["points"]
+
+    def record_exos_restore_point(self, device: str, point: dict) -> None:
+        """Remember one saved file of the device; the caller holds the device lock."""
+        if set(point) != set(self.RESTORE_POINT_FIELDS) or not all(isinstance(value, str) for value in point.values()):
+            raise ValueError("invalid restore point")
+        points = [item for item in self.exos_restore_points(device) if item["sha256"] != point["sha256"]]
+        points = (points + [dict(point)])[-self.RESTORE_POINTS:]
+        write_atomic(self._restore_points_path(device), {"device": device, "points": points})
+
     def block(self, device: str, change_id: str, reason: str) -> None:
         write_atomic(self.blocks / ("%s.json" % device), {"device": device, "change_id": change_id, "reason": reason})
 

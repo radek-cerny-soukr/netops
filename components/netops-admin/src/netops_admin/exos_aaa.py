@@ -65,7 +65,7 @@ def refuse(message, code=SCOPE):
 
 
 def unreadable(table):
-    refuse("The ExtremeXOS operational output for %s is incomplete or unsupported" % table, UNREADABLE)
+    refuse("The Switch Engine operational output for %s is incomplete or unsupported" % table, UNREADABLE)
 
 
 def _lower(command):
@@ -150,7 +150,7 @@ def _part(table, command):
 
 def require_module(snapshot, table):
     if MODULES[table] not in snapshot.configuration.modules:
-        refuse("The ExtremeXOS snapshot is missing the %s module" % MODULES[table])
+        refuse("The Switch Engine snapshot is missing the %s module" % MODULES[table])
 
 
 def entries(snapshot, table, entry_type):
@@ -272,7 +272,7 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
                    "endpoint_impact naming %s" % (scope, key), IMPACT)
         return
     if not NAME.fullmatch(key) or key.casefold() in SNMP_DEFAULTS or key.casefold().startswith(("default", "v1v2c")):
-        refuse("Use a name that is no default SNMPv3 object of ExtremeXOS")
+        refuse("Use a name that is no default SNMPv3 object of Switch Engine")
     if table == SNMP_USER:
         # a group or target-params naming the user would stay without it: named first, also for an undo (whose rest
         # of the configuration then differs from the create as well)

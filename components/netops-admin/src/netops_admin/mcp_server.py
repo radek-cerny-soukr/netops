@@ -9,7 +9,7 @@ from hmac import compare_digest, digest
 from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Annotated, Any
 
 try:
     from jsonschema import ValidationError, validate as validate_schema
@@ -19,6 +19,7 @@ except ModuleNotFoundError:
 try:
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
+    from pydantic import WithJsonSchema
 except ModuleNotFoundError:
     sys.stderr.write(
         "netops-admin mcp: the MCP surface needs fastmcp, which netops-admin does not install itself;"
@@ -29,7 +30,7 @@ except ModuleNotFoundError:
 from netops_core.firmware_warnings import with_firmware_warnings
 
 from netops_admin import (__version__, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe,
-                          fortios_maintenance, fortios_scoped_actions, ios, ios_cycle, junos_aaa, junos_cycle)
+                          fortios_maintenance, fortios_scoped_actions, gate, ios, ios_cycle, junos_cycle, public_output)
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
 from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable
@@ -59,7 +60,7 @@ INSTRUCTIONS = (
     "This server changes network devices using profile requests, operational actions or calibrated schema transactions "
     "of up to 32 operations. A configuration change is planned from a fresh snapshot, runs behind a safeguard on the device that returns it unless the "
     "result is verified, is audited and is notified when notify is configured. Where a platform has no such device safeguard "
-    "(FortiADC, Ruckus Unleashed, ExtremeXOS ACL files, the IOS and IOS XE VLAN database), Admin returns "
+    "(FortiADC, Ruckus Unleashed, Extreme Switch Engine (EXOS) ACL files, the IOS and IOS XE VLAN database), Admin returns "
     "an unverified change itself in the same run by writing the inverse (preview names return_mechanism); when the Admin "
     "process or the management path is lost after the write, admin recover is needed. user_request must carry the words of the person "
     "who asked for this change; reason says why. Operational clear is irreversible, requires an approved preview, "
@@ -88,6 +89,15 @@ INSTRUCTIONS = (
     "Technical limits keep their own refusal and reason code."
 )
 
+# The MCP parameter admin_gate: only the strictest value can be expressed; relaxing is operator-only.
+ADMIN_GATE_SCHEMA = {"type": "string", "enum": [gate.ENFORCE],
+                     "description": "Optional: enforce the Admin gate for this call even where the operator set warn "
+                                    "(only enforce is accepted; relaxing is operator-only: netops mode set)"}
+AdminGate = Annotated[str | None, WithJsonSchema(ADMIN_GATE_SCHEMA)]
+# admin_submit: the admin_gate of the submitted tool in arguments, with the same single value
+SubmitArguments = Annotated[dict[str, Any], WithJsonSchema({
+    "type": "object", "additionalProperties": True, "properties": {gate.AXIS: ADMIN_GATE_SCHEMA}})]
+
 _CONFIGURATION = None
 _RUNTIME_FACTORY = None
 _ACTIVE = threading.Lock()
@@ -96,6 +106,27 @@ _SUBMISSION = threading.local()
 
 class ConfigurationError(Exception):
     pass
+
+
+def security_modes(value):
+    """Context of one Admin call with the security modes input the gateway passed in the worker message."""
+    return gate.use(gate.parse(value))
+
+
+def _invalid_admin_gate(field=gate.AXIS):
+    """JSON-RPC -32602 for an admin_gate that asks to relax the mode (the same form as the gateway's refusal)."""
+    return ToolError(json.dumps({"code": -32602, "message": gate.INVALID_PARAMETER,
+                                 "data": {"category": "invalid_params", "field": field,
+                                          "hint": gate.AXIS + " accepts only " + gate.ENFORCE}}))
+
+
+def _gated(admin_gate):
+    """The call with its admin_gate parameter (only stricter); another value is -32602."""
+    try:
+        gate.check_parameter(admin_gate)
+    except gate.InvalidParameter:
+        raise _invalid_admin_gate() from None
+    return gate.requested(admin_gate)
 
 
 class _ConfigurationSource:
@@ -269,11 +300,11 @@ def _tool_errors(function):
     @functools.wraps(function)
     def guarded(*args, **keywords):
         try:
-            return junos_aaa.public_document(function(*args, **keywords))
+            return public_output.public_record(function(*args, **keywords))
         except ConfigurationError:
             raise ToolError(CONFIGURATION_UNAVAILABLE) from None
         except Rejected as error:
-            return rejected(error)
+            return public_output.public_record(rejected(error))
 
     return with_firmware_warnings(guarded)
 
@@ -374,7 +405,7 @@ def _cycle(runtime, body):
         "Junos reboot uses op=reboot, table=system-reboot, key=system-reboot, changes={} and "
         "endpoint_impact=system-reboot. Junos authentication-order uses methods as ordered space-separated words; "
         "radius-target and tacplus-target create use secret-ref for a vault slot. "
-        "On ExtremeXOS, use port-bounce or poe-cycle for a cycle and inline-power "
+        "On Extreme Switch Engine (EXOS), use port-bounce or poe-cycle for a cycle and inline-power "
         "to set the PoE admin state permanently. Cycles use op update and changes={admin-state: disabled}. "
         "The approved expected_plan_sha256 is needed for cycles, operational actions and standalone saves as for "
         "every other change. For a standalone save, use op=save, table=startup-config, key=startup-config, and changes={}. "
@@ -405,11 +436,17 @@ def admin_apply(
     request_id: str,
     expected_plan_sha256: str | None = None,
     endpoint_impact: str | None = None,
+    admin_gate: AdminGate = None,
 ) -> dict[str, Any]:
     body = {"device": device, "table": table, "op": op, "key": key, "changes": changes, "reason": reason,
             "user_request": user_request, "request_id": request_id}
     if endpoint_impact is not None:
         body["endpoint_impact"] = endpoint_impact
+    with _gated(admin_gate):
+        return _admin_apply(device, body, expected_plan_sha256, admin_gate)
+
+
+def _admin_apply(device, body, expected_plan_sha256, admin_gate):
     if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
@@ -425,7 +462,7 @@ def admin_apply(
                                                expected_plan_sha256=expected_plan_sha256))
             return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256,
                                          allow_lab=False))
-        return _direct_apply(runtime, admin_apply, body, expected_plan_sha256, run)
+        return _direct_apply(runtime, admin_apply, body, expected_plan_sha256, run, admin_gate=admin_gate)
     finally:
         _release_operation()
 
@@ -490,10 +527,10 @@ def _operation_status(change_id, request_id) -> dict[str, Any]:
         "accepts key SERIAL:portN, vlan as a FortiLink interface name, allowed-vlans and untagged-vlans as lists of names, "
         "and allowed-vlans-all and poe-status as enable or disable. FortiSwitch port-bounce and poe-cycle previews "
         "show the approved one-shot steps and criteria; use SERIAL:portN and op update with changes "
-        "{\"status\": \"down\"} or {\"poe-status\": \"disable\"}, respectively. On ExtremeXOS, port-bounce and poe-cycle preview "
+        "{\"status\": \"down\"} or {\"poe-status\": \"disable\"}, respectively. On Extreme Switch Engine (EXOS), port-bounce and poe-cycle preview "
         "a cycle, inline-power previews a permanent PoE update, and ports accepts description-string and admin-state. "
-        "ExtremeXOS data port changes with endpoint_impact show the link, VLAN, aggregation, LLDP and FDB impact. "
-        "ExtremeXOS op=clear accepts "
+        "Switch Engine data port changes with endpoint_impact show the link, VLAN, aggregation, LLDP and FDB impact. "
+        "Switch Engine op=clear accepts "
         "port-counters (one port), fdb (one MAC, port:<port> or vlan:<name>), iparp (one IPv4 address), or "
         "neighbor-discovery (one IPv6 address). Use changes={} or set vr for an address. FortiADC op=clear accepts "
         "waf-block-ip, slb-session and slb-persistence with the virtual server name as key and changes.source-ip "
@@ -544,7 +581,7 @@ def _operation_status(change_id, request_id) -> dict[str, Any]:
         "with key interface@IPv4 or one interface for a flush, bgp-soft-reset with an IPv4 peer and "
         "changes.direction in or out, and fortiguard-update with key fortiguard. Each clear requires "
         "endpoint_impact equal to the key. "
-        "ExtremeXOS and Fabric Engine op=save use startup-config as table and key and changes={}. "
+        "Switch Engine and Fabric Engine op=save use startup-config as table and key and changes={}. "
         "Fabric Engine needs read-only enrollment and a separate approval to persist running configuration. "
         "The save preview shows the selected file, unsaved indicator, and redacted diff. Saving writes the entire "
         "running configuration and is irreversible. For an ordered NX-OS, EOS, Junos, FortiOS, IOS or IOS XE profile batch "
@@ -575,11 +612,17 @@ def admin_preview(
     user_request: str,
     request_id: str,
     endpoint_impact: str | None = None,
+    admin_gate: AdminGate = None,
 ) -> dict[str, Any]:
     body = {"device": device, "table": table, "op": op, "key": key, "changes": changes, "reason": reason,
             "user_request": user_request, "request_id": request_id}
     if endpoint_impact is not None:
         body["endpoint_impact"] = endpoint_impact
+    with _gated(admin_gate):
+        return _admin_preview(device, body)
+
+
+def _admin_preview(device, body):
     if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
@@ -785,9 +828,15 @@ def admin_unblock(device: str, reason: str, expected_unblock_sha256: str) -> dic
         _release_operation()
 
 
-def _schema_call(device, operations, reason, user_request, request_id, preview, expected_plan_sha256=None):
+def _schema_call(device, operations, reason, user_request, request_id, preview, expected_plan_sha256=None,
+                 admin_gate=None):
     body = {"device": device, "operations": operations, "reason": reason,
             "user_request": user_request, "request_id": request_id}
+    with _gated(admin_gate):
+        return _schema_run(device, body, preview, expected_plan_sha256, admin_gate)
+
+
+def _schema_run(device, body, preview, expected_plan_sha256, admin_gate):
     if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
@@ -798,7 +847,7 @@ def _schema_call(device, operations, reason, user_request, request_id, preview, 
         def run():
             request = parse_schema_request(json.dumps(body).encode("utf-8"))
             return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256, allow_lab=False))
-        return _direct_apply(runtime, admin_schema_apply, body, expected_plan_sha256, run)
+        return _direct_apply(runtime, admin_schema_apply, body, expected_plan_sha256, run, admin_gate=admin_gate)
     finally:
         _release_operation()
 
@@ -825,8 +874,10 @@ def admin_schema_apply(
     user_request: str,
     request_id: str,
     expected_plan_sha256: str | None = None,
+    admin_gate: AdminGate = None,
 ) -> dict[str, Any]:
-    return _schema_call(device, operations, reason, user_request, request_id, False, expected_plan_sha256)
+    return _schema_call(device, operations, reason, user_request, request_id, False, expected_plan_sha256,
+                        admin_gate)
 
 
 @mcp.tool(
@@ -846,8 +897,9 @@ def admin_schema_preview(
     reason: str,
     user_request: str,
     request_id: str,
+    admin_gate: AdminGate = None,
 ) -> dict[str, Any]:
-    return _schema_call(device, operations, reason, user_request, request_id, True)
+    return _schema_call(device, operations, reason, user_request, request_id, True, admin_gate=admin_gate)
 
 # ------------------------------------------------------------------ changeset
 
@@ -1026,6 +1078,9 @@ def _submission_status(runtime, request_id, refresh):
 def _submission_arguments(handler, arguments):
     bound = signature(handler).bind(**arguments)
     bound.apply_defaults()
+    if bound.arguments.get(gate.AXIS, ...) is None:
+        # without admin_gate the fingerprint of a submission stays the one of 1.0.18
+        del bound.arguments[gate.AXIS]
     return json.dumps([handler.__name__, bound.arguments], sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
@@ -1047,7 +1102,7 @@ def _journal_replay(runtime, record, tool, arguments, refresh):
     if tool not in APPLY_SUBMISSION_TOOLS:
         raise Rejected([execute.REUSED_REQUEST], reason_codes=["request_id_reused"])
     body = {key: value for key, value in arguments.items()
-            if key != "expected_plan_sha256" and (key != "endpoint_impact" or value is not None)}
+            if key not in ("expected_plan_sha256", gate.AXIS) and (key != "endpoint_impact" or value is not None)}
     parser = parse_schema_request if tool == "admin_schema_apply" else parse_request
     try:
         if tool == "admin_fabric_engine_pair_apply":
@@ -1098,7 +1153,7 @@ def _journal_replay(runtime, record, tool, arguments, refresh):
         raise StateUnreadable(["could not replay the operation journal; a person must check it"]) from None
 
 
-def _direct_apply(runtime, handler, body, expected_plan_sha256, run):
+def _direct_apply(runtime, handler, body, expected_plan_sha256, run, *, admin_gate=None):
     request_id = body["request_id"]
     if (getattr(_SUBMISSION, "runtime", None) is not None
             or not isinstance(request_id, str) or not REQUEST_NAME.fullmatch(request_id)):
@@ -1112,7 +1167,8 @@ def _direct_apply(runtime, handler, body, expected_plan_sha256, run):
             return run()
     finally:
         runtime.store.release_submission_lock(request_id, descriptor)
-    encoded = _submission_arguments(handler, dict(body, expected_plan_sha256=expected_plan_sha256))
+    encoded = _submission_arguments(handler, dict(body, expected_plan_sha256=expected_plan_sha256,
+                                                  **({gate.AXIS: admin_gate} if admin_gate is not None else {})))
     existing = _submission_replay(runtime, receipt, encoded, True)
     return existing.get("response", existing)
 
@@ -1133,7 +1189,7 @@ def _run_submission(runtime, descriptor, receipt, handler, arguments, result_fil
         runtime.submitted_request_id = receipt["request_id"]
     try:
         response = _submission_response(handler, arguments, result_filter)
-        runtime.store.save_submission(dict(receipt, response=response))
+        runtime.store.save_submission(dict(receipt, response=public_output.public_record(response)))
     except Exception as error:
         # Keep the durable receipt and existing journal available for investigation.
         sys.stderr.write("netops-admin could not save the submission response (%s)\n" % type(error).__name__)
@@ -1180,7 +1236,7 @@ def _accept_submission(handler, arguments, request_id, encoded):
         if record is not None:
             return _journal_replay(runtime, record, tool, arguments, True)
         result_filter = _CONFIGURATION.result_filter if isinstance(_CONFIGURATION, _ConfigurationSource) else None
-        worker = threading.Thread(target=_run_submission, name="admin-operation",
+        worker = threading.Thread(target=gate.bound(_run_submission), name="admin-operation",
                                   args=(runtime, descriptor, receipt, handler, arguments, result_filter))
         try:
             worker.start()
@@ -1213,7 +1269,9 @@ def _accept_submission(handler, arguments, request_id, encoded):
         "is refused. If the server is busy, the new request is not accepted."
     ),
 )
-async def admin_submit(request_id: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+async def admin_submit(request_id: str, tool: str, arguments: SubmitArguments) -> dict[str, Any]:
+    if isinstance(arguments, dict) and arguments.get(gate.AXIS) is not None and arguments[gate.AXIS] != gate.ENFORCE:
+        raise _invalid_admin_gate("arguments." + gate.AXIS)
     try:
         handler = _SUBMIT_HANDLERS.get(tool)
         if handler is None or tool not in published_tool_names() or not REQUEST_NAME.fullmatch(request_id):
@@ -1236,7 +1294,8 @@ async def admin_submit(request_id: str, tool: str, arguments: dict[str, Any]) ->
         except (ValidationError, TypeError, ValueError, RecursionError):
             raise Rejected(["arguments must match the requested tool's input schema"],
                            reason_codes=["submission_input_invalid"]) from None
-        return _accept_submission(handler, arguments, request_id, encoded)
+        # A replay gives a stored answer, which Admin 1.0.18 saved without the output projection.
+        return public_output.public_record(_accept_submission(handler, arguments, request_id, encoded))
     except ConfigurationError:
         raise ToolError(CONFIGURATION_UNAVAILABLE) from None
     except Rejected as error:

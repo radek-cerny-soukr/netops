@@ -2,6 +2,9 @@ import bisect
 import json
 import re
 from netops.redaction_spans import edits, sub, replace, loads, dumps, _JSON_STRING, _boundaries
+from netops_core import credential_attributes
+from netops_core.secret_classes import (CREDENTIAL_HEADS, PLACEHOLDER_STARTS, SECRET_VALUE_LABELS, WEBHOOK_PATH_SECRETS, WEBHOOK_PATH_WORDS,
+                                       labeled_redaction_spans)
 
 SECRET_FIELDS = frozenset(("authorization", "password", "passphrase", "secret", "token", "access_token", "refresh_token", "auth_context", "private_key", "passwd", "psksecret", "snmp_community", "credentials", "proxy_authorization", "cookie", "set_cookie", "x_api_key", "api_key", "mcp_session_id", "url_query", "auth_pwd", "priv_pwd"))
 KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
@@ -61,13 +64,57 @@ VAULT_REFERENCE = re.compile(r"<vault-[a-z][a-z-]*:[^<>\s]{1,256}>")
 # `set psksecret "<vault-secret:NAME>"`); a value that holds anything beside the reference is still hidden.
 _VAULT_REFERENCE_VALUE = re.compile(r"""("?)<vault-[a-z][a-z-]*:[^<>\s"]{1,256}>\1[ \t]*""")
 
+# The values of three secret classes that the value rules of 1.0.19 (secret-class-values-3) mask and those of 1.0.18
+# published (docs/security/redaction-versions.md, rule 4): the token in the path of an incoming webhook URL, the JSON
+# integration keys routing_key and service_key and the FortiToken activation code. The rules, the labels and the words
+# that select the strings that can hold such a value are those of Core (netops_core.secret_classes: WEBHOOK_PATH_SECRETS
+# and WEBHOOK_PATH_WORDS, SECRET_VALUE_LABELS and labeled_redaction_spans).
+SECRET_CLASS_CANDIDATES = (*SECRET_VALUE_LABELS, *WEBHOOK_PATH_WORDS)
+# The members of a JSON object that hold such a value; an empty value names no secret.
+SECRET_CLASS_FIELDS = frozenset(label.replace("-", "_") for label in SECRET_VALUE_LABELS)
+# The last words of an attribute name that class credential-attribute (netops_core.credential_attributes) masks: a line
+# `set authentication-text X` or `set auth-key X` holds no other candidate word, and the step runs only on a string
+# that the scan selected.
+CREDENTIAL_CANDIDATES = tuple(sorted(CREDENTIAL_HEADS))
+# `auth-string`, `authentication-text` (secret_classes.credential_name: auth or authentication before string or text);
+# the separator may be any of - _ . or none (camelCase).
+CREDENTIAL_PHRASE = r"auth(?:entication)?[-_. ]?(?:string|text)"
+# A value that is already a placeholder or a vault reference.
+_PLACEHOLDER_START = PLACEHOLDER_STARTS
+
 CANDIDATE = re.compile(
-    r"\\|-----BEGIN |passwd|community|"
-    + "|".join(re.escape(field).replace("_", "[-_]") for field in sorted(SECRET_FIELDS)),
+    r"\\|-----BEGIN |passwd|community|" + CREDENTIAL_PHRASE + "|"
+    + "|".join(re.escape(field).replace("_", "[-_]")
+               for field in (*sorted(SECRET_FIELDS), *SECRET_CLASS_CANDIDATES, *CREDENTIAL_CANDIDATES)),
     re.I,
 )
 
-MIN_CANDIDATE_LENGTH = min(map(len, (*SECRET_FIELDS, "-----BEGIN ", "passwd", "community")))
+MIN_CANDIDATE_LENGTH = min(map(len, (*SECRET_FIELDS, *SECRET_CLASS_CANDIDATES, *CREDENTIAL_CANDIDATES, "authstring", "-----BEGIN ", "passwd", "community")))
+
+
+# The name contains redact, so CodeQL does not take its result for a secret (see
+# netops_core.secret_classes.labeled_redaction_spans).
+def redact_secret_class_values(text, mask="[REDACTED]"):
+    """``text`` with the values of the secret classes of SECRET_CLASS_CANDIDATES replaced by ``mask``: the token of
+    every recognized webhook URL path (Core WEBHOOK_PATH_SECRETS) and the value after routing_key, service_key or
+    activation-code that Core classifies as a secret (secret_classes.labeled_redaction_spans, plain and escaped JSON and
+    free text). The label, the host, the IDs and every other word stay; a placeholder stays as it is, so a second pass
+    changes nothing."""
+    for pattern in WEBHOOK_PATH_SECRETS:
+        text = sub(pattern, lambda match: match[1] + mask, text)
+    changes = [(start, end, mask) for start, end in labeled_redaction_spans(text)]
+    return edits(text, changes) if changes else text
+
+def mask_credential_attribute_values(text, mask="[REDACTED]"):
+    """The final credential-attribute pass of the gateway response redaction chain (netops_core.credential_attributes),
+    as the Helper applies it (netops_helper.sanitize._credential_attributes): the value of a ``set <attribute> <value>``
+    configuration line whose attribute names a credential. Idempotent: a placeholder is never masked again."""
+    plain = str.__str__(text)
+    if "set" not in plain:
+        return text
+    forti = credential_attributes.forti_context(plain)
+    return sub(credential_attributes.SET_LINE,
+               lambda match: credential_attributes.mask_set_line(match.group(0), lambda: mask, forti=forti)[0], text)
 
 # The envelope of an embedded JSON document: the first and the last character that is not whitespace (`\s` is the
 # whitespace of str.strip). The patterns read the string in place; lstrip()/rstrip() would copy a whole device output
@@ -237,6 +284,10 @@ def redact(value, secrets=()):
                         and not (isinstance(part, str) and VAULT_REFERENCE.fullmatch(part))):
                     cleaned.append((key, "[REDACTED]"))
                     paths.append(field_path)
+                elif (str(key).lower().replace("-", "_") in SECRET_CLASS_FIELDS and isinstance(part, str) and part
+                        and not VAULT_REFERENCE.fullmatch(part) and not part.startswith(_PLACEHOLDER_START)):
+                    cleaned.append((key, "[REDACTED]"))
+                    paths.append(field_path)
                 else:
                     cleaned.append((key, visit(part, field_path, encoded)))
             return Pairs(cleaned) if isinstance(item, Pairs) else distinct_dict(cleaned)
@@ -287,6 +338,8 @@ def redact(value, secrets=()):
             output = private_keys(output)
             for pattern in PATTERNS:
                 output = sub(pattern, _replacement, output)
+            output = redact_secret_class_values(output)
+            output = mask_credential_attribute_values(output)
             if output != item:
                 paths.append(path)
             return output

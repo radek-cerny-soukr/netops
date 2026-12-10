@@ -1,0 +1,276 @@
+{
+ "comment": "Decision and reason per recognized failed-login line of real fixtures; names are not recorded. Line numbers count the concatenated fixtures.",
+ "version": 1,
+ "scenarios": [
+  {
+   "id": "4220-nvram-without-account-list",
+   "fixtures": ["netops-helper/tests/fixtures/real/exos/switch-engine_33.7.1.6-patch1-32/4220-log-nvram-warning.out"],
+   "platform": "exos",
+   "decisions": [
+    [1, "exos-aaa-auth-fail", "pseudonym", "pseudonym"],
+    [2, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [3, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [11, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [12, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [13, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [14, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [15, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [16, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [17, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [18, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [19, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [20, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"]
+   ]
+  },
+  {
+   "id": "4220-nvram-with-4220-configuration",
+   "fixtures": ["netops-helper/tests/fixtures/real/exos/switch-engine_33.7.1.6-patch1-32/4220-log-nvram-warning.out"],
+   "platform": "exos",
+   "accounts_from": "netops-auditor/tests/fixtures/exos-switch-engine/4220-12P-4X__show-configuration.conf",
+   "decisions": [
+    [1, "exos-aaa-auth-fail", "visible", "snapshot-account"],
+    [2, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [3, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [11, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [12, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [13, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [14, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [15, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [16, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [17, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [18, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [19, "exos-ssh-key-auth-fail", "visible", "snapshot-account"],
+    [20, "exos-ssh-key-auth-fail", "visible", "snapshot-account"]
+   ]
+  },
+  {
+   "id": "4220-nvram-netops-login",
+   "fixtures": ["netops-helper/tests/fixtures/real/exos/switch-engine_33.7.1.6-patch1-32/4220-log-nvram-warning.out"],
+   "platform": "exos",
+   "decisions": [
+    [1, "exos-aaa-auth-fail", "pseudonym", "pseudonym"],
+    [2, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [3, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [11, "exos-ssh-key-auth-fail", "visible", "netops-login"],
+    [12, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [13, "exos-ssh-key-auth-fail", "visible", "netops-login"],
+    [14, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [15, "exos-ssh-key-auth-fail", "visible", "netops-login"],
+    [16, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [17, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [18, "exos-ssh-key-auth-fail", "visible", "netops-login"],
+    [19, "exos-ssh-key-auth-fail", "visible", "netops-login"],
+    [20, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"]
+   ]
+  },
+  {
+   "id": "x435-messages-then-warnings",
+   "fixtures": ["netops-helper/tests/fixtures/real/exos/x435-8p-4s_33.7.1.6/log_messages.txt", "netops-helper/tests/fixtures/real/exos/x435-8p-4s_33.7.1.6/log_warnings.txt"],
+   "platform": "extreme_exos",
+   "decisions": [
+    [160, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
+    [164, "exos-ssh-key-auth-fail", "visible", "success-in-answer"]
+   ]
+  },
+  {
+   "id": "exosvm-masked-name",
+   "fixtures": ["netops-helper/tests/fixtures/real/exos/exosvm_33.6.1.14/log_warnings.txt"],
+   "platform": "exos",
+   "decisions": [
+    [93, "exos-aaa-auth-fail", "visible", "placeholder"]
+   ]
+  },
+  {
+   "id": "exosvm-messages-masked-name",
+   "fixtures": ["netops-helper/tests/fixtures/real/exos/exosvm_33.6.1.14/log_messages.txt"],
+   "platform": "exos",
+   "decisions": [
+    [716, "exos-aaa-auth-fail", "visible", "placeholder"]
+   ]
+  },
+  {
+   "id": "linux-sshd-key-only",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/linux/sshd-journal.log"],
+   "platform": "linux",
+   "decisions": [
+    [4, "sshd-invalid-user", "pseudonym", "pseudonym"],
+    [5, "sshd-closed-invalid-user", "pseudonym", "pseudonym"],
+    [6, "sshd-invalid-user", "pseudonym", "pseudonym"],
+    [7, "sshd-closed-invalid-user", "pseudonym", "pseudonym"],
+    [14, "sshd-closed-authenticating-user", "visible", "existing-by-log"]
+   ]
+  },
+  {
+   "id": "linux-sshd-key-only-netops-login",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/linux/sshd-journal.log"],
+   "platform": "linux",
+   "decisions": [
+    [4, "sshd-invalid-user", "pseudonym", "pseudonym"],
+    [5, "sshd-closed-invalid-user", "pseudonym", "pseudonym"],
+    [6, "sshd-invalid-user", "visible", "netops-login"],
+    [7, "sshd-closed-invalid-user", "visible", "netops-login"],
+    [14, "sshd-closed-authenticating-user", "visible", "existing-by-log"]
+   ]
+  },
+  {
+   "id": "linux-sshd-password",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/linux/sshd-journal-password.log"],
+   "platform": "linux",
+   "decisions": [
+    [8, "sshd-invalid-user", "pseudonym", "pseudonym"],
+    [11, "sshd-failed-invalid-user", "pseudonym", "pseudonym"],
+    [12, "sshd-closed-invalid-user", "pseudonym", "pseudonym"],
+    [14, "sshd-failed", "visible", "existing-by-log"],
+    [15, "sshd-closed-authenticating-user", "visible", "existing-by-log"]
+   ]
+  },
+  {
+   "id": "eos-var-log-secure",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/arista_eos/var-log-secure.txt"],
+   "platform": "arista_eos",
+   "decisions": [
+    [1, "sshd-invalid-user", "pseudonym", "pseudonym"],
+    [2, "sshd-pam-succeed-if", "pseudonym", "pseudonym"],
+    [3, "sshd-postponed-invalid-user", "pseudonym", "pseudonym"],
+    [6, "sshd-pam-illegal-user", "pseudonym", "pseudonym"],
+    [7, "sshd-failed-invalid-user", "pseudonym", "pseudonym"],
+    [8, "sshd-closed-invalid-user", "pseudonym", "pseudonym"],
+    [9, "sshd-pam-auth-failure", "visible", "existing-by-log"],
+    [10, "sshd-closed-authenticating-user", "visible", "existing-by-log"]
+   ]
+  },
+  {
+   "id": "eos-var-log-secure-with-eos-configuration",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/arista_eos/var-log-secure.txt"],
+   "platform": "arista_eos",
+   "accounts_from": "netops-admin/tests/fixtures/eos_4_36_1F/show-running-config__baseline.txt",
+   "decisions": [
+    [1, "sshd-invalid-user", "pseudonym", "pseudonym"],
+    [2, "sshd-pam-succeed-if", "pseudonym", "pseudonym"],
+    [3, "sshd-postponed-invalid-user", "pseudonym", "pseudonym"],
+    [6, "sshd-pam-illegal-user", "pseudonym", "pseudonym"],
+    [7, "sshd-failed-invalid-user", "pseudonym", "pseudonym"],
+    [8, "sshd-closed-invalid-user", "pseudonym", "pseudonym"],
+    [9, "sshd-pam-auth-failure", "visible", "existing-by-log"],
+    [10, "sshd-closed-authenticating-user", "visible", "existing-by-log"]
+   ]
+  },
+  {
+   "id": "nxos-logfile",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/cisco_nxos/nxos-login-excerpt.log"],
+   "platform": "cisco_nxos",
+   "decisions": [
+    [7, "sshd-pam-illegal-user", "pseudonym", "pseudonym"],
+    [10, "sshd-pam-auth-failure", "visible", "existing-by-log"]
+   ]
+  },
+  {
+   "id": "ios-without-account-list",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/cisco_ios/show-logging-login.txt"],
+   "platform": "cisco_ios",
+   "decisions": [
+    [7, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [8, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [9, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [10, "cisco-sec-login-failed", "pseudonym", "pseudonym"]
+   ]
+  },
+  {
+   "id": "ios-with-iosv-configuration",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/cisco_ios/show-logging-login.txt"],
+   "platform": "cisco_ios",
+   "accounts_from": "netops-admin/tests/fixtures/ios_c45/iosv/show-running-config__exec.txt",
+   "decisions": [
+    [7, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [8, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [9, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [10, "cisco-sec-login-failed", "pseudonym", "pseudonym"]
+   ]
+  },
+  {
+   "id": "ios-truncated-netops-logins",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/cisco_ios/show-logging-login.txt"],
+   "platform": "cisco_ios",
+   "decisions": [
+    [7, "cisco-sec-login-failed", "visible", "netops-login"],
+    [8, "cisco-sec-login-failed", "visible", "netops-login"],
+    [9, "cisco-sec-login-failed", "visible", "netops-login"],
+    [10, "cisco-sec-login-failed", "visible", "netops-login"]
+   ]
+  },
+  {
+   "id": "xe-without-account-list",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/cisco_xe/cisco_xe_login.txt"],
+   "platform": "cisco_xe",
+   "decisions": [
+    [1, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [2, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [6, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [7, "cisco-sec-login-failed", "pseudonym", "pseudonym"]
+   ]
+  },
+  {
+   "id": "xe-netops-login",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/cisco_xe/cisco_xe_login.txt"],
+   "platform": "cisco_xe",
+   "decisions": [
+    [1, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [2, "cisco-sec-login-failed", "pseudonym", "pseudonym"],
+    [6, "cisco-sec-login-failed", "visible", "netops-login"],
+    [7, "cisco-sec-login-failed", "visible", "netops-login"]
+   ]
+  },
+  {
+   "id": "junos-messages",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/juniper_junos/messages.log"],
+   "platform": "juniper_junos",
+   "decisions": [
+    [7, "junos-sshd-pam-auth-error", "pseudonym", "pseudonym"],
+    [8, "junos-sshd-login-failed", "pseudonym", "pseudonym"],
+    [9, "junos-sshd-failed", "pseudonym", "pseudonym"],
+    [10, "junos-sshd-login-failed", "pseudonym", "pseudonym"],
+    [11, "junos-sshd-closed-authenticating-user", "pseudonym", "pseudonym"],
+    [13, "junos-sshd-pam-auth-error", "visible", "success-in-answer"],
+    [14, "junos-sshd-login-failed", "visible", "success-in-answer"],
+    [15, "junos-sshd-failed", "visible", "success-in-answer"],
+    [16, "junos-sshd-login-failed", "visible", "success-in-answer"],
+    [17, "junos-sshd-closed-authenticating-user", "visible", "success-in-answer"]
+   ]
+  },
+  {
+   "id": "junos-els-messages",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/juniper_junos/messages.log"],
+   "platform": "juniper_junos_els",
+   "decisions": [
+    [7, "junos-sshd-pam-auth-error", "pseudonym", "pseudonym"],
+    [8, "junos-sshd-login-failed", "pseudonym", "pseudonym"],
+    [9, "junos-sshd-failed", "pseudonym", "pseudonym"],
+    [10, "junos-sshd-login-failed", "pseudonym", "pseudonym"],
+    [11, "junos-sshd-closed-authenticating-user", "pseudonym", "pseudonym"],
+    [13, "junos-sshd-pam-auth-error", "visible", "success-in-answer"],
+    [14, "junos-sshd-login-failed", "visible", "success-in-answer"],
+    [15, "junos-sshd-failed", "visible", "success-in-answer"],
+    [16, "junos-sshd-login-failed", "visible", "success-in-answer"],
+    [17, "junos-sshd-closed-authenticating-user", "visible", "success-in-answer"]
+   ]
+  },
+  {
+   "id": "fortios-memory-log",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/fortios/fortios-failed-login.log"],
+   "platform": "fortios",
+   "decisions": [
+    [3, "fortios-admin-login-failed-passwd-invalid", "visible", "existing-by-log"],
+    [4, "fortios-admin-login-failed-name-invalid", "pseudonym", "pseudonym"]
+   ]
+  },
+  {
+   "id": "fortios-memory-log-fortinet-alias",
+   "fixtures": ["netops-core/tests/fixtures/failed-login/fortios/fortios-failed-login.log"],
+   "platform": "fortinet",
+   "decisions": [
+    [3, "fortios-admin-login-failed-passwd-invalid", "visible", "existing-by-log"],
+    [4, "fortios-admin-login-failed-name-invalid", "pseudonym", "pseudonym"]
+   ]
+  }
+ ]
+}

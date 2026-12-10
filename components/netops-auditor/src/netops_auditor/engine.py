@@ -208,6 +208,36 @@ def load_catalog_digest(platform: str) -> tuple:
     return tuple(rules), digest
 
 
+# The placeholder of a value that class credential-attribute masks in the evidence (as the Linux reads, l1_linux).
+EVIDENCE_REDACTED = "NETOPS_REDACTED"
+
+
+def _credential_evidence(raw: dict) -> dict:
+    """Class credential-attribute (1.0.19, netops_core.credential_attributes) as the last step of the evidence: the
+    value of an attribute named like a credential (an ``attribute``/``field`` and its ``value``) and of every ``set``
+    line inside a text. The checks have decided before, on the configuration itself."""
+    from netops_core import credential_attributes
+
+    masked = dict(raw)
+    name = raw.get("attribute", raw.get("field"))
+    value = raw.get("value")
+    if isinstance(name, str) and isinstance(value, str) and credential_attributes.attribute_masked(
+            name, value.split() or [""]):
+        masked["value"] = EVIDENCE_REDACTED
+    for key, item in masked.items():
+        if not isinstance(item, str) or "set" not in item:
+            continue
+        if "\n" in item:
+            masked[key] = credential_attributes.mask_credential_attributes(item, lambda: EVIDENCE_REDACTED)[0]
+        else:
+            # One configuration line without its block: the attribute is the word before the value either way.
+            line = item.strip()
+            shown, count = credential_attributes.mask_set_line(line, lambda: EVIDENCE_REDACTED)
+            if count:
+                masked[key] = item.replace(line, shown, 1)
+    return masked
+
+
 def _evidence(rule: Rule, raw: dict) -> tuple:
     unknown = set(raw) - set(rule.evidence_fields)
     if unknown:
@@ -215,7 +245,7 @@ def _evidence(rule: Rule, raw: dict) -> tuple:
     for key, value in raw.items():
         if not isinstance(value, EVIDENCE_TYPES):
             raise CheckError("%s: evidence %s is not a scalar" % (rule.id, key))
-    return tuple(sorted(raw.items()))
+    return tuple(sorted(_credential_evidence(raw).items()))
 
 
 def _collect(tree, tenant: str, device: str, rules, policy=None, context=None) -> list:

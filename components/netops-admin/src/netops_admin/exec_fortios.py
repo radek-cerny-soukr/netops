@@ -8,7 +8,7 @@ import re
 import time
 from dataclasses import dataclass
 
-from netops_admin import admin_accounts, fortios, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_wifi, fortios_tables, oneshot
+from netops_admin import admin_accounts, fortios, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_wifi, fortios_tables, oneshot, port_guard
 from netops_admin import fortios_write_scope
 from netops_admin.errors import Rejected, StateUnreadable
 from netops_core import fortios as core_fortios
@@ -562,18 +562,25 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, preview_details=No
         _ntp_events(access)
     if plan["table"] in fortios.SWITCH_PORT_TABLES:
         key = plan["key"]
+        basis = None if snapshot_text else {"mode": None, "fortilink": None,
+                                            "error": "port mode: the plan has no configuration snapshot"}
         if plan.get("oneshot") and oneshot.port_protected("fortios", key, (device.audit_policy or {}).get("protected_ports", ())):
             raise Rejected(["the managed switch port is protected by audit policy"], reason_codes=["port_protected"])
         if snapshot_text:
             snapshot = fortios.load(snapshot_text, plan["firmware"])
             if plan.get("oneshot"):
                 _protect_management_vlans(snapshot, device, key)
+                if port_guard.enforced(plan):
+                    # the configuration facts of the port check from the snapshot of the plan (no new read)
+                    basis = guard_basis((snapshot.entries(fortios.SWITCH_PORT) or {}).get(key),
+                                        snapshot.entries("system interface"),
+                                        snapshot.entries(fortios.PHASE1_TABLE) or {})
             name = fortios.write_account_profile(snapshot, access.credential.login)
             profile = (snapshot.entries("system accprofile") or {}).get(name)
             if profile is not None and profile.value("wifi", "none") in ("none", "read"):
                 raise Rejected(["the write account needs Read/Write access to WiFi & Switch Controller"],
                                reason_codes=["fortiswitch_write_permission_required"])
-        plan["cycle_state"] = switch_port_preflight(access, plan)
+        plan["cycle_state"] = switch_port_preflight(access, plan, basis=basis)
         if "downstream_switch" in plan["cycle_state"]:
             plan["prechecks"].append(f"Port {key} has a downstream switch. The outage affects all devices behind it.")
     if plan["table"] == fortios_tab_wifi.WTP_PROFILE:
@@ -1191,6 +1198,19 @@ def preview_leases(access, plan):
 
 
 TABLES = {"port-bounce": fortios.SWITCH_BOUNCE, "poe-cycle": fortios.SWITCH_POE_CYCLE}
+# Observation windows of a FortiSwitch port bounce through FortiLink (NetOps 1.0.19). The FortiGate passes the port
+# status to the managed switch over FortiLink, and port-stats shows it only when the switch has applied it. Measured
+# from the write to the first matching readback: 4.9 s down and 11 s up (FortiGate-60F, NetOps 1.0.18), 6.7 s down and
+# 27.9 s up on the primary of an HA FortiGate-80F 8.0.3 reached over a VPN, where in another bounce the first
+# matching down-state readback came about 22 s after the write. The wait ends at the first matching sample (about
+# every 1.25 s), so the limit only bounds a slow switch: 60 s is more than twice the largest measured delay. A state
+# not observed within the limit stays unverified (unknown) as before. The PoE reset is a switch command that the
+# FortiGate relays at once (no configuration push); its windows stay.
+BOUNCE_OFF_SECONDS = 60
+BOUNCE_ON_SECONDS = 60
+# the windows (off, on) of bounce plans previewed by NetOps 1.0.18 and earlier builds of 1.0.19: engine._read_plan
+# accepts them, so status and recover read such a record with the windows it ran with
+FORMER_BOUNCE_WINDOWS = ((20, 30),)
 ACTION_CHANGES = {"port-bounce": {"status": "down"}, "poe-cycle": {"poe-status": "disable"}}
 
 
@@ -1215,8 +1235,16 @@ def oneshot_plan(profile, key, before=None, *, legacy=False):
                      "on": "admin up and link up if it was up before the action",
                      "outage_estimate": ("two-second hold plus link renegotiation" if legacy else
                                          "FortiLink state propagation, two-second hold and link renegotiation"),
-                     "off_seconds": 10 if legacy else 20, "pause_seconds": 2, "on_seconds": 30},
+                     "off_seconds": 10 if legacy else BOUNCE_OFF_SECONDS, "pause_seconds": 2,
+                     "on_seconds": 30 if legacy else BOUNCE_ON_SECONDS},
     }
+
+
+def former_bounce_plans(action_plan):
+    """The bounce action plan with the observation windows of earlier builds (FORMER_BOUNCE_WINDOWS), for reading a
+    stored plan."""
+    return [{**action_plan, "criteria": {**action_plan["criteria"], "off_seconds": off, "on_seconds": on}}
+            for off, on in FORMER_BOUNCE_WINDOWS]
 
 
 SWITCH_INFO = "diagnose switch-controller switch-info"
@@ -1342,8 +1370,21 @@ def switch_client_ports(access, serial):
 
 
 def _protect_management_vlans(snapshot, device, key):
-    port = snapshot.entries(fortios.SWITCH_PORT)[key]
+    port = (snapshot.entries(fortios.SWITCH_PORT) or {}).get(key)
+    if port is None:
+        raise StateUnreadable(["the configuration snapshot has no managed switch port %s" % key])
     vlans = {name.casefold() for field in ("vlan", "allowed-vlans", "untagged-vlans") for name in port.values(field)}
+    interfaces = snapshot.entries("system interface") or {}
+    if port.value("allowed-vlans-all") == "enable":
+        serial, _ = key.split(":")
+        switch = (snapshot.entries(fortios.MANAGED_SWITCH) or {}).get(serial)
+        if switch is None:
+            raise StateUnreadable(["the configuration snapshot has no managed switch %s" % serial])
+        link = switch.value("fsw-wan1-peer")
+        parent = interfaces.get(link)
+        if parent is None or parent.value("fortilink") != "enable":
+            raise StateUnreadable(["the switch FortiLink interface is unknown"])
+        vlans.update(name.casefold() for name, node in interfaces.items() if node.value("interface") == link)
     if not vlans:
         return
     protected = device.protected or {}
@@ -1354,7 +1395,7 @@ def _protect_management_vlans(snapshot, device, key):
             guarded.update(member.casefold() for member in zone.values("interface"))
     addresses = {address for address in (device.address, device.check_address) if address}
     admin_protocols = {"ssh", "https", "http", "telnet"}
-    for name, node in (snapshot.entries("system interface") or {}).items():
+    for name, node in interfaces.items():
         ipv6 = node.section("ipv6")
         if (admin_protocols.intersection(node.values("allowaccess"))
                 or any(addresses.intersection(node.values(field)[:1]) for field in ("ip", "management-ip"))
@@ -1484,8 +1525,437 @@ def _switch_lldp_row(access, serial, port, *, writer=False):
     return rows[0]
 
 
-def switch_port_preflight(access, plan, *, state=None, writer=False):
+# --- port check of a one-shot action in admin_gate enforce (port_guard, NetOps 1.0.19) ---------------------------
+# The bounce is two writes of Admin (status down, status up) over its own SSH session, so the port check needs the
+# management path of that session; the PoE cycle is one device command and gets the same facts. warn reads nothing
+# new (1.0.18). The facts come from the configuration snapshot of the plan (port mode, FortiLink interfaces) and from
+# these reads; a failed read is reported as unreadable, never as a missing neighbor or path.
+GUARD_SESSIONS = "get system admin list"
+GUARD_ROUTE = "get router info routing-table details {}"
+GUARD_ARP = "get system arp"
+GUARD_INTERFACES = "show system interface"
+# the IPsec tunnels of a management path over a tunnel: the interface each phase1-interface is bound to and its remote
+# gateway (FortiOS CLI reference: config vpn ipsec phase1-interface, set interface, set remote-gw, set type)
+GUARD_PHASE1 = "show vpn ipsec phase1-interface"
+# A selected path of `get router info routing-table details <ip>` (a line starting with `*`), in the layouts printed
+# by FortiOS 7.6 and 8.0: `* [vrf 0 | vrf default(0)] <gateway>, via <if>[, ...]`, `* is directly connected, <if>`,
+# a static route into an IPsec tunnel `* via <tunnel> tunnel <peer> vrf default(0), tun_id` and a recursive route
+# (BGP) `* vrf default(0) <next hop> priority 1 (recursive via <tunnel> tunnel <peer>[ [weight]])`, whose further
+# resolutions of an ECMP next hop follow on own lines `(recursive via <tunnel> tunnel <peer> [weight])`.
+_IPV4 = r"\d{1,3}(?:\.\d{1,3}){3}"
+ROUTE_PATH = re.compile(r"[ \t]*\*[ \t]*(?:vrf[ \t]+(?:\d+|[\w.-]+\(\d+\))[ \t]+)?"
+                        r"(?:(?P<gateway>%s),[ \t]*via[ \t]*(?P<interface>[^,\s]+)"
+                        r"|(?:is[ \t]+)?directly[ \t]+connected,[ \t]*(?P<connected>[^,\s]+)"
+                        r"|via[ \t]+(?P<tunnel>[^,\s()]+)[ \t]+tunnel[ \t]+(?P<peer>%s)(?![\d.])"
+                        r"|(?P<recursive>%s)(?:[ \t]+priority[ \t]+\d+)?[ \t]*(?=\(recursive[ \t]))" % (_IPV4, _IPV4, _IPV4))
+ROUTE_RECURSIVE = re.compile(r"\(recursive[ \t]+via[ \t]+(?P<tunnel>[^,\s()]+)[ \t]+tunnel[ \t]+(?P<peer>%s)"
+                             r"(?:[ \t]+\[\d+\])?\)" % _IPV4)
+STP_ROW = re.compile(r"(?m)^[ \t]*(?P<port>\S+)[ \t]+\S+[ \t]+\d+[ \t]+\d+[ \t]+(?P<role>[A-Z]+)[ \t]+[A-Z]+\b")
+
+
+class _GuardUnreadable(Exception):
+    """A read of the port check failed; the text names the step and the reason."""
+
+
+def guard_basis(port, interfaces, phase1=None):
+    """The configuration facts the port check needs, from the managed switch port entry, the system interface
+    entries and the phase1-interface entries: the port mode (tagged VLANs or allowed-vlans-all = trunk, untagged only
+    = access), the FortiLink interfaces (the interface with fortilink enable and the VLAN interfaces on it) and the
+    IPsec tunnels (tunnel_underlay)."""
+    mode = None
+    if port is not None:
+        untagged = {name.casefold() for field in ("vlan", "untagged-vlans") for name in port.values(field)}
+        tagged = {name.casefold() for name in port.values("allowed-vlans")} - untagged
+        mode = "trunk" if tagged or port.value("allowed-vlans-all") == "enable" else "access"
+    interfaces = interfaces or {}
+    links = {name.casefold() for name, node in interfaces.items() if node.value("fortilink") == "enable"}
+    vlans = {name.casefold() for name, node in interfaces.items() if (node.value("interface") or "").casefold() in links}
+    return {"mode": mode, "fortilink": sorted(links | vlans) if links else None, "tunnels": tunnel_underlay(phase1),
+            "error": None if port is not None else "port mode: the managed switch port is not in the configuration"}
+
+
+def tunnel_underlay(entries):
+    """{tunnel interface (casefolded): (bound interface or None, remote gateway or None)} of the phase1-interface
+    entries. The tunnel interface carries the name of its phase1-interface; the remote gateway is the fixed IPv4
+    address of a static gateway (type static, the default), None for a dial-up or DDNS gateway or without one."""
+    tunnels = {}
+    for name, node in (entries or {}).items():
+        remote = node.value("remote-gw") if (node.value("type") or "static") == "static" else None
+        try:
+            remote = str(ipaddress.IPv4Address(remote)) if remote else None
+        except ValueError:
+            remote = None
+        tunnels[name.casefold()] = ((node.value("interface") or "").casefold() or None,
+                                    None if remote in (None, "0.0.0.0") else remote)
+    return tunnels
+
+
+# the FortiLink interfaces and the IPsec tunnels of a basis read before the write: read only when the management path
+# needs them
+LIVE_INTERFACES = object()
+LIVE_TUNNELS = object()
+
+
+def _live_basis(access, plan, *, writer=False):
+    """The configuration facts read immediately before the write: the managed switch (the read of observe); the system
+    interfaces only when the management-path check needs them."""
     serial, port = plan["key"].split(":")
+    try:
+        root = fortios.parse_snapshot(_switch_guard_query(access, "port mode",
+                                                          f"show {fortios.MANAGED_SWITCH} {serial}", writer=writer))
+        switches = root.section(fortios.MANAGED_SWITCH)
+        switch = None if switches is None else switches.entries.get(serial)
+        ports = None if switch is None else switch.section("ports")
+        entry = None if ports is None else ports.entries.get(port)
+    except (_GuardUnreadable, fortios.SnapshotRejected):
+        entry = None
+    return {**guard_basis(entry, None), "fortilink": LIVE_INTERFACES, "tunnels": LIVE_TUNNELS}
+
+
+def _live_fortilink(access):
+    """The FortiLink interfaces of show system interface (the write account); None when unreadable."""
+    try:
+        section = fortios.parse_snapshot(_guard_query(access, "FortiLink interfaces", GUARD_INTERFACES)).section(
+            "system interface")
+    except (_GuardUnreadable, fortios.SnapshotRejected):
+        return None
+    return guard_basis(None, None if section is None else section.entries)["fortilink"]
+
+
+def _live_tunnels(access):
+    """The IPsec tunnels of show vpn ipsec phase1-interface (the write account); the text stays in this function, only
+    the bound interface and the remote gateway of each entry leave."""
+    try:
+        section = fortios.parse_snapshot(_guard_query(access, "IPsec tunnels", GUARD_PHASE1)).section(
+            fortios.PHASE1_TABLE)
+    except fortios.SnapshotRejected:
+        raise _GuardUnreadable("IPsec tunnels: the phase1-interface answer is not readable") from None
+    if section is None:
+        raise _GuardUnreadable("IPsec tunnels: the answer has no phase1-interface section")
+    return tunnel_underlay(section.entries)
+
+
+def _guard_query(access, step, command):
+    """A FortiGate read of the write account (the session whose path matters); a refusal or a transport failure is
+    unreadable."""
+    from netops_admin.access import AccessError
+
+    try:
+        status, text = access.query_status(command)
+    except (AccessError, OSError) as exc:
+        raise _GuardUnreadable("%s: the read failed (%s)" % (step, type(exc).__name__)) from None
+    error = fortios.cli_error("\n" + text)
+    if status or error or "�" in text or not text.strip():
+        reason = error or ("rc %s" % status if status else "an empty or unreadable answer")
+        raise _GuardUnreadable("%s: the device refused the read (%s)" % (step, reason))
+    return text
+
+
+def _switch_guard_query(access, step, command, *, writer=False):
+    try:
+        return _switch_query(access, command, writer=writer)
+    except (Rejected, StateUnreadable) as exc:
+        raise _GuardUnreadable("%s: %s" % (step, exc.reasons[0] if exc.reasons else "the read failed")) from None
+
+
+def route_paths(text):
+    """[(gateway or None, interface)] of the selected paths of get router info routing-table details <ip>; [] without
+    a routing entry; None when a selected path is printed in a layout that is not known (never a partial list).
+
+    A path into an IPsec tunnel is (tunnel peer, tunnel interface); a recursive path resolved over tunnels gives one
+    path per resolution (the interface a packet to the next hop leaves on). A recursive path resolved otherwise is
+    not a known layout."""
+    paths = route_selection(text)
+    return None if paths is None else [(gateway, interface) for gateway, interface, _ in paths]
+
+
+def route_selection(text):
+    """route_paths with a third element per path: True for a path into an IPsec tunnel (its interface is the tunnel,
+    its gateway the peer that FortiOS prints after "tunnel", not the separate tun_id and not the remote gateway of the
+    phase1-interface)."""
+    if not re.search(r"(?m)^Routing entry for \S+", text):
+        return []
+    paths, recursive = [], False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("*"):
+            match = ROUTE_PATH.match(stripped)
+            if match is None:
+                return None
+            recursive = match["recursive"] is not None
+            if not recursive:
+                if match["tunnel"]:
+                    paths.append((match["peer"], match["tunnel"], True))
+                else:
+                    paths.append((match["gateway"], match["interface"] or match["connected"], False))
+                continue
+            rest = stripped[match.end():]
+        elif stripped.startswith("(recursive") and recursive:
+            rest = stripped
+        elif stripped.startswith("(recursive"):
+            return None
+        else:
+            # a blank line keeps a recursive path open (some captures print an empty line after every line)
+            recursive = recursive and not stripped
+            continue
+        # the rest of the line is one or more resolutions and nothing else
+        hops = list(ROUTE_RECURSIVE.finditer(rest))
+        if not hops or ROUTE_RECURSIVE.sub("", rest).strip():
+            return None
+        paths += [(hop["peer"], hop["tunnel"], True) for hop in hops]
+    return paths
+
+
+def arp_macs(text, address, interface):
+    """The MAC addresses of get system arp for one address on one interface; None when the header is missing."""
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    if not lines or lines[0] != ["Address", "Age(min)", "Hardware", "Addr", "Interface"]:
+        return None
+    return {words[2].casefold() for words in lines[1:]
+            if len(words) == 4 and words[0] == address and words[3].casefold() == interface.casefold()}
+
+
+def lldp_detail(text, serial, port):
+    """[{protocol, chassis_id, system_name, capabilities}] of the neighbors of one port in diagnose switch-controller
+    switch-info lldp neighbors-detail; capabilities are the ENABLED ones (the summary shows the supported ones)."""
+    if SWITCH_HEADER.findall(text) != [serial] or "Capability codes:" not in text:
+        raise _GuardUnreadable("LLDP detail: the answer does not identify the switch")
+    blocks = re.split(r"(?m)^Neighbor learned on port ", text)[1:]
+    neighbors = []
+    for block in blocks:
+        local = re.match(r"(\S+) by LLDP protocol[ \t]*$", block.splitlines()[0])
+        if local is None or local[1] != port:
+            raise _GuardUnreadable("LLDP detail: the answer lists another port")
+        chassis = re.search(r"(?m)^Chassis ID:[ \t]*(\S+)", block)
+        name = re.search(r"(?m)^System Name:[ \t]*(.*?)[ \t]*$", block)
+        enabled = re.search(r"(?m)^Enabled Capabilities:[ \t]*(.*?)[ \t]*$", block)
+        capabilities = port_guard.capabilities(enabled[1], "codes") if enabled else None
+        neighbors.append({"protocol": port_guard.LLDP, "chassis_id": chassis and chassis[1].casefold(),
+                          "system_name": (name and name[1]) or None, "capabilities": tuple(capabilities or ())})
+    return neighbors
+
+
+def stp_root(text, serial, port):
+    """True when the port is the root port of a spanning-tree instance of diagnose switch-controller switch-info stp."""
+    if SWITCH_SERIAL_LINE.findall(text) != [serial] or not re.search(r"(?m)^Instance ID 0\b", text):
+        raise _GuardUnreadable("spanning tree: the answer does not identify the switch")
+    roles = [match["role"] for match in STP_ROW.finditer(text) if match["port"] == port]
+    if not roles:
+        raise _GuardUnreadable("spanning tree: the port is not listed")
+    return "ROOT" in roles
+
+
+def _session_sources(access):
+    """[(ingress names, peer address)] of the SSH sessions of the write account (get system admin list)."""
+    login = access.credential.login
+    rows = fortios_tab_admin.session_rows(_guard_query(access, "administrator sessions", GUARD_SESSIONS), [login])
+    matches = [] if rows is None else rows[login]
+    if rows is None or not matches or any(row is None for _, row in matches):
+        raise _GuardUnreadable("administrator sessions: the SSH session of %s is not listed completely" % login)
+    return sorted({(tuple(name.casefold() for name in re.split(r"[()]", row[0]) if name), str(row[2]))
+                   for _, row in matches})
+
+
+def management_path(access, plan, basis, mac_rows):
+    """(result, detail) of the management path of the write session for the port (port_guard rule g, FortiOS):
+    session peer -> route -> ARP -> MAC table of the managed switch -> port. A path that leaves the FortiGate outside
+    the FortiLink interfaces and is not an IPsec tunnel does not cross the switch (one route read; the phase1-interface
+    entries decide which interfaces are tunnels). On a path over a gateway only the ARP entry of the gateway (the next
+    hop) names the port, on a directly connected path the entry of the address itself.
+
+    A path into an IPsec tunnel (the route, or the ingress interface of the session; an interface is a tunnel when a
+    phase1-interface entry carries its name, also for the connected route of a numbered tunnel) is followed to its
+    underlay: the interface its phase1-interface is bound to and the route to its remote gateway. Over the FortiLink or
+    one of its VLANs (a WAN VLAN carried by the managed switch) the ARP entry of the remote gateway or of the next hop
+    names the port in the MAC table; an underlay that cannot be determined (no phase1-interface entry, no bound
+    interface, a dial-up or DDNS gateway, a route to the gateway into another tunnel) is unreadable."""
+    serial, port = plan["key"].split(":")
+    links = (basis or {}).get("fortilink")
+    if links is LIVE_INTERFACES:
+        links = _live_fortilink(access)
+    links = set(links or ())
+    if not links:
+        raise _GuardUnreadable("FortiLink interfaces: the configuration snapshot names none")
+    tunnels = (basis or {}).get("tunnels")
+    found, routes, arp = [], {}, None
+
+    def route(address):
+        if address not in routes:
+            paths = route_selection(_guard_query(access, "route to %s" % address, GUARD_ROUTE.format(address)))
+            if paths is None:
+                raise _GuardUnreadable("route to %s: a selected path is not in a known layout" % address)
+            if not paths:
+                raise _GuardUnreadable("route to %s: no route entry in the answer" % address)
+            routes[address] = [(gateway, interface.casefold(), tunnel) for gateway, interface, tunnel in paths]
+        return routes[address]
+
+    def tunnel_table():
+        nonlocal tunnels
+        if tunnels is LIVE_TUNNELS:
+            tunnels = _live_tunnels(access)
+        if tunnels is None:
+            raise _GuardUnreadable("IPsec tunnels: the configuration snapshot has no phase1-interface entries")
+        return tunnels
+
+    def check(address, gateway, interface, label):
+        nonlocal arp
+        if arp is None:
+            arp = _guard_query(access, "ARP", GUARD_ARP)
+        # a path over a gateway leaves to the gateway (the next hop): only its ARP entry names the port, an entry of
+        # the address itself on the same interface may be stale (a route changed from connected to routed); a
+        # directly connected path reaches the address itself
+        hop = gateway or address
+        macs = arp_macs(arp, hop, interface)
+        if macs is None:
+            raise _GuardUnreadable("ARP: the answer has no ARP table header")
+        if len(macs) != 1:
+            raise _GuardUnreadable("ARP: no single entry for %s on %s" % (hop, interface))
+        mac = next(iter(macs))
+        rows = [row for row, _ in mac_rows() if row["mac"].casefold() == mac]
+        if not rows:
+            raise _GuardUnreadable("MAC table: %s is not learned on %s" % (mac, serial))
+        ports = sorted({row["port"] for row in rows if row["kind"] == "Port"})
+        if port in ports:
+            found.append("%s, next hop %s %s learned on %s over %s" % (label, hop, mac, port, interface))
+
+    def tunnels_of(paths, names=()):
+        """The IPsec tunnels among the interfaces of the paths and the names. Whether an interface is a tunnel is
+        decided by the phase1-interface entries, not only by the layout of the route: a numbered tunnel (an IP
+        address on the tunnel interface) has a connected route `* is directly connected, <tunnel>`. Any interface
+        outside the FortiLink may be a tunnel, so the entries are read for it."""
+        over = {interface for _, interface, tunnel in paths if tunnel}
+        others = {interface for _, interface, _ in paths if interface not in links} | {
+            name for name in names if name not in links}
+        if over or others:
+            over |= others & set(tunnel_table())
+        return over
+
+    for ingress, peer in _session_sources(access):
+        paths = route(peer)
+        # the session ingress interface counts too: a session in on a tunnel with the route back elsewhere (an
+        # asymmetric path) depends on that tunnel
+        over = tunnels_of(paths, ingress)
+        hops = [(gateway, interface) for gateway, interface, tunnel in paths if not tunnel and interface in links]
+        # the ingress interface adds a step only when the route leaves elsewhere: with the route over a gateway on the
+        # same interface the gateway step is the path (a remote peer behind the router has no ARP entry there)
+        hops += [(None, name) for name in ingress if name in links and all(name != hop[1] for hop in hops)]
+        table = tunnel_table() if over else None
+        for gateway, interface in hops:
+            check(peer, gateway, interface, "peer %s" % peer)
+        for name in sorted(over):
+            if name not in table:
+                raise _GuardUnreadable("IPsec tunnel %s: no phase1-interface entry" % name)
+            bound, remote = table[name]
+            if bound is None:
+                raise _GuardUnreadable("IPsec tunnel %s: the phase1-interface names no interface" % name)
+            if remote is None:
+                raise _GuardUnreadable("IPsec tunnel %s: the remote gateway is not a fixed IPv4 address" % name)
+            underlay = route(remote)
+            if tunnels_of(underlay):
+                raise _GuardUnreadable("IPsec tunnel %s: the route to its remote gateway %s leads into a tunnel"
+                                       % (name, remote))
+            steps = [(gateway, interface) for gateway, interface, _ in underlay if interface in links]
+            if bound in links and all(bound != step[1] for step in steps):
+                steps.append((None, bound))
+            for gateway, interface in steps:
+                check(remote, gateway, interface,
+                      "peer %s over IPsec tunnel %s, remote gateway %s" % (peer, name, remote))
+    if found:
+        return port_guard.THIS_PORT, "; ".join(found)
+    return port_guard.ELSEWHERE, None
+
+
+def _port_guard_facts(access, plan, basis, row, *, writer=False):
+    """(identities, count, port facts, unreadable port facts, management) of the port for port_guard. Reads only what
+    the rules need: the neighbors decide first; the MAC table and the management path for a port without a discovery
+    neighbor and for an identified access point, phone or station (port_guard rule g); the spanning-tree role only for
+    a port without a discovery neighbor."""
+    serial, port = plan["key"].split(":")
+    mode = basis.get("mode")
+    # a managed switch port of FortiLink is a switched port (the managed-switch port table has no routed mode) and a
+    # trunk member was refused before (port_protected)
+    facts = {"mode": mode, "lag": False, "routed": False}
+    failed = [("mode", basis["error"])] if basis.get("error") else []
+    identities, count = [], 0
+    # a summary row without TTL and capability has no LLDP neighbor (the 108E prints "-" in every column)
+    if row is not None and not (row[3] == "-" and row[4] == "-"):
+        try:
+            identities = lldp_detail(_switch_guard_query(access, "LLDP detail", f"{SWITCH_INFO} lldp neighbors-detail "
+                                                         f"{serial} {port}", writer=writer), serial, port)
+        except _GuardUnreadable:
+            identities = []
+        if not identities:
+            # the summary lists a neighbor whose detail is not readable: an unreadable neighbor, never none
+            identities = [{"protocol": port_guard.LLDP, "chassis_id": None,
+                           "system_name": row[2] if row[2] != "-" else None, "capabilities": ()}]
+        count = len(identities)
+    if count:
+        if not port_guard.management_needed(identities, count, tagged=None if mode is None else mode == "trunk"):
+            return identities, count, facts, failed, None
+    elif mode != "access":
+        return identities, count, facts, failed, None
+    try:
+        rows = _switch_mac_rows(access, serial, writer=writer)
+    except (Rejected, StateUnreadable) as exc:
+        rows = "MAC table: %s" % (exc.reasons[0] if exc.reasons else "the read failed")
+        failed.append(("mac_count", rows))
+    else:
+        facts["mac_count"] = len({row["mac"].casefold() for row, _ in rows
+                                  if row["kind"] == "Port" and row["port"] == port})
+
+    def mac_rows():
+        if isinstance(rows, str):
+            raise _GuardUnreadable(rows)
+        return rows
+
+    if not count and facts.get("mac_count", 0) > 1:
+        return identities, count, facts, failed, None
+    try:
+        management = management_path(access, plan, basis, mac_rows)
+    except _GuardUnreadable as exc:
+        management = (None, str(exc))
+    if count:
+        return identities, count, facts, failed, management
+    try:
+        facts["stp_root"] = stp_root(_switch_guard_query(access, "spanning tree", f"{SWITCH_INFO} stp {serial}",
+                                                         writer=writer), serial, port)
+    except _GuardUnreadable as exc:
+        failed.append(("stp_root", str(exc)))
+    return identities, count, facts, failed, management
+
+
+def _port_guard(access, plan, basis, row, *, recheck=False, writer=False):
+    """Report the facts to port_guard (preview and apply, inside port_guard.observing); immediately before the write
+    (recheck) read the configuration facts again, decide on the fresh facts and refuse. Return whether the tagged
+    port has a single confirmed access point or phone."""
+    if basis is None:
+        basis = _live_basis(access, plan, writer=writer)
+    identities, count, facts, failed, management = _port_guard_facts(access, plan, basis, row, writer=writer)
+    mode = facts.get("mode")
+    # a count without a readable identity is an unreadable neighbor (port_guard.decide), never a tagged endpoint
+    tagged_endpoint = (mode == "trunk" and count == 1 and len(identities) == 1
+                       and port_guard.classify(port_guard.from_identity(identities[0]))[0] == "endpoint")
+    if recheck:
+        port = port_guard.PortState(**facts, unreadable=tuple(failed))
+        decision = port_guard.decide(port_guard.Facts(
+            tuple(port_guard.from_identity(identity) for identity in identities), count, port,
+            port_guard.ManagementPath(*management) if management else port_guard.ManagementPath()))
+        if not decision.allowed:
+            raise port_guard.refusal(plan["key"], plan["oneshot"]["action"], decision)
+        return tagged_endpoint
+    port_guard.observe_neighbors(plan, count, identities, tagged=None if mode is None else mode == "trunk")
+    port_guard.observe_port(**facts)
+    for fact, detail in failed:
+        port_guard.observe_port_unreadable(fact, detail)
+    if management is not None:
+        port_guard.observe_management(*management)
+    return tagged_endpoint
+
+
+def switch_port_preflight(access, plan, *, state=None, writer=False, recheck=False, basis=None):
+    serial, port = plan["key"].split(":")
+    # a given state is the readback of the one-shot run immediately before the off step (oneshot.run)
+    recheck = recheck or state is not None
     if state is None:
         state = switch_port_status(access, plan["key"])
     if state["admin"] != plan["predicted"]["before"].get("status", "up"):
@@ -1501,13 +1971,25 @@ def switch_port_preflight(access, plan, *, state=None, writer=False):
             raise Rejected(["the managed switch port is not delivering power"], reason_codes=["poe_device_not_powered"])
         state["poe"] = power
     active = power == "Delivering Power" or state["link"] == "up" or port in switch_client_ports(access, serial)
+    row = None
+    tagged_endpoint = False
+    if port_guard.enforced(plan):
+        # admin_gate enforce: the port check reads its facts before the consent is asked for, so a refusal the
+        # consent cannot lift comes first (port_guard.before_consent); warn keeps the reads of 1.0.18
+        if state["link"] == "up":
+            row = _switch_lldp_row(access, serial, port, writer=writer)
+        tagged_endpoint = _port_guard(access, plan, basis, row, recheck=recheck, writer=writer)
     if active and plan.get("endpoint_impact") != plan["key"]:
         raise Rejected(["changing an active managed switch port requires endpoint_impact naming the port key"],
                        reason_codes=["endpoint_impact_required"])
     if state["link"] == "up":
-        row = _switch_lldp_row(access, serial, port, writer=writer)
+        if row is None:
+            row = _switch_lldp_row(access, serial, port, writer=writer)
         if row[1] != "Up":
             raise StateUnreadable(["managed switch LLDP does not identify the active port"])
+        if tagged_endpoint:
+            # The summary reports supported capabilities, which can include Bridge or Router on an endpoint.
+            return state
         # Device names may contain spaces. The last four columns are TTL, capability, MED type and port ID.
         _, _, neighbor, _, capabilities, med_type, port_id = row
         network = med_type in ("Network", "Network Connectivity Device")
@@ -1588,7 +2070,7 @@ def oneshot_prepare(access, plan):
 
 def oneshot_before_reset(access, plan):
     approved = plan["cycle_state"]
-    if switch_port_preflight(access, plan, writer="managed_ap" in approved) != approved:
+    if switch_port_preflight(access, plan, writer="managed_ap" in approved, recheck=True) != approved:
         raise Rejected(["the port state changed after preflight"], reason_codes=["plan_changed"])
 
 

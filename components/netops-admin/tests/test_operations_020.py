@@ -17,9 +17,19 @@ from approved_apply import approved_apply
 DHCP = "system dhcp server/reserved-address"
 
 
+def _removes_from_port_10(changes) -> bool:
+    """Port 10 of ExosMembership is a trunk (native users, tagged guest); a change that removes a VLAN from it names
+    the port in endpoint_impact since 1.0.19 (item 7), a pure addition does not."""
+    before = {("users", "untagged"), ("guest", "tagged")}
+    after = {(name, "tagged") for name in changes.get("tagged", ["guest"])}
+    after |= {(changes.get("untagged", "users"), "untagged")} if changes.get("untagged", "users") else set()
+    return bool(before - after)
+
+
 def request(table, key, changes, op="update", request_id="operation-example"):
     # Dhcp dns: a DHCP reservation change names its impact (checklist 20b)
-    extra = {"endpoint_impact": key} if table == DHCP else {}
+    extra = {"endpoint_impact": key} if table == DHCP or (
+        table == "vlan-membership" and _removes_from_port_10(changes)) else {}
     return parse_request(request_bytes(table=table, op=op, key=key, changes=changes, request_id=request_id, **extra))
 
 

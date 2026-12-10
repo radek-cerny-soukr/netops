@@ -1,5 +1,6 @@
 """FortiADC ADC-ROUTING Admin through the common execution engine and fortiadc-kvm captures."""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -222,7 +223,12 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         assert runtime.store.blocked("adc") is None and uploads == [1]
         return
     assert confirmed["result"] == "confirmed" and uploads == [1]
-    assert runtime.store.operation(confirmed["change_id"])["plan"]["table"] == fortiadc.CERT_TABLE
+    stored_plan = runtime.store.operation(confirmed["change_id"])["plan"]
+    assert stored_plan["table"] == fortiadc.CERT_TABLE
+    # the plan of an import names the certificate by its name and SHA-256: the key is read without a passphrase
+    # (_certificate_material, password=None) and no field of the preview or the plan can carry one
+    assert not [name for name in (*preview, *stored_plan) if re.search(r"pass|pwd|secret|private", name, re.I)]
+    assert stored_plan["key"] == "import-test"  # the object name; the key file is never part of the plan
     assert getattr(wire, "audit_reads", 0) == 0
     with pytest.raises(Rejected) as already:
         fortiadc_certificate_import.import_certificate(runtime, device, "IMPORT-TEST", cert_path, key_path)

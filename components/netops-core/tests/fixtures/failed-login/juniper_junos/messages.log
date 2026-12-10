@@ -1,0 +1,26 @@
+Dec  8 23:57:27  host01   rpd[18442]: JTASK_IO_CONNECT_FAILED: unix:/var/run/japi_rmopd_ac./var/run/japi_rmopd: Connecting to /var/run/japi_rmopd failed: No such file or directory
+Dec  8 23:57:40  host01   sshd[18763]: Connection closed by 192.0.2.1     port 50762 [preauth]
+Dec  8 23:57:40  host01   inetd[18188]: /usr/sbin/sshd[18763]: exited, status 255
+Dec  8 23:58:55  host01   rpd[18442]: JTASK_IO_CONNECT_FAILED: unix:/var/run/japi_rmopd_ac./var/run/japi_rmopd: Connecting to /var/run/japi_rmopd failed: No such file or directory
+Dec  9 00:00:04  host01   sshd[18775]: Connection closed by 192.0.2.1     port 43242 [preauth]
+Dec  9 00:00:04  host01   inetd[18188]: /usr/sbin/sshd[18775]: exited, status 255
+Dec  9 00:00:10  host01   sshd[18777]: error: PAM: Authentication error for netops-nouser-1019 from 192.0.2.1
+Dec  9 00:00:10  host01   sshd: SSHD_LOGIN_FAILED: Login failed for user 'netops-nouser-1019' from host '192.0.2.1'
+Dec  9 00:00:10  host01   sshd[18777]: Failed password for netops-nouser-1019 from 192.0.2.1     port 43246 ssh2
+Dec  9 00:00:10  host01   sshd: SSHD_LOGIN_FAILED: Login failed for user 'netops-nouser-1019' from host '192.0.2.1'
+Dec  9 00:00:15  host01   sshd[18777]: Connection closed by authenticating user netops-nouser-1019 192.0.2.1     port 43246 [preauth]
+Dec  9 00:00:15  host01   inetd[18188]: /usr/sbin/sshd[18777]: exited, status 255
+Dec  9 00:00:15  host01   sshd[18780]: error: PAM: Authentication error for netops-ro from 192.0.2.1
+Dec  9 00:00:15  host01   sshd: SSHD_LOGIN_FAILED: Login failed for user 'netops-ro' from host '192.0.2.1'
+Dec  9 00:00:15  host01   sshd[18780]: Failed password for netops-ro from 192.0.2.1     port 59348 ssh2
+Dec  9 00:00:15  host01   sshd: SSHD_LOGIN_FAILED: Login failed for user 'netops-ro' from host '192.0.2.1'
+Dec  9 00:00:20  host01   sshd[18780]: Connection closed by authenticating user netops-ro 192.0.2.1     port 59348 [preauth]
+Dec  9 00:00:20  host01   inetd[18188]: /usr/sbin/sshd[18780]: exited, status 255
+Dec  9 00:00:21  host01   sshd[18783]: Accepted keyboard-interactive/pam for netops-ro from 192.0.2.1     port 59358 ssh2
+Dec  9 00:00:21  host01   sshd[18786]: Received disconnect from 192.0.2.1     port 59358:11: disconnected by user
+Dec  9 00:00:21  host01   sshd[18786]: Disconnected from user netops-ro 192.0.2.1     port 59358
+Dec  9 00:00:21  host01   inetd[18188]: /usr/sbin/sshd[18783]: exited, status 255
+Dec  9 00:00:30  host01   sshd[18986]: Accepted keyboard-interactive/pam for netops-ro from 192.0.2.1     port 49328 ssh2
+Dec  9 00:00:30  host01   sshd[18989]: Received disconnect from 192.0.2.1     port 49328:11: disconnected by user
+Dec  9 00:00:30  host01   sshd[18989]: Disconnected from user netops-ro 192.0.2.1     port 49328
+Dec  9 00:00:30  host01   inetd[18188]: /usr/sbin/sshd[18986]: exited, status 255

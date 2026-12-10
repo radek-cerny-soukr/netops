@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -1267,8 +1268,11 @@ def test_log_credentials_are_masked_in_all_helper_outputs(tmp_path: Path) -> Non
         assert code == 0
         log = tool_payload(answer)
         assert log.get("ok") is True and log.get("complete") is True, log.get("error_code")
-        expected = EXOS_LOG.format(community="<REDACTED>", attempted_user=canaries["log_attempted_user"],
-                                   password="<REDACTED>")
+        # 1.0.19: the attempted user is no account of the target, so it leaves the Helper only as its stable
+        # pseudonym (this server process has no pseudonym root: the key of the process, secret-classes.md).
+        pseudonyms = re.findall(r"for user (user#[0-9a-f]{8}) through ssh", log.get("untrusted_device_output") or "")
+        assert len(pseudonyms) == 1, "the attempted user has no pseudonym"
+        expected = EXOS_LOG.format(community="<REDACTED>", attempted_user=pseudonyms[0], password="<REDACTED>")
         # Assertion reports should not include generated credential values.
         matches = log.get("untrusted_device_output") == expected
         assert matches, "EXOS log diagnostics or credential masking changed"
@@ -1280,7 +1284,8 @@ def test_log_credentials_are_masked_in_all_helper_outputs(tmp_path: Path) -> Non
         sinks = {"proxy-stdout": bytes(run.stdout), "proxy-stderr": bytes(run.stderr)}
         for directory in (harness.output, harness.temporary, harness.server_temporary):
             sinks.update(collect_files(directory, directory.name))
-        leaks = find_leaks(sinks, {name: canaries[name] for name in ("log_community", "device_password")})
+        leaks = find_leaks(sinks, {name: canaries[name] for name in ("log_community", "device_password",
+                                                                       "log_attempted_user")})
         assert not leaks, "secret canaries leaked in: " + "\n".join(leaks)
     finally:
         harness.close()

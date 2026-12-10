@@ -48,7 +48,11 @@ def install_clients(directory, monkeypatch, pycache):
     from netops_core import session
 
     directory = Path(directory)
-    search_path = [str(Path(__file__).parent)] + [p for p in sys.path if p.startswith("/repo/")]
+    fixture_path = Path(__file__).resolve().parent
+    repository = fixture_path.parents[2]
+    # SSH starts with a clean environment. Keep the source imports even when the checkout is mounted outside /repo.
+    search_path = [str(fixture_path)]
+    search_path.extend(str(path) for item in sys.path if item and (path := Path(item).resolve()).is_relative_to(repository))
     for client in ("ssh", "ssh-keyscan"):
         path = directory / client
         path.write_text(f"#!{sys.executable}\n"

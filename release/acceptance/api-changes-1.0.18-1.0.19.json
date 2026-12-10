@@ -1,0 +1,206 @@
+{
+ "from": "1.0.18",
+ "to": "1.0.19",
+ "changes": [
+  {
+   "tool": "admin_apply",
+   "kind": "definition",
+   "reason": "Name the Extreme OS as Extreme Switch Engine (EXOS) instead of ExtremeXOS in the cycle and inline-power guidance.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "c116d5dc16359dedbec2920a622abf8e00b9eedf48e862a13efabbc557b7b848"
+    }
+   }
+  },
+  {
+   "tool": "admin_apply",
+   "kind": "definition",
+   "reason": "New optional parameter admin_gate (only enforce; relaxing is operator-only, netops mode set): enforces the Admin gate for this call even where the operator set warn. Any other value is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/admin_gate": {
+     "sha256": "27a8fa90bc06efda66c717f1077616f12499d8f925bbe8baba3c2c305e1c388a"
+    }
+   }
+  },
+  {
+   "tool": "admin_preview",
+   "kind": "definition",
+   "reason": "Name the Extreme OS as Extreme Switch Engine (EXOS), then Switch Engine, instead of ExtremeXOS in the cycle, data port, clear and save guidance.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "4cda67bf45cd290c4ca9689664c00bb2917d858f153b6f7b24b1b583fd6fb097"
+    }
+   }
+  },
+  {
+   "tool": "admin_preview",
+   "kind": "definition",
+   "reason": "New optional parameter admin_gate (only enforce; relaxing is operator-only, netops mode set): enforces the Admin gate for this call even where the operator set warn. Any other value is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/admin_gate": {
+     "sha256": "27a8fa90bc06efda66c717f1077616f12499d8f925bbe8baba3c2c305e1c388a"
+    }
+   }
+  },
+  {
+   "tool": "admin_schema_apply",
+   "kind": "definition",
+   "reason": "New optional parameter admin_gate (only enforce; relaxing is operator-only, netops mode set): enforces the Admin gate for this call even where the operator set warn. Any other value is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/admin_gate": {
+     "sha256": "27a8fa90bc06efda66c717f1077616f12499d8f925bbe8baba3c2c305e1c388a"
+    }
+   }
+  },
+  {
+   "tool": "admin_schema_preview",
+   "kind": "definition",
+   "reason": "New optional parameter admin_gate (only enforce; relaxing is operator-only, netops mode set): enforces the Admin gate for this call even where the operator set warn. Any other value is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/admin_gate": {
+     "sha256": "27a8fa90bc06efda66c717f1077616f12499d8f925bbe8baba3c2c305e1c388a"
+    }
+   }
+  },
+  {
+   "tool": "admin_status",
+   "kind": "response",
+   "reason": "Every tools/call answer carries security_modes with the effective admin_gate mode and its source (default, config, device or header; config_error when security-modes.json is unusable): in structuredContent and its JSON text, or in error.data of a JSON-RPC error. Without security-modes.json the value is enforce from the default.",
+   "added_keys": {
+    "/security_modes": {
+     "sha256": "c9147479bd5dc5846169ea588d803d774b102b41260eaac61b01c50bab04e2ae"
+    }
+   }
+  },
+  {
+   "tool": "admin_submit",
+   "kind": "definition",
+   "reason": "The arguments object declares the optional admin_gate of the submitted tool (only enforce); any other value is -32602 with the operator command netops mode set in the message.",
+   "added_keys": {
+    "/inputSchema/properties/arguments/properties": {
+     "sha256": "33d1284700d00d6c74eaa56fe7b0c4b19582345e6a304a1834e4256762615fb3"
+    }
+   }
+  },
+  {
+   "tool": "audit_status",
+   "kind": "response",
+   "reason": "Every tools/call answer carries security_modes with the effective admin_gate mode and its source (default, config, device or header; config_error when security-modes.json is unusable): in structuredContent and its JSON text, or in error.data of a JSON-RPC error. Without security-modes.json the value is enforce from the default.",
+   "added_keys": {
+    "/security_modes": {
+     "sha256": "c9147479bd5dc5846169ea588d803d774b102b41260eaac61b01c50bab04e2ae"
+    }
+   }
+  },
+  {
+   "tool": "config_diff",
+   "kind": "definition",
+   "reason": "Name the Extreme OS as Extreme Switch Engine (EXOS) instead of ExtremeXOS in the saved, booted and running comparison guidance.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "a6f3f2fee4dccb71fd926244bbe4f00ece1820b08a5e93ec2bc6c3142b150af1"
+    }
+   }
+  },
+  {
+   "tool": "config_read",
+   "kind": "definition",
+   "reason": "FortiOS redaction minimal (an alias of full in 1.0.18) is refused with -32602, category redaction_profile_removed; the description names full as the only accepted value.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "0a42c4e6b99ca374499ce6887fb7a411acf76beeb4f69beac6d319f7ccba6bd9"
+    }
+   }
+  },
+  {
+   "tool": "fortios_diagnostics",
+   "kind": "definition",
+   "reason": "Add that user#xxxxxxxx in the returned log text is the stable pseudonym of a name from a failed management login that is not an account of the target.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "a583617e232ca65ad2593e4e19d2e4ef716c4408df4ec22c684b05269d095cbc"
+    }
+   }
+  },
+  {
+   "tool": "helper_status",
+   "kind": "response",
+   "reason": "Every tools/call answer carries security_modes with the effective admin_gate mode and its source (default, config, device or header; config_error when security-modes.json is unusable): in structuredContent and its JSON text, or in error.data of a JSON-RPC error. Without security-modes.json the value is enforce from the default.",
+   "added_keys": {
+    "/security_modes": {
+     "sha256": "c9147479bd5dc5846169ea588d803d774b102b41260eaac61b01c50bab04e2ae"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Every tools/call answer carries security_modes with the effective admin_gate mode and its source (default, config, device or header; config_error when security-modes.json is unusable): in structuredContent and its JSON text, or in error.data of a JSON-RPC error. Without security-modes.json the value is enforce from the default.",
+   "added_keys": {
+    "/security_modes": {
+     "sha256": "c9147479bd5dc5846169ea588d803d774b102b41260eaac61b01c50bab04e2ae"
+    }
+   }
+  },
+  {
+   "tool": "ssh_read",
+   "kind": "definition",
+   "reason": "Add that user#xxxxxxxx in the returned log text is the stable pseudonym of a name from a failed management login that is not an account of the target.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "e055d35b88752a447044a2303efc08c47fde372e09a2ed5a00988b19cae0469b"
+    }
+   }
+  },
+  {
+   "tool": "ssh_read",
+   "kind": "response",
+   "reason": "The not-enrolled tool error keeps its original text block and appends a second text block at result.content[1] with JSON containing security_modes. Without security-modes.json the value is enforce from the default.",
+   "added_keys": {
+    "/1": {
+     "sha256": "64cf2844bbe35226cd3e91b877a66c3cf2397a72367eab6ba636f6b10cfb9e09"
+    }
+   }
+  },
+  {
+   "tool": "switch_read",
+   "kind": "definition",
+   "reason": "Name the Extreme OS as Extreme Switch Engine (EXOS) instead of EXOS for the vr selector.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "cc14247fb40e963fe77a84d2952d6540892257f2d231b12a91377f99fcaba4fc"
+    }
+   }
+  },
+  {
+   "tool": "target_scope",
+   "kind": "response",
+   "reason": "Every tools/call answer carries security_modes with the effective admin_gate mode and its source (default, config, device or header; config_error when security-modes.json is unusable): in structuredContent and its JSON text, or in error.data of a JSON-RPC error. Without security-modes.json the value is enforce from the default.",
+   "added_keys": {
+    "/security_modes": {
+     "sha256": "c9147479bd5dc5846169ea588d803d774b102b41260eaac61b01c50bab04e2ae"
+    }
+   }
+  },
+  {
+   "tool": "triage_health",
+   "kind": "definition",
+   "reason": "Name the Extreme OS as Extreme Switch Engine (EXOS) instead of EXOS in the list of supported platforms.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "5ca2ba5937335329bedfa3db91772fac24a2808e5bed9b8f9be1a6b046cd0cce"
+    }
+   }
+  },
+  {
+   "tool": "triage_port",
+   "kind": "definition",
+   "reason": "Name the Extreme OS as Extreme Switch Engine (EXOS), then Switch Engine, instead of EXOS in the supported platforms and the domain selector.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "de0b2df59cf0ac408bc78b5b41e1c3d496e19a93bc708e5fbbc8dcf44ef3cdec"
+    }
+   }
+  }
+ ]
+}

@@ -37,7 +37,7 @@ from hmac import compare_digest
 import json
 import re
 
-from netops_admin import exos
+from netops_admin import exos, gate
 from netops_admin.errors import Rejected
 from netops_core import tested
 
@@ -66,6 +66,7 @@ FIELDS = {
     "config_selected": "Config Selected", "config_booted": "Config Booted", "next_reboot": "Next Reboot",
     "boot_count": "Boot Count",
 }
+SYSTEM_MAC = re.compile(r"^System MAC:[^\S\n]+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})[^\S\n]*$", re.MULTILINE)
 SLOT_VERSION = re.compile(r"^(Primary|Secondary) ver:[^\S\n]+(\S+)[^\S\n]*\n(?:[^\S\n]+(patch\S+)[^\S\n]*\n)?",
                           re.MULTILINE)
 IMAGE_ROW = re.compile(r"^(\S+)\s+(primary|secondary)\s+(.+?)\s+([0-9]+(?:\.[0-9]+){3})\s+(\S+\.xos)\s+(\S+)\s*$",
@@ -116,6 +117,10 @@ def switch_state(text: str) -> dict:
     if set(slots) != set(PARTITIONS):
         raise _reject("exos_maintenance_unreadable", "show switch does not name the version of both partitions")
     state["versions"] = slots
+    # the hardware identity of the switch (measured on X440-G2: "System MAC:       00:00:5E:00:53:67"); kept apart
+    # from FIELDS (the boot state), None when it is not named exactly once
+    mac = SYSTEM_MAC.findall(text)
+    state["system_mac"] = mac[0].casefold() if len(mac) == 1 else None
     return state
 
 
@@ -148,14 +153,14 @@ def _read(access, command, *, check=False):
     except AccessError as exc:
         timed = "timeout" in str(exc).casefold() or "timed out" in str(exc).casefold()
         raise _reject("exos_maintenance_read_timeout" if timed else "exos_maintenance_unreadable",
-                      "ExtremeXOS maintenance state could not be read (%s)" % command) from None
+                      "Switch Engine maintenance state could not be read (%s)" % command) from None
     except Rejected:
         raise
     except Exception:
         raise _reject("exos_maintenance_unreadable",
-                      "ExtremeXOS maintenance state could not be read (%s)" % command) from None
+                      "Switch Engine maintenance state could not be read (%s)" % command) from None
     if status or "�" in text or exos.cli_error(text) is not None:
-        raise _reject("exos_maintenance_unreadable", "ExtremeXOS refused the maintenance read (%s)" % command)
+        raise _reject("exos_maintenance_unreadable", "Switch Engine refused the maintenance read (%s)" % command)
     return text
 
 
@@ -240,7 +245,7 @@ def restart_preflight(access, spec, state) -> None:
     try:
         dirty = b"*" in access.login_prefix(spec)
     except AccessError:
-        raise _reject("exos_maintenance_unreadable", "the ExtremeXOS unsaved indicator could not be read") from None
+        raise _reject("exos_maintenance_unreadable", "the Switch Engine unsaved indicator could not be read") from None
     if dirty:
         raise _reject("exos_maintenance_unsaved", "the switch has unsaved changes; a restart would lose them")
     if foreign_sessions(_read(access, QUERY_SESSIONS)):
@@ -262,9 +267,9 @@ def _plan(device, action, state, **fields):
 def _support(device, state, action="status"):
     if action not in MEASURED_ACTIONS:
         # no live measurement: untested on every version (as profiles.firmware_support for an unmeasured operation)
-        return {"status": tested.UNTESTED, "platform": "ExtremeXOS", "device_version": state["running"],
+        return {"status": tested.UNTESTED, "platform": "Switch Engine", "device_version": state["running"],
                 "model": state["system_type"], "tested_versions": [], "message": None}
-    return tested.support("ExtremeXOS", state["running"], VERSIONS, model=state["system_type"],
+    return tested.support("Switch Engine", state["running"], VERSIONS, model=state["system_type"],
                           function="maintenance")
 
 
@@ -330,7 +335,7 @@ def run(runtime, device, action, *, server=None, image=None, vr="VR-Mgmt", versi
     from netops_admin.access import operation
 
     if device.platform != "exos" or action not in ACTIONS:
-        raise _reject("exos_maintenance_request_invalid", "maintenance needs an ExtremeXOS device and one of %s"
+        raise _reject("exos_maintenance_request_invalid", "maintenance needs an Extreme Switch Engine (EXOS) device and one of %s"
                       % ", ".join(ACTIONS))
     if confirm is not None and not re.fullmatch(r"[a-f0-9]{64}", confirm):
         raise _reject("exos_maintenance_request_invalid", "the confirmation is not a plan_sha256")
@@ -406,6 +411,16 @@ def run(runtime, device, action, *, server=None, image=None, vr="VR-Mgmt", versi
                 result["return"] = None
                 result["return_note"] = ("no direct return: a restart cannot be undone; the switch boots Image "
                                          "Selected and Config Selected")
+            # admin_gate: an image download, a boot image choice and a restart are maintenance actions; the plan
+            # binds the mode and the basis of the decision
+            try:
+                decision = gate.decide(gate.MAINTENANCE, result["firmware_support"], platform="exos",
+                                       device=device.name, preview=confirm is None)
+            except gate.Refused as refused:
+                return gate.refused_reply(refused, device=device.name, action=action, state=result["state"],
+                                          commands=[plan["command"]])
+            plan["security_modes"] = gate.plan_field(decision)
+            digest = _digest(plan)
             result.update(plan=plan, plan_sha256=digest)
             if confirm is None:
                 return {"result": "ready", **result}

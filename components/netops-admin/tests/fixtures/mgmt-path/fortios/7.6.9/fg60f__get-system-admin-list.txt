@@ -1,0 +1,3 @@
+
+username             local          device                         vdom     profile               remote                 started     
+netops-rw            ssh            wan1:203.0.113.130:22        root     super_admin           203.0.113.36:52436    2026-12-09 06:38:47

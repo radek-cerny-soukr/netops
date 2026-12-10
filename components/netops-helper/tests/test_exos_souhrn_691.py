@@ -45,7 +45,13 @@ def test_common_operational_log_rows_are_complete(public, query):  # noqa: F811
 
 @pytest.mark.parametrize("query", sorted(LEGACY_LOGS))
 @pytest.mark.parametrize("event", ["AAA.authFail", "AAA.LogSsh", "exsshd.KeyAuthFail"])
-def test_failed_ssh_login_preserves_attempted_user_in_output_and_hash(public, query, event):  # noqa: F811
+def test_failed_ssh_login_pseudonymizes_an_unknown_attempted_user_in_output_and_hash(public, query, event):  # noqa: F811
+    """1.0.19: a name of AAA.authFail and exsshd.KeyAuthFail that is no account of the target becomes its stable
+    pseudonym, in the output and in the hash; the rest of the row stays. An AAA.LogSsh failure has no captured line
+    of its own, so it stays as it is (secret-classes.md, Behavior)."""
+    from netops_core import pseudonym
+    from netops_helper import login_pseudonyms
+
     if event == "AAA.authFail":
         rows = EXOSVM_LOG if query == "log_messages" else EXOSVM_WARNINGS
         row = real_row(rows, "<Warn:AAA.authFail>")
@@ -61,9 +67,12 @@ def test_failed_ssh_login_preserves_attempted_user_in_output_and_hash(public, qu
 
     attempted_user = "Fixture.Pass-42@Lab"
     assert f"for user {captured_user} " in row
-    expected = row.replace(captured_user, attempted_user, 1) + "\n"
-    public[1][LEGACY_LOGS[query]] = expected
+    sent = row.replace(captured_user, attempted_user, 1) + "\n"
+    public[1][LEGACY_LOGS[query]] = sent
     result = public[0]("ssh_read", platform=PROFILE, query=query)
+    key = pseudonym.key_for(login_pseudonyms.root_path())
+    expected = sent if event == "AAA.LogSsh" else sent.replace(attempted_user, key.user(attempted_user))
+    assert (attempted_user in expected) is (event == "AAA.LogSsh")
 
     assert result.get("ok") is True
     assert result.get("complete") is not False and result["status"] != "incomplete"

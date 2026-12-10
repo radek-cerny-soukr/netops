@@ -1,0 +1,2 @@
+Interface Ethernet10 detected 0 LLDP neighbors:
+

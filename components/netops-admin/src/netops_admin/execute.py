@@ -27,8 +27,8 @@ from netops_admin import (
     fortios, ios, ios_save, junos_aaa, junos_clear, junos_maintenance, prediction, schema_runtime,
 )
 from netops_admin import exos_aaa, exos_secrets
-from netops_admin import admin_accounts, eos_clear, eos_identity, eos_maintenance, eos_snmp_user, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_webfilter, fortios_tab_wifi, fortios_tables, nxos_clear, oneshot, secret_object
-from netops_admin import fortios_write_scope
+from netops_admin import admin_accounts, eos_clear, eos_identity, eos_maintenance, eos_snmp_user, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_webfilter, fortios_tab_wifi, fortios_tables, nxos_clear, oneshot, port_guard, secret_object
+from netops_admin import fortios_write_scope, gate, public_output
 from netops_admin import exec_fabric_engine, fabric_engine_accounts, fabric_engine_enrollment
 from netops_admin import fabric_engine_execution, fabric_engine_save
 from netops_admin.slots import RESULT_REMOVED, SECRET_CREATE, SECRET_KINDS, SECRET_REMOVE
@@ -406,7 +406,7 @@ def _deliver_notification(runtime, record) -> None:
     try:
         # A retry can outlive the original block or use a journal written before the flag existed.
         blocked = runtime.store.blocked(record["device"]) is not None
-        result = runtime.notifier(junos_aaa.public_document(dict(record, device_blocked=blocked)))
+        result = runtime.notifier(public_output.public_record(dict(record, device_blocked=blocked)))
     except Exception:
         result = "failed"
     outcome = result if result in ("sent", "failed") else "failed"
@@ -726,7 +726,7 @@ def _exos_save_mode(plan) -> str:
     if mode is None:
         mode = EXOS_RUNNING_ONLY if plan["table"] in exec_exos.RUNNING_ONLY else EXOS_SAVED
     if mode not in (EXOS_SAVED, EXOS_RUNNING_ONLY):
-        raise ValueError("unknown ExtremeXOS save mode")
+        raise ValueError("unknown Switch Engine save mode")
     return mode
 
 
@@ -747,6 +747,12 @@ def _persist(runtime, adapter, access, record) -> bool:
         return False
     if saved:
         _step(runtime, record, "configuration_saved")
+        if adapter is exec_exos:
+            # the automatic save after a confirmed change wrote the selected file as exos-save does: remember it for the
+            # admin gate of a later exos-restore (best effort: a file without this record is gated at its restore)
+            from netops_admin import exos_restore
+
+            exos_restore.record_save(runtime, record.get("device"), access)
     return True
 
 
@@ -2285,7 +2291,7 @@ def _action(device, request, action) -> None:
         if request.table in engine.CLEAR_TABLES.get(device.platform, ()) and (
                 request.endpoint_impact is None or device.platform in (*ios.PLATFORMS, "fortios")):
             return
-        raise Rejected(["clear is available for ExtremeXOS and Cisco IOS/IOS XE port-counters, fdb, iparp and neighbor-discovery,"
+        raise Rejected(["clear is available for Extreme Switch Engine (EXOS) and Cisco IOS/IOS XE port-counters, fdb, iparp and neighbor-discovery,"
                         " NX-OS port-counters, mac-address-table, ip-arp and ipv6-neighbor,"
                         " Junos port-counters, fdb, arp, neighbor-discovery and bgp-neighbor-refresh,"
                         " EOS port-counters, mac-address-table, ip-arp, ipv6-neighbor and bgp-refresh,"
@@ -2302,7 +2308,7 @@ def _action(device, request, action) -> None:
     if device.platform == "exos" and (request.table, action) in (
             ("inline-power", "poe-cycle"), (engine.exos.BOUNCE_TABLE, "port-bounce")):
         if request.op != "update" or request.changes != {"admin-state": "disabled"}:
-            raise Rejected(["ExtremeXOS cycles require update with admin-state=disabled"],
+            raise Rejected(["Switch Engine cycles require update with admin-state=disabled"],
                            reason_codes=["action_unsupported"])
         return
     if owner == action and device.platform in ios.PLATFORMS and action is not None:
@@ -2450,7 +2456,11 @@ def _refused_support(device, request) -> dict:
         profile = load_profiles().get(("exos", table))
         if profile is None:
             return {}
-        support = firmware_support(profile, firmware_warnings.observed_version(device.name))
+        version = firmware_warnings.observed_version(device.name)
+        if profile.action and version and device.firmware == version.partition("-patch")[0]:
+            # A ready port action uses the configured release after checking it against show version.
+            version = device.firmware
+        support = firmware_support(profile, version, model=model)
     return {"firmware_support": dict(support, model=support.get("model") or model)}
 
 
@@ -2518,6 +2528,8 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
                 _measurement_target(prepared[1], "undo" if undo else "apply")
             # the current leases of a DHCP address range, read for the preview only (never bound into the plan)
             leases = exec_fortios.preview_leases(prepared[0], prepared[4]) if adapter is exec_fortios else None
+        except gate.Refused as exc:
+            return gate_refused(device, exc), True
         except Rejected as exc:
             if isinstance(exc, secret_object.VaultValueInPlan):
                 runtime.audit.event("preview-rejected", device=device.name, platform=device.platform,
@@ -2778,7 +2790,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 exc, (AccessError, TimeoutError)):
             exec_junos.admin_profile_read_failure(exc)
         if adapter is exec_exos and request.table == "vlan" and isinstance(exc, (AccessError, OSError, EOFError)):
-            raise StateUnreadable(["the ExtremeXOS VLAN preflight could not read the device"]) from None
+            raise StateUnreadable(["the Switch Engine VLAN preflight could not read the device"]) from None
         if adapter is exec_nxos and isinstance(exc, AccessError) and (
                 saving or request.table in engine.nxos.SERVICE_TABLES):
             raise exec_nxos.service_read_error(exc, saving=saving) from None
@@ -2944,6 +2956,9 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                  ports=ports, undo=undo, device=device.name, undo_plan=undo_plan,
                                  manual_policy_uuid=manual_uuid, live_fortiadc_snmp=adapter is exec_fortiadc,
                                  vdom=getattr(device, "vdom", None), snmp_notify=snmp_notify,
+                                 defer_fortios_tagged_check=(adapter is exec_fortios and action is not None
+                                     and (not device.check_address or device.check_address == device.address)
+                                     and gate.modes(device.name)[gate.AXIS] == gate.ENFORCE),
                                  # the SysName of show switch: the name in effect on a switch with its factory name
                                  **({"exos_sysname": hostname}
                                     if adapter is exec_exos and request.table == exos_services.NAME else {}),
@@ -2973,6 +2988,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 raise Rejected(["the original API administrator operation has no starting checksum"],
                                reason_codes=["undo_not_applicable"])
             plan["api_return_checksum"] = undo_plan["api_checksum"]
+    # admin_gate: right after firmware_support is known from the fresh identity read, before the approvable plan of a
+    # preview and before the first write of an apply
+    _gate(device, plan, _gate_kind(plan, undo=undo, enrolling=enrolling, transaction=transaction, batch=batch,
+                                   scoped=scoped, action=action), preview=missing is not None)
     if adapter is exec_fortiadc and clear_target is None:
         audited = _fortiadc_audit_read(access)
         fortiadc_healthcheck.check_audit_references(audited, plan)
@@ -2993,10 +3012,16 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                            reason_details=[{"code": "plan_changed", "expected": expected_plan,
                                             "actual": engine.plan_digest(early)}])
     try:
-        reasons = [] if saving or clear_target or batch or cisco_snmp or cisco_action or eos_operation else adapter.plan_prechecks(
-            access, device, plan, before_text,
-            **({"preview_details": wireless_details} if wireless_details is not None else {}),
-            **({"undo": True} if undo and adapter in (exec_ios, exec_eos, exec_fortiadc, exec_exos, exec_nxos) else {}))
+        # admin_gate enforce: the port check of a one-shot action decides on the facts these prechecks read
+        with port_guard.observing() as port_facts:
+            try:
+                reasons = [] if saving or clear_target or batch or cisco_snmp or cisco_action or eos_operation else adapter.plan_prechecks(
+                    access, device, plan, before_text,
+                    **({"preview_details": wireless_details} if wireless_details is not None else {}),
+                    **({"undo": True} if undo and adapter in (exec_ios, exec_eos, exec_fortiadc, exec_exos, exec_nxos) else {}))
+            except Rejected as exc:
+                port_guard.before_consent(plan, port_facts, exc)
+                raise
         if "api_return_checksum" in plan:
             original = runtime.store.operation(undo_plan.get("safeguard_id"))
             checksum = (original or {}).get("api_after_checksum")
@@ -3006,6 +3031,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             if checksum != plan["api_checksum"]:
                 raise Rejected(["the current API administrator checksum differs from the verified original result"],
                                reason_codes=["plan_changed"])
+        if not reasons:
+            port_guard.enforce(plan, port_facts)
         if plan.get("oneshot"):
             plan["oneshot"] = oneshot.with_neighbor_return(plan["oneshot"], plan)
         if endpoint_neighbors.approved_switch(plan):
@@ -3096,7 +3123,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                            **({"reason_codes": ["undo_identity_mismatch"]} if scoped else {}))
     if undo_plan and "exos_acl_file_sha256" in plan:
         if plan["exos_acl_file_sha256"] != undo_plan.get("exos_acl_file_sha256"):
-            engine.exos_acl.unsafe("ExtremeXOS policy file changed since the original attachment operation")
+            engine.exos_acl.unsafe("Switch Engine policy file changed since the original attachment operation")
     if device.platform == "exos" and action in CYCLE_KINDS and not plan.get("oneshot"):
         plan["cycle_action"] = action
     if device.platform == "exos" and plan["op"] != "save" and "batch_steps" not in plan:
@@ -3272,6 +3299,78 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
 SAVE_PREVIEW_REQUIRED = {"eos": "eos_save_preview_required", "nxos": "nxos_save_preview_required",
                          "ios": "ios_save_preview_required", "iosxe": "ios_save_preview_required",
                          "exos": "exos_save_preview_required"}
+
+
+def _gate_kind(plan, *, undo, enrolling, transaction, batch, scoped, action):
+    """The operation kind of a plan in the closed classification of the gate (gate.PIPELINE)."""
+    if undo:
+        return gate.UNDO
+    if enrolling:
+        return gate.ENROLL
+    if transaction:
+        return gate.SCHEMA
+    if batch:
+        return gate.BATCH
+    op = plan.get("op")
+    kind = gate.OPERATIONS.get(op)
+    if kind == gate.SAVE:
+        return gate.SAVE
+    if action is not None or plan.get("oneshot"):
+        return gate.ONESHOT
+    if scoped:
+        return gate.CLEAR
+    # every op has an explicit entry in gate.OPERATIONS; a new op without one stays unclassified
+    return kind if kind is not None else "op:%s" % op
+
+
+def _gate_support(plan, kind):
+    """firmware_support that the gate decides on. A schema transaction is calibrated by the operator for the build and
+    has no firmware_support of its own: NetOps has not verified it (untested, tested_versions empty)."""
+    if kind == gate.SCHEMA:
+        return {"status": tested.UNTESTED if plan.get("firmware") else tested.UNKNOWN,
+                "device_version": plan.get("firmware"), "tested_versions": []}
+    return plan.get("firmware_support")
+
+
+def gate_plan(device, plan, kind, *, preview, digest, support=None):
+    """Decide the gate of a fresh plan; a gated plan binds the mode and the basis of the decision in plan_sha256
+    (digest: the plan_sha256 function of the plan format).
+
+    A refused preview raises gate.Refused with the plan (firmware_support and commands for information, no
+    plan_sha256); a refused apply raises Rejected before any write."""
+    if gate.classification(kind) == gate.NOT_GATED:
+        return None
+    decision = gate.evaluate(kind, plan.get("firmware_support") if support is None else support,
+                             platform=device.platform, device=device.name)
+    if decision["gate"] != gate.ALLOWED:
+        if preview:
+            raise gate.Refused(decision, plan, kind)
+        raise gate.refusal(decision, kind)
+    plan[engine.SECURITY_MODES] = gate.plan_field(decision)
+    plan["plan_sha256"] = digest(plan)
+    return decision
+
+
+def _gate(device, plan, kind, *, preview):
+    return gate_plan(device, plan, kind, preview=preview, support=_gate_support(plan, kind),
+                     digest=schema_runtime.digest if kind == gate.SCHEMA else engine.plan_digest)
+
+
+def gate_refused(device, exc) -> dict:
+    """The reply of a preview that the gate refused: no plan_sha256, the plan for information only."""
+    plan = exc.plan
+    return {
+        "result": "refused", "device": device.name, "reasons": list(exc.reasons),
+        "reason_codes": list(exc.reason_codes), "reason_details": list(exc.reason_details),
+        "platform": plan.get("platform"), **({"vdom": plan["vdom"]} if "vdom" in plan else {}),
+        "firmware": plan.get("firmware"),
+        "firmware_support": _support_model(plan, device) if "firmware_support" in plan
+        else _gate_support(plan, gate.SCHEMA),
+        "table": plan.get("table"), "op": plan.get("op"), "key": plan.get("key"),
+        "commands": list(plan.get("commands") or []),
+        **({"operations": [{field: step[field] for field in ("table", "op", "key", "commands", "firmware_support")
+                            if field in step} for step in plan["batch_steps"]]} if "batch_steps" in plan else {}),
+    }
 
 
 def _plan_required(device, request, expected_plan, *, undo=False, enrolling=False) -> None:
@@ -3597,14 +3696,14 @@ def _execute_save(runtime, access, record):
 def _execute_exos_save(runtime, access, record):
     plan, spec = record["plan"], _spec(record)
     if record["foreign_sessions"] != 0:
-        return _finish(runtime, record, "rejected", "Other ExtremeXOS sessions are present or unreadable",
+        return _finish(runtime, record, "rejected", "Other Switch Engine sessions are present or unreadable",
                        reason_code="exos_save_sessions")
     try:
         exos_save.prewrite(access, spec, plan)
     except Rejected as exc:
         return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
     except Exception:
-        return _finish(runtime, record, "rejected", "ExtremeXOS could not recheck the approved save",
+        return _finish(runtime, record, "rejected", "Switch Engine could not recheck the approved save",
                        reason_code="exos_save_diff_unreadable")
     _step(runtime, record, "change_start")
     try:
@@ -3617,8 +3716,13 @@ def _execute_exos_save(runtime, access, record):
         return _finish(runtime, record, "unknown", exc.reasons[0])
     except Exception:
         _step(runtime, record, "postcheck_failed", "save acceptance or readback unavailable")
-        return _finish(runtime, record, "unknown", "ExtremeXOS save acceptance or readback is unverified")
+        return _finish(runtime, record, "unknown", "Switch Engine save acceptance or readback is unverified")
     _step(runtime, record, "postcheck_passed")
+    # the saved file with the switch identity and the running build, for the admin gate of a later exos-restore
+    # (best effort: a file without this record is gated at its restore)
+    from netops_admin import exos_restore
+
+    exos_restore.record_save(runtime, record["device"], access, plan["predicted"]["after"]["selected"])
     return _finish(runtime, record, "confirmed")
 
 
@@ -5891,11 +5995,21 @@ def _unblock_check(runtime, device):
     if (plan.get("oneshot") or cisco_tracking_profiles.ios_vrrp(device.platform, plan["table"])
             or (device.platform == "eos" and plan["table"] in (eos_l2.STP_PORT, eos_l2.STP_VLAN))):
         expected = engine.check_view(plan, expected)
-    if seen != expected:
+    if seen != expected and not _released_state(plan, seen, expected):
         raise Rejected(["the check account sees the object in another state than the write account (%s side of"
                         " operation %s)" % (side, record["change_id"])], reason_codes=["unblock_state_unverified"])
     state = plan["predicted"][side]
     return blocked, record, side, state, unblock_digest(device.name, blocked, record, side, state)
+
+
+def _released_state(plan, seen, expected) -> bool:
+    """A FortiOS plan of Admin 1.0.18 or earlier predicted its object over the public text of 1.0.18, which showed a
+    webhook path token, a JSON integration key and the FortiToken activation code; the check account reads them masked
+    (docs/security/redaction-versions.md, rule 4). engine.observed_side compared the device with the plan (over
+    Public.released too, with the secret tags), so the two states are compared in their public form."""
+    return (plan.get("platform") == "fortios" and "snapshot_input" in plan
+            and (1, 0, 14) <= engine._admin_version(plan.get("admin_version")) < engine.RELEASED_VALUE_RULES_UNTIL
+            and public_output.project(seen) == public_output.project(expected))
 
 
 def _unblock_answer(device, checked) -> dict:
@@ -5909,7 +6023,8 @@ def _unblock_answer(device, checked) -> dict:
         "operation_reason": record.get("reason"),
         "table": plan.get("table"), "op": plan.get("op"), "key": plan.get("key"),
         "observed": side,
-        "object": state,
+        # the stored state of the plan in its public form: a plan of 1.0.18 can hold a value that 1.0.19 masks
+        "object": public_output.project(state),
         "unblock_sha256": digest,
         "effect": ("lifts only the block; the operation stays %s and is not confirmed, the device keeps the %s state,"
                    " the account baseline and undelivered notifications are kept" % (record.get("result"), side)),

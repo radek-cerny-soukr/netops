@@ -5,7 +5,7 @@ import json
 
 from netops_core.port_protection import port_name as port_name, port_protected as port_protected
 
-from netops_admin import endpoint_neighbors, profiles, slots
+from netops_admin import endpoint_neighbors, port_guard, profiles, slots
 from netops_admin.errors import Rejected
 
 
@@ -249,9 +249,15 @@ def recheck(access, device, adapter, plan):
     fresh = dict(plan, prechecks=list(plan["prechecks"]))
     for field in ("cycle_state", "port_impact"):
         fresh.pop(field, None)
-    reasons = adapter.plan_prechecks(access, device, fresh, text)
+    with port_guard.observing() as facts:
+        try:
+            reasons = adapter.plan_prechecks(access, device, fresh, text)
+        except Rejected as exc:
+            port_guard.before_consent(fresh, facts, exc)
+            raise
     if reasons:
         raise Rejected(reasons)
+    port_guard.enforce(fresh, facts)
     if any(fresh.get(field) != plan.get(field) for field in ("cycle_state", "port_impact")):
         raise Rejected(["port usage changed after preflight"], reason_codes=["plan_changed"])
 
@@ -380,9 +386,12 @@ def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=No
         baseline = driver.oneshot_prepare(access, plan)
         before = driver.oneshot_baseline(plan, baseline)
         if plan["platform"] == "fortios" and not reset:
-            if before != plan["cycle_state"]:
+            approved = plan["cycle_state"]
+            if any(approved.get(field) != value for field, value in before.items()):
                 raise Rejected(["the port state changed after preflight"], reason_codes=["plan_changed"])
-            driver.switch_port_preflight(access, plan, state=before)
+            before = driver.switch_port_preflight(access, plan, state=before)
+            if before != approved:
+                raise Rejected(["the port state changed after preflight"], reason_codes=["plan_changed"])
     except Exception as exc:
         execute._step(runtime, record, "action_preflight_failed", type(exc).__name__)
         code = next(iter(exc.reason_codes), "state_unreadable") if isinstance(exc, Rejected) else "state_unreadable"

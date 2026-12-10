@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 
-from netops_admin import audit, enrollment, fortiadc, fortiadc_plan
+from netops_admin import audit, enrollment, fortiadc, fortiadc_plan, gate
 from netops_admin.errors import Rejected
 from netops_admin.fortiadc import CERT_NAME, CERT_TABLE
 from netops_core.fortiadc_https import Management, RequestError
@@ -134,10 +134,16 @@ def import_certificate(runtime, device, name, certificate_path, key_path, confir
                         "certificate_sha256": hashlib.sha256(certificate).hexdigest()}
                 if role == "primary":
                     plan["fortiadc_ha_role"] = role
+                measured = support("FortiADC", firmware, ("7.6.7 build0676",), function="Admin certificate import")
+                # admin_gate: the import creates a new object (a change): in the preview and before the first write
+                try:
+                    decision = gate.decide(gate.CHANGE, measured, platform=device.platform, device=device.name,
+                                           preview=confirm is None)
+                except gate.Refused as refused:
+                    return gate.refused_reply(refused, device=device.name, name=name, firmware=firmware)
+                plan["security_modes"] = gate.plan_field(decision)
                 digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
-                result = {"result": "ready", "plan_sha256": digest, **plan,
-                          "firmware_support": support("FortiADC", firmware, ("7.6.7 build0676",),
-                                                      function="Admin certificate import")}
+                result = {"result": "ready", "plan_sha256": digest, **plan, "firmware_support": measured}
                 if confirm is None:
                     return result
                 if not compare_digest(digest, confirm):

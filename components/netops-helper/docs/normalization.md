@@ -1,6 +1,6 @@
 # Shared identity and normalization (1.0.8)
 
-Every fresh SSH catalogue read on EXOS, IOS, IOS XE, NX-OS, EOS and Junos first
+Every fresh SSH catalogue read on Extreme Switch Engine (EXOS), IOS, IOS XE, NX-OS, EOS and Junos first
 runs the existing `version` template (`show version`, with the fixed `| no-more`
 suffix on Junos). No terminal setting changes or JSON fallback are introduced.
 Only the operating system is verified: its signature and version must parse. IOS and
@@ -35,12 +35,12 @@ from allowed VLANs is null. Tagged membership uses the allowed list rather than
 only active or STP-forwarding VLANs, excludes the carried native VLAN, and does
 not promise that traffic is forwarding. Junos logical units stay distinct; the
 ELS Tagging column and numeric TAG supply membership, and DN marks a down port.
-EXOS Tag/Untag sections are joined across VLANs, including wrapped port lists;
+Switch Engine Tag/Untag sections are joined across VLANs, including wrapped port lists;
 a port with tagged members is trunk, its untagged member is native, otherwise
-it is access. The EXOS active flag establishes up; absence of that flag alone
+it is access. The Switch Engine active flag establishes up; absence of that flag alone
 does not establish physical down (the enabled `ports` read supplies that).
 Access/native nulls are legitimate for the other modes. Missing membership or
-link state keeps coverage incomplete. No configured routed VLAN turns an EXOS
+link state keeps coverage incomplete. No configured routed VLAN turns a Switch Engine
 physical switch port into a routed port.
 
 The normalized tables of `switch_read` and the readers of `locate_endpoint` follow
@@ -69,7 +69,7 @@ no uptime or serial is guessed. A conflicting descriptive field becomes null wit
 `identity_<field>_ambiguous` warning. On Junos, a virtual chassis or dual-RE reply
 (`fpc0:`/`re0:` blocks) is read from the first member block. NX-OS `model` is the SKU
 only (`C9336C-FX2`, `Nexus5548`). Fixed implicit identity supplements use the same
-catalogue and run only when the query is in the target's `enabled_queries`: EXOS
+catalogue and run only when the query is in the target's `enabled_queries`: Switch Engine
 `switch`, EOS `hostname`, Junos `hardware` and `uptime`. A supplement that is not
 enabled is skipped with the warning `identity_source_<query>_not_enabled` and the
 field stays a coverage gap. A failed supplement (denied, unsupported, timeout, ...)
@@ -99,7 +99,7 @@ retain that behavior.
 The narrow table exception applies in `normalized_query`, `switch_read` and
 `locate_endpoint` only to `permission_denied`, `unsupported` and `not_applicable`
 when the parser returns data rows. It never overrides `transport_error` or a
-nonzero rc that would fail without the refusal-like line (including EXOS 250
+nonzero rc that would fail without the refusal-like line (including Switch Engine 250
 with an error marker). The parser treats that line as ordinary unknown data:
 status is `unparsed` when unknown lines remain, otherwise `ok`. Coverage is
 incomplete and `coverage.warnings` and `warnings` contain
@@ -130,7 +130,7 @@ plus no profile at rc 0/1/250, with three `command` variants. Linux network capt
 Refusal detection matches `1fad86c` on every capture. The retained pager rule
 necessarily changes two complete Junos ELS logs (`log_messages` and
 `log_interactive_commands`): `truncated` → `ok` at rc 0, and to `transport_error`
-at rc 1/250, except EXOS rc 250 which is `ok` under its historical success rule.
+at rc 1/250, except Switch Engine rc 250 which is `ok` under its historical success rule.
 These 72 raw status differences are separate from the parsed-table exception.
 Raw `ssh_read` already removed this Junos artifact before classification; the
 product correction now also removes its standalone line and following blank
@@ -145,7 +145,7 @@ and check real refusal shapes on every profile.
 | `empty` | No output/records were returned |
 | `not_applicable` | Adapter establishes that the feature does not apply, including a protocol that is not configured (`% BGP not active`, Junos `BGP is not running`, `warning: lacp subsystem not running - not needed by configuration.`) |
 | `unsupported` | Device reports an unavailable command/feature: `% Incomplete command`, `% Ambiguous command`, NX-OS `% Invalid command`, `% Invalid input` on EOS, Junos `unknown command` |
-| `permission_denied` | Explicit CLI/AAA refusal (`% Authorization failed/denied`, `% Permission denied`, Junos `error: permission denied`, EXOS permission text), and on IOS/IOS XE the `% Invalid input` that a read-only view gives for a hidden command and `Line has invalid autocommand`; because an IOS/IOS XE image without the command (a router image without switching commands) answers the same way, such a result carries `hint`: the command was refused by the account or does not exist on this image |
+| `permission_denied` | Explicit CLI/AAA refusal (`% Authorization failed/denied`, `% Permission denied`, Junos `error: permission denied`, Switch Engine permission text), and on IOS/IOS XE the `% Invalid input` that a read-only view gives for a hidden command and `Line has invalid autocommand`; because an IOS/IOS XE image without the command (a router image without switching commands) answers the same way, such a result carries `hint`: the command was refused by the account or does not exist on this image |
 | `unparsed` | Output contains unknown lines (including protected refusal-like lines) or identity cannot be verified |
 | `truncated` | Capture is incomplete: capture limit, or a pager prompt (`--More--`, `---(more N%)---`, `Press <SPACE> to continue`) at the end of the capture, including one appended to the final data line without a following newline; a standalone final prompt may have trailing blank lines, and a marker followed by later data does not count. A page boundary of a complete capture is not `truncated` |
 | `timeout` | Read deadline elapsed |
@@ -162,7 +162,7 @@ adapters with positive evidence; an empty result does not imply it.
 `normalization.normalize_port` produces a canonical name, parent (`physical`),
 logical unit and aggregate flag. Gi/GigabitEthernet, Eth/Ethernet and
 Po/Port-channel/Port-Channel aliases compare equally; Junos `ge-0/0/1.0` remains distinct from
-`ge-0/0/1`, and EXOS `1:5` stays intact. LAG, ae and Port-channel numbers across
+`ge-0/0/1`, and Switch Engine `1:5` stays intact. LAG, ae and Port-channel numbers across
 vendors are not assumed equivalent. This module normalizes observed values;
 existing platform-specific command argument validators remain authoritative.
 The result has `kind`: `physical`, `aggregate` or `other`. Besides Gi/Fa/Te, the
@@ -200,7 +200,7 @@ without a known equivalent can pass through as described below.
 | Field | Canonical values / mapping |
 |---|---|
 | Route `protocol` | known names in lower case; `direct` → `connected`, `is-is` → `isis`, `ospf3` (Junos) and `ospfv3` (NX-OS) and EOS `O3` → `ospf`; NX-OS process suffixes such as `ospf-1` and `ospfv3-1` are removed |
-| OSPF `state` | `down`, `attempt`, `init`, `2way`, `exstart`, `exchange`, `loading`, `full`; EOS `2 WAYS`, IOS/XE and EXOS `2WAY`, NX-OS `TWOWAY` and Junos `2Way` → `2way` (DR roles remain separate) |
+| OSPF `state` | `down`, `attempt`, `init`, `2way`, `exstart`, `exchange`, `loading`, `full`; EOS `2 WAYS`, IOS/XE and Switch Engine `2WAY`, NX-OS `TWOWAY` and Junos `2Way` → `2way` (DR roles remain separate) |
 | OSPF `role` | `DR`, `BDR`, `DROTHER`, or null when absent |
 | BGP `state` | `Idle`, `Connect`, `Active`, `OpenSent`, `OpenConfirm`, `Established`; `Idle(admin)` and `Idle(prefixlimit)` retain the reason: IOS/IOS XE/NX-OS `Idle (Admin)` → `Idle(admin)`, `Idle (PfxCt)` → `Idle(prefixlimit)`, NX-OS `Shut (Admin)` → `Idle(admin)` (case-insensitive; compact spellings also accepted); numeric prefix counts and `Estab`/`Establ` mean `Established` |
 | LAG `protocol` | `lacp` → `LACP`, `pagp` → `PAgP`, `static` → `Static` (case-insensitive); `-` and `none` → null |
@@ -209,11 +209,11 @@ without a known equivalent can pass through as described below.
 | STP `role` | `designated`, `root`, `alternate`, `backup`, `master`, `disabled`, `boundary` |
 | STP `state` | `forwarding`, `blocking`, `learning`, `listening`, `discarding`, `disabled`, `broken` |
 | Interface `oper_status` | `up`, `down`; Linux also preserves `unknown`, `dormant`, `lowerlayerdown`, `notpresent` and `testing` |
-| IP interface (`ip_interface`) fields | `interface`: shared port normalizer (`Gi0/1.10` → `GigabitEthernet0/1.10`); Linux, EXOS VLAN and FortiOS names retain their spelling. `ip`: one IPv4 address per record, or IPv4/IPv6 on Linux; `prefix_length`: 0–32 (0–128 for IPv6), null without a mask (IOS/IOS XE/NX-OS without the connected interface route; Junos without `/n`); `vlan_id`: SVI VLAN (`Vlan10`, `irb.10`) or EXOS tag of the same-named VLAN, null for subinterfaces, FortiOS VLAN interfaces and Linux; `admin_status`, `oper_status`: `up`/`down`, plus the Linux operational states above (IOS `administratively down`, EOS `admin down`, NX-OS `admin-down`, EXOS without flag `E` → admin `down`; Protocol, `protocol-` or EXOS flag `U` → oper). FortiOS `status` is configured state; `oper_status` is null. `vrf`: NX-OS VRF heading only, null elsewhere |
+| IP interface (`ip_interface`) fields | `interface`: shared port normalizer (`Gi0/1.10` → `GigabitEthernet0/1.10`); Linux, Switch Engine VLAN and FortiOS names retain their spelling. `ip`: one IPv4 address per record, or IPv4/IPv6 on Linux; `prefix_length`: 0–32 (0–128 for IPv6), null without a mask (IOS/IOS XE/NX-OS without the connected interface route; Junos without `/n`); `vlan_id`: SVI VLAN (`Vlan10`, `irb.10`) or Switch Engine tag of the same-named VLAN, null for subinterfaces, FortiOS VLAN interfaces and Linux; `admin_status`, `oper_status`: `up`/`down`, plus the Linux operational states above (IOS `administratively down`, EOS `admin down`, NX-OS `admin-down`, Switch Engine without flag `E` → admin `down`; Protocol, `protocol-` or Switch Engine flag `U` → oper). FortiOS `status` is configured state; `oper_status` is null. `vrf`: NX-OS VRF heading only, null elsewhere |
 
 Unknown-value handling depends on the accepted command layout:
 
-- On ExtremeXOS, `ospf_neighbor` defaults to IPv4 and uses `ospf_neighbors`.
+- On Switch Engine, `ospf_neighbor` defaults to IPv4 and uses `ospf_neighbors`.
   Select `address_family: ipv6` for `ospfv3_neighbors`. OSPFv3 reports a
   dotted-decimal router ID and leaves the IPv6 neighbor `address` null.
   `bgp_peer` uses `bgp_summary` and returns IPv4 peer addresses with
@@ -223,7 +223,7 @@ Unknown-value handling depends on the accepted command layout:
 - Route protocols are not merged when there is no known equivalent. IOS/IOS XE
   detail lookups take the first word and lowercase it; EOS route-code fallbacks and
   Junos detail lookups lowercase the protocol; NX-OS lowercases and takes the text
-  before the first `-` (with `is-is` / `is-is-<process>` mapped to `isis`). EXOS
+  before the first `-` (with `is-is` / `is-is-<process>` mapped to `isis`). Switch Engine
   preserves an unknown origin code exactly. Junos whole-table entries and IOS route
   codes must be recognized; an unknown one is reported in `unparsed`.
 - IOS/IOS XE populated IPv6 detail lookups (`Routing entry for`, `Known via`,
@@ -255,13 +255,13 @@ Unknown-value handling depends on the accepted command layout:
   from recognized layout fields and flags, not arbitrary text passthrough.
 
 Blocking and discarding keep their reported STP meaning. Missing values stay null;
-no state is inferred from an absent row. EXOS `aggregate` reports only `name` and
+no state is inferred from an absent row. Switch Engine `aggregate` reports only `name` and
 `member_count`, so it provides no LACP member state. These operational record
 schemas have no `raw_*` fields; the captured source text retains the vendor spelling
 and its source hash. Value mapping does not change result-status classification.
 
 EOS LLDP discovery/change ages accept `H:MM:SS` and `N day(s), H:MM:SS`;
-these metadata lines do not reduce neighbor coverage. EXOS direct/connected
+these metadata lines do not reduce neighbor coverage. Switch Engine direct/connected
 routes normalize the local VLAN Gateway address to `next_hop: null`, preserve
 the VLAN in `interface` and report `protocol: connected`; routed next hops
 remain addresses.
@@ -273,7 +273,7 @@ For an empty IOS / IOS XE IPv4 route lookup, `source: longest_prefix_from_table`
 are integer cumulative counters since the last device counter reset; zero is
 measured and `null` means absent. RX/TX totals are used only when printed:
 subcategories can overlap and are never summed. `crc` maps FCS/FCS-Err on
-EOS/Cisco, Rx Crc on EXOS and receive CRC/Align on Junos (including alignment
+EOS/Cisco, Rx Crc on Switch Engine and receive CRC/Align on Junos (including alignment
 errors). `last_flap` preserves the device timestamp and relative age as text,
 including `Never`; no absolute time is invented. `link_flaps` and
 `carrier_transitions` remain distinct; absent counters stay `null`. Fields other
@@ -354,7 +354,7 @@ NX-OS `Eth1/1` becomes `Ethernet1/1`. The `interface` filters of `port_vlan`,
 `ip_interface` and `interface_errors` accept either short or long spelling and
 compare the same canonical value after capture classification. This is local
 normalization; command-slot authorization remains unchanged. Vendor-specific
-names such as NX-OS `mgmt0`, Junos `ge-0/0/0.0` and EXOS VLAN names retain their
+names such as NX-OS `mgmt0`, Junos `ge-0/0/0.0` and Switch Engine VLAN names retain their
 identity. Source text and hashes keep the original spelling.
 
 Failed normalized transport reads carry an allowlisted `error_code` (`unreachable`, `timeout`, `dns`, `connection_refused`, `host_key_unavailable`, `host_key_mismatch`, `negotiation`, `auth`, `auth_method_unsupported`, `disconnected`, `output_limit`, `exit_status` or `transport_failure`) and the fixed advice of that class in `error`, in the result and in locate `missing`, with the same class in per-read audit `detail`, without exception or device text; a host key that cannot be read is followed by one credential-free SSH probe, so a host that does not answer is `unreachable`, `timeout` or `connection_refused` and only a host that answered without a usable key is `host_key_unavailable`; an enrolled LLDP neighbor matched by alias, verified sysName/hostname or enrolled management address yields `endpoint_not_seen_on_neighbor_target` instead of `edge_beyond_enrolled_targets` when no endpoint edge is observed.

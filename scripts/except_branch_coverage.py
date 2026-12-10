@@ -7,21 +7,28 @@ are, how many the suite entered and the lines of those it never entered. A handl
 as entered when the first statement of its body ran. The run fails when the coverage of a
 module or of the component falls below the floor recorded in except_branch_coverage.json,
 so a change can never lower it; --min overrides the component floor, --report-only prints
-without judging and --write-baseline records the measured floors.
+without judging and --write-baseline records the measured floors. --jobs N (or
+NETOPS_EXCEPT_COVERAGE_JOBS) runs the test modules of a component in N pytest processes under
+the same coverage configuration, each with its own TMPDIR and HOME, and combines their data;
+the default of one process runs the suite in a single pytest session. When the suite fails,
+the failed tests of all processes are printed.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).with_suffix(".json")
@@ -31,7 +38,15 @@ MODULES = {
     "netops-helper": ("netops_helper/proxy.py", "netops_helper/engine.py"),
     "netops-core": ("netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py"),
 }
-PYTEST = ("-m", "pytest", "-q", "-p", "no:cacheprovider")
+PYTEST = ("-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider")
+SUMMARY_LINES = 60
+JOBS_ENVIRONMENT = "NETOPS_EXCEPT_COVERAGE_JOBS"
+# Test modules that start subprocesses under a fixed timeout which a parallel measurement can
+# exceed: they run after the other modules of their component, one at a time.
+ALONE = {
+    "netops-helper": ("tests/test_cli_closed_output.py", "tests/test_proxy_contracts.py"),
+    "netops-admin": ("tests/test_malformed_inputs.py",),
+}
 
 
 @dataclass
@@ -111,7 +126,84 @@ def read_parallel_data(component: str, directories: list[Path], data: Path) -> l
     return results
 
 
-def measure(component: str, pytest_args: list[str], log) -> tuple[list[ModuleResult], int]:
+def failed_tests(output: str) -> list[str]:
+    """The FAILED and ERROR lines of the short test summary of pytest."""
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
+        if "short test summary info" in line:
+            return [entry for entry in lines[index + 1:] if entry.startswith(("FAILED ", "ERROR "))]
+    return []
+
+
+def _test_modules(component_root: Path) -> list[str]:
+    return sorted("tests/" + path.name for path in (component_root / "tests").glob("test_*.py"))
+
+
+def _combined_status(statuses: list[int]) -> int:
+    failed = [status for status in statuses if status not in (0, 5)]
+    if failed:
+        return 1 if 1 in failed else failed[0]
+    return 0 if 0 in statuses else 5
+
+
+def _run_module(module: str, command: list[str], component_root: Path, environment: dict,
+                logs: Path, temporary: Path) -> tuple[str, int]:
+    # A short private directory: sockets below TMPDIR must fit the AF_UNIX path limit, and
+    # HOME must not lie inside TMPDIR.
+    private = Path(tempfile.mkdtemp(prefix="x", dir=temporary))
+    try:
+        for name in ("t", "h"):
+            (private / name).mkdir()
+        log = logs / (Path(module).stem + ".log")
+        with log.open("w", encoding="utf-8") as output:
+            completed = subprocess.run(
+                [*command, "--basetemp", str(private / "p"), module], cwd=component_root,
+                env=dict(environment, TMPDIR=str(private / "t"), HOME=str(private / "h")),
+                stdout=output, stderr=subprocess.STDOUT, check=False,
+            )
+        return module, completed.returncode
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+
+
+def _run_parallel(component: str, command: list[str], component_root: Path, environment: dict,
+                  workspace: Path, jobs: int, log) -> tuple[int, list[str]]:
+    """Each test module in its own pytest process, `jobs` at a time; returns the status and the failures."""
+    logs = workspace / "logs"
+    logs.mkdir()
+    temporary = Path(tempfile.gettempdir())
+    modules = _test_modules(component_root)
+    alone = [module for module in ALONE.get(component, ()) if module in modules]
+    pooled = sorted((module for module in modules if module not in alone),
+                    key=lambda module: (-(component_root / module).stat().st_size, module))
+    statuses: dict[str, int] = {}
+    started = time.monotonic()
+
+    def done(module: str, status: int) -> None:
+        statuses[module] = status
+        print("except_branch_coverage: %s: [%d/%d] %s pytest exit %d (%d s)" % (
+            component, len(statuses), len(modules), module, status, time.monotonic() - started),
+            file=sys.stderr, flush=True)
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(_run_module, module, command, component_root, environment, logs, temporary)
+                   for module in pooled]
+        for future in as_completed(futures):
+            done(*future.result())
+    for module in alone:
+        done(*_run_module(module, command, component_root, environment, logs, temporary))
+    failures = []
+    for module in modules:
+        text = (logs / (Path(module).stem + ".log")).read_text(encoding="utf-8", errors="replace")
+        if log is not None:
+            log.write("==> %s (pytest exit %d)\n%s\n" % (module, statuses[module], text))
+        if statuses[module] not in (0, 5):
+            failures.extend(failed_tests(text) or ["%s: pytest exit %d" % (module, statuses[module])])
+    return _combined_status(list(statuses.values())), failures
+
+
+def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs: int = 1
+            ) -> tuple[list[ModuleResult], int, list[str]]:
     import coverage
 
     component_root = ROOT / "components" / component
@@ -121,15 +213,24 @@ def measure(component: str, pytest_args: list[str], log) -> tuple[list[ModuleRes
         data = workspace / ".coverage"
         rc = _coverage_config(workspace, package)
         environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", COVERAGE_RCFILE=str(rc), COVERAGE_FILE=str(data))
-        completed = subprocess.run(
-            [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", str(rc), *PYTEST, *pytest_args],
-            cwd=component_root, env=environment, stdout=log, stderr=subprocess.STDOUT, check=False,
-        )
+        command = [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", str(rc), *PYTEST, *pytest_args]
+        if jobs > 1:
+            with open(log_path or os.devnull, "w", encoding="utf-8") as log:
+                status, failures = _run_parallel(component, command, component_root, environment, workspace, jobs, log)
+        else:
+            output = log_path or workspace / "pytest.log"
+            with open(output, "w", encoding="utf-8") as log:
+                status = subprocess.run(command, cwd=component_root, env=environment, stdout=log,
+                                        stderr=subprocess.STDOUT, check=False).returncode
+            failures = []
+            if status not in (0, 5):
+                text = output.read_text(encoding="utf-8", errors="replace")
+                failures = failed_tests(text) or text.splitlines()[-SUMMARY_LINES:]
         try:
             results = read_parallel_data(component, [workspace], data)
         except coverage.exceptions.NoDataError as error:
-            raise coverage.exceptions.NoDataError("pytest exit %d: %s" % (completed.returncode, error)) from error
-        return results, completed.returncode
+            raise coverage.exceptions.NoDataError("pytest exit %d: %s" % (status, error)) from error
+        return results, status, failures
 
 
 def _floor(value: float) -> int:
@@ -203,7 +304,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pytest-arg", action="append", default=[], help="extra argument for pytest (repeatable)")
     parser.add_argument("--coverage-data-dir", action="append", type=Path, default=[],
                         help="read .coverage.* from completed pytest shards for one component (repeatable)")
+    parser.add_argument("--jobs", type=int, default=None,
+                        help="pytest processes per component, one test module each (default: $%s or 1)"
+                        % JOBS_ENVIRONMENT)
     arguments = parser.parse_args(argv)
+    if arguments.jobs is None:
+        try:
+            arguments.jobs = int(os.environ.get(JOBS_ENVIRONMENT) or 1)
+        except ValueError:
+            parser.error("%s must be a whole number" % JOBS_ENVIRONMENT)
+    if arguments.jobs < 1:
+        parser.error("--jobs must be at least 1")
     try:
         import coverage
     except ImportError:
@@ -218,29 +329,32 @@ def main(argv: list[str] | None = None) -> int:
     errors: list[str] = []
     measured: dict[str, list[dict]] = {}
     for component in arguments.components:
+        log_path = None
         if arguments.log_dir:
             arguments.log_dir.mkdir(parents=True, exist_ok=True)
-            log = open(arguments.log_dir / ("except-coverage-%s.log" % component), "w", encoding="utf-8")
-        else:
-            log = subprocess.DEVNULL
+            log_path = arguments.log_dir / ("except-coverage-%s.log" % component)
+        failures: list[str] = []
         try:
             if arguments.coverage_data_dir:
                 with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
                     results = read_parallel_data(component, arguments.coverage_data_dir, Path(directory) / ".coverage")
                 status = 0
             else:
-                results, status = measure(component, arguments.pytest_arg, log)
+                results, status, failures = measure(component, arguments.pytest_arg, log_path, arguments.jobs)
         except coverage.exceptions.NoDataError as error:
             paths = " in " + ", ".join(map(str, arguments.coverage_data_dir)) if arguments.coverage_data_dir else ""
             errors.append("%s: %s%s" % (component, error, paths))
             continue
-        finally:
-            if log is not subprocess.DEVNULL:
-                log.close()
         print(render(component, results))
         print()
-        if status not in (0, 5) and not arguments.report_only:
-            errors.append("%s: the test suite failed under coverage (pytest exit %d)" % (component, status))
+        if status not in (0, 5):
+            shown = failures[:SUMMARY_LINES]
+            if len(failures) > len(shown):
+                shown.append("... %d more" % (len(failures) - len(shown)))
+            print("except_branch_coverage: %s: pytest exit %d, failed tests:\n%s" % (
+                component, status, "\n".join("  " + line for line in shown) or "  (none reported)"), file=sys.stderr)
+            if not arguments.report_only:
+                errors.append("%s: the test suite failed under coverage (pytest exit %d)" % (component, status))
         measured[component] = [
             {"module": result.module,
              "covered": [[branch.line, branch.kind] for branch in result.covered],

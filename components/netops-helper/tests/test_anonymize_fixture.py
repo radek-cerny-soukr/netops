@@ -465,3 +465,71 @@ def test_ios_identity_hostname_is_detected_and_anonymized(banner, hostname):
     clean = engine.text(text)
     assert re.search(r'(?m)^host01[ \t]+uptime is 5 days$', clean)
     assert engine.residual(clean) == []
+
+
+def test_address_with_port_is_mapped_like_the_plain_address_and_keeps_the_port():
+    host, peer = _ipv4(*LAN, 36), _ipv4(*LAN, 1)
+    text = (f"Local Address           Foreign Address         State\n"
+            f"{host}.22      {peer}.51234      ESTAB\n"
+            f"ip {host} gw {peer}\n"
+            f"show-tcp-{host}.22.txt\n")
+    result, engine = run(text)
+    lines = result.splitlines()
+    assert lines[1].split()[:2] == ["192.0.2.36.22", "192.0.2.1.51234"]
+    assert lines[2].split() == ["ip", "192.0.2.36", "gw", "192.0.2.1"]
+    assert lines[3] == "show-tcp-192.0.2.36.22.txt"
+    assert engine.residual(result) == []
+    assert "172.31" not in result
+
+
+def test_residual_still_finds_an_address_with_port():
+    engine = anonymize.Anonymizer()
+    assert engine.residual(f"{_ipv4(*LAN, 36)}.22 ESTAB\n") == [f"ipv4 {_ipv4(*LAN, 36)}"]
+    assert engine.residual("192.0.2.36.22 ESTAB\n") == []
+
+
+def test_version_with_five_numbers_is_not_an_address_with_port():
+    result, _ = run("Version 15.2.4.7.1 running\n")
+    assert result == "Version 15.2.4.7.1 running\n"
+
+
+LLDP_HEADER = "Device ID           Local Intf     Hold-time  Capability      Port ID\n"
+
+
+def test_lldp_neighbors_device_id_keeps_the_column_width_and_does_not_touch_the_port():
+    full = "a" * 20
+    short = "sw-lab-b"
+    text = (LLDP_HEADER + f"{full}Gi0/1          120        B,R             Gi0/2\n"
+            f"{short}            Gi0/2          120        B,R             Gi0/3\n\nTotal entries displayed: 2\n")
+    result, engine = run(text)
+    rows = result.splitlines()
+    assert rows[1] == "host01".ljust(20) + "Gi0/1          120        B,R             Gi0/2"
+    assert rows[2] == "host02".ljust(20) + "Gi0/2          120        B,R             Gi0/3"
+    assert rows[1].index("Gi0/1") == rows[0].index("Local Intf")
+    assert full not in result and short not in result
+    assert engine.residual(result) == []
+
+
+def test_lldp_neighbors_mac_device_id_matches_the_detail_and_keeps_the_width():
+    summary = LLDP_HEADER + f"{SITE_DOT}      Gi0/1          120        W               Gi0/2\n\nTotal entries displayed: 1\n"
+    detail = f"Chassis id: {SITE_DOT}\n"
+    result, engine = run(summary + detail)
+    rows = result.splitlines()
+    cell = rows[1][:rows[0].index("Local Intf")].strip()
+    assert re.fullmatch(r"[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}", cell) and cell.startswith("0000.5e00.53")
+    assert rows[-1] == f"Chassis id: {cell}"
+    assert rows[1].index("Gi0/1") == rows[0].index("Local Intf")
+    assert "host" not in result and engine.residual(result) == []
+
+
+def test_fixed_width_fit_keeps_width_or_a_separating_space():
+    old, new = "abc", "198.51.100.77"
+    assert anonymize._fit(old, new, "Gi0/1") == (new + " ", 0)
+    assert anonymize._fit(new, old, "Gi0/1") == (old.ljust(len(new)), 0)
+    assert anonymize._fit(old, new, ":22") == (new, 0)
+
+
+def test_wrapped_version_value_is_not_an_address_with_port():
+    text = "                           sion: 200.15.6.212.27\n"
+    result, engine = run(text)
+    assert result == text and engine.residual(result) == []

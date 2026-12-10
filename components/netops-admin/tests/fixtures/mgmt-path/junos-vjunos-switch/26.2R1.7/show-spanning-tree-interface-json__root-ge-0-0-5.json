@@ -1,0 +1,298 @@
+{
+    "stp-interface-information" : [
+    {
+        "attributes" : {"xmlns" : "http://xml.juniper.net/junos/26.2R0/junos-l2cp"}, 
+        "stp-instance" : [
+        {
+            "instance-id" : [
+            {
+                "data" : "0"
+            }
+            ], 
+            "stp-interfaces" : [
+            {
+                "attributes" : {"junos:style" : "brief"}, 
+                "stp-interface-entry" : [
+                {
+                    "interface-name" : [
+                    {
+                        "data" : "ge-0/0/0"
+                    }
+                    ], 
+                    "port-number" : [
+                    {
+                        "data" : "1", 
+                        "attributes" : {"junos:format" : "128:1"}
+                    }
+                    ], 
+                    "port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "designated-port-number" : [
+                    {
+                        "data" : "1", 
+                        "attributes" : {"junos:format" : "128:1"}
+                    }
+                    ], 
+                    "designated-port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "port-cost" : [
+                    {
+                        "data" : "20000"
+                    }
+                    ], 
+                    "port-state" : [
+                    {
+                        "data" : "FWD"
+                    }
+                    ], 
+                    "designated-bridge-mac" : [
+                    {
+                        "data" : "00005e0053d0", 
+                        "attributes" : {"junos:format" : "32768.00005e0053d0"}
+                    }
+                    ], 
+                    "designated-bridge-priority" : [
+                    {
+                        "data" : "32768"
+                    }
+                    ], 
+                    "port-role" : [
+                    {
+                        "data" : "DESG"
+                    }
+                    ]
+                }, 
+                {
+                    "interface-name" : [
+                    {
+                        "data" : "ge-0/0/1"
+                    }
+                    ], 
+                    "port-number" : [
+                    {
+                        "data" : "2", 
+                        "attributes" : {"junos:format" : "128:2"}
+                    }
+                    ], 
+                    "port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "designated-port-number" : [
+                    {
+                        "data" : "2", 
+                        "attributes" : {"junos:format" : "128:2"}
+                    }
+                    ], 
+                    "designated-port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "port-cost" : [
+                    {
+                        "data" : "20000"
+                    }
+                    ], 
+                    "port-state" : [
+                    {
+                        "data" : "FWD"
+                    }
+                    ], 
+                    "designated-bridge-mac" : [
+                    {
+                        "data" : "00005e0053d0", 
+                        "attributes" : {"junos:format" : "32768.00005e0053d0"}
+                    }
+                    ], 
+                    "designated-bridge-priority" : [
+                    {
+                        "data" : "32768"
+                    }
+                    ], 
+                    "port-role" : [
+                    {
+                        "data" : "DESG"
+                    }
+                    ]
+                }, 
+                {
+                    "interface-name" : [
+                    {
+                        "data" : "ge-0/0/2"
+                    }
+                    ], 
+                    "port-number" : [
+                    {
+                        "data" : "3", 
+                        "attributes" : {"junos:format" : "128:3"}
+                    }
+                    ], 
+                    "port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "designated-port-number" : [
+                    {
+                        "data" : "3", 
+                        "attributes" : {"junos:format" : "128:3"}
+                    }
+                    ], 
+                    "designated-port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "port-cost" : [
+                    {
+                        "data" : "20000"
+                    }
+                    ], 
+                    "port-state" : [
+                    {
+                        "data" : "BLK"
+                    }
+                    ], 
+                    "designated-bridge-mac" : [
+                    {
+                        "data" : "00005e0053d0", 
+                        "attributes" : {"junos:format" : "32768.00005e0053d0"}
+                    }
+                    ], 
+                    "designated-bridge-priority" : [
+                    {
+                        "data" : "32768"
+                    }
+                    ], 
+                    "port-role" : [
+                    {
+                        "data" : "DIS"
+                    }
+                    ]
+                }, 
+                {
+                    "interface-name" : [
+                    {
+                        "data" : "ge-0/0/5"
+                    }
+                    ], 
+                    "port-number" : [
+                    {
+                        "data" : "4", 
+                        "attributes" : {"junos:format" : "128:4"}
+                    }
+                    ], 
+                    "port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "designated-port-number" : [
+                    {
+                        "data" : "1", 
+                        "attributes" : {"junos:format" : "128:1"}
+                    }
+                    ], 
+                    "designated-port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "port-cost" : [
+                    {
+                        "data" : "20000"
+                    }
+                    ], 
+                    "port-state" : [
+                    {
+                        "data" : "FWD"
+                    }
+                    ], 
+                    "designated-bridge-mac" : [
+                    {
+                        "data" : "00005e0053a6", 
+                        "attributes" : {"junos:format" : "4096.00005e0053a6"}
+                    }
+                    ], 
+                    "designated-bridge-priority" : [
+                    {
+                        "data" : "4096"
+                    }
+                    ], 
+                    "port-role" : [
+                    {
+                        "data" : "ROOT"
+                    }
+                    ]
+                }, 
+                {
+                    "interface-name" : [
+                    {
+                        "data" : "ge-0/0/9"
+                    }
+                    ], 
+                    "port-number" : [
+                    {
+                        "data" : "5", 
+                        "attributes" : {"junos:format" : "128:5"}
+                    }
+                    ], 
+                    "port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "designated-port-number" : [
+                    {
+                        "data" : "5", 
+                        "attributes" : {"junos:format" : "128:5"}
+                    }
+                    ], 
+                    "designated-port-priority" : [
+                    {
+                        "data" : "128"
+                    }
+                    ], 
+                    "port-cost" : [
+                    {
+                        "data" : "20000"
+                    }
+                    ], 
+                    "port-state" : [
+                    {
+                        "data" : "BLK"
+                    }
+                    ], 
+                    "designated-bridge-mac" : [
+                    {
+                        "data" : "00005e0053d0", 
+                        "attributes" : {"junos:format" : "32768.00005e0053d0"}
+                    }
+                    ], 
+                    "designated-bridge-priority" : [
+                    {
+                        "data" : "32768"
+                    }
+                    ], 
+                    "port-role" : [
+                    {
+                        "data" : "DIS"
+                    }
+                    ]
+                }
+                ]
+            }
+            ]
+        }
+        ]
+    }
+    ]
+}

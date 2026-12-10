@@ -58,7 +58,7 @@ REASONS = {
     "distinct-names": "must be a list of distinct non-empty account names",
     "distinct-wlans": "must be a list of distinct WLAN names in the documented format",
     "wlans": "is supported only for Ruckus Unleashed devices",
-    "managed-accounts": "is supported only for ExtremeXOS devices",
+    "managed-accounts": "is supported only for Extreme Switch Engine (EXOS) devices",
     "different-address": "must be a different address from the write address",
     "different-credential": "must name a different account from the write credential",
     "schema": "schema binding requires fortios and exactly the documented binding fields",

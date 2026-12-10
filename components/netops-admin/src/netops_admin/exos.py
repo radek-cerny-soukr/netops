@@ -10,7 +10,8 @@ from netops_auditor import l1_exos
 
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, shown
 from netops_admin import (endpoint_neighbors, exos_aaa, exos_access_profiles, exos_acl, exos_g44, exos_g46,
-                          exos_netlogin, exos_port_controls, exos_secrets, exos_services, exos_vlan_vr, membership)
+                          exos_netlogin, exos_port_controls, exos_secrets, exos_services, exos_vlan_vr, live_admin_builds,
+                          membership)
 from netops_core import tested
 
 OWN_ATTRIBUTES = ("tag", "description")
@@ -58,7 +59,7 @@ RESERVED_VLAN_NAMES = frozenset("""
 
 def validate_vlan_name(name: str) -> None:
     if name.casefold() in RESERVED_VLAN_NAMES:
-        raise Rejected(["VLAN name %r is a reserved ExtremeXOS keyword" % name],
+        raise Rejected(["VLAN name %r is a reserved Switch Engine keyword" % name],
                        reason_codes=["vlan_name_reserved"])
 
 # Tables whose module offers entries, owned, rest_digest, validate, render, prediction and observe: management
@@ -85,7 +86,7 @@ class Entry:
 class Snapshot:
     def __init__(self, text: str, firmware: str | None):
         if not firmware:
-            raise Rejected(["an ExtremeXOS configuration does not name its firmware; the caller must state it"])
+            raise Rejected(["a Switch Engine configuration does not name its firmware; the caller must state it"])
         self.firmware = firmware
         self.acl_file_observation = text.split("\n", 1)[0]
         self.inventory = None
@@ -451,7 +452,10 @@ def prechecks(snapshot, profile, op: str, key: str, after, endpoint_impact=False
     if profile.table in PORT_TABLES:
         port_state_prechecks(snapshot, profile, key, after, endpoint_impact, oneshot=oneshot)
     if profile.table == "vlan-membership":
-        return membership.prechecks(snapshot, key, membership.states(snapshot).get(key, {}), after)
+        reasons = membership.prechecks(snapshot, key, membership.states(snapshot).get(key, {}), after)
+        if reasons == [membership.LAG_MEMBER_REFUSAL]:
+            raise Rejected(reasons, reason_codes=["port_lag_member"])
+        return reasons
     if op == "create" and after is not None and after.get("tag") in snapshot.tags():
         raise Rejected(["tag %s is already used by another VLAN" % after["tag"]], reason_codes=["vlan_in_use"])
     return []
@@ -462,10 +466,13 @@ def prechecks(snapshot, profile, op: str, key: str, after, endpoint_impact=False
 PORT_ACTION_FIRMWARE = ("33.7.1.6", "33.6.1.14")
 
 
-def port_action_support(firmware, table: str) -> dict:
+def port_action_support(firmware, table: str, model=None) -> dict:
+    """The admin state of a port table and its PoE cycle: the measured releases and the builds with live Admin
+    evidence of the table (live_admin_builds; model, the System Type of show switch, selects the 5320/4220 builds)."""
     poe = table in POE_TABLES
-    return tested.support("ExtremeXOS", firmware, ("33.7.1.6",) if poe else PORT_ACTION_FIRMWARE,
-                          function="per-port inline power" if poe else "the port admin state")
+    versions = live_admin_builds.versions("exos", table, ("33.7.1.6",) if poe else PORT_ACTION_FIRMWARE)
+    return live_admin_builds.support("Switch Engine", firmware, versions, model=model,
+                                     function="per-port inline power" if poe else "the port admin state")
 
 
 def touches_admin_state(snapshot, table: str, key: str, after) -> bool:
@@ -570,8 +577,8 @@ LLDP_BASE_CAPABILITIES = re.compile(
 )
 
 
-def lldp_endpoint_neighbors(text: str, key: str, count: int) -> list | None:
-    """Read each endpoint identity from a port-scoped detail reply."""
+def _lldp_detail_blocks(text: str, key: str, count: int) -> list | None:
+    """The neighbor blocks of a port-scoped detail reply (show lldp port N neighbors detailed), or None."""
     lines = [line.rstrip() for line in text.splitlines() if line.strip()]
     header = f"LLDP Port {key} detected {count} {'neighbor' if count == 1 else 'neighbors'}"
     if lines and LLDP_DETAIL_SEPARATOR.fullmatch(lines[0]):
@@ -588,9 +595,33 @@ def lldp_endpoint_neighbors(text: str, key: str, count: int) -> list | None:
             blocks[-1].append(line)
     if len(blocks) != count:
         return None
-    details = ["\n".join(block) for block in blocks]
+    return ["\n".join(block) for block in blocks]
+
+
+def lldp_endpoint_neighbors(text: str, key: str, count: int) -> list | None:
+    """Read each endpoint identity from a port-scoped detail reply."""
+    details = _lldp_detail_blocks(text, key, count)
+    if details is None:
+        return None
     identities = [endpoint_neighbors.lldp_identity(block) for block in details if LLDP_BASE_CAPABILITIES.search(block)]
     return identities if len(identities) == count and all(identities) else None
+
+
+def lldp_enabled_capabilities(text: str, key: str, count: int) -> list | None:
+    """The enabled LLDP capabilities of each neighbor of a port-scoped detail reply (a set of the names of
+    endpoint_neighbors.LLDP_CAPABILITIES per neighbor), or None when the reply is not recognised or a neighbor has no
+    readable Enabled Capabilities (an ExtremeXOS neighbor sends no capabilities TLV: measured on X435 33.7.1.6)."""
+    details = _lldp_detail_blocks(text, key, count)
+    if details is None:
+        return None
+    found = []
+    for block in details:
+        enabled = endpoint_neighbors.field(block, "Enabled Capabilities")
+        names = [" ".join(name.casefold().split()) for name in (enabled or "").split(",")]
+        if not enabled or not all(name in endpoint_neighbors.LLDP_CAPABILITIES for name in names):
+            return None
+        found.append({endpoint_neighbors.LLDP_CAPABILITIES[name] for name in names})
+    return found
 
 
 FDB_SEPARATOR = re.compile(r"^-{3,}\s*$", re.MULTILINE)
@@ -762,7 +793,7 @@ def clear_target(table: str, key: str, changes: dict) -> ClearTarget:
 
 
 def _clear_unreadable():
-    return Rejected(["the scoped ExtremeXOS readback is incomplete or unrecognised"],
+    return Rejected(["the scoped Switch Engine readback is incomplete or unrecognised"],
                     reason_codes=["clear_readback_unreadable"])
 
 
@@ -1284,14 +1315,23 @@ def port_prechecks(snapshot, key: str, before, after, protected) -> list:
         reasons.append("the ports of Default are changed per port (vlan-membership)")
     try:
         lag = membership.lag_ports(snapshot)
+        masters = membership.lag_masters(snapshot)
     except Rejected as exc:
         return reasons + list(exc.reasons)
-    if touched & lag:
-        raise Rejected(["ports %s: %s" % (_port_text(touched & lag), membership.LAG_REFUSAL)],
+    # the VLANs of a link aggregation change through its master port (the port checks of the master follow in the
+    # execution prechecks); another member port is refused
+    members = (touched & lag) - set(masters)
+    if members:
+        raise Rejected(["ports %s: %s" % (_port_text(members), membership.LAG_MEMBER_REFUSAL)],
                        reason_codes=["port_lag_member"])
-    guarded = set((protected or {}).get("ports", ())) & touched
+    protected_ports = set((protected or {}).get("ports", ()))
+    guarded = protected_ports & touched
     if guarded:
-        reasons.append("port %s is protected" % _port_text(guarded))
+        raise Rejected(reasons + ["port %s is protected" % _port_text(guarded)], reason_codes=["port_protected"])
+    grouped = sorted(port for port in touched & set(masters) if masters[port] & protected_ports)
+    if grouped:
+        raise Rejected(reasons + ["a port in the link aggregation of master port %s is protected" % _port_text(grouped)],
+                       reason_codes=["port_protected"])
     moved = untagged_after ^ untagged_before
     if moved:
         if any(command.tokens == AUTO_MOVE_OFF for command in snapshot.commands):
@@ -1524,8 +1564,10 @@ LINK_LOCAL = ("eui64", "fe80::/64")
 ENABLED = "enabled"
 
 
-def l3_support(firmware) -> dict:
-    return tested.support("ExtremeXOS", firmware, L3_FIRMWARE, function="IP routing and VRRP")
+def l3_support(firmware, model=None) -> dict:
+    """IP routing and VRRP: the measured release and the builds with live Admin evidence (live_admin_builds.L3)."""
+    versions = L3_FIRMWARE + tuple(item for item in live_admin_builds.L3 if item not in L3_FIRMWARE)
+    return live_admin_builds.support("Switch Engine", firmware, versions, model=model, function="IP routing and VRRP")
 
 
 def touches_l3(table: str, before, after) -> bool:
@@ -2296,6 +2338,31 @@ def session_addresses(text: str) -> list:
     if not own:
         raise Rejected(["the session list shows no client address of the own session"])
     return found
+
+
+# show stpd without a name: one row per STP domain with its root port (Switch Engine 33.7.1 Command References,
+# "show stpd", pp. 3424-3426); "-------" when the domain has no root port (the switch is the root bridge or the domain
+# is disabled). Captured: tests/fixtures/mgmt-path/exos/x440g2-33.7.1.6__show-stpd.txt
+QUERY_STPD = "show stpd"
+STPD_SUMMARY_HEADER = re.compile(r"^Name[ \t]+Tag[ \t]+Flags[ \t]+Ports[ \t]+Bridge ID[ \t]+Designated Root[ \t]+"
+                                 r"Rt Port[ \t]+Rt Cost[ \t]*$", re.M)
+STPD_SUMMARY_TOTAL = re.compile(r"^Total number of STPDs:[ \t]*(\d+)(?:[ \t]|$)", re.M)
+STPD_SUMMARY_ROW = re.compile(r"[ \t]*(?P<name>\S+)[ \t]+[0-9A-Fa-f]{4}[ \t]+[A-Za-z-]+[ \t]+\d+[ \t]+[0-9A-Fa-f]{16}[ \t]+"
+                              r"[0-9A-Fa-f]{16}[ \t]+(?P<port>-+|[1-9][0-9]*(?::[1-9][0-9]*)?)[ \t]+\d+[ \t]*")
+
+
+def stpd_root_ports(text: str) -> set:
+    """The root ports of all STP domains from show stpd; ValueError when the summary is not recognised."""
+    headers = list(STPD_SUMMARY_HEADER.finditer(text))
+    totals = list(STPD_SUMMARY_TOTAL.finditer(text))
+    if len(headers) != 1 or len(totals) != 1 or totals[0].start() < headers[0].end() \
+            or endpoint_neighbors.PAGED.search(text):
+        raise ValueError("the STP domain summary is not recognised")
+    lines = [line for line in text[headers[0].end():totals[0].start()].splitlines() if line.strip()]
+    rows = [STPD_SUMMARY_ROW.fullmatch(line) for line in lines]
+    if any(row is None for row in rows) or len(rows) != int(totals[0].group(1)):
+        raise ValueError("the STP domain rows do not match the reported number of STPDs")
+    return {row["port"] for row in rows if not row["port"].startswith("-")}
 
 
 VR_LIST_TABLE = re.compile(

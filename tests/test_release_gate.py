@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -120,6 +122,27 @@ def test_except_branch_coverage_gate_refuses_a_lower_coverage() -> None:
         assert gate.main(["demo", "--baseline", str(baseline)]) == 1
         assert gate.main(["demo", "--baseline", str(baseline), "--report-only"]) == 0
 
+        serial_json, parallel_json = root / "serial.json", root / "parallel.json"
+        (component / "tests/test_other.py").write_text(
+            (component / "tests/test_state.py").read_text(encoding="utf-8").split("def test_")[0]
+            + "def test_load_again():\n    assert load('2') == 2\n",
+            encoding="utf-8",
+        )
+        assert gate.main(["demo", "--baseline", str(baseline), "--report-only", "--jobs", "1", "--json", str(serial_json)]) == 0
+        with patch.dict(os.environ, {"NETOPS_EXCEPT_COVERAGE_JOBS": "2"}):
+            assert gate.main(["demo", "--baseline", str(baseline), "--report-only", "--json", str(parallel_json)]) == 0
+        assert serial_json.read_bytes() == parallel_json.read_bytes()
+
+        (component / "tests/test_broken.py").write_text(
+            "def test_broken_on_purpose():\n    assert False\n", encoding="utf-8")
+        for jobs in ("1", "2"):
+            report = io.StringIO()
+            with contextlib.redirect_stderr(report):
+                assert gate.main(["demo", "--baseline", str(baseline), "--report-only", "--jobs", jobs]) == 0
+                assert gate.main(["demo", "--baseline", str(baseline), "--jobs", jobs]) == 1
+            assert report.getvalue().count("FAILED tests/test_broken.py::test_broken_on_purpose") == 2, report.getvalue()
+            assert "the test suite failed under coverage (pytest exit 1)" in report.getvalue()
+
 
 
 def test_except_branch_coverage_of_the_components_keeps_its_floor() -> None:
@@ -135,7 +158,13 @@ def test_except_branch_coverage_of_the_components_keeps_its_floor() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the repository except branch coverage contract")
     parser.add_argument("--quick", action="store_true", help="skip measuring the component coverage floors")
+    parser.add_argument("--jobs", type=int, help="pytest processes per component for the measurement "
+                        "(sets NETOPS_EXCEPT_COVERAGE_JOBS; default: that variable or 1)")
     args = parser.parse_args(argv)
+    if args.jobs is not None:
+        if args.jobs < 1:
+            parser.error("--jobs must be at least 1")
+        os.environ["NETOPS_EXCEPT_COVERAGE_JOBS"] = str(args.jobs)
     test_except_branch_coverage_baseline_follows_the_source()
     test_except_branch_coverage_gate_refuses_a_lower_coverage()
     if not args.quick:

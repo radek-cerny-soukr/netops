@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import WARN_MODES
 from fake_webhook import FakeFortiOSWebhook
 from netops_admin import engine, execute, exec_fortios, fortios, fortios_ap, fortios_lease, fortios_tab_wifi, prediction
 from netops_admin.audit_projection import _project_event
@@ -380,7 +381,9 @@ def test_deauth_through_admin_worker_rpc(served_wireless, tmp_path, monkeypatch)
     (tmp_path / "admin").mkdir()
 
     async def call_worker(name, body):
-        response = await ipc.rpc("admin", {"action": "call", "name": name, "arguments": body})
+        # the gateway passes the security modes of each call; warn runs this untested build as 1.0.18 did
+        response = await ipc.rpc("admin", {"action": "call", "name": name, "arguments": body,
+                                           "security_modes": {"document": dict(WARN_MODES)}})
         return response["result"]["structuredContent"]
 
     async def probe():

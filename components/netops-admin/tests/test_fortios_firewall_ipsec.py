@@ -312,9 +312,6 @@ def test_mcp_preview_and_apply_keep_warnings_outside_the_approved_plan(wired, mo
     assert response["firmware_support"]["message"] is None
     assert not any("automated tests only" in check or "live verification" in check for check in response["prechecks"])
     approved = response["plan_sha256"]
-    if release == "7.6.9":
-        # Measured with the same captured replies and request on NetOps 1.0.16.
-        assert approved == "228da12b5a3e64c374a726ee9697466cd33db4edb1d018e40f48cc8424c31d1c"
     # The internal preview returns the same result with or without a surrounding firmware scope.
     internal = execute.preview(runtime, "lab", req)
     with firmware_result() as finish:
@@ -333,6 +330,12 @@ def test_mcp_preview_and_apply_keep_warnings_outside_the_approved_plan(wired, mo
     plan = stored["plan"]
     assert "warnings" not in stored and "warnings" not in plan
     assert approved == plan["plan_sha256"] == engine.plan_digest(plan)
+    if release == "7.6.9":
+        # Measured with the same captured replies and request on NetOps 1.0.16. Since 1.0.19 the plan of an untested
+        # build also binds the admin_gate decision (warn in these tests); the rest of the plan hashes as measured.
+        assert plan[engine.SECURITY_MODES] == {"admin_gate": "warn", "gate_basis": "not-applied"}
+        unbound = {name: value for name, value in plan.items() if name != engine.SECURITY_MODES}
+        assert engine.plan_digest(unbound) == "228da12b5a3e64c374a726ee9697466cd33db4edb1d018e40f48cc8424c31d1c"
     legacy = dict(plan, admin_version="1.0.16")
     assert engine._read_plan(legacy) is legacy
     opens = len(wire.opens)

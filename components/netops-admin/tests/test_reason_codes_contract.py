@@ -118,10 +118,10 @@ CODE_PATTERNS = (
 def _source_codes() -> set:
     """The reason codes of the Admin source, its subpackages (netops_admin.changeset) included, and the codes that
     A-REG founded for the 1.0.14 groups (netops_admin.slots), which hold from the commit that founded them."""
-    from netops_admin import changeset, slots
+    from netops_admin import changeset, port_guard, slots
 
     source = Path(execute.__file__).parent
-    codes = set(slots.REASON_CODES) | set(changeset.CODES)
+    codes = set(slots.REASON_CODES) | set(changeset.CODES) | set(port_guard.CODES)
     for path in sorted(source.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         for pattern in CODE_PATTERNS:
@@ -153,6 +153,23 @@ def test_the_version_gate_codes_are_gone_and_t1_has_its_technical_code():
     for removed in ("profile_not_measured", "fortios_sae_stability_unverified", "port_stp_root", "port_stp_unreadable",
                     "port_upstream_path", "port_upstream_path_unreadable"):
         assert removed not in codes, removed
+
+
+# admin_gate enforce (1.0.19): the port check before a one-shot action (port_guard)
+PORT_CHECK_CODES = {
+    "port_neighbor_switch", "port_neighbor_router", "port_neighbor_unreadable", "port_neighbor_ambiguous",
+    "port_neighbor_unidentified", "port_spanning_tree_root", "port_management_path",
+    "port_management_path_unreadable",
+}
+
+
+def test_the_port_check_codes_are_named_and_documented():
+    from netops_admin import port_guard
+
+    assert set(port_guard.CODES) == PORT_CHECK_CODES
+    assert PORT_CHECK_CODES <= _source_codes()
+    # the port check reuses the existing codes of a LAG member, a routed port and a tagged port
+    assert {port_guard.LAG_MEMBER, port_guard.ROUTED, port_guard.UPLINK} <= _source_codes()
 
 
 # Every reason code of the source has its row in docs/admin-configuration.md; a new code needs its row

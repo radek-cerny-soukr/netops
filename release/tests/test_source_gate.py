@@ -1153,11 +1153,11 @@ class GeneratedSupportRoles(unittest.TestCase):
 
     def test_registered_platform_without_an_overview_row_is_refused(self):
         def unmap(rows, data):
-            rows["Fabric Engine (VOSS)"]["registry"]["Admin"] = []
+            rows["Extreme Fabric Engine (VOSS)"]["registry"]["Admin"] = []
         errors = gate.generated_support_errors(self.tree(unmap))
         self.assertIn("the code registers Admin platform fabric_engine, but no overview row names it", errors)
-        self.assertIn("Fabric Engine (VOSS): Admin is shown but the code registers no Admin platform for it", errors)
-        self.assertIn("Fabric Engine (VOSS): Admin evidence fabric_engine.admin.preflight exercises fabric_engine, "
+        self.assertIn("Extreme Fabric Engine (VOSS): Admin is shown but the code registers no Admin platform for it", errors)
+        self.assertIn("Extreme Fabric Engine (VOSS): Admin evidence fabric_engine.admin.preflight exercises fabric_engine, "
                       "which the row does not map", errors)
 
     def test_changed_build_is_refused_even_when_both_documents_are_regenerated(self):

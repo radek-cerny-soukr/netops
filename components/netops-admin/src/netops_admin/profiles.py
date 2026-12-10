@@ -13,7 +13,7 @@ from importlib import resources
 from netops_admin.errors import Rejected
 from netops_core import tested
 
-from netops_admin import eos_identity, eos_snmp_user
+from netops_admin import eos_identity, eos_snmp_user, live_admin_builds
 
 PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
              "ruckus_zoneflex", "linux")
@@ -557,20 +557,32 @@ def find_profile(platform: str, table: str, firmware: str) -> Profile:
     return profile
 
 
-PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "ExtremeXOS", "eos": "Arista EOS", "ios": "Cisco IOS",
+PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "Switch Engine", "eos": "Arista EOS", "ios": "Cisco IOS",
                   "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS", "junos": "Junos",
-                  "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine",
+                  "ruckus": "Ruckus Unleashed", "fabric_engine": "Fabric Engine",
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 
 
-def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False) -> dict:
-    """tested/untested/unknown of the firmware against the tested versions of the profile (netops_core.tested).
+def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, model=None) -> dict:
+    """tested/untested/unknown of the firmware against the tested versions of the profile (netops_core.tested) and
+    the builds with live Admin evidence of its table (live_admin_builds; the profile files stay unchanged because
+    they are part of the enrollment binding). model, the System Type of an ExtremeXOS device, selects the
+    (model, build) entries of universal hardware; the result names no model.
 
     It carries no message (§54): an operation without a live measurement is untested with no tested versions,
-    and docs/verified-support.md describes the measured scope."""
+    and docs/verified-support.md describes the measured scope. A profile with measured false counts only the builds
+    of its live Admin evidence; on any other build it stays untested with no tested versions."""
+    name = PLATFORM_NAMES[profile.platform]
+    function = "the Admin profile %s %r" % (profile.platform, profile.table)
+    if not profile.measured and not unmeasured_operation and firmware:
+        live = live_admin_builds.versions(profile.platform, profile.table, ())
+        support = live_admin_builds.support(name, firmware, live, model=model, function=function) if live else None
+        if tested.is_tested(support):
+            return support
     if not profile.measured or unmeasured_operation:
         status = tested.UNTESTED if firmware else tested.UNKNOWN
         return {"status": status, "platform": PLATFORM_NAMES[profile.platform], "device_version": firmware,
                 "model": None, "tested_versions": [], "message": None}
-    return tested.support(PLATFORM_NAMES[profile.platform], firmware, profile.versions,
-                          function="the Admin profile %s %r" % (profile.platform, profile.table))
+    return live_admin_builds.support(name, firmware,
+                                     live_admin_builds.versions(profile.platform, profile.table, profile.versions),
+                                     model=model, function=function)

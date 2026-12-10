@@ -1,0 +1,37 @@
+{
+    "arp-table-information" : [
+    {
+        "attributes" : {"xmlns" : "http://xml.juniper.net/junos/26.2R0/junos-arp", 
+                        "junos:style" : "no-resolve"
+                       }, 
+        "arp-table-entry" : [
+        {
+            "mac-address" : [
+            {
+                "data" : "00:00:5e:00:53:a2"
+            }
+            ], 
+            "ip-address" : [
+            {
+                "data" : "198.51.100.99"
+            }
+            ], 
+            "interface-name" : [
+            {
+                "data" : "irb.20 [ge-0/0/1.0]"
+            }
+            ], 
+            "arp-table-entry-flags" : [
+            {
+                "none" : [
+                {
+                    "data" : [null]
+                }
+                ]
+            }
+            ]
+        }
+        ]
+    }
+    ]
+}

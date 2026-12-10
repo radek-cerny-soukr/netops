@@ -603,7 +603,7 @@ def test_save_with_a_lost_confirmation_is_blocked_and_never_repeated(tmp_path):
     wire.on_apply = lose_confirmation
     record = execute.apply(runtime, "sw", change, expected_plan_sha256=plan["plan_sha256"])
 
-    assert (record["result"], record["reason"]) == ("unknown", "ExtremeXOS save acceptance or readback is unverified")
+    assert (record["result"], record["reason"]) == ("unknown", "Switch Engine save acceptance or readback is unverified")
     assert "postcheck_failed" in steps(record) and "change_applied" not in steps(record)
     assert runtime.store.blocked("sw")["change_id"] == record["change_id"]
     assert execute.recover(runtime, "sw") == []

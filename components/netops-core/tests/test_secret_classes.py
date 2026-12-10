@@ -10,7 +10,7 @@ from netops_core.secret_classes import BY_ID, CLASSES, NOT_SECRET, PLATFORMS, cl
 
 EXPECTED_CLASSES = (
     "password-hash", "protocol-key", "snmp-community", "snmp-v3-key", "token", "http-credential", "url-secret",
-    "psk", "aaa-shared-secret", "ipsec-sa-key", "private-key", "known-target-secret",
+    "psk", "aaa-shared-secret", "ipsec-sa-key", "private-key", "known-target-secret", "credential-attribute",
 )
 # A syntax form whose class needs more than its own line: a table column, a Junos block or an IOS server block.
 # The dialect modules see that context; the one-line classifier names them a fact or a suspect.
@@ -416,3 +416,108 @@ def test_secret_at_classifies_the_token_of_a_position_in_a_whole_text():
     assert not secret_classes.secret_at(text, text.index("65000"))
     assert not secret_classes.secret_at(text, text.index("r1"))
     assert secret_classes.token_at(text, text.index("Kv1") + 1) == (text.index("Kv1"), text.index("Kv1") + 3)
+
+
+def _webhook_probes():
+    import runpy
+    from pathlib import Path
+
+    loaded = runpy.run_path(str(Path(__file__).resolve().parent / "fixtures" / "secret_value_probes.py"))
+    return [pytest.param(probe, loaded["text"](probe), id=probe["id"]) for probe in loaded["PROBES"]
+            if any(form.search(loaded["text"](probe)) for form in secret_classes.WEBHOOK_PATH_SECRETS)]
+
+
+@pytest.mark.parametrize("probe,text", _webhook_probes())
+def test_a_second_pass_of_the_webhook_path_rule_changes_nothing(probe, text):
+    """The response chain applies the webhook path rule to a text the capture masked already: the second pass finds no
+    token, and the IDs of the path (keep) stay."""
+    counter = iter(range(1, 100))
+    first = secret_classes.mask_webhook_path_secrets(text, lambda: "<REDACTED:credential#%d>" % next(counter))
+    assert all(value not in first for value in probe["values"].values())
+    assert secret_classes.mask_webhook_path_secrets(first, lambda: "<SECOND>") == first
+    for form in secret_classes.WEBHOOK_PATH_SECRETS:
+        assert form.sub(lambda match: match[1] + "<SECOND>", first) == first
+    for fact in probe["keep"]:
+        assert fact in first, (probe["id"], fact)
+
+
+# Slack IDs of the workflow and trigger probes (a team, an app and a workflow ID).
+_SLACK_IDS = ("T0PRB1A2B3C", "A0PRB4D5E6F", "581392746021395813")
+
+
+@pytest.mark.parametrize("path", [
+    "workflows/%s/%s/%s/" % _SLACK_IDS,
+    "triggers/%s/%s/" % (_SLACK_IDS[0], _SLACK_IDS[2]),
+    "services/%s/B0PRB4D5E6F/" % _SLACK_IDS[0],
+])
+@pytest.mark.parametrize("scheme", ["https://", ""])
+def test_slack_ids_stay_after_any_number_of_passes(path, scheme):
+    kept = scheme + "hooks.slack.com/" + path
+    text = kept + "Pr0bWfX7qLm2Wv9Nc4Tz8Hd3Kq6Jx"
+    for _ in range(3):
+        text = secret_classes.mask_webhook_path_secrets(text, lambda: "<REDACTED:credential#1>")
+        assert text == kept + "<REDACTED:credential#1>"
+
+
+# --- values after a label (1.0.19): routing_key, service_key and activation-code in any text -----------------------
+
+_KEY = "9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a"
+_CODE = "PRB7Q2LM9XC4VN8B"
+
+
+@pytest.mark.parametrize("prefix", [
+    '{"routing_key": "', '{"service_key":"', 'body {"routing_key" : "', '{\\"routing_key\\": \\"',
+    'set http-body "{\\"service_key\\": \\"', "routing_key: ",
+])
+def test_a_json_integration_key_is_a_token_in_plain_and_escaped_json(prefix):
+    """The plain JSON member reaches the class rules without its quotes (_JSON_KEY); one rule takes both forms."""
+    assert classify(prefix, _KEY) == secret_classes.Verdict("secret", "token", "json-integration-key")
+
+
+@pytest.mark.parametrize("text,masked", [
+    ('{"routing_key": "%s", "event_action": "trigger"}' % _KEY, '{"routing_key": "<M>", "event_action": "trigger"}'),
+    ('set http-body "{\\"routing_key\\": \\"%s\\", \\"event_action\\": \\"trigger\\"}"' % _KEY,
+     'set http-body "{\\"routing_key\\": \\"<M>\\", \\"event_action\\": \\"trigger\\"}"'),
+    ('body {"service_key":"%s"} sent' % _KEY, 'body {"service_key":"<M>"} sent'),
+    ('set comment "FortiToken Mobile for alice, activation-code %s until Friday"' % _CODE,
+     'set comment "FortiToken Mobile for alice, activation-code <M> until Friday"'),
+    ("activation-code: %s" % _CODE, "activation-code: <M>"),
+    ('set activation-code "%s"' % _CODE, 'set activation-code "<M>"'),
+])
+def test_mask_labeled_secret_values_masks_only_the_value(text, masked):
+    masked = masked.replace("<M>", "<redacted-secret>")
+    assert secret_classes.mask_labeled_secret_values(text, lambda: "<redacted-secret>") == masked
+    # a second pass finds the placeholder, not a value
+    assert secret_classes.mask_labeled_secret_values(masked, lambda: "<SECOND>") == masked
+
+
+@pytest.mark.parametrize("text", [
+    'set activation-code ""', '{"routing_key": "", "event_action": "trigger"}', "service_key rotation pending",
+    "activation-code\n%s" % _CODE, "activation-code <redacted-secret>", "activation-code ENC <redacted-secret>",
+    '{"routing_key": "<REDACTED:credential#3>"}', '{"routing_key": "<vault-secret:pagerduty>"}',
+    "set activation-expire 72", "the routing_keys list", "activation-code-expiry 7",
+])
+def test_mask_labeled_secret_values_leaves_text_without_such_a_value(text):
+    assert secret_classes.labeled_redaction_spans(text) == []
+    assert secret_classes.mask_labeled_secret_values(text, lambda: "<M>") == text
+
+
+def test_the_masks_are_taken_in_text_order():
+    text = "activation-code %s and {\"routing_key\": \"%s\"}" % (_CODE, _KEY)
+    numbers = iter(range(1, 9))
+    assert secret_classes.mask_labeled_secret_values(text, lambda: "<REDACTED:credential#%d>" % next(numbers)) == (
+        'activation-code <REDACTED:credential#1> and {"routing_key": "<REDACTED:credential#2>"}')
+
+
+def test_skip_separators_always_moves_forward():
+    text = 'activation-code: "x"\n"y"'
+    assert secret_classes.skip_separators(text, len("activation-code")) == text.index("x")
+    assert secret_classes.skip_separators(text, text.index("x")) == text.index("x")
+    assert secret_classes.skip_separators(text, text.index("\n") - 1) == text.index("\n")
+    assert secret_classes.skip_separators("", 0) == 0
+
+
+def test_every_webhook_path_form_names_a_webhook_path_word():
+    for prefix, _token in secret_classes.WEBHOOK_PATH_FORMS:
+        assert any(word in prefix.lower() for word in secret_classes.WEBHOOK_PATH_WORDS), prefix
+    assert set(secret_classes.SECRET_VALUE_LABELS) == {"routing_key", "service_key", "activation-code"}

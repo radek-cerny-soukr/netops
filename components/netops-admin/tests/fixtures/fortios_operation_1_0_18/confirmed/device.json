@@ -1,0 +1,55 @@
+{
+ "change_id": "0bd05b92baabfc1f55ce1c023f99963f",
+ "clock": "2026-09-23T12:00:00",
+ "applied_blocks": [
+  [
+   "config system automation-action",
+   "edit \"netops-sg-0bd05b92baab-a\"",
+   "set action-type cli-script",
+   "set script \"config firewall address",
+   "delete \\\"new-host\\\"",
+   "end\"",
+   "next",
+   "end",
+   "config system automation-trigger",
+   "edit \"netops-sg-0bd05b92baab-t\"",
+   "set trigger-type scheduled",
+   "set trigger-frequency once",
+   "set trigger-datetime 2026-09-23 12:03:00",
+   "next",
+   "end",
+   "config system automation-stitch",
+   "edit \"netops-sg-0bd05b92baab-s\"",
+   "set status enable",
+   "set trigger \"netops-sg-0bd05b92baab-t\"",
+   "config actions",
+   "edit 1",
+   "set action \"netops-sg-0bd05b92baab-a\"",
+   "next",
+   "end",
+   "next",
+   "end"
+  ],
+  [
+   "config firewall address",
+   "    edit \"new-host\"",
+   "        set subnet 192.0.2.30 255.255.255.255",
+   "    next",
+   "end"
+  ],
+  [
+   "config system automation-stitch",
+   "delete \"netops-sg-0bd05b92baab-s\"",
+   "end",
+   "config system automation-trigger",
+   "delete \"netops-sg-0bd05b92baab-t\"",
+   "end",
+   "config system automation-action",
+   "delete \"netops-sg-0bd05b92baab-a\"",
+   "end"
+  ]
+ ],
+ "outcome": {
+  "result": "ready"
+ }
+}

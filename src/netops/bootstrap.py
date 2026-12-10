@@ -1,11 +1,13 @@
 import ctypes
 import os
 from pathlib import Path
+import secrets
 import signal
 import stat
 import subprocess
 import sys
 from .files import PENDING_UPGRADE, RUNTIME, STATE, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS
+from netops_core.pseudonym import ROOT_BYTES as PSEUDONYM_ROOT_BYTES, ROOT_FILE as PSEUDONYM_ROOT_FILE
 from .auditor_delegation import CONFIG_NAME as AUDITOR_GRANTS, migrate as migrate_auditor_grants
 from .launcher import stop_requested
 
@@ -83,6 +85,22 @@ def prepare():
         directory(RUNTIME / role, uid, 0o755)
     target_lock_directory(RUNTIME / "target-locks")
 
+def pseudonym_root():
+    """Give a state of a release without it the Helper pseudonym root before any role starts.
+
+    The bootstrap writes it as the private file of the Helper (0600, owner helper), as ``init`` does. An
+    existing root is kept; when the write fails, the Helper creates the root on first use or uses a key
+    of its process (it reports that).
+    """
+    from .files import write_private
+    path = STATE / "helper" / PSEUDONYM_ROOT_FILE
+    if os.path.lexists(path):
+        return
+    try:
+        write_private(path, secrets.token_bytes(PSEUDONYM_ROOT_BYTES), UIDS["helper"])
+    except OSError:
+        pass
+
 def serve():
     from .files import read_private, write_private
     import json
@@ -130,6 +148,7 @@ def serve():
             upgrade_resumed = True
             sys.stderr.write("netops: the converting first start from " + upgraded_from + " stopped before its audit record; this start records the upgrade\n")
     migrate_auditor_grants(STATE)
+    pseudonym_root()
     roles = ["helper", "auditor"] + (["admin"] if settings["admin_enabled"] else [])
     children = []
     try:

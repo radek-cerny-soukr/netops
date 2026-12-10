@@ -18,6 +18,26 @@ from netops_helper.query_catalog import READ_QUERIES  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _pseudonym_root(monkeypatch, tmp_path_factory):
+    """Give every test its own Helper state for the pseudonym root (1.0.19, ``login_pseudonyms.root_path``).
+
+    The root is created on first use, as in an instance upgraded from a release without it; keys and the account
+    lists of saved configurations are per process, so they are emptied as for a new process.
+    """
+    from collections import OrderedDict
+
+    from netops import files
+    from netops_core import pseudonym
+    from netops_helper import login_pseudonyms
+
+    state = tmp_path_factory.mktemp("pseudonym-state")
+    (state / "helper").mkdir(mode=0o700)
+    monkeypatch.setattr(files, "STATE", state)
+    monkeypatch.setattr(pseudonym, "_KEYS", {})
+    monkeypatch.setattr(login_pseudonyms, "_ACCOUNTS", OrderedDict())
+
+
+@pytest.fixture(autouse=True)
 def _reset_connection_pacing(monkeypatch, tmp_path):
     """Isolate each test's SSH connection lanes and host-key cache.
 

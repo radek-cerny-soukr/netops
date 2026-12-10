@@ -1,0 +1,2 @@
+IPv6 Address                            Linklayer Address  State       Exp   Rtr  Secure  Interface               
+2001:db8:20::99                          00:00:5e:00:53:b6  stale       1178  no   no      irb.20 [ge-0/0/1.0]     

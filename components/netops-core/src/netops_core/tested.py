@@ -32,6 +32,10 @@ UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versio
 FABRIC_ENGINE_CORE_BUILDS = (("5520-24T", "FEGNS3.9.3.1.0.GA"), ("5320-48T-8XE", "9.3.3.0.GA"),
                              ("4220-12P-4X", "9.3.3.0.GA"))
 RUCKUS_ZONEFLEX_CORE_BUILDS = (("7055", "104.0.0.0.1347"),)
+# Universal hardware with the Switch Engine banner: the model as show switch prints it in System Type. show version
+# names no model, so firmware_warnings compares the build again once show switch has named the model.
+SWITCH_ENGINE_CORE_BUILDS = (("5320-48T-8XE-SwitchEngine", "33.7.1.6-patch1-32"),
+                             ("4220-12P-4X-SwitchEngine", "33.7.1.6-patch1-32"))
 
 
 # Exact firmware identities. ZoneFlex uses the qualified Core capture pending
@@ -39,7 +43,7 @@ RUCKUS_ZONEFLEX_CORE_BUILDS = (("7055", "104.0.0.0.1347"),)
 VERIFIED_FIRMWARE = {
     "fortios": ("7.6.8 build3744", "7.6.9 build3752", "8.0.2 build0251", "8.0.3 build0253"),
     "fortiadc": ("7.6.7 build0676",),
-    "exos": ("33.6.1.14", "33.7.1.6", "33.7.1.6-patch1-11"),
+    "exos": ("33.6.1.14", "33.7.1.6", "33.7.1.6-patch1-11") + SWITCH_ENGINE_CORE_BUILDS,
     "fabric_engine": FABRIC_ENGINE_CORE_BUILDS,
     "cisco_ios": ("15.9(3)M12", "15.2(20200924:215240)"),
     "cisco_xe": ("17.18.2",),
@@ -56,7 +60,8 @@ WARNING_CODES = {UNTESTED: "firmware_untested", UNKNOWN: "firmware_version_unkno
 def device_firmware(platform: str, version: str | None, model: str | None = None) -> dict | None:
     """Compare a live identity with the verified firmware for its Core platform.
 
-    The EOS, Fabric Engine and ZoneFlex evidence identifies specific model and image pairs.
+    The EOS, Fabric Engine and ZoneFlex evidence identifies specific model and image pairs, and so does the
+    Switch Engine evidence of universal hardware (5320, 4220); the other ExtremeXOS builds are keyed by the build.
     The IOS, IOS XE and NX-OS evidence is keyed by the software release, so a
     model printed by those devices is descriptive only.
     """

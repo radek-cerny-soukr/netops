@@ -293,6 +293,17 @@ def policy_for(firmware):
     return _policy()
 
 
+def released_identifier(firmware):
+    """The identifier of the 1.0.18 policy (value rules configuration.RELEASED_VALUE_RULES; the field policy is the
+    same): an archive it wrote is read through configuration.project_released as one of the current policy.
+    fixtures/fortios_values_1_0_18/identifiers.json holds the identifiers that 1.0.18 itself computed."""
+    from dataclasses import replace
+    from .configuration import RELEASED_VALUE_RULES
+
+    policy_firmware(firmware)
+    return replace(_policy(), value_rules=RELEASED_VALUE_RULES).identifier
+
+
 def readable_identifiers(firmware):
     """The redaction profiles whose archives of this firmware are read: the current one and the 1.0.17 one
     (redaction version 1, compared only with archives of the same version)."""

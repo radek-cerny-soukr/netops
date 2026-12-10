@@ -78,7 +78,7 @@ from time import sleep
 from netops_core.port_protection import vlan_identifier as _vlan_identifier
 
 from netops_admin import (endpoint_neighbors, exec_junos_dhcp, exec_junos_filter, exec_junos_g140, exec_junos_routing, exec_junos_srx, junos,
-                          junos_clear, junos_dhcp, junos_g140, oneshot)
+                          junos_clear, junos_dhcp, junos_g140, oneshot, port_guard)
 from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
@@ -563,21 +563,32 @@ def _port_in_use(access, device, plan, key, snapshot_text, *, impact=None):
                 raise Rejected(["port %s has an unsupported switchport mode" % key], reason_codes=["port_uplink"])
             discovery_refusal = "port_uplink" if trunk else "port_lldp_neighbor"
             trunk = trunk or bool(snapshot.voip.get(key))
+            identities = []
             if lldp:
                 identities = _confirm_lldp_endpoints(lambda command: _read(access, command), key,
                                                       neighbor_count, discovery_refusal)
                 endpoint_neighbors.guard_switch(plan, neighbor_count, identities,
-                                                "port_uplink" if trunk else "port_lldp_neighbor")
+                                                "port_uplink" if trunk else "port_lldp_neighbor", tagged=trunk)
                 endpoint_neighbors.bind(plan, identities)
+            else:
+                port_guard.observe_neighbors(plan, 0, [], tagged=trunk)
         if trunk and (not action or neighbor_count != 1):
             reason = "tagged port %s requires exactly one confirmed endpoint" if action else (
                 "port %s is a trunk and is protected as an uplink")
             raise Rejected([reason % key], reason_codes=["port_uplink"])
-        if up == [key]:
+        path = _guard_port(access, device, plan, key, snapshot, lines, macs, terse, lldp,
+                           identities=identities, count=neighbor_count, tagged=trunk) if action else None
+        # admin_gate enforce: a management path read as elsewhere replaces the coarse evidence below for an
+        # access port without an LLDP neighbor and for a port with an identified access point, phone or station
+        # (port_guard rule g); the checks of protected management VLANs stay. A separate check address is not
+        # covered by the sessions read on the switch, so it keeps the coarse evidence.
+        coarse_management_checks = not (path == port_guard.ELSEWHERE
+                                        and (not device.check_address or device.check_address == device.address))
+        if coarse_management_checks and up == [key]:
             raise Rejected(["port %s is the only port with a link up and may carry the management path" % key],
                            reason_codes=["port_management_interface"])
         if (not lldp or action) and _carries_management_vlan(
-                access, device, snapshot, key, lines, terse, inventory=action):
+                access, device, snapshot, key, lines, terse, inventory=action, irb_evidence=coarse_management_checks):
             raise Rejected(["port %s carries a VLAN whose IRB carries or may carry the management path" % key],
                            reason_codes=["port_management_interface"])
     if lldp and not action and (guarded or not impact):
@@ -599,7 +610,228 @@ def _port_in_use(access, device, plan, key, snapshot_text, *, impact=None):
     return []
 
 
-def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, configured_only=False, inventory=False):
+# admin_gate enforce (1.0.19): the facts of the port check of a one-shot action (port_guard). Measured on vJunos-switch
+# 26.2R1.7 (fixtures/mgmt-path/junos-vjunos-switch/26.2R1.7); the commands are view commands of the write account
+# that the enrollment already uses (show route, show arp, show ipv6 neighbors, show ethernet-switching,
+# show spanning-tree).
+STP_INTERFACES = "show spanning-tree interface | display json"
+ROUTE_ACTIVE = "show route %s active-path table %s | display json"
+ARP_HOST = "show arp no-resolve hostname %s | display json"
+# Junos CLI reference, "show ipv6 neighbors": option interface <interface-name> (the logical interface); the option
+# hostname of the reference is refused by 26.2R1.7 (measured: syntax error), as is an address, so the entries of the
+# IRB are read and the next hop is selected here. The interface of an IRB entry is "irb.20 [ge-0/0/1.0]" (measured).
+NDP_INTERFACE = "show ipv6 neighbors interface %s | display json"
+FDB_VLAN = "show ethernet-switching table vlan-name %s | display json"
+# a unit with a family other than ethernet-switching is a routed (layer 3) port
+ROUTED_FAMILY = re.compile(r"^unit [0-9]+ family (?!ethernet-switching(?: |$))\S+")
+STP_DISABLED = "Spanning-tree is not enabled at global level."
+ROUTING_INSTANCE_INTERFACE = re.compile(r"^set routing-instances (\S+) interface (\S+)$")
+
+
+def _guard_port(access, device, plan, key, snapshot, lines, macs, terse, lldp, *, identities=(), count=0,
+                tagged=None):
+    """admin_gate enforce: report the port facts of a one-shot action to port_guard. The LAG membership, the routed
+    port and the learned MAC addresses come from what the prechecks already read. A port without an LLDP neighbor
+    reads the spanning-tree role and the management path; a port with an identified access point, phone or station
+    reads the management path (port_guard rule g; a switch or a router was refused before by its neighbor); warn
+    reads nothing new (1.0.18). Returns the management path result that was read (None when nothing was read)."""
+    if not port_guard.enforced(plan):
+        return None
+    port_guard.observe_port(lag=False, routed=any(ROUTED_FAMILY.match(line) for line in lines), mac_count=macs)
+    if lldp and not port_guard.management_needed(identities, count, tagged=tagged):
+        return None
+    if not lldp:
+        try:
+            port_guard.observe_port(stp_root=stp_root(_read(access, STP_INTERFACES), key))
+        except (Rejected, ValueError, KeyError, TypeError) as exc:
+            port_guard.observe_port_unreadable("stp_root", "show spanning-tree interface: %s" % _why(exc))
+    result, detail = management_path(access, snapshot, key, terse)
+    port_guard.observe_management(result, detail)
+    if result == port_guard.THIS_PORT:
+        # before the coarser management checks below (port_management_interface), which would refuse it too
+        oneshot_action = plan.get("oneshot")
+        raise port_guard.refusal(key, oneshot_action.get("action") if isinstance(oneshot_action, dict) else plan["table"],
+                                 port_guard.Decision(False, port_guard.MANAGEMENT_PATH, detail))
+    return result
+
+
+def _why(exc):
+    text = "; ".join(exc.reasons) if isinstance(exc, Rejected) else str(exc)
+    return text or type(exc).__name__
+
+
+def stp_root(text, key) -> bool:
+    """True when the port is the root port of a spanning-tree instance in show spanning-tree interface | display json.
+    Spanning tree not running (measured: {"output": [{"data": "Spanning-tree is not enabled at global level."}]}) and a
+    port that the answer does not list have no root port role. Any other answer is unreadable (ValueError)."""
+    document = json.loads(text)
+    if set(document) - {"stp-interface-information", "output", "cli"}:
+        raise ValueError("unexpected spanning-tree answer")
+    if "stp-interface-information" not in document:
+        notes = [row.get("data") for row in document.get("output", [])]
+        if notes == [STP_DISABLED]:
+            return False
+        raise ValueError("unexpected spanning-tree answer")
+    root = False
+    for information in _records(document, "stp-interface-information"):
+        instances = _records(information, "stp-instance")
+        if not instances:
+            raise ValueError("the spanning-tree answer lists no instance")
+        for instance in instances:
+            for interfaces in _records(instance, "stp-interfaces"):
+                for entry in _records(interfaces, "stp-interface-entry"):
+                    name = _field(entry, "interface-name").split(".", 1)[0]
+                    if name == key and _field(entry, "port-role").upper() == "ROOT":
+                        root = True
+    return root
+
+
+def route_hops(text) -> list:
+    """(via, to) of the next hops of the active route in show route <ip> active-path table <t> | display json; to is
+    None for a direct route. Empty when the table has no route (an unknown table answers without route-table)."""
+    root = _json_root(text, "route-information", "junos-routing")
+    hops = []
+    for table in _records(root, "route-table"):
+        for route in _records(table, "rt"):
+            for entry in _records(route, "rt-entry"):
+                tags = _records(entry, "active-tag")
+                if tags and tags[0].get("data") != "*":
+                    continue
+                for hop in _records(entry, "nh"):
+                    vias = _records(hop, "via")
+                    if not vias:
+                        continue
+                    hops.append((_field(hop, "via"), _field(hop, "to") if _records(hop, "to") else None))
+    return hops
+
+
+def arp_entries(text) -> list:
+    """(MAC, IP, interface) of show arp no-resolve hostname <ip> | display json; the interface of an IRB entry is
+    measured as "irb.20 [ge-0/0/1.0]". No entry (measured: "<ip> (<ip>) -- no entry"): empty."""
+    root = _json_root(text, "arp-table-information", "junos-arp")
+    return [(_field(entry, "mac-address").lower(), _field(entry, "ip-address"), _field(entry, "interface-name"))
+            for entry in _records(root, "arp-table-entry")]
+
+
+def nd_entries(text) -> list:
+    """(MAC, IPv6 address, interface) of show ipv6 neighbors interface <ifl> | display json; the interface of an IRB
+    entry is measured as "irb.20 [ge-0/0/1.0]". No entry (measured): a root without ipv6-nd-entry, empty."""
+    root = _json_root(text, "ipv6-nd-information", "junos-ipv6-nd")
+    # an entry still being resolved has no link layer address; it names no MAC of any next hop
+    return [(_field(entry, "ipv6-nd-neighbor-l2-address").lower(), _field(entry, "ipv6-nd-neighbor-address"),
+             _field(entry, "ipv6-nd-interface-name"))
+            for entry in _records(root, "ipv6-nd-entry") if "ipv6-nd-neighbor-l2-address" in entry]
+
+
+def fdb_interfaces(text, vlan, mac) -> set:
+    """The logical interfaces on which the MAC is learned in VLAN vlan in show ethernet-switching table vlan-name
+    <vlan> | display json (a missing VLAN measured as an empty root: no interface)."""
+    document = json.loads(text)
+    if set(document) - {"l2ng-l2ald-rtb-macdb", "cli"}:
+        raise ValueError("unexpected MAC table answer")
+    found = set()
+    for root in _records(document, "l2ng-l2ald-rtb-macdb"):
+        for table in _records(root, "l2ng-l2ald-mac-entry-vlan"):
+            for entry in _records(table, "l2ng-mac-entry"):
+                if (_field(entry, "l2ng-l2-mac-address").lower() == mac
+                        and _field(entry, "l2ng-l2-mac-vlan-name") == vlan):
+                    found.add(_field(entry, "l2ng-l2-mac-logical-interface"))
+    return found
+
+
+def _irb_vlan(snapshot, irb):
+    names = {line.split()[-3] for line in snapshot.lines
+             if junos.IRB_VLAN.fullmatch(line) and line.split()[-1] == irb}
+    if len(names) != 1:
+        raise ValueError("%s is bound to %s VLANs" % (irb, len(names) or "no"))
+    return names.pop()
+
+
+def _route_table(snapshot, interfaces, family):
+    suffix = "inet6.0" if family == 6 else "inet.0"
+    if all(DEDICATED_MANAGEMENT.fullmatch(name) for name in interfaces):
+        if any(line == "set system management-instance" for line in snapshot.lines):
+            return "mgmt_junos." + suffix
+        return suffix
+    instances = {match[1] for line in snapshot.lines if (match := ROUTING_INSTANCE_INTERFACE.fullmatch(line))
+                 and match[2] in interfaces}
+    if len(instances) > 1:
+        raise ValueError("the local address of the session is in several routing instances")
+    return "%s.%s" % (instances.pop(), suffix) if instances else suffix
+
+
+def management_path(access, snapshot, key, terse):
+    """The management path of the Admin SSH sessions (port_guard rule g): peer (show system
+    connections, the established sockets of the SSH port; the switch does not name the account, so every SSH session
+    counts) -> active route in the table of the local address (inet.0, mgmt_junos with a management instance, or the
+    routing instance of the local interface) -> an out-of-band interface (fxp0, em0, re0:mgmt-0, vme) is elsewhere; an
+    IRB: the ARP entry of the next hop (the peer for a direct route) -> its VLAN -> the FDB port of its MAC; another
+    interface is the path itself. Returns (port_guard result, detail); a failed step is (None, "step: reason")."""
+    step = "show system connections"
+    try:
+        ports = {line.split()[-1] for line in snapshot.lines
+                 if re.fullmatch(r"set system services ssh port [0-9]+", line)}
+        if len(ports) > 1:
+            raise ValueError("several SSH ports are configured")
+        sockets = _ssh_connections(_read(access, SSH_CONNECTIONS), next(iter(ports), "22"))
+        if not sockets:
+            raise ValueError("no established SSH session is listed")
+        local = _interface_addresses(terse)
+        paths = []
+        for address, peer in sorted(sockets, key=str):
+            step = "show interfaces terse"
+            interfaces = local.get(address)
+            if not interfaces:
+                raise ValueError("the local address %s of the session is not an interface address" % address)
+            step = "show route %s" % peer
+            hops = route_hops(_read(access, ROUTE_ACTIVE % (peer, _route_table(snapshot, interfaces, peer.version))))
+            if not hops:
+                raise ValueError("no active route")
+            for via, to in hops:
+                if DEDICATED_MANAGEMENT.fullmatch(via):
+                    paths.append((port_guard.ELSEWHERE, "peer %s over the out-of-band interface %s" % (peer, via)))
+                    continue
+                if not via.startswith("irb."):
+                    # a routed port (or a LAG, whose members the prechecks refuse) is the path itself
+                    used = via.split(".", 1)[0]
+                    paths.append((port_guard.THIS_PORT if used == key else port_guard.ELSEWHERE,
+                                  "peer %s, route via %s" % (peer, via)))
+                    continue
+                hop = to or str(peer)
+                address = _local_ip(hop)
+                if address is None:
+                    raise ValueError("unreadable next hop %s" % hop)
+                if address.version == 6:
+                    # an IPv6 next hop is in the neighbor discovery cache, not in the ARP table
+                    step = "show ipv6 neighbors interface %s" % via
+                    entries, table = nd_entries(_read(access, NDP_INTERFACE % via)), "neighbor discovery"
+                else:
+                    step = "show arp %s" % hop
+                    entries, table = arp_entries(_read(access, ARP_HOST % hop)), "ARP"
+                macs = {mac for mac, ip, interface in entries
+                        if _local_ip(ip) == address and interface.split()[0] == via}
+                if len(macs) != 1:
+                    raise ValueError("no %s entry of the next hop on %s" % (table, via))
+                mac = macs.pop()
+                step = "VLAN of %s" % via
+                vlan = _irb_vlan(snapshot, via)
+                step = "show ethernet-switching table vlan-name %s" % vlan
+                learned = {name.split(".", 1)[0] for name in fdb_interfaces(_read(access, FDB_VLAN % vlan), vlan, mac)}
+                if not learned:
+                    raise ValueError("the next hop MAC %s is not learned" % mac)
+                paths.append((port_guard.THIS_PORT if key in learned else port_guard.ELSEWHERE,
+                              "peer %s, next hop %s %s learned on %s in VLAN %s"
+                              % (peer, hop, mac, ", ".join(sorted(learned)), vlan)))
+    except (Rejected, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return None, "%s: %s" % (step, _why(exc))
+    here = [detail for result, detail in paths if result == port_guard.THIS_PORT]
+    if here:
+        return port_guard.THIS_PORT, "; ".join(here)
+    return port_guard.ELSEWHERE, "; ".join(detail for _result, detail in paths)
+
+
+def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, configured_only=False, inventory=False,
+                             irb_evidence=True):
     bindings = {}
     for line in snapshot.lines:
         if not junos.IRB_BINDING.fullmatch(line):
@@ -608,6 +840,9 @@ def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, con
         if match is None:
             raise junos.unreadable("VLAN bindings to IRB interfaces")
         bindings.setdefault(match[1], set()).add(line.split()[-1])
+    if not irb_evidence:
+        # the exact management path proved that the sessions do not use this port (admin_gate enforce)
+        bindings = {}
     protected = set()
     if inventory:
         policy = device.audit_policy or {}

@@ -3,8 +3,8 @@
 The answers are the measured X440-G2 outputs (fixtures/exos_maintenance, PROVENANCE.md) with the fields of the
 modelled state put in: saved files, Config Selected/Booted, image partitions, sessions, the unsaved marker and the
 difference of the running configuration against a saved file.  Writes are the real lines: ``use configuration
-NAME``, ``use image PARTITION``, ``download image SERVER FILE vr VR PARTITION`` answered ``y`` and ``reboot``
-answered ``y``.
+NAME``, ``use image PARTITION``, ``download image SERVER FILE vr VR PARTITION`` answered ``y``, ``reboot``
+answered ``y`` and ``save configuration`` answered ``y`` (the selected file then holds the running configuration).
 
 Writes are not interpreted by the model directly: the module's steps go through the production transport
 (access.DeviceAccess.apply) into ExosTerminal, an emulated interactive ExtremeXOS CLI.  It echoes each line, prints
@@ -48,6 +48,7 @@ class FakeExosBoot:
     def __init__(self, hostname="sw-lab"):
         self.hostname = hostname
         self.system_type = "X440G2-12p-10G4"
+        self.system_mac = "00:00:5E:00:53:67"      # the System MAC of the measured show switch
         base = ["create vlan \"DATA\"", "configure vlan DATA tag 10", "configure vlan Default add ports 1-16 untagged"]
         self.running = list(base)
         # saved file -> (CLI lines for the difference, native XML for SFTP)
@@ -81,12 +82,14 @@ class FakeExosBoot:
         self.unreadable = set()
         self.rebooted = False
         self.reads = []
+        self.saves = 0
         self.credential = SimpleNamespace(login="netops-rw")
 
     # --- reads -----------------------------------------------------------------------------------------------
     def _switch(self):
         text = fixture("x440__show-switch.out").replace("sw-lab", self.hostname)
         text = text.replace("System Type:      X440G2-12p-10G4", "System Type:      " + self.system_type)
+        text = text.replace("System MAC:       00:00:5E:00:53:67", "System MAC:       " + self.system_mac)
         text = re.sub(r"^Image Selected:   \S+", "Image Selected:   " + self.image_selected, text, flags=re.M)
         text = re.sub(r"^Image Booted:     \S+", "Image Booted:     " + self.image_booted, text, flags=re.M)
         text = re.sub(r"^Config Selected:  \S+", "Config Selected:  " + self.config_selected, text, flags=re.M)
@@ -218,6 +221,9 @@ REBOOT_EOF_SECONDS = 136.35
 REBOOT_EOF_FINAL = "client_loop: send disconnect: Broken pipe"
 INSTALL_TEXT = "Do you want to install image after downloading? (y - yes, n - no, <cr> - cancel) "
 ERROR_TEXT = "\r\n%% Invalid input detected at '^' marker.\r\n"
+# save configuration of the selected file (ExtremeXOS 33 command reference; the save of a change in the change flow)
+SAVE_TEXT = "Do you want to save configuration to %s and overwrite it? (y/N) "
+SAVE_DONE_TEXT = "Saving configuration on Primary ....... done!\r\nConfiguration saved to %s successfully.\r\n"
 
 
 class ExosTerminal:
@@ -293,6 +299,14 @@ class ExosTerminal:
             if line != "y":
                 self.buffer += (echo + "\r\n").encode() + self._prompt()
                 return
+            if question == "save configuration":
+                # the running configuration goes into the selected file (a new native file, so a new SHA-256)
+                self.switch.saves += 1
+                lines = list(self.switch.running)
+                self.switch.files[self.switch.config_selected] = (lines, saved_xml(marker=" " * (8 + self.switch.saves)))
+                self.switch.unsaved = False
+                self.buffer += (echo + SAVE_DONE_TEXT % self.switch.config_selected).encode() + self._prompt()
+                return
             if question == "reboot":
                 # measured on the X440-G2: the answer y is echoed as "Yes", the session stays open and the switch
                 # goes down only when the session is kept open (a session closed at once left the switch running)
@@ -312,6 +326,10 @@ class ExosTerminal:
             self.buffer += (echo + ERROR_TEXT).encode() + self._prompt()
             return
         words = line.split()
+        if line == "save configuration":
+            self.buffer += (echo + SAVE_TEXT % self.switch.config_selected).encode()
+            self.question = line
+            return
         if line in ("reboot",) or words[:2] == ["download", "image"]:
             if words[:2] == ["download", "image"]:
                 assert len(words) == 7 and words[4] == "vr" and words[6] in ("primary", "secondary"), words

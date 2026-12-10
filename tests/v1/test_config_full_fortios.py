@@ -64,11 +64,13 @@ class FortiOSFullConfiguration(TestCase):
         for expected in ('set FIPS-CC-errors enable', 'set block_ack-flood enable',
                          'set 204-response enable', 'config user tacacs+'):
             self.assertIn(expected, visible)
-        # W6: an unlisted field is published unless its exact name is a secret name (never a part of a name).
-        self.assertIn('set adminPassword PRIVATE-MIXEDCASE', visible)
+        # W6: an unlisted field is published unless its exact name is a secret name (never a part of a name); since
+        # 1.0.19 also unless its last word names a credential (class credential-attribute: admin + Password).
+        self.assertIn('set adminPassword <REDACTED:credential#1>', visible)
+        self.assertNotIn('PRIVATE-MIXEDCASE', visible)
         self.assertEqual(len(hidden), 0)
         default, _, _ = c.redact(raw, (), 'all')
-        self.assertIn('set adminPassword PRIVATE-MIXEDCASE', default.page(0, default.total)[0])
+        self.assertIn('set adminPassword <REDACTED:credential#1>', default.page(0, default.total)[0])
 
     def test_wrapped_global_and_vdom_keep_values_in_the_same_exact_context(self):
         raw = ('config global\n config system global\n set hostname gateway\nend\nend\n'

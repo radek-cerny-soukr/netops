@@ -81,7 +81,7 @@ from .read_policy import (
     require_fortinet_sequence,
 )
 from . import fortios_vdom
-from . import normalization
+from . import login_pseudonyms, normalization
 from .device_logs import is_log_query
 from .ruckus_profile import REDACTION_VERSION as RUCKUS_REDACTION_VERSION, uses_scoped_ssh_redaction
 from .sanitize_cisco_mgmt import redact_access_session_redirect
@@ -1120,7 +1120,7 @@ def read_from_device(
                                         or (normalized in ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
                                                            'juniper_junos', 'juniper_junos_els')
                                             and not _ios_capture_consumer(command, stdout_consumer, normalized))):
-        raise ValueError('streaming is supported only for FortiOS, FortiADC and ExtremeXOS exec reads '
+        raise ValueError('streaming is supported only for FortiOS, FortiADC and Extreme Switch Engine (EXOS) exec reads '
                          'and the fixed Cisco IOS configuration capture')
     if normalized == "fortinet" and not auth.fortios_output_standard_verified:
         raise ValueError("FortiOS output standard must be independently verified before enrollment")
@@ -1303,7 +1303,9 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
                 if platform in {"cisco_nxos", "cisco_ios", "cisco_xe"} and holder is not None:
                     holder["product_identity"] = identity
                 if platform == "extreme_exos" and holder is not None and holder.get("exos_log_history"):
-                    holder["exos_log_firmware"] = health_rules.exos_firmware(identity, status, EXOS_LOG_HISTORY)
+                    holder["exos_log_identity"] = (identity, status)
+                    holder["exos_log_firmware"] = health_rules.exos_firmware(
+                        identity, status, EXOS_LOG_HISTORY, health_rules.EXOS_LOG_TESTED)
                 if platform == "extreme_exos" and holder is not None and holder.get("exos_model"):
                     _exos_warning_model(auth, read)
             except normalization.IdentityError as exc:
@@ -1404,6 +1406,13 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
         if holder is not None and (source := holder.get("exos_log_history")):
             holder["exos_log_clock"] = _exos_log_evidence(
                 auth, READ_QUERIES["extreme_exos"]["switch"].command, health_rules.exos_log_clock)
+            # show version names no model; the System Type of this show switch completes the firmware support
+            # (the Switch Engine builds of universal hardware are tested per model).
+            log_identity, version_text = holder.pop("exos_log_identity", (None, None))
+            if log_identity is not None and log_identity.get("model") is None and (
+                    model := firmware_warnings.observed_model(auth.alias)) is not None:
+                holder["exos_log_firmware"] = health_rules.exos_firmware(
+                    {**log_identity, "model": model}, version_text, EXOS_LOG_HISTORY, health_rules.EXOS_LOG_TESTED)
             rc, output = read_from_device(auth, platform, command)
             if rc == 0 and not _cli_refused(platform, output, command=command):
                 # Read retention after the selected window, so an older row still retained is evidence
@@ -2562,7 +2571,8 @@ def _junos_platform_output(auth, profile, query, output, rc, parameters, clock_r
         projected, coverage = junos_management.log_history(
             output, parameters, clock, zone, truncated=False,
             date_reference=date_reference, clock_verified=clock_verified)
-        return redact_device_log(projected, _redaction_secret_forms(auth), platform=profile), {"log_history": coverage}, None
+        projected = redact_device_log(projected, _redaction_secret_forms(auth), platform=profile)
+        return login_pseudonyms.pseudonymize(projected, auth, profile), {"log_history": coverage}, None
     if query == "snmp_statistics":
         try:
             counters, extended = junos_management.snmp_counters(output)
@@ -3007,6 +3017,7 @@ def _ssh_read(
                 }
         elif device_log:
             cleaned = redact_device_log(output, _redaction_secret_forms(auth), platform=normalized)
+            cleaned = login_pseudonyms.pseudonymize(cleaned, auth, normalized)
             if ios_warnings and not _cli_refused(normalized, cleaned, command=command):
                 if normalization.output_status(cleaned, rc=rc, profile=normalized, command=command) == "truncated":
                     labels["status"] = "truncated"
@@ -3087,7 +3098,7 @@ def _ssh_read(
                     "transport": transport, "rc": rc, "complete": False,
                     "status": "permission_denied" if denied else "incomplete",
                     "error_code": "permission_denied" if denied else "device_cli_error",
-                    "error": "The EXOS log read was refused or failed",
+                    "error": "The Switch Engine log read was refused or failed",
                 }
             cleaned, coverage = health_rules.exos_log_history(
                 cleaned, parameters, exos_state,
@@ -3826,7 +3837,7 @@ def _normalized_identity(auth, profile, rc, output):
 # destination or path that does not answer prints 30 lines of `*` in about 100 seconds, beyond the read deadline.
 _EXOS_TRACEROUTE_QUERIES = frozenset({"traceroute", "traceroute_source"})
 _EXOS_TRACEROUTE_TIMEOUT = (
-    "The traceroute did not finish before the Helper read deadline (60 seconds): ExtremeXOS traces up to 30 hops "
+    "The traceroute did not finish before the Helper read deadline (60 seconds): Switch Engine traces up to 30 hops "
     "with three probes per hop and has no option to limit the hops or the wait, so a destination or path that does "
     "not answer traceroute takes about 100 seconds. When other queries of this target answer, SSH and reachability "
     "are not the cause; check the path with ping or trace an address that answers")
@@ -4983,6 +4994,7 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                                                     protocol, policy_id))))
     if recipe == "logs":
         text = redact_device_log(raw["output"], _redaction_secret_forms(auth), platform="fortinet")
+        text = login_pseudonyms.pseudonymize(text, auth, "fortinet")
         page = text.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
         return {"ok": raw["state"] in {"ok", "empty"}, "target": auth.alias, "recipe": recipe, "vdom": domain,
                 "identity": identity, "deadline_reached": timed_out, "cleanup": "verified",
@@ -5414,7 +5426,7 @@ _TRIAGE_VANTAGE = {
                          "client traffic and the path beyond the device"),
     "triage_health_nxos": ("device_cli_read", "NX-OS uptime, CPU, memory, module, environment and NTP state",
                            "client traffic and the path beyond the device"),
-    "triage_health_exos": ("device_cli_read", "EXOS switch state, CPU, memory, hardware, stacking, MLAG and NTP",
+    "triage_health_exos": ("device_cli_read", "Switch Engine switch state, CPU, memory, hardware, stacking, MLAG and NTP",
                            "client traffic and the path beyond the switch"),
     "triage_health_ruckus": ("device_cli_read", "Unleashed controller memory, AP roles, radios, wired links and mesh topology",
                              "traffic from clients and the path beyond the AP"),
@@ -5534,7 +5546,7 @@ def triage_health(auth: TargetAuth) -> dict[str, Any]:
             run = lambda read: triage.run_ios_health(profile, read, clock, check_c9800_ha=check_ha)
         return _run_triage(auth, run, read_profile, "triage_health", identity_query="version")
     if auth.ssh_platform != "fortinet":
-        raise ValueError("unsupported_platform: triage_health supports FortiOS, IOS, IOS XE, NX-OS, EXOS, Junos and Ruckus Unleashed targets")
+        raise ValueError("unsupported_platform: triage_health supports FortiOS, IOS, IOS XE, NX-OS, Extreme Switch Engine (EXOS), Junos and Ruckus Unleashed targets")
 
     steps = progress.Steps("triage_health")
 
@@ -6422,6 +6434,9 @@ _PAGINATION_CODES = {
 }
 
 
+REDACTION_PROFILE_REMOVED = "redaction_profile_removed: redaction minimal was removed on FortiOS; use redaction='full'"
+
+
 class PaginationRefused(ValueError):
     """Expected refusal of a paged read; the fixed code and text are safe to show.
 
@@ -7148,6 +7163,8 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
                 except configuration.ConfigurationBaselineError as exc:
                     raise ConfigurationRefusal('config_baseline_unavailable', str(exc)) from None
         return response
+    if redaction == 'minimal' and platform in ('fortios', 'fortinet'):
+        raise ValueError(REDACTION_PROFILE_REMOVED)
     if redaction not in ('minimal', 'full') or type(include_defaults) is not bool:
         raise ValueError('invalid configuration capture options')
     configuration.filter_arguments(contains, context, content_sha256, filter_sha256)
@@ -7170,7 +7187,6 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
     if platform == 'fortiadc' and redaction != 'full':
         raise ValueError('config_platform_not_supported: full redaction mode required')
     try:
-        # FortiOS 'minimal' is an alias of 'full' (docs/security/redaction-versions.md, rule 3): the reply says full.
         return _full_config_read(auth, platform, section, include_all, snapshot_id, offset, limit,
                                  include_defaults, view, persist=persist)
     except _ConfigurationTransportFailed as failure:
@@ -7486,15 +7502,22 @@ _CONFIG_PLATFORM_NOT_SUPPORTED = 'config_platform_not_supported'
 _IDENTITY_UNVERIFIABLE = 'configuration identity-unverifiable; output withheld'
 
 
-def _config_firmware_fields(adapter, firmware):
+def _config_firmware_fields(adapter, firmware, *, backup=False):
     """startup (decision of 2026-11-17): the reply fields of the identity against the adapter's tested identity.
 
     A tested identity adds nothing, so its reply stays as before.  Another model, version or build is no
     refusal: the reply carries ``firmware_support`` (netops_core.tested, machine-readable) and no warning
-    (decision of 2026-11-28, §54).
+    (decision of 2026-11-28, §54).  backup: the pages of a stored config_backup, compared with the identities
+    the adapter lists for config_backup (EXOS: without the read-only Switch Engine evidence).
+
+    Only the EXOS adapter (config_exos_adapter.firmware_support) accepts the keyword ``backup``; the other
+    adapters take the firmware alone, so ``backup=True`` is passed only with the EXOS adapter (_exos_capture).
+    The config_backup reply itself carries no firmware fields: _exos_capture returns retain_backup before this
+    function and backup.capture publishes only the archive fields, so the firmware identity and firmware_support
+    of a backup appear when it is read (config_read with its snapshot_id).
     """
     from netops_core import tested
-    support = adapter.firmware_support(firmware)
+    support = adapter.firmware_support(firmware, backup=True) if backup else adapter.firmware_support(firmware)
     if tested.is_tested(support):
         return {}
     return {'firmware_support': support}
@@ -7550,10 +7573,10 @@ def _exos_dirty(auth, hostname):
             if kind >= 2:
                 _, slot = session.expect(anchor, _SSH_LOGIN_TIMEOUT_SECONDS)
                 if re.fullmatch(rb'[0-9]+ ' + re.escape(anchor), slot) is None:
-                    raise ValueError('unverified ExtremeXOS stack prompt')
+                    raise ValueError('unverified Switch Engine stack prompt')
             _, tail = session.expect([b'# ', b'> '], _SSH_LOGIN_TIMEOUT_SECONDS)
     if re.fullmatch(rb'[0-9]+ [#>] ', tail) is None:
-        raise ValueError('unverified ExtremeXOS prompt')
+        raise ValueError('unverified Switch Engine prompt')
     return kind in (1, 3)
 
 
@@ -7719,9 +7742,11 @@ def _exos_capture(auth, section, include_all, snapshot_id, offset, limit, redact
                 raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
             text, count, firmware, identity = cached.text, cached.redacted_count, cached.firmware, snapshot_id
             metadata = configuration.snapshot_metadata(cached)
+            stored_backup = cached.origin == 'backup'
         else:
             if snapshot_id != '' or offset != 0:
                 raise ValueError('a nonzero page offset requires an existing snapshot')
+            stored_backup = False
             firmware, metadata = _exos_identity(auth)
             capture = config_exos.StreamRedactor(forbidden, section, limits=auth.configuration_limits)
             try:
@@ -7787,7 +7812,7 @@ def _exos_capture(auth, section, include_all, snapshot_id, offset, limit, redact
                         'redaction': 'full', 'include_defaults': include_defaults, 'capture_complete': True,
                         'section': section, 'command': command, **metadata,
                         'firmware': dict(zip(('model', 'version', 'build'), firmware)),
-                        **_config_firmware_fields(adapter, firmware), **view_fields}
+                        **_config_firmware_fields(adapter, firmware, backup=stored_backup), **view_fields}
             text = None
             return response
         except BaseException:
@@ -9156,7 +9181,7 @@ def _locate_firmware(profile, status):
             version = normalization.parse_identity(profile, status)['os_version']
         except normalization.IdentityError:
             version = None
-        return tested.support('ExtremeXOS', version, ('33.6.1.14', '33.7.1.6'), function='endpoint location')
+        return tested.support('Switch Engine', version, ('33.6.1.14', '33.7.1.6'), function='endpoint location')
     return None
 
 
@@ -9548,14 +9573,14 @@ def triage_port(auth: TargetAuth, interface: str, domain: str = 's0') -> dict[st
     from .triage_routing import CISCO_RUNBOOK_TESTED
     if auth.ssh_platform in CISCO_RUNBOOK_TESTED:
         if domain != 's0':
-            raise ValueError('domain applies only to EXOS triage_port')
+            raise ValueError('domain applies only to Switch Engine triage_port')
         return _cisco_runbook(auth, "triage_port", interface=interface)
     if auth.ssh_platform == 'arista_eos':
         return _triage_port_eos(auth, interface, domain)
     if auth.ssh_platform == 'juniper_junos_els':
         platform = auth.ssh_platform
         if domain != 's0':
-            raise ValueError('domain applies only to EXOS triage_port')
+            raise ValueError('domain applies only to Switch Engine triage_port')
         from .read_policy import _validate_slot
         _validate_slot(interface, 'junos_physical_interface')
         _ssh_read_state(auth, platform, 'interface_details', {'interface': interface})
@@ -9569,7 +9594,7 @@ def triage_port(auth: TargetAuth, interface: str, domain: str = 's0') -> dict[st
         return {'target': auth.alias, 'platform': platform, **triage.run_junos(interface, read_raw)}
 
     if auth.ssh_platform != 'extreme_exos':
-        raise ValueError('unsupported_platform: triage_port supports EXOS, EOS, Junos ELS and IOS/IOS XE')
+        raise ValueError('unsupported_platform: triage_port supports Extreme Switch Engine (EXOS), EOS, Junos ELS and IOS/IOS XE')
     # Validate both selectors and inventory before the first transport call.
     _ssh_read_state(auth, auth.ssh_platform, 'stp_port_detail', {'interface': interface, 'domain': domain})
     from . import tables
@@ -9594,7 +9619,7 @@ def triage_port(auth: TargetAuth, interface: str, domain: str = 's0') -> dict[st
 def _triage_port_eos(auth: TargetAuth, interface: str, domain: str) -> dict[str, Any]:
     from . import tables, triage_port as triage
     if domain != 's0':
-        raise ValueError('domain applies only to EXOS triage_port')
+        raise ValueError('domain applies only to Switch Engine triage_port')
     # Validate the selector and inventory before the first transport call.
     _ssh_read_state(auth, auth.ssh_platform, 'stp_interface_detail', {'interface': interface})
 

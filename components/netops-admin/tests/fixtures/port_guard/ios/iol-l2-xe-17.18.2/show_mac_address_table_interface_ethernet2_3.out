@@ -1,0 +1,7 @@
+          Mac Address Table
+-------------------------------------------
+
+Vlan    Mac Address       Type        Ports
+----    -----------       --------    -----
+  10    0000.5e00.5303    DYNAMIC     Et2/3
+Total Mac Addresses for this criterion: 1

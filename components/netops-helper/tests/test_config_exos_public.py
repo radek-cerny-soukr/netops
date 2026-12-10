@@ -512,8 +512,10 @@ def test_untested_consistent_firmware_reads_without_a_warning(env, wire, firmwar
     assert first['firmware'] == dict(zip(('model', 'version', 'build'), firmware))
     support = first['firmware_support']
     assert support == {
-        'status': 'untested', 'platform': 'ExtremeXOS', 'device_version': firmware[1] + ' ' + firmware[2],
-        'model': firmware[0], 'tested_versions': ['X440G2-12p-10G4 33.7.1.6 patch1-11', 'EXOS-VM 33.6.1.14'],
+        'status': 'untested', 'platform': 'Switch Engine', 'device_version': firmware[1] + ' ' + firmware[2],
+        'model': firmware[0], 'tested_versions': ['X440G2-12p-10G4 33.7.1.6 patch1-11', 'EXOS-VM 33.6.1.14',
+                                                  '5320-48T-8XE-SwitchEngine 33.7.1.6 patch1-32',
+                                                  '4220-12P-4X-SwitchEngine 33.7.1.6 patch1-32'],
         'message': None}
     assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     # The redaction is the same consumer and profile as on the tested identity: unknown lines stay hidden.
@@ -806,13 +808,16 @@ def test_switch_engine_config_read_through_the_public_path(env, switch):
     assert wire.commands == ['show version', 'show switch', 'show configuration']
     assert first['ok'] is True and first['capture_complete'] is True
     assert first['firmware'] == {'model': model, 'version': '33.7.1.6', 'build': 'patch1-32'}
-    support = first['firmware_support']
-    assert (support['status'], support['model'], support['device_version']) == ('untested', model, '33.7.1.6 patch1-32')
-    # The Core warning of the tool result: untested, not unknown, with the model of show switch.
+    # live config_read of 2026-12-06 on both switches: a tested identity adds no firmware_support to the reply, and
+    # the tool result carries no Core warning (the model of show switch completes the build that show version names).
+    assert 'firmware_support' not in first
+    assert adapter.firmware_support(tuple(first['firmware'][key] for key in ('model', 'version', 'build'))) == {
+        'status': 'tested', 'platform': 'Switch Engine', 'device_version': '33.7.1.6 patch1-32', 'model': model,
+        'tested_versions': ['X440G2-12p-10G4 33.7.1.6 patch1-11', 'EXOS-VM 33.6.1.14',
+                            '5320-48T-8XE-SwitchEngine 33.7.1.6 patch1-32', '4220-12P-4X-SwitchEngine 33.7.1.6 patch1-32'],
+        'message': None}
     codes = [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
-    assert 'firmware_untested' in codes and 'firmware_version_unknown' not in codes
-    [warning] = [w for w in first['warnings'] if isinstance(w, dict) and w.get('code') == 'firmware_untested']
-    assert (warning['model'], warning['device_version']) == (model, '33.7.1.6-patch1-32')
+    assert 'firmware_untested' not in codes and 'firmware_version_unknown' not in codes
     pages, page = [first], first
     while page['next_offset'] is not None:
         page = _read(auth, snapshot_id=first['snapshot_id'], offset=page['next_offset'], limit=200)

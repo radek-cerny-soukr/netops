@@ -2,6 +2,10 @@
 
 These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope. Redaction statements in these sections describe the release they belong to. Since 1.0.18 NetOps masks only the values of the [secret classes](security/secret-classes.md) and returns network information; this replaces the earlier promise that everything the 1.0.8 redaction hid stays hidden.
 
+## What's new in 1.0.18
+
+NetOps 1.0.18 added the FortiSwitch Auditor catalog, redaction version 2 for configuration captures, support for Extreme Switch Engine (EXOS) on universal hardware and for physical Extreme Fabric Engine (VOSS) switches. [Release notes](../release/notes-1.0.18.md) · [Changelog](../CHANGELOG.md#1018---2026-12-08)
+
 ## What's new in 1.0.17
 
 NetOps 1.0.17 added Ruckus ZoneFlex standalone as a new platform with Helper reads and Admin changes, Admin for Linux hosts, Auditor catalogs for Ruckus and Linux, Linux bonds in Helper and advisory firmware support warnings. The README and the verified support guide show the roles that each platform provides, with evidence by build. [Release notes](../release/notes-1.0.17.md) · [Changelog](../CHANGELOG.md#1017---2026-12-05)

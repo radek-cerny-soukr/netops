@@ -1,0 +1,15 @@
+.Dec  8 19:12:03.562: %SYS-5-CONFIG_I: Configured from console by netops-admin on vty0 (192.0.2.36)
+.Dec  8 19:12:12.755: %SYS-6-LOGOUT: User netops-admin has exited tty session 578(192.0.2.36)
+.Dec  8 19:12:20.833: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: netops-admin] [Source: 192.0.2.36] [localport: 22] at 19:12:20 UTC Tue Dec 8 2026
+.Dec  8 19:12:32.139: %GRUB-5-CONFIG_WRITING: GRUB configuration is being updated on disk. Please wait...
+.Dec  8 19:12:33.593: %GRUB-5-CONFIG_WRITTEN: GRUB configuration was written to disk successfully.
+.Dec  8 19:12:33.657: %SYS-6-LOGOUT: User netops-admin has exited tty session 578(192.0.2.36)
+.Dec  8 19:12:36.137: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-nouser-1] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 19:12:36 UTC Tue Dec 8 2026
+.Dec  8 19:12:38.186: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-nouser-1] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 19:12:38 UTC Tue Dec 8 2026
+.Dec  8 19:12:40.602: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-check] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 19:12:40 UTC Tue Dec 8 2026
+.Dec  8 19:12:42.774: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-check] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 19:12:42 UTC Tue Dec 8 2026
+.Dec  8 19:12:43.922: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: netops-ro] [Source: 192.0.2.36] [localport: 22] at 19:12:43 UTC Tue Dec 8 2026
+.Dec  8 19:12:47.273: %SYS-6-LOGOUT: User netops-ro has exited tty session 578(192.0.2.36)
+.Dec  8 19:12:48.435: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: netops-admin] [Source: 192.0.2.36] [localport: 22] at 19:12:48 UTC Tue Dec 8 2026
+.Dec  8 19:12:57.520: %SYS-6-LOGOUT: User netops-admin has exited tty session 578(192.0.2.36)
+.Dec  8 19:13:04.149: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: netops-admin] [Source: 192.0.2.36] [localport: 22] at 19:13:04 UTC Tue Dec 8 2026

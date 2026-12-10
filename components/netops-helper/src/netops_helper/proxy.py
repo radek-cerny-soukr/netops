@@ -2939,6 +2939,11 @@ class ToolArgumentsError(ProxyError):
     public_message = "Tool arguments do not match the exact input schema."
 
 
+class RedactionProfileRemovedError(ToolArgumentsError):
+    category = "redaction_profile_removed"
+    public_message = "redaction minimal was removed on FortiOS; use redaction='full'."
+
+
 # data.hint of a -32602 refusal: the rule of the named field, never the refused value.
 ARGUMENT_HINTS = {
     "target": "Provide one enrolled target alias: 1 to 128 printable characters without spaces",
@@ -3563,12 +3568,14 @@ class Proxy:
                 raise argument_error("platform", "config_read/config_diff supports fortios, fortinet and fortiadc")
             elif tool == "config_read":
                 from . import configuration, config_fortios, config_fortiadc
-                field, hint = "redaction", "Use full (minimal is an alias of full); FortiADC requires redaction full explicitly"
+                field, hint = "redaction", "Use full; FortiADC requires redaction full explicitly"
                 try:
-                    # FortiOS: full is the default and minimal an alias of it (redaction-versions.md, rule 3).
                     mode = normalized.get("redaction", None if normalized["platform"] == "fortiadc" else "full")
+                    if mode == "minimal" and normalized["platform"] != "fortiadc":
+                        raise RedactionProfileRemovedError(data={
+                            "field": "redaction", "hint": "redaction minimal was removed; use redaction='full'"})
                     defaults = normalized.get("include_defaults", False)
-                    if mode not in ("minimal", "full") or (normalized["platform"] == "fortiadc" and mode != "full"):
+                    if mode != "full" and (mode != "minimal" or normalized["platform"] == "fortiadc"):
                         raise ValueError()
                     field, hint = "include_defaults", "include_defaults must be true or false"
                     if type(defaults) is not bool:
@@ -3600,6 +3607,8 @@ class Proxy:
                     if not normalized.get("snapshot_id") and (
                             normalized.get("content_sha256") is not None or normalized.get("filter_sha256") is not None):
                         raise ValueError()
+                except RedactionProfileRemovedError:
+                    raise
                 except ValueError:
                     raise argument_error(field, hint) from None
             if "secret_offset" in normalized and (type(normalized["secret_offset"]) is not int or
@@ -4278,7 +4287,7 @@ class Proxy:
             if profile in CISCO_RUNBOOK_TESTED:
                 require("version" in section.enabled_queries, "enabled_queries")
                 if tool == "triage_port" and args.get("domain", "s0") != "s0":
-                    raise argument_error("domain", "domain applies only to EXOS triage_port")
+                    raise argument_error("domain", "domain applies only to Switch Engine triage_port")
                 if tool == "triage_flow" and args.get("interface") is None:
                     raise argument_error("interface", "interface is required for Cisco triage_flow")
                 for field, category, kind in (
@@ -4307,7 +4316,7 @@ class Proxy:
                 if not _valid_typed_inventory_value(args["interface"], "junos_physical_interface"):
                     raise argument_error("interface")
                 if args.get("domain", "s0") != "s0":
-                    raise argument_error("domain", "domain applies only to EXOS triage_port")
+                    raise argument_error("domain", "domain applies only to Switch Engine triage_port")
                 require("interface_details" in section.enabled_queries, "enabled_queries")
                 require(args["interface"] in listed("interfaces"), "interfaces")
                 return
@@ -4320,7 +4329,7 @@ class Proxy:
             require(args["interface"] in listed("interfaces"), "interfaces")
             domain = args.get("domain", "s0")
             if eos and domain != "s0":
-                raise argument_error("domain", "domain applies only to EXOS triage_port")
+                raise argument_error("domain", "domain applies only to Switch Engine triage_port")
             if not eos:
                 require(domain in listed("services"), "services")
             return

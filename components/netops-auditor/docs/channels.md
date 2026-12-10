@@ -160,12 +160,12 @@ the client.
   failed attempts for one wrong password. Either way the credential never reaches `argv`, where `ps`
   would show it to every user on the machine, and never reaches a value in the environment: only the
   path of the file that holds it does. The directory is removed when the call ends, on every path.
-- Default timeout 120 s per command. The FortiOS session also has a separate bounded login. ExtremeXOS bounds the key probe and the configuration read.
+- Default timeout 120 s per command. The FortiOS session also has a separate bounded login. Extreme Switch Engine (EXOS) bounds the key probe and the configuration read.
 - **Limits of an SSH collection.** A FortiOS command and an IOS, NX-OS, EOS or Junos read end
   after 15 s without output (`SSH_IDLE_TIMEOUT_SECONDS`); the wait for the first output counts
   too. All commands of one collection share one byte budget, by default 8 MiB
   (`SSH_MAX_RESPONSE_BYTES`); `--max-response-bytes` of `collect` sets it for every remote
-  channel, SSH included, and an ExtremeXOS configuration read is bounded by it as well. Both
+  channel, SSH included, and a Switch Engine configuration read is bounded by it as well. Both
   defaults come from a measured dump, not from the REST body cap: on 25 November 2026 one
   collection of a FortiGate 60F, read in one session opened with 120 s idle and 16 MiB, kept
   759,611 bytes in 27 commands over 8.6 s, of which `show` was 644,174 bytes (25,944 lines,
@@ -261,7 +261,7 @@ Readbacks can contain sensitive fields. Channel events retain response sizes and
 
 ### The pager, and why it is not one universal command
 
-FortiOS pages long output over this channel, and EXOS does not, which is where the two platforms
+FortiOS pages long output over this channel, and Switch Engine does not, which is where the two platforms
 differ in a way the tool has to respect:
 
 - **FortiOS** uses a bounded pager in the pinned interactive SSH session. The Auditor
@@ -269,8 +269,8 @@ differ in a way the tool has to respect:
   pager in the existing session. A missing or refused console diagnostic allows the
   primary read to proceed. Collection issues a configuration read only after the prompt
   is established, and leaves the device's console settings unchanged.
-- **EXOS**: no pager command is sent, and none is needed. Measured on
-  19 September 2026 against ExtremeXOS 33.7.1: `show configuration` returned 10,728 bytes with zero
+- **Switch Engine**: no pager command is sent, and none is needed. Measured on
+  19 September 2026 against Switch Engine 33.7.1: `show configuration` returned 10,728 bytes with zero
   `--More--` markers and a complete final module, and the byte count was identical across three
   shapes - with no preamble, in a fresh session after `disable cli paging` had been sent in a
   separate session, and with both commands sent in one session. `disable cli paging` used to be sent
@@ -278,10 +278,10 @@ differ in a way the tool has to respect:
   the session rather than of the configuration (verified on the switch, where
   `show configuration | include "paging"` returned nothing after it was sent). The measurement above
   shows it was also unnecessary: the switch never paged over this channel regardless. The auditor
-  sends nothing for EXOS now.
+  sends nothing for Switch Engine now.
 
 One universal "turn the pager off" command would still have to be a write on FortiOS, which is why
-FortiOS keeps its own preflight command; EXOS needs no command at all.
+FortiOS keeps its own preflight command; Switch Engine needs no command at all.
 
 ### A one-shot command needs no PTY
 
@@ -372,12 +372,12 @@ When the device prints no prompt the cleaner does nothing and both hashes are eq
   above. Restrict the account with `trusthost` to the collector and log its sessions on the
   device. The accounts of all roles
   are compared in the [device account model](../../../docs/account-model.md).
-- **An EXOS snapshot is audited by four base rules and five configuration-management rules.** The
+- **A Switch Engine snapshot is audited by four base rules and five configuration-management rules.** The
   catalogue `exos.json` exists, `run --platform exos` and `collect` over an `exos` entry both work;
-  what the four base rules do and do not see is [below](#what-the-exos-catalogue-reads), and the five
+  what the four base rules do and do not see is [below](#what-the-switch-engine-catalogue-reads), and the five
   `exos.management.*` rules are described in [`management-policy.md`](management-policy.md).
 - Terminal replay tests exercise `output: more` and the bounded pager in the retained session.
-- **EXOS prints no prompt into the answer.** Measured over the
+- **Switch Engine prints no prompt into the answer.** Measured over the
   exec channel: 0 occurrences in the dump. The same cleaning stays declared for `exos` in the step
   table - it is a no-op there, and it keeps one path for both platforms.
 
@@ -404,10 +404,10 @@ FortiOS reads `get system status`, diagnostic `get system console`, and the prim
 `show` in one pinned interactive SSH session. It then reads `show system admin`,
 `show log syslogd setting`, and targeted `show full-configuration <section>`. The
 terminal advances pagination within configured limits without changing the device
-configuration. ExtremeXOS uses one-shot SSH exec for `show configuration` and sends
+configuration. Switch Engine uses one-shot SSH exec for `show configuration` and sends
 no paging command. Prompt cleaning runs before snapshot hashing.
 
-Full EXOS configuration collection requires administrator privilege. When a target offers only `ssh-rsa`, configure the explicit per-target legacy profile. Sequential host-key-type probing follows the same configured timeout and host-key pin policy. Apply configured input and response-size limits; no measured collection duration is a product guarantee. Documented ExtremeXOS examples include firmware `33.7.1.6`, `33.6.1.14`.
+Full Switch Engine configuration collection requires administrator privilege. When a target offers only `ssh-rsa`, configure the explicit per-target legacy profile. Sequential host-key-type probing follows the same configured timeout and host-key pin policy. Apply configured input and response-size limits; no measured collection duration is a product guarantee. Documented Switch Engine examples include firmware `33.7.1.6`, `33.6.1.14`.
 
 A failed collection step is not a successful complete capture. Snapshot comparison does not promise byte-identical encrypted fields.
 
@@ -446,12 +446,12 @@ text of the dump:
 | platform | header | measured on |
 |---|---|---|
 | `fortios` | `config <section>` | FortiOS v8.0.0 build0167, the `show` dump measured in [Tested against](#tested-against) |
-| `exos` | `# Module <section> configuration.` | ExtremeXOS 33.7.1.6; parser recognizes the documented module-header format |
+| `exos` | `# Module <section> configuration.` | Extreme Switch Engine (EXOS) 33.7.1.6; parser recognizes the documented module-header format |
 
-The two are not one shape with a different keyword. An EXOS configuration is a flat list of commands
+The two are not one shape with a different keyword. A Switch Engine configuration is a flat list of commands
 - `create ...`, `configure ...`, `enable ...` - not a tree of `config` and `end`; what divides it into
 modules is a single comment header per module. A check that looked for `config ` in every dump
-therefore found nothing on EXOS, because no EXOS line begins with it (`configure ` is a different
+therefore found nothing on Switch Engine, because no Switch Engine line begins with it (`configure ` is a different
 word), and every section such an entry asked for came back missing. Measured again with the header of
 the platform: 49 of 49 present.
 
@@ -460,10 +460,10 @@ carries the names and the count, and nothing else - never a line of configuratio
 check: an empty section counts as present, because the question is whether the dump reaches that far,
 not what stands inside.
 
-**A truncated EXOS dump is detected only as far as `required_sections` reaches.** A FortiOS dump
+**A truncated Switch Engine dump is detected only as far as `required_sections` reaches.** A FortiOS dump
 closes every block with `end`, so a dump that stops inside a block is reported with
-`unterminated_line`. An EXOS `show configuration` has no such structure: it is a flat list of
-commands under module headers, and the measured output (ExtremeXOS 33.7.1, 19 September 2026) simply
+`unterminated_line`. A Switch Engine `show configuration` has no such structure: it is a flat list of
+commands under module headers, and the measured output (Switch Engine 33.7.1, 19 September 2026) simply
 ends with the last module - no closing line or marker was recorded that a cut-off dump would lack, and
 the auditor does not invent one. A dump cut off before the header of a required module is reported as
 incomplete; a dump cut off after the last required header, inside the last module or between two
@@ -472,9 +472,11 @@ profile body, which leaves the catalogue `not-evaluated` (`unterminated-upm-prof
 module header of the platform in `required_sections` narrows the gap to the last module; it does not
 close it.
 
-## What the EXOS catalogue reads
+<a name="what-the-exos-catalogue-reads"></a>
 
-**EXOS has an audit rule catalogue.** `exos.json` holds four base rules, listed below, and five
+## What the Switch Engine catalogue reads
+
+**Switch Engine has an audit rule catalogue.** `exos.json` holds four base rules, listed below, and five
 `exos.management.*` rules described in [`management-policy.md`](management-policy.md). The four
 base rules are all class `fakt`, and all of them read the flat list of commands the L1 parser
 builds out of `show configuration` - a record per command carrying its line, the module declared above it and its
@@ -491,7 +493,7 @@ there and what stands in the positions the vendor documentation gives that comma
 Every rule cites the commands it rests on in its `refs` - document, chapter and command entry of the
 *ExtremeXOS v33.7.1 Command References*, the release running on the switches this catalogue was
 written for. `rule_detail` over MCP and `known_false_positives` in the catalogue carry the limits of
-each rule; three of them are worth repeating here, because they are properties of EXOS rather than of
+each rule; three of them are worth repeating here, because they are properties of Switch Engine rather than of
 the rule:
 
 - **`enable syslog` does not appear in `show configuration`.** Remote logging in 33.7.1 needs both a
@@ -514,7 +516,9 @@ first four words of the command, and that the value is in the dictionary. The va
 the evidence, not in the object key and not in the report; an entry written with the `hex` or the
 `encrypted` keyword is not compared at all, because the rule reads plain values only.
 
-### EXOS parser finding boundaries
+<a name="exos-parser-finding-boundaries"></a>
+
+### Switch Engine parser finding boundaries
 
 The `exos.time.no-sntp-client` rule accounts for the documented NTP-client form; an older SNTP-only check could incorrectly flag an NTP client. Configuration findings also cover missing SNTP or syslog configuration, public SNMP communities, and enabled Telnet, within the documented parser inputs.
 
@@ -528,10 +532,10 @@ These finding rules and unit fixtures describe parsing supplied configuration. T
 - `ssh` if you want a stable diff over an unchanged device and the smallest possible amount of
   secrets inside the tool, and you can live with a console that has to be set to standard output
   and with a dump that cannot restore the device. Pin the host key fingerprint. It is also the only
-  channel that speaks EXOS at all.
-  On FortiOS enrol a `super_admin` account (see above); on EXOS enrol an administrator account,
+  channel that speaks Switch Engine at all.
+  On FortiOS enrol a `super_admin` account (see above); on Switch Engine enrol an administrator account,
   because a user-level account is refused `show configuration` (`This user does not have
-  permissions for this command.`, measured 17 September 2026 on ExtremeXOS 33.7.1).
+  permissions for this command.`, measured 17 September 2026 on Switch Engine 33.7.1).
 - `file` if the collection happens somewhere else entirely.
 
 Neither remote channel is a fallback for the other. Pick one per device and pin it.
@@ -546,14 +550,15 @@ only part of the configuration. An observed section is `visible`. A positive pri
 view check can also prove visibility of an empty IOS section. A complete SSH snapshot proves its
 families as `verified-profile`, so that a rule can apply a documented default the device does
 not print, only when three facts are read. The software version is known from the NX-OS `version`
-line, the EOS `! device:` header and the Junos `set version` line, and for EXOS the
-`ExtremeXOS version` of one extra `show version` read. The end of the output is printed. NX-OS
+line, the EOS `! device:` header and the Junos `set version` line, and for Switch Engine the
+`Image` line of one extra `show version` read (`ExtremeXOS version`, or `Extreme Networks Switch Engine
+version` on the 5320 and 4220). The end of the output is printed. NX-OS
 ends with at least two empty lines after `line vty` and the sections behind it. EOS ends with
 `end`. A Junos switch ends with the `vlans` hierarchy. Junos output with any `ACCESS-DENIED`
 mark gives no proof, and a cut inside `vlans` can still look complete, so that hierarchy stays
 without the proof.
 
-The EXOS collector reads module headers outside UPM profiles. The terminal header depends on
+The Switch Engine collector reads module headers outside UPM profiles. The terminal header depends on
 the exact model. The firmware column lists the captures used to verify each layout.
 
 | Model | Measured firmware | Terminal header |
@@ -562,9 +567,11 @@ the exact model. The firmware column lists the captures used to verify each layo
 | X440G2-12p-10G4 | 33.7.1.6-patch1-11 | `vpex` |
 | X670G2-48x-4q | 31.7.1.4-patch1-56 | `vpex` |
 | EXOS-VM | 33.6.1.14 | `vpex` |
+| 5320-48T-8XE | 33.7.1.6-patch1-32 | `vpex` |
+| 4220-12P-4X | 33.7.1.6-patch1-32 | `vsm` |
 
 These are the recognized end formats. Other model variants, including other X435,
-X440G2 and X670 models, yield `unknown-end-format`.
+X440G2, X670, 5320 and 4220 models, yield `unknown-end-format`.
 
 The collector reads the model from `show version` when available and uses `show switch`
 when the version output omits the model. The dump must

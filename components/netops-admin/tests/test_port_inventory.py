@@ -134,7 +134,9 @@ class FactoryVlanSwitch(G43Exos):
 
     def snapshot(self):
         accounts = super().snapshot().split("#\n# Module vlan configuration.", 1)[0]
-        return accounts + HTTP_OFF_MODULE + FACTORY
+        # a whole dump prints another module after vlan (the X435 golden dump: mcmgr); since 1.0.19 the port checks of
+        # a VLAN plan refuse a dump that ends inside the vlan module (port_usage_unreadable)
+        return accounts + HTTP_OFF_MODULE + FACTORY + "#\n# Module mcmgr configuration.\n#\n"
 
     def answer(self, command):
         if command == exos.QUERY_PORTS:
@@ -259,7 +261,7 @@ def test_plan_without_a_port_list_keeps_its_format():
 
 def test_port_list_is_refused_for_fortios():
     body = parse_request(request_bytes())
-    with pytest.raises(Rejected, match="applies only to ExtremeXOS"):
+    with pytest.raises(Rejected, match="applies only to Extreme Switch Engine \\(EXOS\\)"):
         engine.build_plan("fortios", (FIXTURES / "fortios_8_0_0.conf").read_bytes(), body, ports=["1"])
 
 

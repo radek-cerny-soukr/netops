@@ -215,7 +215,8 @@ def test_grouped_preview_refuses_a_port_protected_by_the_audit_policy(tmp_path):
     certify(runtime, target, "sw")
     preview = execute.preview(runtime, "sw", req(changes={"tag": 3943, "untagged-ports": ["10"]}))
     assert preview["result"] == "rejected"
-    assert preview["reasons"] == ["the requested object is protected by the audit policy"]
+    # since 1.0.19 (item 7) the port checks of the VLAN plan name the protected port with its code
+    assert preview["reasons"] == ["port 10 is protected"] and preview["reason_codes"] == ["port_protected"]
     assert not target.applied_blocks
 
 
@@ -442,7 +443,7 @@ def test_preview_checks_reserved_vlan_names(tmp_path, op, name, expected):
     assert preview["result"] == expected, preview
     if expected == "rejected":
         assert preview["reason_codes"] == ["vlan_name_reserved"]
-        assert preview["reasons"] == [f"VLAN name {name!r} is a reserved ExtremeXOS keyword"]
+        assert preview["reasons"] == [f"VLAN name {name!r} is a reserved Switch Engine keyword"]
         assert "commands" not in preview
 
 

@@ -1,0 +1,22 @@
+{
+    "interface": "Ethernet1",
+    "spanningTreeInstances": {
+        "MST0": {
+            "role": "designated",
+            "state": "forwarding",
+            "cost": 20000,
+            "priority": 128,
+            "portNumber": 1,
+            "linkType": "p2p",
+            "boundaryType": "none",
+            "isEdgePort": true,
+            "edgePortType": "auto",
+            "inconsistentFeatures": {
+                "bridgeAssurance": false,
+                "loopGuard": false,
+                "rootGuard": false,
+                "mstPvstBorder": false
+            }
+        }
+    }
+}

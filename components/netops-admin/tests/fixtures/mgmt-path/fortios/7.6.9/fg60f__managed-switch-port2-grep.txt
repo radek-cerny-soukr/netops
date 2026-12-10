@@ -1,0 +1,14 @@
+
+            edit "port2"
+                set vlan "_default"
+                set lldp-profile "default"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:7e
+            next
+            edit "port3"
+                set vlan "PVE-MGMT"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set lldp-profile "default"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:7f

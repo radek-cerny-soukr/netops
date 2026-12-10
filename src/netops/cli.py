@@ -80,7 +80,7 @@ def pending_entries(chains):
 
 def main():
     parser = argparse.ArgumentParser(prog="netops")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,configure,admin,auditor,ca,token,audit,check-intent,capture}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,configure,admin,auditor,ca,token,audit,mode,check-intent,capture}")
     for name in ("version", "selftest", "serve", "connection", "health"):
         commands.add_parser(name)
     worker = commands.add_parser("worker")
@@ -107,6 +107,8 @@ def main():
     audit.add_argument("action", choices=("show", "tail", "export", "pending", "stats", "recover", "reassemble"), default="show", nargs="?")
     audit.add_argument("--lines", type=int, default=100)
     audit.add_argument("--record-id")
+    from .modes import add_parser as add_mode_parser, check_arguments as check_mode_arguments
+    add_mode_parser(commands)
     intent = commands.add_parser("check-intent", help="run one read-only inventory intent check")
     intent.add_argument("plan", help="plan name in each device's helper.intent inventory")
     intent.add_argument("--inventory", required=True, help="path to the NetOps inventory JSON")
@@ -128,6 +130,8 @@ def main():
     args = parser.parse_args()
     if args.command == "capture" and args.kind == "config" and args.kinds:
         parser.error("--kinds applies to --kind state only")
+    if args.command == "mode":
+        check_mode_arguments(parser, args)
     if args.command == "audit":
         if args.action == "reassemble" and args.record_id is None:
             parser.error("audit reassemble requires --record-id")
@@ -140,6 +144,9 @@ def main():
         if args.command == "capture":
             from .capture import main as capture_main
             return capture_main(args)
+        if args.command == "mode":
+            from .modes import main as mode_main
+            return mode_main(args)
         if args.command == "version":
             print(__version__)
             return 0
@@ -301,7 +308,7 @@ def main():
                 trusted = SyslogConfigurationError if args.role == "syslog" else RoleConfigurationError
                 detail = str(error) if isinstance(error, trusted) else OPERATION_FAILURE
             else:
-                detail = str(error) if args.command in ("init", "serve", "connection", "ca", "audit", "health") and isinstance(error, ValueError) else type(error).__name__
+                detail = str(error) if args.command in ("init", "serve", "connection", "ca", "audit", "health", "mode") and isinstance(error, ValueError) else type(error).__name__
         sys.stderr.write("netops: " + detail + OPERATION_SUFFIX)
         return 2
 

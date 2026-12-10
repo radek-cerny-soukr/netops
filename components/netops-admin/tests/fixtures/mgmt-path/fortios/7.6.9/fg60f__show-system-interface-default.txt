@@ -1,0 +1,14 @@
+
+config system interface
+    edit "_default"
+        set vdom "root"
+        set ip 192.0.2.1 255.255.255.0
+        set allowaccess ping fabric
+        set alias "_default.fortilink"
+        set snmp-index 18
+        set auto-auth-extension-device enable
+        set switch-controller-feature default-vlan
+        set interface "fortilink"
+        set vlanid 1
+    next
+end

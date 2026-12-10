@@ -308,10 +308,11 @@ def test_log_history_distinguishes_ssh_events_at_the_same_time(public):
 
 def test_log_history_distinguishes_untagged_authentication_errors(public):
     messages = (OLD / "log_messages.admin.txt").read_text().splitlines()
-    # Preserve the real prefix and replace the same-second messages with the review's cases.
+    # Preserve the real prefix and replace the same-second messages with the review's cases (the PAM line in the
+    # form of the captured Junos sshd, netops-core/tests/fixtures/failed-login/juniper_junos/messages.log).
     public[0][LOG] = "\n".join([
         *messages[:29],
-        "Nov  9 01:09:02  host05 sshd[32061]: error: PAM: Authentication error for fixture-user",
+        "Nov  9 01:09:02  host05 sshd[32061]: error: PAM: Authentication error for fixture-user from 192.0.2.99",
         "Nov  9 01:09:02  host05 sshd[32064]: Connection closed by authenticating user fixture-user"
         " 192.0.2.99 port 42220 [preauth]",
         "Nov  9 01:09:02  host05 sshd[32065]: unrecognized event token=fixture-password",
@@ -320,9 +321,13 @@ def test_log_history_distinguishes_untagged_authentication_errors(public):
     window = {"start": "2026-11-09T01:09:02", "end": "2026-11-09T01:09:03"}
     result = read(public, "log_history", parameters=window)
     body = result["untrusted_device_output"]
+    # 1.0.19: fixture-user has no account list and no successful login here, so it is a stable pseudonym.
+    from netops_core import pseudonym
+    from netops_helper import login_pseudonyms
+    user = pseudonym.key_for(login_pseudonyms.root_path()).user("fixture-user")
     assert body.splitlines() == [
-        "Nov  9 01:09:02  host05 sshd[32061]: error: PAM: Authentication error for fixture-user",
-        "Nov  9 01:09:02  host05 sshd[32064]: Connection closed by authenticating user fixture-user"
+        "Nov  9 01:09:02  host05 sshd[32061]: error: PAM: Authentication error for " + user + " from 192.0.2.99",
+        "Nov  9 01:09:02  host05 sshd[32064]: Connection closed by authenticating user " + user +
         " 192.0.2.99 port 42220 [preauth]",
         "Nov  9 01:09:02  host05 sshd[32065]: unrecognized event token=<REDACTED>",
     ]

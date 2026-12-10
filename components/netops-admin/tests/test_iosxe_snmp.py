@@ -208,7 +208,8 @@ def test_snmp_mcp_routes_requests_and_declares_tool_changes(equipment, monkeypat
     assert not device.applied_blocks
     assert approved_call(body)["result"] == "confirmed"
 
-    contract = Path(__file__).resolve().parents[3] / "release/acceptance/api-changes-1.0.15-1.0.16.json"
+    acceptance = Path(__file__).resolve().parents[3] / "release/acceptance"
+    contract = acceptance / "api-changes-1.0.15-1.0.16.json"
     if not contract.is_file():
         return
 
@@ -216,11 +217,22 @@ def test_snmp_mcp_routes_requests_and_declares_tool_changes(equipment, monkeypat
         async with fastmcp.Client(mcp_server.mcp) as client:
             return {tool.name: tool.description for tool in await client.list_tools()}
 
+    def release(path):
+        return tuple(int(part) for part in json.loads(path.read_text())["to"].split("."))
+
+    # 1.0.16 declared the SNMP change of both descriptions; a later release may declare a newer
+    # text, so the current description must match the most recent declaration of each tool.
     declared = {item["tool"]: item for item in json.loads(contract.read_text())["changes"]}
+    latest = {}
+    for path in sorted(acceptance.glob("api-changes-*.json"), key=release):
+        for item in json.loads(path.read_text())["changes"]:
+            if "/description" in item.get("changed_keys", {}):
+                latest[item["tool"]] = item["changed_keys"]["/description"]["sha256"]
     actual = asyncio.run(descriptions())
     for name in ("admin_preview", "admin_apply"):
+        assert "/description" in declared[name]["changed_keys"]
         digest = hashlib.sha256(json.dumps(actual[name], ensure_ascii=False).encode()).hexdigest()
-        assert digest == declared[name]["changed_keys"]["/description"]["sha256"]
+        assert digest == latest[name]
 
 
 def test_view_undo_recreates_the_exact_deleted_subtrees(equipment):

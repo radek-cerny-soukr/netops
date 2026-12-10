@@ -1,4 +1,6 @@
-# Extreme Networks Fabric Engine
+# Extreme Fabric Engine (VOSS) CLI references
+
+<a name="extreme-networks-fabric-engine"></a>
 
 Verification date: 2026-12-02.
 
@@ -18,7 +20,7 @@ Helper excludes writes, arbitrary commands and raw configuration exports. Snapsh
 
 ## Deferred verification and limits
 
-On virtual 9.3.1.0 (FEGNS3.9.3.1.0.GA), Helper verified identity and IS-IS adjacency through the read-only account. Direct ACLI captures cover role checks and populated and empty virtual tables for replay. Physical tests are outstanding for 9.3.3.0, PoE and transceiver DOM. The documentation-derived fixtures are marked as such in the test provenance.
+On virtual 9.3.1.0 (FEGNS3.9.3.1.0.GA), Helper verified identity and IS-IS adjacency through the read-only account. Direct ACLI captures cover role checks and populated and empty virtual tables for replay. In 1.0.18, Helper ran all 97 catalogue queries live on physical 5320-48T-8XE and 4220-12P-4X with 9.3.3.0, including the PoE status of the twelve PoE ports of the 4220 (PoE is not applicable on the 5320); no live record covers transceiver DOM values. The documentation-derived fixtures are marked as such in the test provenance.
 
 ## Vendor documentation
 

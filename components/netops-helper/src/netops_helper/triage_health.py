@@ -1116,7 +1116,15 @@ def _exos_stacking(text, unparsed=None):
     return {"enabled": True, "active_topology": topology[1], "nodes": nodes}, complete
 
 
-def exos_firmware(identity, version_text, function):
+# ExtremeXOS builds of the health, overview and log reads.
+EXOS_HEALTH_TESTED = ("33.6.1.14", "33.7.1.6-patch1-11")
+# ssh_read log_history also ran live on universal hardware (1.0.18 catalogue runs of 2026-12-06): the model is the
+# System Type of show switch, which the log read takes for its clock.
+EXOS_LOG_TESTED = EXOS_HEALTH_TESTED + (("5320-48T-8XE-SwitchEngine", "33.7.1.6-patch1-32"),
+                                        ("4220-12P-4X-SwitchEngine", "33.7.1.6-patch1-32"))
+
+
+def exos_firmware(identity, version_text, function, builds=EXOS_HEALTH_TESTED):
     from netops_core import tested
 
     version = identity["os_version"]
@@ -1124,8 +1132,7 @@ def exos_firmware(identity, version_text, function):
     patch = _exos_match(rf"^Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version {image}[ \t]+({image}-patch[\w.-]+)\b",
                         version_text)
     return firmware_fields(tested.support(
-        "ExtremeXOS", patch[1] if patch else version, ("33.6.1.14", "33.7.1.6-patch1-11"),
-        model=identity["model"], function=function,
+        "Switch Engine", patch[1] if patch else version, builds, model=identity["model"], function=function,
     ))
 
 

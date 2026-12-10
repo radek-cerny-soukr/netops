@@ -34,6 +34,19 @@ def exos_snapshot() -> bytes:
     return (FIXTURES / "exos_33_7_1.conf").read_bytes()
 
 
+WARN_MODES = {"schema": "netops-security-modes-1", "admin_gate": "warn"}
+
+
+@pytest.fixture(autouse=True)
+def admin_gate_warn_unless_set(monkeypatch):
+    """A test that sets no security modes runs as 1.0.18 did (admin_gate=warn); the gate tests set the mode of each
+    call themselves (test_admin_gate.py). Production calls always carry the input of the gateway or the operator
+    command, and without it Admin applies the strictest default (enforce)."""
+    from netops_admin import gate
+
+    monkeypatch.setitem(gate._FALLBACK, "input", gate.Input(document=dict(WARN_MODES)))
+
+
 @pytest.fixture
 def watch_export_status(monkeypatch):
     """Keep the simulated export status fresh before each operation on a wired device."""

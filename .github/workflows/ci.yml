@@ -23,7 +23,7 @@ permissions:
 env:
   # Number of installed unit test shards; the unit matrix below must list 1..UNIT_SHARDS
   # (release/tests/test_unit_shards.py checks both).
-  UNIT_SHARDS: "5"
+  UNIT_SHARDS: "8"
 
 jobs:
   tooling:
@@ -179,28 +179,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
-        # Timeout max(5, ceil(1.5 x estimate)) minutes (job_estimate_seconds() in
-        # release/tests/test_unit_shards.py). Automatic runs split the redaction corpus over the shards
-        # (497 s each, the longest unit shard measured on the first 1.0.18 candidate); a manual run keeps
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Timeout max(5, ceil(2.0 x estimate)) minutes (job_estimate_seconds() and UNIT_TIMEOUT_FACTOR in
+        # release/tests/test_unit_shards.py; 2.0 covers the 1.6x spread of unit shard runners). Automatic
+        # runs split the redaction corpus over the shards (304 s each: 55 s job overhead + 249 s, the
+        # longest estimate of release/unit_shards.py --check for eight shards); a manual run keeps
         # the whole corpus in shard 1 (1091 s measured with three shards) and the other shards stay short
         # (at most 226 s).
         include:
           - shard: 1
-            timeout: 13 # 497 s measured
-            legacy_timeout: 28 # 1091 s
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 37 # 1091 s
           - shard: 2
-            timeout: 13 # 497 s measured
-            legacy_timeout: 6 # 226 s
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
           - shard: 3
-            timeout: 13 # 497 s measured
-            legacy_timeout: 6 # 226 s
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
           - shard: 4
-            timeout: 13 # 497 s measured
-            legacy_timeout: 6 # 226 s
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
           - shard: 5
-            timeout: 13 # 497 s measured
-            legacy_timeout: 6 # 226 s
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
+          - shard: 6
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
+          - shard: 7
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
+          - shard: 8
+            timeout: 11 # 304 s estimate
+            legacy_timeout: 8 # 226 s
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

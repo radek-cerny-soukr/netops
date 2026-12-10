@@ -1,0 +1,69 @@
+{
+ "admin_version": "1.0.18",
+ "commands": [
+  "config firewall address",
+  "    edit \"existing-host\"",
+  "        set comment \"moved to the ops channel\"",
+  "    next",
+  "end"
+ ],
+ "device": "lab",
+ "firmware": "7.6.8 build3744",
+ "firmware_support": {
+  "device_version": "7.6.8 build3744",
+  "message": null,
+  "model": null,
+  "platform": "FortiOS",
+  "status": "tested",
+  "tested_versions": [
+   "8.0.0 build0167",
+   "7.6.8 build3744",
+   "7.6.7 build3704",
+   "8.0.2 build0251",
+   "7.6.9 build3752",
+   "8.0.3 build0253"
+  ]
+ },
+ "format": "netops-admin-plan/1",
+ "ignored_attributes": [
+  "uuid"
+ ],
+ "inverse": [
+  "config firewall address",
+  "    edit \"existing-host\"",
+  "        set comment \"https://discord.com/api/webhooks/1187364520918273646/Pr0bAdmC0mm3ntT0k9Xq2Lw7\"",
+  "    next",
+  "end"
+ ],
+ "inverse_identity_changes": [],
+ "key": "existing-host",
+ "op": "update",
+ "plan_sha256": "735ed51b15030b76d0d33d5dd6affb52d6d0407f998dc7af1ac7bdda256694a6",
+ "platform": "fortios",
+ "prechecks": [
+  "key is valid and not protected",
+  "object exists and holds only profile attributes",
+  "references allow the changed attributes"
+ ],
+ "predicted": {
+  "after": {
+   "comment": "moved to the ops channel",
+   "subnet": "192.0.2.20 255.255.255.255"
+  },
+  "before": {
+   "comment": "https://discord.com/api/webhooks/1187364520918273646/Pr0bAdmC0mm3ntT0k9Xq2Lw7",
+   "subnet": "192.0.2.20 255.255.255.255"
+  }
+ },
+ "reason_characters": 17,
+ "request_id": "req-0001-example",
+ "request_sha256": "2b8067e72ae6b9504d6ec7a86962d7061ea4106fcaa0a7280481bb774069d4e3",
+ "rest_sha256": "7b16909a62cb13bed2629936f1df060246f324364b3e356340c9a85e4bcf9a87",
+ "rollback_evidence": "The timed safeguard runs the inverse commands: on FortiOS 7.6.x and 8.0.0 a one-shot automation stitch with a cli-script action and a trigger scheduled once, from FortiOS 8.0.1 a one-shot stitch whose webhook action calls the REST API of the same FortiGate. Deleting the stitch before its time keeps the change. Create, update and delete of a firewall address are returned in one transaction; the cli-script safeguard does not run config commands from FortiOS 8.0.1, so the webhook safeguard is used there. The object recreated by the delete inverse receives a new uuid. Execution always requires enrollment bound to the actual build; admin enroll --probe creates a test address and lets the safeguard remove it. The subnet change of an address that only firewall policies (srcaddr, dstaddr) and address groups (member) reference was applied and undone on FortiOS 7.6.8 under the cli-script safeguard, with a disabled and with an enabled policy (endpoint_impact naming the address); the safeguard firing (rollback) was not exercised for it, and from 8.0.1 it is refused before any write. The rename of an address (rename \"a\" to \"b\", references of address groups and firewall policies carried over, uuid kept) was applied and undone on FortiOS 7.6.8 under the cli-script safeguard; the safeguard firing (rollback) was not exercised for it, and from 8.0.1 it is refused before any write.",
+ "safeguard_id": null,
+ "secret_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+ "snapshot_input": "redacted-v2",
+ "snapshot_sha256": "928ceab0da0284b9ca3a534dae2fa93aec83628c0f02178fe57d4e8d83bbf46a",
+ "table": "firewall address",
+ "user_request_characters": 36
+}

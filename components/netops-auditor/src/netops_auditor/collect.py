@@ -650,7 +650,7 @@ def _described(value, field) -> str:
     cleaned = _DIAGNOSTIC_SECRET.sub(lambda match: match[1] + l1_linux.REDACTED, masked)
     if cleaned == value and classify(field + ": ", value).verdict == "secret":
         return repr(l1_linux.REDACTED)
-    # The value stays visible (§83), but bounded: secrets are masked in the whole value first, then a long value
+    # The value stays visible, but bounded: secrets are masked in the whole value first, then a long value
     # is cut, so an oversized answer cannot flood the error and the cut never uncovers a masked secret.
     if len(cleaned) > _DESCRIBED_CHARACTERS:
         return "%r \u2026 (%d bytes)" % (cleaned[:_DESCRIBED_CHARACTERS], len(value.encode("utf-8", "replace")))

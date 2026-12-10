@@ -12,7 +12,7 @@ from netops_core.fabric_engine_config import Context
 
 from . import execute, fabric_engine_admin as admin, fabric_engine_fabric as fabric
 from . import exec_fabric_engine as guard, fabric_engine_save as persistence
-from . import audit_gate, enrollment, fabric_engine_enrollment, profiles
+from . import audit_gate, enrollment, fabric_engine_enrollment, gate, profiles
 from .errors import Rejected
 from .request import Request, parse_request
 
@@ -62,13 +62,28 @@ def request_fingerprint(requests):
     return persistence.digest([item.fingerprint() for item in requests])
 
 
-def approval_hash(runtime, peers, subject, ids, undo_of):
-    return persistence.digest({
+def approval_hash(runtime, peers, subject, ids, undo_of, modes=None):
+    """The plan_sha256 of the pair; modes (the gate decision of each peer, gate.plan_field) binds the mode of a new
+    pair change, so a change of the mode between preview and apply is plan_changed."""
+    body = {
         "request": subject, "undo_of": undo_of, "snapshot_input": persistence.SNAPSHOT_INPUT,
         "peers": [(peer.device.name, peer.change.plan_sha256, identity, peer.adjacent,
                    execute._generation(runtime, peer.device.name))
                   for peer, identity in zip(peers, ids, strict=True)],
-    })
+    }
+    if modes is not None:
+        body["security_modes"] = modes
+    return persistence.digest(body)
+
+
+def gate_peers(peers, *, undo, preview):
+    """admin_gate of a pair: each peer is decided with its own mode and the acceptance of its build; the undo of a
+    pair is never gated (None). A refused preview raises gate.Refused, a refused apply the refusal."""
+    if undo:
+        return None
+    return [gate.plan_field(gate.decide(gate.CHANGE, peer.proof.firmware_support(), platform="fabric_engine",
+                                        device=peer.device.name, preview=preview))
+            for peer in peers]
 
 
 @contextmanager
@@ -364,7 +379,15 @@ def operate(runtime, requests, *, apply=False, expected=None, original=None, iss
         plan = dict(platform="fabric_engine", table=table, op=op, key=key, peers=[peer.public_plan for peer in peers],
                     firmware=peers[0].proof.identity.version, devices=list(names), snapshot_input=persistence.SNAPSHOT_INPUT)
         undo_of = None if original is None else original["change_id"]
-        plan["plan_sha256"] = approval_hash(runtime, peers, subject, ids, undo_of)
+        try:
+            modes = gate_peers(peers, undo=original is not None, preview=not apply)
+        except gate.Refused as refused:
+            return gate.refused_reply(refused, **{name: plan[name] for name in ("platform", "table", "op", "key",
+                                                                                 "devices", "firmware")},
+                                      commands={peer.device.name: list(peer.change.commands) for peer in peers})
+        if modes is not None:
+            plan["security_modes"] = modes
+        plan["plan_sha256"] = approval_hash(runtime, peers, subject, ids, undo_of, modes)
         if not apply:
             if issue:
                 execute._issue_preview(runtime, names[0], TICKET, subject, plan["plan_sha256"])

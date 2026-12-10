@@ -41,6 +41,10 @@ def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def mgmt_path_fixture(name: str) -> str:
+    return (FIXTURES.parent / "mgmt-path" / "junos-vjunos-switch" / FIRMWARE / name).read_text(encoding="utf-8")
+
+
 def fixture_junos_port_maintenance(name: str) -> str:
     return (FIXTURES.parent / "junos_junos_port_maintenance" / name).read_text(encoding="utf-8")
 
@@ -211,6 +215,17 @@ class FakeJunos:
         self.poe_log = []
         self.check_override = None
         self.ssh_paths = []
+        # port check of a one-shot action (admin_gate enforce, 1.0.19): spanning tree (off as measured before the lab
+        # enabled RSTP), the root ports, the ARP entries (IP -> MAC, "irb.20 [ge-0/0/1.0]") and the FDB ((VLAN, MAC) ->
+        # logical interface) behind the IRB; the answers are built from fixtures/mgmt-path/junos-vjunos-switch/26.2R1.7
+        self.stp_enabled = False
+        self.stp_roots = set()
+        self.arp = {}
+        # the IPv6 neighbor cache: address -> (MAC, interface as measured, "irb.10 [ge-0/0/1.0]")
+        self.nd = {}
+        self.fdb = {}
+        self.guard_queries = []
+        self.guard_override = {}
         self.on_apply = None
         self.after_line = None
         self.broadcasts = []
@@ -541,6 +556,9 @@ class FakeJunos:
         match = re.fullmatch(r"show route (\S+)( exact)? \| display json", command)
         if match:
             return self._route_json(match[1], exact=bool(match[2]))
+        answer = self._guard_query(command)
+        if answer is not None:
+            return answer
         if command == "show lldp neighbors":
             text = fixture("show-lldp-neighbors__baseline.txt")
             return text + "".join("%-19s-                   00:00:5e:00:53:%02x                        Gi0/9"
@@ -714,7 +732,7 @@ class FakeJunos:
         connected = [(ipaddress.ip_interface(address).network, name) for name, _, address in self._addresses()]
         routes = connected[:]
         for line in self.lines:
-            match = re.fullmatch(r"set routing-options static route (\S+) next-hop (\S+)", line)
+            match = re.fullmatch(r"set routing-options (?:rib inet6.0 )?static route (\S+) next-hop (\S+)", line)
             if match:
                 gateway = ipaddress.ip_address(match[2])
                 routes.extend((ipaddress.ip_network(match[1]), name) for subnet, name in connected if gateway in subnet)
@@ -729,6 +747,124 @@ class FakeJunos:
                         "rt-entry": [{"active-tag": [{"data": "*"}], "nh": [{"via": [{"data": name}]}]}]}],
             }]
         return json.dumps({"route-information": [routes]}) + "\n"
+
+    # ---- the port check of a one-shot action (admin_gate enforce, 1.0.19) ----
+    def _guard_query(self, command):
+        guarded = (command == "show spanning-tree interface | display json"
+                   or re.fullmatch(r"show route \S+ active-path table \S+ \| display json", command)
+                   or command.startswith(("show arp no-resolve hostname ", "show ethernet-switching table vlan-name ",
+                                          "show ipv6 neighbors ")))
+        if not guarded:
+            return None
+        self.guard_queries.append(command)
+        if command in self.guard_override:
+            return self.guard_override[command]
+        if command == "show spanning-tree interface | display json":
+            return self._stp_json()
+        match = re.fullmatch(r"show route (\S+) active-path table (\S+) \| display json", command)
+        if match:
+            return self._active_route_json(match[1], match[2])
+        match = re.fullmatch(r"show arp no-resolve hostname (\S+) \| display json", command)
+        if match:
+            return self._arp_json(match[1])
+        match = re.fullmatch(r"show ethernet-switching table vlan-name (\S+) \| display json", command)
+        if match:
+            return self._fdb_json(match[1])
+        match = re.fullmatch(r"show ipv6 neighbors interface (\S+) \| display json", command)
+        if match:
+            return self._nd_json(match[1])
+        raise AssertionError("unexpected query %r" % command)
+
+    def _stp_json(self):
+        if not self.stp_enabled:
+            return mgmt_path_fixture("show-spanning-tree-interface-json__disabled.json")
+        data = json.loads(mgmt_path_fixture("show-spanning-tree-interface-json__root-ge-0-0-5.json"))
+        instance = data["stp-interface-information"][0]["stp-instance"][0]
+        template = instance["stp-interfaces"][0]["stp-interface-entry"][0]
+        entries = []
+        for name in PORTS:
+            if not any("ethernet-switching" in line for line in self.interface(name)):
+                continue
+            entry = copy.deepcopy(template)
+            entry["interface-name"][0]["data"] = name
+            entry["port-role"][0]["data"] = "ROOT" if name in self.stp_roots else "DESG"
+            entries.append(entry)
+        instance["stp-interfaces"][0]["stp-interface-entry"] = entries
+        return json.dumps(data, indent=4) + "\n"
+
+    def _active_route_json(self, destination, table):
+        """The active route as measured (Direct: via only; Static: to and via) in inet.0; an unknown table (mgmt_junos
+        without a management instance) answers without a route table (measured)."""
+        requested = ipaddress.ip_address(destination)
+        if table != ("inet.0" if requested.version == 4 else "inet6.0"):
+            return mgmt_path_fixture("show-route-active-path-table-json__no-instance.json")
+        connected = [(ipaddress.ip_interface(address).network, name) for name, family, address in self._addresses()
+                     if family == ("inet" if requested.version == 4 else "inet6")]
+        found = [(subnet, name, None) for subnet, name in connected if requested in subnet]
+        for line in self.lines:
+            match = re.fullmatch(r"set routing-options (?:rib inet6.0 )?static route (\S+) next-hop (\S+)", line)
+            if match and ipaddress.ip_network(match[1]).version == requested.version and (
+                    requested in ipaddress.ip_network(match[1])):
+                gateway = ipaddress.ip_address(match[2])
+                found.extend((ipaddress.ip_network(match[1]), name, match[2])
+                             for subnet, name in connected if gateway in subnet)
+        if not found:
+            return mgmt_path_fixture("show-route-active-path-table-json__no-instance.json")
+        subnet, name, gateway = max(found, key=lambda item: item[0].prefixlen)
+        if requested.version == 6:
+            data = json.loads(mgmt_path_fixture("show-route-active-path-table-inet6-json__static-irb.json" if gateway
+                                                else "show-route-active-path-table-inet6-json__direct-irb.json"))
+        else:
+            data = json.loads(mgmt_path_fixture("show-route-active-path-table-json__static-fxp0.json" if gateway
+                                                else "show-route-active-path-table-json__direct-fxp0.json"))
+        route = data["route-information"][0]["route-table"][0]["rt"][0]
+        route["rt-destination"][0]["data"] = str(subnet)
+        hop = route["rt-entry"][0]["nh"][0]
+        hop["via"][0]["data"] = name
+        if gateway:
+            hop["to"][0]["data"] = gateway
+        return json.dumps(data, indent=4) + "\n"
+
+    def _arp_json(self, address):
+        if address not in self.arp:
+            return mgmt_path_fixture("show-arp-no-resolve-hostname-json__no-entry.json").replace("198.51.100.250", address)
+        mac, interface = self.arp[address]
+        data = json.loads(mgmt_path_fixture("show-arp-no-resolve-hostname-json__irb-peer.json"))
+        entry = data["arp-table-information"][0]["arp-table-entry"][0]
+        entry["mac-address"][0]["data"], entry["ip-address"][0]["data"] = mac, address
+        entry["interface-name"][0]["data"] = interface
+        return json.dumps(data, indent=4) + "\n"
+
+    def _nd_json(self, interface):
+        """The neighbor cache of a logical interface built from the measured answer (no entry: a root without entries)."""
+        rows = [(address, mac, name) for address, (mac, name) in sorted(self.nd.items())
+                if name.split()[0] == interface]
+        data = json.loads(mgmt_path_fixture("show-ipv6-neighbors-interface-json__irb-peer.json"))
+        root = data["ipv6-nd-information"][0]
+        template = root.pop("ipv6-nd-entry")[0]
+        for address, mac, name in rows:
+            entry = copy.deepcopy(template)
+            entry["ipv6-nd-neighbor-address"][0]["data"] = address
+            entry["ipv6-nd-neighbor-l2-address"][0]["data"] = mac
+            entry["ipv6-nd-interface-name"][0]["data"] = name
+            root.setdefault("ipv6-nd-entry", []).append(entry)
+        return json.dumps(data, indent=4) + "\n"
+
+    def _fdb_json(self, vlan):
+        rows = [(mac, logical) for (name, mac), logical in sorted(self.fdb.items()) if name == vlan]
+        if vlan not in self.vlans() or not rows:
+            return mgmt_path_fixture("show-ethernet-switching-table-vlan-name-json__missing-vlan.json")
+        data = json.loads(mgmt_path_fixture("show-ethernet-switching-table-vlan-name-json__one-mac.json"))
+        table = data["l2ng-l2ald-rtb-macdb"][0]["l2ng-l2ald-mac-entry-vlan"][0]
+        template = table["l2ng-mac-entry"][0]
+        table["l2ng-mac-entry"] = []
+        for mac, logical in rows:
+            entry = copy.deepcopy(template)
+            entry["l2ng-l2-mac-vlan-name"][0]["data"] = vlan
+            entry["l2ng-l2-mac-address"][0]["data"] = mac
+            entry["l2ng-l2-mac-logical-interface"][0]["data"] = logical
+            table["l2ng-mac-entry"].append(entry)
+        return json.dumps(data, indent=4) + "\n"
 
     def state(self, name="ge-0/0/2") -> dict:
         return {"lines": self.interface(name), "timer": copy.deepcopy(self.timer), "newest": self.history[0]}

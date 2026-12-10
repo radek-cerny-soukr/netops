@@ -37,7 +37,7 @@ def unsafe(message):
 
 
 def invalid():
-    raise Rejected(["ExtremeXOS policy must contain named ACL entries with supported matches and actions"],
+    raise Rejected(["Switch Engine policy must contain named ACL entries with supported matches and actions"],
                    reason_codes=[INVALID])
 
 
@@ -105,10 +105,10 @@ def snapshot_line(name, data):
 def file_entries(text, entry_type):
     first = text.split("\n", 1)[0]
     if not first.startswith(MARKER):
-        unreadable("ExtremeXOS policy planning requires a verified SFTP file observation")
+        unreadable("Switch Engine policy planning requires a verified SFTP file observation")
     name, _, encoded = first[len(MARKER):].partition(" ")
     if not EXOS_POLICY_NAME.fullmatch(name) or not encoded:
-        unreadable("ExtremeXOS policy file observation is incomplete")
+        unreadable("Switch Engine policy file observation is incomplete")
     if encoded == "-":
         return {}
     try:
@@ -126,7 +126,7 @@ def selector(key):
         return "ports", name
     if kind == "vlan" and VLAN.fullmatch(name):
         return "vlan", name
-    unsafe("ExtremeXOS ACL target must identify one physical port or one named VLAN")
+    unsafe("Switch Engine ACL target must identify one physical port or one named VLAN")
 
 
 def binding_line(command):
@@ -149,7 +149,7 @@ def owns_binding(command, key):
 def binding_entries(snapshot, entry_type):
     modules = tuple(snapshot.configuration.modules)
     if "acl" not in modules or modules[-1] == "acl":
-        unreadable("ExtremeXOS ACL configuration module is incomplete")
+        unreadable("Switch Engine ACL configuration module is incomplete")
     entries = {}
     for command in snapshot.commands:
         binding = binding_line(command)
@@ -159,12 +159,12 @@ def binding_entries(snapshot, entry_type):
         if kind == "any" or not (VLAN if kind == "vlan" else membership.PORT_NUMBER).fullmatch(name):
             continue
         if not EXOS_POLICY_NAME.fullmatch(policy):
-            unreadable("ExtremeXOS ACL configuration contains an unsupported policy name")
+            unreadable("Switch Engine ACL configuration contains an unsupported policy name")
         key = f"{'port' if kind == 'ports' else 'vlan'}:{name}"
         entry = entry_type(key)
         entry.attributes = {"policy": policy}
         if key.casefold() in {existing.casefold() for existing in entries}:
-            unreadable("ExtremeXOS ACL configuration repeats an ingress attachment")
+            unreadable("Switch Engine ACL configuration repeats an ingress attachment")
         entries[key] = entry
     return entries
 
@@ -193,16 +193,16 @@ def active_bindings(text):
     if lines == ["No entry found!"]:
         return {}
     if len(lines) < 3 or lines[0] != ACL_HEADER or not re.fullmatch(r"=+", lines[1]):
-        unreadable("ExtremeXOS operational ACL table is incomplete")
+        unreadable("Switch Engine operational ACL table is incomplete")
     entries = {}
     for line in lines[2:]:
         columns = line.split()
         if len(columns) != 6:
-            unreadable("ExtremeXOS operational ACL table contains an unknown row")
+            unreadable("Switch Engine operational ACL table contains an unknown row")
         vlan, port, policy, direction, rules, dynamic = columns
         if (direction not in ("ingress", "egress") or not re.fullmatch(r"[0-9]+", rules)
                 or not re.fullmatch(r"[0-9]+", dynamic) or not EXOS_POLICY_NAME.fullmatch(policy)):
-            unreadable("ExtremeXOS operational ACL table contains an unknown row")
+            unreadable("Switch Engine operational ACL table contains an unknown row")
         if direction == "egress":
             continue
         if vlan == port == "*":
@@ -212,9 +212,9 @@ def active_bindings(text):
         elif port == "*" and VLAN.fullmatch(vlan):
             key = f"vlan:{vlan.casefold()}"
         else:
-            unreadable("ExtremeXOS operational ACL attachment scope is unrecognised")
+            unreadable("Switch Engine operational ACL attachment scope is unrecognised")
         if key in entries:
-            unreadable("ExtremeXOS operational ACL table repeats an ingress attachment")
+            unreadable("Switch Engine operational ACL table repeats an ingress attachment")
         entries[key] = (policy, int(rules), int(dynamic))
     return entries
 
@@ -223,15 +223,15 @@ def require_unused(text, name):
     lines = _lines(text)
     if (len(lines) < 3 or lines[:2] != ["Policies at Policy Server:", POLICY_HEADER]
             or not re.fullmatch(r"-+", lines[2])):
-        unreadable("ExtremeXOS policy client table is incomplete")
+        unreadable("Switch Engine policy client table is incomplete")
     current = None
     for line in lines[3:]:
         columns = line.split()
         if len(columns) == 4 and EXOS_POLICY_NAME.fullmatch(columns[0]) and columns[1].isdigit():
             current = columns[0].casefold()
         elif len(columns) != 3 or current is None or not columns[0].isdigit():
-            unreadable("ExtremeXOS policy client table contains an unknown row")
+            unreadable("Switch Engine policy client table contains an unknown row")
         if not columns[-1].isdigit():
-            unreadable("ExtremeXOS policy client count is unreadable")
+            unreadable("Switch Engine policy client count is unreadable")
         if current == name.casefold():
-            unsafe("ExtremeXOS policy has a registered client; detach it before changing the file")
+            unsafe("Switch Engine policy has a registered client; detach it before changing the file")

@@ -19,6 +19,11 @@ never the hidden text.
 
   python3 scripts/redaction_floor_diff.py run --component helper --jobs 8 --out-dir OUT
   python3 scripts/redaction_floor_diff.py merge --out-dir OUT --output docs/security/redaction-floor-1.0.8-diff.json
+  python3 scripts/redaction_floor_diff.py credential-hits --output docs/security/credential-attribute-hits.json
+
+credential-hits lists every value of class credential-attribute (the last redaction step, 1.0.19) over the same
+fixtures: platform, file and line, attribute name; the golden audit that tests/test_credential_attribute_hits.py
+compares, so that every new hit is reviewed before it is accepted.
 """
 from __future__ import annotations
 
@@ -462,9 +467,152 @@ def merge(args):
     return 0
 
 
+HITS_SCHEMA = "netops-credential-attribute-hits/1"
+HITS_PLATFORMS = {"fortios": "fortios", "fortiadc": "fortiadc", "junos": "junos"}
+
+
+def _json_texts(value, pointer=""):
+    """(JSON pointer, string) of every string of a JSON document that holds a configuration line (a fixture of a
+    transcript or a REST answer carries the configuration as a JSON string)."""
+    if isinstance(value, str):
+        if "\n" in value and "set " in value:
+            yield pointer, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _json_texts(item, pointer + "/" + str(key).replace("~", "~0").replace("/", "~1"))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _json_texts(item, pointer + "/" + str(index))
+
+
+def _new_hit(body, line_number, column):
+    """Whether the value at ``column`` of the line is newly hidden by the class: the classifier names no other class
+    for it (a value that an earlier class masks is no new range)."""
+    from netops_core.secret_classes import classify
+    lines = body.split("\n")
+    line = lines[line_number - 1].rstrip("\r")
+    section = ""
+    for previous in reversed(lines[:line_number - 1]):
+        found = CONFIG_SECTION.match(previous)
+        if found:
+            section = found.group(1)
+            break
+    start = column
+    end = start
+    quoted = line[start:start + 1] in "\"'" and line[start:start + 1] != ""
+    if quoted:
+        start += 1
+        end = line.find(line[column], start)
+        end = len(line) if end < 0 else end
+    else:
+        while end < len(line) and not line[end].isspace():
+            end += 1
+    if start < len(line) and line[start:].startswith("ENC "):
+        return False   # an ENC value: class password-hash
+    verdict = classify(line[:start], line[start:end], line=line, section=section)
+    return (verdict.verdict, verdict.name) == ("secret", "credential-attribute")
+
+
+def _response_ranges(text, with_class):
+    """The ranges of ``text`` that the current response chain hides, with or without class credential-attribute."""
+    from netops import redaction
+    from netops_helper import sanitize
+    # the same last step of the gateway redaction: the product module and the Helper's tracked instance of it
+    products = (vars(redaction), sanitize._tracked_product().__globals__)
+    original = sanitize._credential_attributes, [names["mask_credential_attribute_values"] for names in products]
+    if not with_class:
+        sanitize._credential_attributes = lambda value: value
+        for names in products:
+            names["mask_credential_attribute_values"] = lambda value, mask="[REDACTED]": value
+    try:
+        return sanitize._hidden_ranges(text, lambda marked: sanitize._response_chain(marked, (), sanitize._redact_current))
+    except ValueError:
+        return [(0, len(text))]
+    finally:
+        sanitize._credential_attributes = original[0]
+        for names, step in zip(products, original[1]):
+            names["mask_credential_attribute_values"] = step
+
+
+def credential_hits(paths=None):
+    """Every value that class credential-attribute (netops_core.credential_attributes) newly hides in the output
+    fixtures of all components (a value that no other class covers): [platform, "file:line" (a JSON string:
+    "file#pointer:line"), attribute name], never the value. A file whose path names FortiOS, FortiADC or Junos is read
+    in that form, every other one as the response chain reads an unknown text."""
+    from netops_core import credential_attributes
+    found = []
+    if paths is None:
+        paths = [path for component in FIXTURES for path in output_fixtures(component)]
+    for path in sorted(set(paths)):
+        relative = str(path.relative_to(ROOT))
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        platform = platform_of(relative)
+        mode = HITS_PLATFORMS.get(platform)
+        texts = [("", text)]
+        if text.lstrip()[:1] in ("{", "["):
+            try:
+                texts += list(_json_texts(json.loads(text)))
+            except ValueError:
+                pass
+        for pointer, body in texts:
+            if "set" not in body:
+                continue
+            located = list(credential_attributes.hits(body, platform=mode))
+            if mode is not None:
+                # The response chain reads the same text without a platform (sanitize._credential_attributes).
+                located += credential_attributes.hits(body)
+            if not located:
+                continue
+            newly = None
+            if not pointer:
+                # The ranges that the response chain hides only with the class: a value that an earlier rule of the
+                # chain already hides is no new range (also when the classifier names it with another class).
+                before = _response_ranges(body, False)
+                newly = [(start, end) for start, end in _response_ranges(body, True)
+                         if not any(low <= start and end <= high for low, high in before)]
+                offsets = [0]
+                for piece in body.split("\n")[:-1]:
+                    offsets.append(offsets[-1] + len(piece) + 1)
+            for line, name, column in located:
+                item = [platform, relative + ("#" + pointer if pointer else "") + ":" + str(line), name]
+                if item in found:
+                    continue
+                if newly is not None:
+                    position = offsets[line - 1] + column
+                    position += 1 if body[position:position + 1] in ("\"", "'") else 0
+                    new = any(start <= position < end for start, end in newly)
+                    # A value that no rule of the chain hides but the capture does (FortiOS, FortiADC, Junos captures
+                    # read the same lines): named by the classifier.
+                    new = new or (not any(start <= position < end for start, end in before)
+                                  and _new_hit(body, line, column))
+                else:
+                    new = _new_hit(body, line, column)
+                if new:
+                    found.append(item)
+    return sorted(found)
+
+
+def hits(args):
+    document = {
+        "schema": HITS_SCHEMA,
+        "tool": "scripts/redaction_floor_diff.py credential-hits",
+        "class": "credential-attribute",
+        "fields": ["platform", "location", "attribute"],
+        "hits": credential_hits(),
+    }
+    args.output.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps({"hits": len(document["hits"])}), flush=True)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("credential-hits")
+    command.add_argument("--output", type=Path, required=True)
     command = commands.add_parser("run")
     command.add_argument("--component", choices=sorted(FIXTURES), required=True)
     command.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
@@ -475,6 +623,8 @@ def main():
     command.add_argument("--commit", default="")
     command.add_argument("--python", default="")
     args = parser.parse_args()
+    if args.command == "credential-hits":
+        return hits(args)
     return run(args) if args.command == "run" else merge(args)
 
 

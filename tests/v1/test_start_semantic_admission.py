@@ -310,6 +310,8 @@ class SemanticAdmission(unittest.TestCase):
                 self.prepare.reset_mock()
                 self.children.reset_mock()
                 self.gateway_start.reset_mock()
+                root = self.root / "helper" / "pseudonym.key"
+                root_existed = os.path.lexists(root)
                 def opened(path, flags, *args, **kwargs):
                     if Path(path) == self.path and not flags & (os.O_WRONLY | os.O_RDWR):
                         duplicate = os.dup(descriptor)
@@ -328,7 +330,11 @@ class SemanticAdmission(unittest.TestCase):
                         else:
                             self.admits("Readable current config mode " + oct(mode), self.start)
                             self.gateway_start.assert_called_once()
-                        writing.assert_not_called()
+                        # Since 1.0.19 the start creates the pseudonym root before demote, only when the state lacks it.
+                        written = [Path(call.args[0]) for call in writing.call_args_list]
+                        allowed = [] if mode == 0o200 or root_existed else [root]
+                        self.assertEqual(written, allowed,
+                                         "start with a readable current config wrote something besides a missing pseudonym root")
                     self.assertEqual(os.pread(descriptor, len(before) + 1, 0), before)
                     self.assertEqual(self.path.stat().st_mode & 0o777, mode)
                 finally:

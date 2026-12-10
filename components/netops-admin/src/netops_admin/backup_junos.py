@@ -41,7 +41,7 @@ import secrets
 import time
 
 from netops.files import write_private
-from netops_admin import junos
+from netops_admin import gate, junos
 from netops_admin.backup import _backup_destination, _key, _metrics, _read_backup, _reject, _save
 from netops_admin.errors import Rejected
 from netops_core import hostkey, session, ssh, tested, vault
@@ -371,9 +371,18 @@ def restore(host, port, login, pin, source, minutes, confirmation):
     current, _ = device.configuration()
     plan = dict(host=host, port=port, login=login, ssh_sha256=pin, artifact=source.name, minutes=minutes,
                 backup_sha256=_digest(wanted), current_sha256=_digest(current), platform="junos")
-    digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     extra = {"firmware_support": _support(model, running)}
     changes = _changes(current, wanted)
+    # admin_gate: a backup of this target with the release the device runs is not gated; any other restore is (the
+    # target has no device entry: the instance-wide mode applies and only an all_devices acceptance)
+    try:
+        decision = gate.decide(gate.restore_kind(release, running), extra["firmware_support"], platform="junos",
+                               device=None, preview=confirmation is None)
+    except gate.Refused as refused:
+        return gate.refused_reply(refused, operation="restore", configuration_release=release, **changes)
+    if decision is not None:
+        plan["security_modes"] = gate.plan_field(decision)
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if confirmation is None:
         return {"result": "ready", "plan_sha256": digest, "plan": plan, "configuration_release": release,
                 **changes, **extra}

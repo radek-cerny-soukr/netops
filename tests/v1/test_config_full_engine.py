@@ -36,7 +36,7 @@ class FullConfigurationEngine(TestCase):
         for platform, status, refusal in (
                 ('fortios', STATUS, 'Command fail. Return code -61'),
                 ('fortiadc', ADC_STATUS, 'Command fail. Return code is -284 (CLI parsing error.)')):
-            for redaction in (('minimal', 'full') if platform == 'fortios' else ('full',)):
+            for redaction in ('full',):
                 for suffix in ('', 'Hostname: lab\n'):
                     with self.subTest(platform=platform, redaction=redaction, suffix=suffix):
                         output = status + refusal + '\n' + suffix
@@ -62,14 +62,10 @@ class FullConfigurationEngine(TestCase):
                 self.assertEqual(page['configuration_complete'],first['configuration_complete'])
                 with self.assertRaises(ValueError):
                     self.read(snapshot_id=first['snapshot_id'],include_defaults=not defaults)
-                # W6: minimal is an alias of full; it pages the same snapshot when the defaults option matches.
-                if defaults:
-                    with self.assertRaises(ValueError):
-                        engine.config_read(enrolled(),'fortios','all',True,snapshot_id=first['snapshot_id'])
-                else:
-                    alias=engine.config_read(enrolled(),'fortios','all',True,snapshot_id=first['snapshot_id'],
-                                             offset=first['next_offset'],redaction='minimal')
-                    self.assertEqual((alias['redaction'],alias['untrusted_device_output']),('full',page['untrusted_device_output']))
+                # Since 1.0.19 minimal is refused on FortiOS, also when it pages an existing snapshot.
+                with self.assertRaisesRegex(ValueError,'redaction_profile_removed'):
+                    engine.config_read(enrolled(),'fortios','all',True,snapshot_id=first['snapshot_id'],
+                                       offset=first['next_offset'],redaction='minimal')
             self.assertNotIn('fixture-password',json.dumps(page)+repr(c._SNAPSHOTS)+repr(self.events.call_args_list))
     def test_full_diff_has_no_secret_oracle_and_binds_defaults(self):
         raw = (FW_CONFIG.replace('ENC fixture-password', '"FG-PLAIN-A"') +

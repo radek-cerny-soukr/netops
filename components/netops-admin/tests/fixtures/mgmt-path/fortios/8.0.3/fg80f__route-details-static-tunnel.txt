@@ -1,0 +1,7 @@
+Routing table for VRF=default(0)
+Routing entry for 203.0.113.254/32
+  Known via "static", distance 15, metric 0, best
+  * via VPN-T1 tunnel 203.0.113.253 vrf default(0), tun_id
+
+
+

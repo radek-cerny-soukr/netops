@@ -60,7 +60,7 @@ import re
 import time
 
 from netops_admin import cisco_routing
-from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot
+from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot, port_guard
 from netops_admin.access import AccessError
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, eos_save
 from netops_admin.errors import Rejected, SnapshotRejected
@@ -108,6 +108,14 @@ QUERY_DESCRIPTIONS = "show interface description"
 QUERY_CHANNELS = "show port-channel summary | json"
 QUERY_VPC = "show vpc brief | json"
 QUERY_KEEPALIVE = "show vpc peer-keepalive | json"
+# the port check of a one-shot action in admin_gate enforce (port_guard): the switch-wide spanning-tree root ports,
+# read only for a port without a discovery neighbor, and the management path of the Admin session (route, ARP, MAC
+# address table), read for such a port and for a port with an identified access point, phone or station
+QUERY_STP_ROOT = "show spanning-tree root | no-more"
+QUERY_ROUTE = "show ip route %s vrf %s | no-more"
+QUERY_ARP = "show ip arp %s vrf %s | no-more"
+QUERY_FDB = "show mac address-table address %s vlan %s | no-more"
+OUT_OF_BAND = "mgmt0"
 HOLD_SECONDS = 5
 LINK_WAIT_SECONDS = 30
 BOUNCE = "port-bounce"
@@ -433,6 +441,10 @@ def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_v
     identities = []
     if bounce:
         mode = nxos.bounce_mode(snapshot, key)
+        # port_guard: the port state from the running configuration and the MAC table read above (no new command);
+        # bounce_mode refused a routed port, the plan a port-channel member
+        port_guard.observe_port(lag=any(line.startswith("channel-group") for line in snapshot.interface_lines(key)),
+                                routed=False, mac_count=count)
         if status["vlan"] != "trunk" and not status["vlan"].isdecimal():
             raise Rejected(["port %s does not report an access or trunk VLAN" % key], reason_codes=["port_uplink"])
         trunk = operational_trunk or status["vlan"] == "trunk" or mode == "trunk"
@@ -444,7 +456,8 @@ def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_v
             voice_vlan = str(int(voice[0]))
         tagged = trunk or voice_vlan is not None
         endpoints, identities = port_neighbors(access.query, key, lldp_count=lldp_count, tagged=tagged)
-        endpoint_neighbors.guard_switch(plan, endpoints, identities, "port_uplink" if tagged else "port_lldp_neighbor")
+        endpoint_neighbors.guard_switch(plan, endpoints, identities, "port_uplink" if tagged else "port_lldp_neighbor",
+                                        tagged=tagged)
         if tagged and endpoints != 1:
             raise Rejected(["tagged port %s requires exactly one confirmed endpoint" % key], reason_codes=["port_uplink"])
         if not endpoints and count and not impact:
@@ -490,7 +503,14 @@ def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_v
             vlans.add(voice_vlan)
         if protected.intersection(vlans):
             raise Rejected(["port %s carries a protected VLAN" % key], reason_codes=["port_protected"])
-        if svi.intersection(vlans):
+        # admin_gate enforce: on a port with an identified access point, phone or station the exact management path
+        # of the session (guard_facts below, port_guard rule g) decides instead of the coarse SVI check; the protected
+        # (management) VLANs above stay, and a separate check address, which the sessions read on the switch do not
+        # cover, keeps the coarse check; warn keeps the check of 1.0.18
+        path_decides = (bounce and endpoints and port_guard.enforced(plan)
+                        and port_guard.management_needed(identities, endpoints, tagged=tagged)
+                        and (not device.check_address or device.check_address == device.address))
+        if svi.intersection(vlans) and not path_decides:
             _require_oob_management(access, snapshot)
     if endpoints and not impact:
         raise Rejected(["port %s requires endpoint_impact naming the port" % key],
@@ -501,6 +521,13 @@ def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_v
         endpoint_neighbors.bind(plan, identities)
         if endpoint_neighbors.approved_switch(plan):
             plan["port_impact"]["discovery_tagged"] = tagged
+    if bounce and not endpoints and count <= 1 and port_guard.enforced(plan):
+        # admin_gate enforce, a port without a discovery neighbor: the spanning-tree role and the management path
+        # (port_guard rule c)
+        guard_facts(access, snapshot, key)
+    elif bounce and port_guard.enforced(plan) and port_guard.management_needed(identities, endpoints, tagged=tagged):
+        # an identified access point, phone or station: the management path only (port_guard rule g)
+        guard_facts(access, snapshot, key, stp=False)
     if bounce:
         state = interface_operational(access, key)
         if state["admin"] != "up" or state["link"] != ("up" if status["status"] == "connected" else "down"):
@@ -761,6 +788,116 @@ def _require_oob_management(access, snapshot):
     if not access.with_interactive_reader(prompt_spec(snapshot.hostname), uses_oob):
         raise Rejected(["the port may carry a management SVI; an out-of-band SSH path could not be verified"],
                        reason_codes=["port_management_interface"])
+
+
+class _PathUnreadable(Exception):
+    pass
+
+
+def _route_exits(read, address, vrf, seen=()):
+    """(interface, address to resolve on it) of every best path to address; a recursive path is followed (at most
+    four steps). An attached route resolves the address itself, any other route its next hop."""
+    attached, hops = nxos.route_paths(read(QUERY_ROUTE % (address, vrf)), address, vrf)
+    exits = []
+    for hop, interface, _protocol in hops:
+        if interface is None:
+            if hop == address or hop in seen or len(seen) >= 4:
+                raise _PathUnreadable("show ip route %s vrf %s: the recursive route does not resolve" % (hop, vrf))
+            exits.extend(_route_exits(read, hop, vrf, seen + (address,)))
+        else:
+            exits.append((interface, address if attached else hop))
+    return exits
+
+
+def _management_path(read, key):
+    """The management path of this Admin session for port_guard (the algorithm "management path" of the 1.0.19
+    design): (ELSEWHERE or THIS_PORT, detail), or (None, detail naming the failed step). The peer and the VRF of
+    the own SSH session (show users, show sockets), the best route to the peer in that VRF; an exit through mgmt0
+    is out of band and needs no further read; an exit through an SVI resolves the next hop (the peer itself on an
+    attached route) in the ARP table and its MAC address in the MAC address table of the VLAN; a routed exit is
+    compared directly."""
+    short = nxos.short_name(key)
+    step = "show users"
+    try:
+        peer = nxos.unmap_ipv4(nxos.ssh_session_peer(read(QUERY_USERS)))
+        step = "show sockets connection tcp foreign %s" % peer
+        vrf = nxos.ssh_session_vrf(read(QUERY_SSH_SOCKETS % peer), peer)
+        if peer.version != 4:
+            raise _PathUnreadable("the session peer %s is not an IPv4 address" % peer)
+        step = "show ip route %s vrf %s" % (peer, vrf)
+        exits = _route_exits(read, peer, vrf)
+        here, elsewhere = [], []
+        for interface, target in exits:
+            if interface == OUT_OF_BAND:
+                elsewhere.append("the route leaves through mgmt0 (out of band)")
+                continue
+            svi = nxos.SVI.fullmatch(interface)
+            if svi is None:
+                if not re.fullmatch(r"(?:Eth|Ethernet)[0-9]+(?:/[0-9]+){1,2}|Po[0-9]+|port-channel[0-9]+", interface):
+                    raise _PathUnreadable("%s: the route leaves through %s" % (step, interface))
+                if nxos.short_name(interface) == short:
+                    here.append("peer %s, the route leaves through %s" % (peer, key))
+                else:
+                    elsewhere.append("the route leaves through %s" % interface)
+                continue
+            vlan = svi[1]
+            step = "show ip arp %s vrf %s" % (target, vrf)
+            entry = nxos.arp_entry(read(QUERY_ARP % (target, vrf)), target)
+            if entry is None or entry[1] != interface:
+                raise _PathUnreadable("%s: no complete ARP entry of the next hop on %s" % (step, interface))
+            mac = entry[0]
+            step = "show mac address-table address %s vlan %s" % (mac, vlan)
+            ports = nxos.mac_ports(read(QUERY_FDB % (mac, vlan)), mac, vlan)
+            if not ports:
+                raise _PathUnreadable("%s: the next hop %s is not learned on a port" % (step, target))
+            for port in sorted(ports):
+                if port == short:
+                    here.append("peer %s, next hop %s %s learned on %s in VLAN %s" % (peer, target, mac, key, vlan))
+                elif re.fullmatch(r"Eth[0-9]+(?:/[0-9]+){1,2}|Po[0-9]+", port):
+                    elsewhere.append("next hop %s %s learned on %s in VLAN %s" % (target, mac, port, vlan))
+                else:
+                    raise _PathUnreadable("%s: the next hop is learned on %s" % (step, port))
+    except _PathUnreadable as exc:
+        return None, str(exc)
+    except Rejected as exc:
+        return None, "%s: %s" % (step, "; ".join(exc.reasons))
+    except AccessError as exc:
+        # an error answer of the interactive session (spec.error) refuses only this step
+        return None, "%s: %s" % (step, exc)
+    if here:
+        return port_guard.THIS_PORT, "; ".join(here)
+    return port_guard.ELSEWHERE, "peer %s in VRF %s: %s" % (peer, vrf, "; ".join(dict.fromkeys(elsewhere)))
+
+
+def guard_facts(access, snapshot, key, *, stp=True):
+    """admin_gate enforce, a one-shot action: the management path of this Admin session (port_guard rule g) and, with
+    stp (a port without a discovery neighbor, rule c), whether the port is a spanning-tree root port, in one
+    interactive session of the write account (the own row of show users). Each failed step is reported to port_guard
+    as a failed reading of that fact."""
+    def inspect(read):
+        if not stp:
+            return None, _management_path(read, key)
+        try:
+            root = key in nxos.spanning_tree_root_ports(read(QUERY_STP_ROOT))
+        except Rejected as exc:
+            root = "show spanning-tree root: " + "; ".join(exc.reasons)
+        except AccessError as exc:
+            root = "show spanning-tree root: %s" % exc
+        return root, _management_path(read, key)
+
+    try:
+        root, (result, detail) = access.with_interactive_reader(prompt_spec(snapshot.hostname), inspect)
+    except (AccessError, TimeoutError) as exc:
+        detail = "the interactive read failed (%s)" % ("timeout" if isinstance(exc, TimeoutError) else exc)
+        if stp:
+            port_guard.observe_port_unreadable("stp_root", detail)
+        port_guard.observe_management(None, detail)
+        return
+    if isinstance(root, bool):
+        port_guard.observe_port(stp_root=root)
+    elif root is not None:
+        port_guard.observe_port_unreadable("stp_root", root)
+    port_guard.observe_management(result, detail)
 
 
 def _protect_svi_ssh(access, snapshot, interface):

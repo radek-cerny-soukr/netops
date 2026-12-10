@@ -11,7 +11,9 @@ README platform summary and the host and client qualification by release.
   support_matrix.py --check --enforce    the same; exit 1 on any finding (from the freeze on)
   support_matrix.py --check-live-roles --release 1.0.N
                                          exit 1 unless every shown role has live evidence recorded with that
-                                         release on every listed build (except LIVE_ROLE_EXCEPTIONS)
+                                         release on every listed build (except LIVE_ROLE_EXCEPTIONS); a
+                                         live_role_scope of the release in the overview limits this to its
+                                         builds, the others need live evidence of its baseline release or later
   support_matrix.py --generate PART      print a generated part: matrix, summary, roles, hosts,
                                          verified-intro or all
   support_matrix.py --generate docs --output DIR
@@ -74,7 +76,8 @@ ROLE_NOT_LIVE = "not verified live"
 # The note of a role that a row marks with `awaiting_live` (role -> release whose live matrix will verify it).
 ROLE_AWAITING = "awaiting the live matrix of NetOps %s"
 ROLE_LEGEND = ("The Tested firmware column lists current builds. ✓ means that the role was tested live on every "
-               "current build. Its note, if any, gives the scope of the live tests. *not verified live* means that "
+               "current build, not necessarily with the current NetOps release: the role evidence by build in the "
+               "support guide names the NetOps release of each record. Its note, if any, gives the scope of the live tests. *not verified live* means that "
                "NetOps provides the role, but at least one current build has no live evidence of it. The note names "
                "these builds and shows the available evidence as *live without a recorded build on* (the role ran "
                "against that model and the build was not recorded), *replay only on* (automated "
@@ -291,7 +294,42 @@ def render_role_table(data):
     for row, cells in rows:
         lines.append("| " + " | ".join([row["platform"]] + cells + [firmware_text(row)]) + " |")
     marked = [str(number).translate(SUPERSCRIPT) + " " + note for number, note in enumerate(notes, 1)]
-    return "\n\n".join(["\n".join(lines)] + marked + [ROLE_LEGEND])
+    scope = render_live_scope(data)
+    return "\n\n".join(["\n".join(lines)] + marked + [ROLE_LEGEND] + ([scope] if scope else []))
+
+
+def render_live_scope(data):
+    """The sentence on the scope of the live role matrix of the newest release with a live_role_scope, else ""."""
+    scopes = {release: scope for release, scope in (data.get("live_role_scope") or {}).items()
+              if RELEASE.match(str(release)) and isinstance(scope, dict)}
+    if not scopes:
+        return ""
+    release = max(scopes, key=_release_key)
+    scope = scopes[release]
+    pairs = build_pairs(scope.get("builds"))
+    groups = []
+    for row in data["devices"]["rows"]:
+        names = [name for item in current_firmware(row) if isinstance(item, dict)
+                 for name in scope_firmware_names(data, item, pairs)]
+        if names:
+            groups.append(f"{row['platform']} ({', '.join(names)})")
+    return (f"For NetOps {release}, the roles whose behaviour changed in {release} ({scope.get('changed')}) were "
+            f"tested live again on these builds: {'; '.join(groups)}. On the other current builds the newest live "
+            f"evidence is from NetOps {scope.get('baseline_release')}.")
+
+
+def scope_firmware_names(data, item, pairs):
+    """The names of the platform builds of a listed item inside a live role scope: the item name when the scope
+    names every platform of the item, else each platform of the intersection with its scope builds."""
+    inside = build_pairs(item.get("builds")) & pairs
+    platforms = [platform for platform in item.get("builds") or {} if any(p == platform for p, _ in inside)]
+    if not platforms:
+        return []
+    if len(platforms) == len(item.get("builds") or {}):
+        return [firmware_name(item)]
+    return [f"{data['platforms'].get(platform, {}).get('name', platform)} "
+            f"{', '.join(build for build in item['builds'][platform] if (platform, build) in inside)}"
+            for platform in platforms]
 
 
 def render_historical_firmware(data, link):
@@ -418,14 +456,37 @@ def item_evidence(item, role, found):
     return max(statuses, key=ROLE_STATUS.index), records
 
 
+def live_role_scope(data, release):
+    """The scope of the live role matrix of `release` from `live_role_scope` in the overview, or None.
+
+    A scope names the platform builds that need live evidence of `release` for every shown role (`builds`) and the
+    `baseline_release` whose live evidence (or that of a later release) suffices on every other listed build. A
+    release without a scope needs live evidence of that release on every listed build."""
+    scope = data.get("live_role_scope")
+    scope = scope.get(release) if isinstance(scope, dict) else None
+    return scope if isinstance(scope, dict) else None
+
+
+def live_role_required(scope, release, platform, builds):
+    """The releases whose live evidence covers a listed platform build for the live role check of `release`:
+    (minimum release, exact). Inside the scope (or without one) only `release` itself counts; outside it the
+    baseline release or any later one does."""
+    if scope is None or any((platform, build) in build_pairs(scope.get("builds")) for build in builds):
+        return release, True
+    return str(scope.get("baseline_release")), False
+
+
 def live_role_gaps(data, release):
-    """(row, role, platform, build) of every listed build and shown role without live evidence from `release`.
+    """(row, role, platform, build) of every listed build and shown role without the live evidence it needs.
 
     Each platform of a listed build is required on its own (evidence of X440-G2 does not stand for X435); the exact
     platform/build pairs of LIVE_ROLE_EXCEPTIONS are not required. An exception covers its exact build string
-    only: the other strings of the item are still required (check_device_roles keeps them alternative notations)."""
+    only: the other strings of the item are still required (check_device_roles keeps them alternative notations).
+    A release with a live_role_scope needs its own live evidence only on the builds of the scope and the evidence
+    of its baseline release (or a later one) elsewhere, see live_role_required()."""
     found = role_evidence(data)
     exceptions = set(LIVE_ROLE_EXCEPTIONS)
+    scope = live_role_scope(data, release)
     gaps = []
     for row in data["devices"]["rows"]:
         for role in ROLES:
@@ -439,7 +500,11 @@ def live_role_gaps(data, release):
                     if not builds:
                         continue
                     recorded = found.get((role, platform), {})
-                    if not any("live" in record_kinds(record) and str(record.get("release")) == release
+                    needed, exact = live_role_required(scope, release, platform, builds)
+                    if not any("live" in record_kinds(record) and (
+                                   str(record.get("release")) == needed if exact
+                                   else RELEASE.match(str(record.get("release")))
+                                   and _release_key(str(record.get("release"))) >= _release_key(needed))
                                for build in builds for record in recorded.get(build, ())):
                         gaps.append((row["platform"], role, platform, builds[0]))
     return gaps
@@ -1127,6 +1192,15 @@ def check_device_roles(root, data, findings):
     for platform, build in LIVE_ROLE_EXCEPTIONS:
         if (platform, build) not in listed_pairs:
             findings.add("devices", f"live role exception {platform} {build} is not a listed tested firmware build")
+    for release, scope in (data.get("live_role_scope") or {}).items():
+        pairs = build_pairs(scope.get("builds")) if isinstance(scope, dict) else set()
+        if not RELEASE.match(str(release)) or not pairs or not RELEASE.match(str(scope.get("baseline_release"))) \
+                or _release_key(str(scope["baseline_release"])) >= _release_key(str(release)) \
+                or not str(scope.get("changed") or "").strip():
+            findings.add("devices", f"live role scope {release}: needs a release 1.0.N, a non-empty build map, an "
+                         "earlier baseline_release and the changed roles")
+        for platform, build in sorted(pairs - listed_pairs):
+            findings.add("devices", f"live role scope {release}: {platform} {build} is not a listed tested firmware build")
     for row in rows:
         for item in row.get("firmware") or ():
             listed = item.get("builds") if isinstance(item, dict) else None
@@ -1273,7 +1347,8 @@ def main(argv=None):
     action.add_argument("--generate", choices=("matrix", "summary", "roles", "hosts", "verified-intro", "all", "docs"))
     action.add_argument("--check-live-roles", action="store_true",
                         help="exit 1 unless every shown role has live evidence from --release on every listed build "
-                             "(except the exact builds of LIVE_ROLE_EXCEPTIONS)")
+                             "(except the exact builds of LIVE_ROLE_EXCEPTIONS; with a live_role_scope of the release, "
+                             "the builds outside it need live evidence of its baseline release or later)")
     parser.add_argument("--release", help="with --check-live-roles: the NetOps release (1.0.N) of the live evidence")
     parser.add_argument("--enforce", action="store_true", help="with --check: exit 1 on any finding (from the freeze on)")
     parser.add_argument("--output", help="file (or directory for --generate docs) instead of standard output")
@@ -1287,11 +1362,20 @@ def main(argv=None):
             awaited = {(row["platform"], role) for row in data["devices"]["rows"]
                        if isinstance(row.get("awaiting_live"), dict)
                        for role, release in row["awaiting_live"].items() if release == args.release}
+            scope = live_role_scope(data, args.release)
+            inside = 0
             for row, role, platform, build in gaps:
                 mark = " (awaiting the live matrix)" if (row, role) in awaited else ""
-                print(f"MISSING live {args.release}: {row} / {role} / {platform} {build}{mark}")
+                needed, exact = live_role_required(scope, args.release, platform, [build])
+                inside += exact
+                wanted = needed if exact else f"{needed} or later (outside the {args.release} scope)"
+                print(f"MISSING live {wanted}: {row} / {role} / {platform} {build}{mark}")
             for platform, build in LIVE_ROLE_EXCEPTIONS:
                 print(f"EXCEPTION {platform} {build}: existing evidence kept, not required")
+            if scope is not None:
+                print(f"SCOPE {args.release}: live evidence of {args.release} required on "
+                      f"{len(build_pairs(scope.get('builds')))} platform build(s); elsewhere live evidence of "
+                      f"{scope.get('baseline_release')} or later; missing {inside} inside, {len(gaps) - inside} outside")
             print(f"support_matrix: live roles {args.release}: {'FAIL' if gaps else 'PASS'}, {len(gaps)} missing "
                   "platform/role/build triple(s)")
             return 1 if gaps else 0

@@ -478,6 +478,67 @@ def test_operational_answers_are_complete_only_in_their_full_format(section, nam
     assert any(snapshot.gap(name) for name in dependency.facts) is (section != audit.D_STP)
 
 
+# The live `neighbors-summary` of 2026-12-09 with two neighbours on port16 (a host and a virtual machine behind it,
+# PROVENANCE.md), framed like the captured step: the echo and the closing prompt of `good/ro`, CR LF line ends.
+TWO_NEIGHBORS = F80 / "live-ro" / "lldp_neighbors_summary_serial3_two_neighbors.txt"
+
+
+def two_neighbor_summary():
+    captured = session(F80 / "good" / "ro", SN224)[audit.D_LLDP]
+    echo, prompt = captured.partition(b"\r\r\n")[0], captured[captured.rindex(b"\n") + 1:]
+    return echo + b"\r\r\n" + TWO_NEIGHBORS.read_bytes().replace(b"\n", b"\r\n") + prompt
+
+
+def test_port_with_two_lldp_neighbours_is_a_complete_summary_with_both_rows():
+    answer = classify(audit.D_LLDP, two_neighbor_summary(), SN224, R80)
+    assert answer.complete, answer.visibility
+    rows = answer.tree["rows"]
+    assert len(rows) == 28 and all(len(neighbors) == 1 for port, neighbors in rows.items() if port != "port16")
+    assert [(row["device"], row["capability"], row["port_id"]) for row in rows["port16"]] == [
+        ("host01", "BRWS", "00:00:5e:00:53:03"), ("host02", "-", "eth0")]
+    assert all(row["up"] for row in rows["port16"])
+
+
+@pytest.mark.parametrize("edit", [
+    # the second row of a port prints another port status
+    (b"  port16      Up       host02 ", b"  port16      Down     host02 "),
+    # a port without a neighbour prints one row only
+    (b"  port1       Down     -                           -     -           -         -\r\n",
+     b"  port1       Down     -                           -     -           -         -\r\n"
+     b"  port1       Down     -                           -     -           -         -\r\n"),
+], ids=("status-differs", "empty-row-twice"))
+def test_repeated_port_rows_outside_the_documented_table_stay_unrecognized(edit):
+    data = two_neighbor_summary()
+    assert edit[0] in data
+    answer = classify(audit.D_LLDP, data.replace(*edit), SN224, R80)
+    assert answer.visibility.reason == "unrecognized-output"
+
+
+def test_port_with_two_lldp_neighbours_is_projected_as_one_port_of_other_devices():
+    answers = session(F80 / "good" / "ro", SN224)
+    answers[audit.D_LLDP] = two_neighbor_summary()
+    kit = l1.project(answers, SN224, known_switches=(SN224B,))
+    assert not kit.gap("ops.lldp")
+    lldp = kit.fact("ops.lldp")
+    # the first row decides when no neighbour is the controller or a managed switch; the count says there are two
+    assert lldp["port16"] == {"up": True, "neighbor": "other", "bridge": False, "system_name": "host01", "ttl": "120",
+                              "capability": "BRWS", "port_id": "00:00:5e:00:53:03", "neighbor_count": 2}
+    assert lldp["port24"]["neighbor"] == "controller" and "neighbor_count" not in lldp["port24"]
+    assert l1.port_role(kit, "port16") == "port-role-unproven"
+    assert l1.port_role(kit, "port16", ["port2", "port13", "port14", "port24"]) == "access"
+    assert l1.parse(kit.text()) == kit
+
+
+def test_a_managed_switch_among_several_neighbours_keeps_the_uplink_evidence():
+    rows = {"port16": [{"up": True, "device": "host01", "ttl": "120", "capability": "BRWS", "med": "-",
+                        "port_id": "eth0"},
+                       {"up": True, "device": SN224B, "ttl": "120", "capability": "BR", "med": "-",
+                        "port_id": "port16"}]}
+    record = l1._lldp(rows, set(), (SN224B,))["port16"]
+    assert record == {"up": True, "neighbor": "managed-switch", "bridge": True, "system_name": SN224B, "ttl": "120",
+                      "capability": "BR", "port_id": "port16", "neighbor_count": 2}
+
+
 def test_operational_tables_of_the_captures_parse_row_by_row():
     for directory, serial, ports in ((F60 / "good" / "ro", SN108, 10), (F80 / "good" / "ro", SN224, 28),
                                      (F80 / "good" / "ro", SN224B, 28)):
@@ -616,9 +677,9 @@ def test_neighbors_detail_keeps_name_port_and_management_addresses(controller, s
     neighbors = answer.tree["neighbors"]
     # The summary read in the same session names the same neighbours on the same ports.
     summary = classify(audit.D_LLDP, live_detail(controller, serial, "summary"), serial, release)
-    rows = {port: row for port, row in summary.tree["rows"].items() if row["device"] != "-"}
+    rows = {port: rows for port, rows in summary.tree["rows"].items() if rows[0]["device"] != "-"}
     assert rows and set(neighbors) == set(rows)
-    for port, row in rows.items():
+    for port, (row,) in rows.items():
         record, = neighbors[port]
         assert record["system_name"] == row["device"] and record["port_id"].partition(" (")[0] == row["port_id"]
     # Every printed management address in its order; a neighbour that advertises none has an empty list.

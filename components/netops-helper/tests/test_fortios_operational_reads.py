@@ -440,13 +440,13 @@ def test_sdwan_health_returns_configured_members_from_the_current_sample(monkeyp
 def test_fortios_scoped_sections_keep_platform_redaction_rules():
     from netops_helper import proxy
 
-    base = {"target": "gateway", "section": "system snmp user", "redaction": "minimal"}
+    base = {"target": "gateway", "section": "system snmp user", "redaction": "full"}
     validate = proxy.Proxy._validate_tool_arguments
     for platform in ("fortios", "fortinet"):
         assert validate("config_read", {**base, "platform": platform})["section"] == base["section"]
     for platform in ("fortiadc", "cisco_ios"):
         with pytest.raises(proxy.ToolArgumentsError) as exc:
-            validate("config_read", {**base, "platform": platform})
+            validate("config_read", {**base, "platform": platform, "redaction": "minimal"})
         assert exc.value.data["field"] == "redaction"
     with pytest.raises(proxy.ToolArgumentsError) as exc:
         validate("config_read", {**base, "platform": "cisco_ios", "redaction": "full"})

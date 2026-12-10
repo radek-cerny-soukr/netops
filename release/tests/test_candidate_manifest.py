@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -66,6 +67,31 @@ class CandidateManifest(unittest.TestCase):
         self.assertEqual(m["image"]["platforms"]["arm64"]["digest"], B)
         self.assertEqual(m["image"]["platforms"]["amd64"]["files"]["sbom"]["file"], "netops-1.0.0-linux-amd64.cdx.json")
         self.assertEqual(m["vulnerability_gate"], "pass")
+
+    def test_manifest_records_the_source_commit(self):
+        # Blind installation testers of 1.0.18 looked for a top-level `source_commit` and found none: the commit is
+        # `source.commit`, and TESTING-KIT.md names that field and the jq command that prints it.
+        rc, m, err = self.run_tool()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(m["source"], {"repository": "o/r", "commit": COMMIT})
+        self.assertNotIn("source_commit", m)
+
+    def test_testing_kit_names_existing_manifest_fields(self):
+        rc, m, err = self.run_tool()
+        self.assertEqual(rc, 0, err)
+        with open(os.path.join(HERE, "..", "TESTING-KIT.md"), encoding="utf-8") as stream:
+            kit = stream.read()
+        row = next(line for line in kit.splitlines() if line.startswith("| `netops-<VERSION>-manifest.json` |"))
+        fields = re.findall(r"`([a-z_]+(?:\.[a-z_<>]+)*)`", row.split("|")[2])
+        fields += re.findall(r"jq -r '\.([a-z_.]+)' netops-<VERSION>-manifest\.json", kit)
+        self.assertTrue({"version", "source.commit", "image.index_digest", "vulnerability_gate"} <= set(fields), fields)
+        for field in fields:
+            value = m
+            for part in field.replace("<arch>", "amd64").split("."):
+                self.assertIn(part, value, field)
+                value = value[part]
+            self.assertIsInstance(value, str, field)
+        self.assertEqual(m["source"]["commit"], COMMIT)
 
     def test_env_example_is_pinned_to_the_index(self):
         self.run_tool()

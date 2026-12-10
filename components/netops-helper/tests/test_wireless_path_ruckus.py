@@ -45,6 +45,8 @@ def body(path):
 
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch):
+    # legacy rsa-sha1 pins the host key by a real `ssh` probe the scripted PTY does not answer: no network in tests
+    monkeypatch.setattr(engine.core_hostkey, "scan", lambda *args, **kwargs: "test-pinned-key")
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     engine._WTP_SEEN.clear()
     engine._SSH_PAGE_CACHE.clear()

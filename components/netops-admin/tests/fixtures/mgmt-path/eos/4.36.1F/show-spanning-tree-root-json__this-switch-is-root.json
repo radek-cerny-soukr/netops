@@ -1,0 +1,14 @@
+{
+    "instances": {
+        "MST0": {
+            "rootBridge": {
+                "priority": 32768,
+                "systemIdExtension": 0,
+                "macAddress": "00:00:5e:00:53:a0",
+                "helloTime": 2.0,
+                "maxAge": 20,
+                "forwardDelay": 15
+            }
+        }
+    }
+}

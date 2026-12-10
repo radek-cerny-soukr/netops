@@ -170,6 +170,14 @@ def test_vault_create_delete_restore_remove_through_mcp(appliance):
         assert all(value not in json.dumps(result) for value in SLOTS.values())
     record = runtime.store.operation(created["change_id"])
     assert all(value not in json.dumps(record) for value in SLOTS.values())
+    # the plan publishes the manager only (fortiadc_plan.PROJECTED_FIELDS), and the two password lines of its
+    # commands carry a vault placeholder
+    plan = record["plan"]
+    assert plan["predicted"]["after"] == {"manager": MANAGER}
+    assert not [name for name in plan["predicted"]["after"] if re.search(r"pass|pwd", name, re.I)]
+    secret_lines = [line for line in plan["commands"] if re.match(r"set (auth|priv)-pwd ", line)]
+    assert len(secret_lines) == 2 and all(re.fullmatch(r'set (auth|priv)-pwd "<vault-secret:[A-Z_]+>"', line)
+                                          for line in secret_lines), secret_lines
     assert len(device.writes) == 4
 
 

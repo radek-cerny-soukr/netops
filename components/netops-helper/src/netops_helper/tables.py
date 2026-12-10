@@ -122,7 +122,7 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
                                             enabled_queries=enabled_queries)
     if vr is not None:
         if profile != 'extreme_exos' or table not in ('route', 'neighbor_l3'):
-            raise ValueError('vr only selects EXOS route and neighbor_l3 tables')
+            raise ValueError('vr only selects Switch Engine route and neighbor_l3 tables')
         _validate_slot(vr, 'vr')
     from . import fortigate_tables
     if profile == 'fortinet' and managed_switch is None and (
@@ -180,7 +180,7 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
     if table == 'dhcp_binding':
         if profile == 'extreme_exos':
             if managed_switch is not None or vlan_id is not None:
-                raise ValueError('EXOS DHCP bindings apply to enrolled local VLAN names')
+                raise ValueError('Switch Engine DHCP bindings apply to enrolled local VLAN names')
             return 'dhcp_server', {'vlan': _validate_slot(interface, 'vlan_name')} if interface is not None else {}, {
                 **({'mac': _validate_slot(mac, 'mac_literal')} if mac is not None else {}),
                 **({'ip': _validate_slot(ip, 'ipv4_neighbor')} if ip is not None else {}),
@@ -227,7 +227,7 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
                 raise ValueError('interface does not apply to the switch power budget')
             return 'inline_power', {}, {}
         if interface is None:
-            raise ValueError('interface is required for this EXOS port table')
+            raise ValueError('interface is required for this Switch Engine port table')
         return _exos_ports.BINDINGS[table], {'interface': _validate_slot(interface, 'extreme_physical_port')}, {}
     if profile == 'arista_eos' and (table in _eos_ports.FIELDS or table == 'mac_entry'):
         if ip is not None or managed_switch is not None:

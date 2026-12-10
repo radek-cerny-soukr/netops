@@ -11,6 +11,27 @@ from test_verify_state_api_changes import mcp
 
 
 class UpgradeRoleData(unittest.TestCase):
+    def test_unstructured_ssh_error_requires_the_original_and_declared_blocks(self):
+        error = {"type": "text", "text": "Target is not enrolled"}
+        mode = {"type": "text", "text": '{"security_modes":{"admin_gate":"enforce","admin_gate_source":"default"}}'}
+        before, after = mcp(), mcp()
+        for capture, blocks in ((before, [error]), (after, [error, mode])):
+            capture["calls"]["ssh_read_not_enrolled"]["reply"]["result"] = {
+                "isError": True, "content": blocks,
+            }
+        source = HERE / "api-changes-1.0.18-1.0.19.json"
+        versions = {"FROM_VERSION": "1.0.18", "TO_VERSION": "1.0.19"}
+        items, problems, _ = verify.load_api_changes(source, versions)
+        declared = [item for item in items if (item["tool"], item["kind"]) == ("ssh_read", "response")]
+        result = verify.compare_mcp(before, after, "1.0.18", "1.0.19", declared, problems)
+        self.assertTrue(result[2], result[3])
+        blocks = after["calls"]["ssh_read_not_enrolled"]["reply"]["result"]["content"]
+        blocks[0] = dict(error, text="Different error")
+        self.assertFalse(verify.compare_mcp(before, after, "1.0.18", "1.0.19", declared, problems)[2])
+        blocks[0] = error
+        blocks[1] = dict(mode, text='{"security_modes":{}}')
+        self.assertFalse(verify.compare_mcp(before, after, "1.0.18", "1.0.19", declared, problems)[2])
+
     def test_elapsed_audit_age_is_dynamic_but_identity_and_findings_are_not(self):
         before, after = mcp(), mcp()
         row = after['calls']['audit_status']['reply']['result']['structuredContent']['devices'][0]

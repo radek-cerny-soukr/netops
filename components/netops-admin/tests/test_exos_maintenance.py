@@ -803,3 +803,52 @@ def test_cli_reports_restart_wait_on_stderr_and_keeps_stdout_json(bench, monkeyp
     elapsed = [0, 30, 60, 90, 120] if reboot else list(range(0, 240, 30))
     assert updates == [f"Waiting for the switch to disconnect after reboot ({second}/240 s)."
                        for second in elapsed]
+
+
+# --- Switch Engine 33.7.1.6-patch1-32 (1.0.19) ------------------------------------------------------------------
+# Core lists 33.7.1.6-patch1-32 on the 5320-48T-8XE and 4220-12P-4X as a verified build (live ssh_read, config_read,
+# config_diff, Admin profiles of 2026-12-06), so the connection carries no firmware warning there. Maintenance, restore
+# and the saved-file backup were never run on Switch Engine: their own firmware_support stays untested.
+
+SWITCH_ENGINE = ("5320-48T-8XE-SwitchEngine", "4220-12P-4X-SwitchEngine")
+
+
+@pytest.mark.parametrize("model", SWITCH_ENGINE)
+def test_maintenance_and_restore_on_switch_engine_patch1_32_stay_untested(bench, model):
+    runtime, device, switch = bench
+    switch.system_type = model
+    switch.slots["primary"] = ("33.7.1.6", "patch1-32", "summitlite_arm-33.7.1.6-patch1-32.xos", "33.7.1.6-patch1-32")
+    for name in ("primary.cfg", "site-a.cfg", "e20-test.cfg"):
+        lines, _xml = switch.files[name]
+        switch.files[name] = (lines, saved_xml(platform=model, marker=" " if name == "site-a.cfg" else
+                                               "  " if name == "e20-test.cfg" else ""))
+    status = exos_maintenance.run(runtime, device, "status")
+    assert status["result"] == "read" and status["state"]["running"] == "33.7.1.6-patch1-32"
+    support = status["firmware_support"]
+    assert (support["status"], support["model"], support["device_version"]) == (
+        "untested", model, "33.7.1.6-patch1-32")
+    assert support["tested_versions"] == ["X440G2-12p-10G4 33.7.1.6-patch1-11"]
+    restore = exos_restore.run(runtime, device, "e20-test.cfg")
+    assert restore["result"] == "ready"
+    assert restore["firmware_support"] == support
+    assert switch.writes == []
+
+
+@pytest.mark.parametrize("model", SWITCH_ENGINE)
+@pytest.mark.parametrize("version", ["33.7.1.6", "33.7.1.6-patch1-32"])
+def test_a_backup_of_switch_engine_patch1_32_stays_untested(tmp_path, monkeypatch, model, version):
+    monkeypatch.setenv("NETOPS_BACKUP_KEY", "b0" * 32)
+    monkeypatch.setenv("NETOPS_BACKUP_PASSWORD", "fixture-secret")
+    monkeypatch.setattr(backup_exos.hostkey, "scan", lambda *args, **options: "192.0.2.2 ssh-rsa Zml4dHVyZQ==")
+    saved = saved_xml(platform=model).replace(b'version="33.7.1.6"', b'version="%s"' % version.encode())
+    monkeypatch.setattr(backup_exos, "read_exos_configuration", lambda *args, **options: saved)
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    arguments = ("192.0.2.2", 22, "netops-rw", "SHA256:" + "d" * 43, "primary.cfg", private, 1)
+    plan = backup_exos.run(*arguments, None, legacy="rsa-sha1")
+    result = backup_exos.run(*arguments, plan["plan_sha256"], legacy="rsa-sha1")
+    assert result["result"] == "confirmed"
+    support = result["firmware_support"]
+    assert (support["status"], support["model"], support["device_version"]) == ("untested", model, version)
+    assert support["tested_versions"] == ["EXOS-VM 33.6.1.14", "X440G2-12p-10G4 33.7.1.6-patch1-11"]
+    assert result["firmware_release"]["base_release_tested"] is False

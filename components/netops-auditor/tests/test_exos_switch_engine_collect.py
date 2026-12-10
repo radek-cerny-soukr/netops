@@ -50,8 +50,9 @@ def test_switch_engine_dump_proves_modules_before_its_last_module(switch):
     assert metadata.tree.modules[0] == "devmgr" and metadata.tree.modules[-1] == last
     assert proven(metadata) == set(metadata.tree.modules) - {last}
     assert metadata.visibility(last).state == "unproven"
-    [warning] = warnings
-    assert (warning["code"], warning["device_version"]) == ("firmware_untested", "33.7.1.6-patch1-32")
+    # 33.7.1.6-patch1-32 on the 5320-48T-8XE and the 4220-12P-4X has live evidence of all three roles (1.0.18):
+    # show switch names the model and the build is tested, so the collection carries no firmware warning.
+    assert warnings == []
 
 
 @pytest.mark.parametrize("switch", sorted(SWITCHES))
@@ -110,9 +111,23 @@ def test_cli_collect_names_the_identity_and_firmware_support_in_collection(tmp_p
     assert (gathered["model"], gathered["version"]) == (SWITCHES[switch][1], "33.7.1.6-patch1-32")
     support = gathered["firmware_support"]
     assert (support["status"], support["model"], support["device_version"]) == (
-        "untested", SWITCHES[switch][1], "33.7.1.6-patch1-32")
+        "tested", SWITCHES[switch][1], "33.7.1.6-patch1-32")
+    assert not [item for item in report.get("warnings", ()) if item["code"] == "firmware_untested"]
+
+
+def test_cli_collect_of_an_unmeasured_switch_engine_model_names_it_in_the_warning(tmp_path, monkeypatch, capsys):
+    import json
+    from test_exos_operator_intent import LAG_INTENT, collect_report
+
+    data, version, switch_text = answers("5320")
+    switch_text = switch_text.replace(b"5320-48T-8XE-SwitchEngine", b"5420F-48P-4XE-SwitchEngine")
+    transport = Transport(EXOS_SHOW, data, {EXOS_VERSION: version, EXOS_SWITCH: switch_text})
+    _, output, _ = collect_report(tmp_path, monkeypatch, capsys, transport, LAG_INTENT)
+    report = json.loads(output.out)
+    gathered = report["collection"]
+    assert (gathered["model"], gathered["firmware_support"]["status"]) == ("5420F-48P-4XE-SwitchEngine", "untested")
     [warning] = [item for item in report["warnings"] if item["code"] == "firmware_untested"]
-    assert warning["model"] == gathered["model"]
+    assert (warning["model"], warning["device_version"]) == (gathered["model"], "33.7.1.6-patch1-32")
 
 
 def test_cli_collect_of_a_tested_x435_names_its_tested_identity(tmp_path, monkeypatch, capsys):

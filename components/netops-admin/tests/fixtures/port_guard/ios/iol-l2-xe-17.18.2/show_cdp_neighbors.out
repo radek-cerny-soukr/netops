@@ -1,0 +1,21 @@
+Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge
+                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone, 
+                  D - Remote, C - CVTA, M - Two-port Mac Relay 
+
+Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+router-a.example
+                 Eth 0/0           169              R B             Gig 0/0
+switch-c(SERIAL0001)
+                 Eth 0/0           160             R S C  N9K-C9300 mgmt0
+switch-a.example
+                 Eth 0/3           136             R S I            Gig 1/2
+switch-a.example
+                 Eth 0/2           164             R S I            Gig 1/1
+switch-a.example
+                 Eth 0/0           122             R S I            Gig 0/0
+router-b.example
+                 Eth 0/0           171               R    Linux Uni Eth 0/0
+router-b.example
+                 Eth 2/3           175               R    Linux Uni Eth 1/3
+
+Total cdp entries displayed : 7

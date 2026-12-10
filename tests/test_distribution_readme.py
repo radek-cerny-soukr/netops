@@ -136,14 +136,13 @@ class DistributionReadmeTest(unittest.TestCase):
             self.assertEqual(set(downloads), {version})
             self.assertIn(f'netops-{version}-SHA256SUMS.sigstore.json', document)
             self.assertIn(f'netops-{version}-SHA256SUMS', document)
-        self.assertIn('a 1.0.17 instance', readme)
-        self.assertIn('"upgrade":{"from":"1.0.17","to":"1.0.18"}', guide)
-        self.assertIn('No inventory or credential changes are required', guide)
+        self.assertIn('a 1.0.18 instance', readme)
+        self.assertIn('"upgrade":{"from":"1.0.18","to":"1.0.19"}', guide)
         for document in (readme, guide):
-            self.assertIn('After upgrading from 1.0.17 to 1.0.18, check each enrolled Admin device. Admin profile files changed, so enrollments issued by 1.0.17 that bind them no longer match.', document)
-        self.assertIn('keyboard-interactive', guide)
-        self.assertIn('five seconds', guide)
-        self.assertIn('netops-1018', guide)
+            self.assertIn('NetOps 1.0.19 accepts Admin enrollments issued by 1.0.18 for devices whose enrollment inputs still match.', document)
+        self.assertIn('/blob/v1.0.18/docs/quickstart-1.0.md#upgrade-from-the-previous-release', guide)
+        self.assertIn('private Helper pseudonym key', guide)
+        self.assertIn('netops-1019', guide)
 
     def test_current_release_documents_page_boundary_security_fix(self):
         root = Path(__file__).resolve().parents[1]

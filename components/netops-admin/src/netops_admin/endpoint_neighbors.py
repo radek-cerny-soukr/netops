@@ -2,6 +2,7 @@
 
 import re
 
+from netops_admin import port_guard
 from netops_admin.errors import Rejected
 
 
@@ -96,7 +97,10 @@ def _has_switch(neighbors):
     return any(row.get("neighbor_class") == SWITCH_CLASS for row in neighbors)
 
 
-def guard_switch(plan, count, neighbors, code):
+def guard_switch(plan, count, neighbors, code, *, tagged=None):
+    # admin_gate enforce: the port check of a one-shot action (port_guard) records the neighbors and refuses a
+    # switch or router behind the port before the consent below is asked for; warn keeps 1.0.18
+    port_guard.observe_neighbors(plan, count, neighbors, tagged=tagged)
     if not _has_switch(neighbors):
         return
     port = plan["key"]

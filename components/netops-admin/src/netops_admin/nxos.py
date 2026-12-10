@@ -2114,3 +2114,104 @@ def ssh_session_vrf(text: str, peer) -> str:
 def user_accounts(text: str) -> list:
     """The user names of show user-account (lines user:NAME)."""
     return sorted(match.group(1) for match in re.finditer(r"^user:(\S+)\s*$", text, re.MULTILINE))
+
+
+# --- facts of the port check before a one-shot action (port_guard, admin_gate enforce, NetOps 1.0.19) -------------
+# Layouts measured on Nexus 9000v NX-OS 9.3(12) (tests/fixtures/mgmt-path/nxos/9.3.12, PROVENANCE.md there); the
+# syntax follows the Cisco Nexus 9000 Series NX-OS Command Reference (Show Commands), Release 9.3(x): show ip route
+# (p. 1338), show ip arp (p. 1039), show mac address-table (p. 1910), show spanning-tree root (p. 2609).
+
+MAC_ADDRESS = re.compile(r"[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}")
+STP_ROOT_HEADER = re.compile(r"^Vlan\s+Root ID\s+Cost\s+Time\s+Age\s+Dly\s+Root Port\s*$")
+STP_ROOT_ROW = re.compile(r"(VLAN[0-9]{4})\s+[0-9]+\s+[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\s+[0-9]+\s+[0-9]+\s+"
+                          r"[0-9]+\s+[0-9]+\s+(This bridge is root|Ethernet[0-9]+(?:/[0-9]+){1,2}|port-channel[0-9]+)")
+ROUTE_TABLE_HEADER = re.compile(r'^IP Route Table for VRF "([^"]+)"$')   # not ROUTE_TABLE, the static-route table
+ROUTE_PREFIX = re.compile(r"([0-9.]+/[0-9]{1,2}), ubest/mbest: ([0-9]+)/[0-9]+(, attached)?(?:, .*)?")
+ROUTE_VIA = re.compile(r"\*via ([0-9.]+)(?:, ([A-Za-z][A-Za-z0-9/.-]*))?, \[[0-9]+/[0-9]+\], [^,]+, (\S+)(?:, .*)?")
+ROUTE_LEGEND = ("'*' denotes best ucast next-hop", "'**' denotes best mcast next-hop",
+                "'[x/y]' denotes [preference/metric]", "'%<string>' in via output denotes VRF <string>")
+ARP_HEADER = re.compile(r"^Address\s+Age\s+MAC Address\s+Interface\s+Flags\s*$")
+ARP_TOTAL = re.compile(r"^Total number of entries: ([0-9]+)\s*$")
+ARP_ROW = re.compile(r"([0-9.]+)\s+(?:[0-9:]+|-|[0-9]+[a-z][0-9a-z]*)\s+([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}|INCOMPLETE)"
+                     r"\s+([A-Za-z][A-Za-z0-9/.-]*)(?:\s+\S+)*")
+FDB_ROW = re.compile(r"[*G+COR~() ]*?([0-9]+|-)\s+([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\s+(?:dynamic|static)\s+\S+"
+                     r"\s+[TF]\s+[TF]\s+(\S+)", re.IGNORECASE)
+
+
+def spanning_tree_root_ports(text: str) -> set:
+    """The root ports of show spanning-tree root (full interface names; "This bridge is root" adds none). An empty
+    answer is a switch without a spanning-tree instance (measured: no VLAN with an active port prints zero bytes)."""
+    lines = [line.rstrip() for line in text.replace("\r", "").split("\n") if line.strip()]
+    if not lines:
+        return set()
+    headers = [index for index, line in enumerate(lines) if STP_ROOT_HEADER.match(line.strip())]
+    if (len(headers) != 1 or headers[0] + 1 >= len(lines) or not re.fullmatch(r"[- ]+", lines[headers[0] + 1])
+            or not lines[headers[0] + 2:]):
+        raise unreadable("spanning-tree root list")
+    ports = set()
+    for line in lines[headers[0] + 2:]:
+        row = STP_ROOT_ROW.fullmatch(line.strip())
+        if row is None:
+            raise unreadable("spanning-tree root list")
+        if row[2] != "This bridge is root":
+            ports.add(row[2])
+    return ports
+
+
+def route_paths(text: str, address, vrf: str) -> tuple:
+    """(attached, ((next hop, interface or None, protocol), ...)) of the best unicast paths of show ip route ADDRESS
+    vrf VRF; a path without an interface is recursive. An address without a route, a route of another VRF or a path
+    through another VRF (%vrf) is not recognised."""
+    lines = [line.rstrip() for line in text.replace("\r", "").split("\n") if line.strip()]
+    tables = [match[1] for line in lines if (match := ROUTE_TABLE_HEADER.fullmatch(line))]
+    body = [line for line in lines if not ROUTE_TABLE_HEADER.fullmatch(line) and line not in ROUTE_LEGEND]
+    if tables != [vrf] or not body:
+        raise unreadable("route to %s in VRF %s" % (address, vrf))
+    prefix = ROUTE_PREFIX.fullmatch(body[0])
+    vias = [ROUTE_VIA.fullmatch(line.strip()) for line in body[1:]]
+    if prefix is None or any(via is None for via in vias):
+        raise unreadable("route to %s in VRF %s" % (address, vrf))
+    try:
+        network = ipaddress.IPv4Network(prefix[1])
+        hops = tuple((ipaddress.IPv4Address(via[1]), via[2], via[3]) for via in vias)
+    except ValueError:
+        raise unreadable("route to %s in VRF %s" % (address, vrf)) from None
+    if address not in network or int(prefix[2]) != len(hops) or not 1 <= len(hops) <= 16:
+        raise unreadable("route to %s in VRF %s" % (address, vrf))
+    return prefix[3] is not None, hops
+
+
+def arp_entry(text: str, address):
+    """(MAC address, interface) of the entry of show ip arp ADDRESS vrf VRF, None without an entry (Total number of
+    entries: 0) or with an incomplete one."""
+    lines = [line.rstrip() for line in text.replace("\r", "").split("\n") if line.strip()]
+    totals = [index for index, line in enumerate(lines) if ARP_TOTAL.match(line)]
+    headers = [index for index, line in enumerate(lines) if ARP_HEADER.match(line)]
+    if len(totals) != 1 or headers != [totals[0] + 1]:
+        raise unreadable("ARP entry of %s" % address)
+    rows = [ARP_ROW.fullmatch(line.strip()) for line in lines[headers[0] + 1:]]
+    if any(row is None for row in rows) or len(rows) != int(ARP_TOTAL.match(lines[totals[0]])[1]):
+        raise unreadable("ARP entry of %s" % address)
+    entries = [row for row in rows if row[1] == str(address)]
+    if len(entries) != len(rows) or len(entries) > 1:
+        raise unreadable("ARP entry of %s" % address)
+    if not entries or entries[0][2] == "INCOMPLETE":
+        return None
+    return entries[0][2], entries[0][3]
+
+
+def mac_ports(text: str, mac: str, vlan: str) -> set:
+    """The Ports column of show mac address-table address MAC vlan VLAN (an empty set without an entry)."""
+    header = MAC_HEADER.search(text)
+    if header is None:
+        raise unreadable("MAC address table entry of %s" % mac)
+    rows = [line.strip() for line in text[header.start():].splitlines() if line.strip()]
+    if len(rows) < 2 or not MAC_SEPARATOR.fullmatch(rows[1]):
+        raise unreadable("MAC address table entry of %s" % mac)
+    ports = set()
+    for line in rows[2:]:
+        row = FDB_ROW.fullmatch(line)
+        if row is None or row[1] != vlan or row[2] != mac:
+            raise unreadable("MAC address table entry of %s" % mac)
+        ports.add(row[3])
+    return ports

@@ -957,7 +957,7 @@ class DeviceAccess:
         login of an ExtremeXOS account Admin manages, exos_aaa); the password comes from the vault entry of the plan
         and exists only in this credential object, never in an answer or an error."""
         if self.device.platform != "exos":
-            raise AccessError("a login of a managed account exists only on ExtremeXOS")
+            raise AccessError("a login of a managed account exists only on Extreme Switch Engine (EXOS)")
         credential = vault.Credential(name="managed-account", kind="password", value=password, login=login)
         return self._query(credential, command, any_status=True, with_status=True)
 

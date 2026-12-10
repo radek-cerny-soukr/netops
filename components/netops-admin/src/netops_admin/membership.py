@@ -10,7 +10,6 @@ from netops_admin.errors import Rejected
 DEFAULT_VLAN = "Default"
 EXPLICIT_DEFAULT = ("configure", "vlan", "default", "delete", "ports", "all")
 DEFAULT_ROUTER = ("configure", "vr", "vr-default")
-LAG_REFUSAL = "VLAN membership changes on link aggregation ports are unsupported"
 LAG_MEMBER_REFUSAL = ("VLAN membership of a link aggregation changes only through its master port; the other ports"
                       " follow the master")
 NATIVE_REFUSAL = ("the port must have exactly one known native VLAN, or tagged VLANs only, before and after the"

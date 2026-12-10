@@ -1,6 +1,6 @@
 # Auditor tools in NetOps
 
-The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and rules. The instance token reads the private operator store populated by `auditor run` and `auditor collect`. Delegated tokens read their assigned profile's store. A caller with a collection grant can also collect from that profile's FortiOS, Fabric Engine, Linux, Ruckus Unleashed or Ruckus ZoneFlex devices.
+The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and rules. The instance token reads the private operator store populated by `auditor run` and `auditor collect`. Delegated tokens read their assigned profile's store. A caller with a collection grant can also collect from that profile's FortiOS, Extreme Fabric Engine (VOSS), Linux, Ruckus Unleashed or Ruckus ZoneFlex devices.
 
 | Tool | Arguments | Current behavior |
 |---|---|---|
@@ -44,7 +44,7 @@ receipt use the same calculation. [Ruckus coverage](ruckus.md#netops-policy-and-
 `findings_summary` answers questions such as "all new high findings across the devices, only rule and object" in one short response. It reads the last run of every device of the configured tenant (devices in name order), or only `device` when given, and classifies the findings exactly as `list_findings` does, so `severity` and `state` take the same values and mean the same: the entries include `gone` and `not-evaluated` ones, and a filter applies to them too. `rule_id` is resolved against the explicitly selected catalog, or against the instance catalog
 when `platform` is omitted. For example, when the instance defaults to `fortios`, use
 `findings_summary(device="example-switch", platform="exos", rule_id="exos.mgmt.telnet-enabled")`
-to filter by the EXOS rule. The same catalog selection applies to `list_rules` and `rule_detail`.
+to filter by the Extreme Switch Engine (EXOS) rule. The same catalog selection applies to `list_rules` and `rule_detail`.
 
 With `platform`, `findings_summary` and `audit_status` only include devices whose last
 committed run has a recognized matching catalog version. Older runs with an unknown format

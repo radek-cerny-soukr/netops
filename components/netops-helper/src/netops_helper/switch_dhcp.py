@@ -62,7 +62,7 @@ def exos_leases(text, command):
                     rows.append({"ip": address, "mac": match[2].lower(), "interface": selector[1],
                                  "lease_seconds": hours * 3600 + minutes * 60 + seconds, "type": "dynamic"})
         if match is None:
-            unparsed.append({"line": number, "text": "Unrecognized EXOS DHCP reply line"})
+            unparsed.append({"line": number, "text": "Unrecognized Switch Engine DHCP reply line"})
     return (rows, unparsed) if pool and ports else ([], [error])
 
 

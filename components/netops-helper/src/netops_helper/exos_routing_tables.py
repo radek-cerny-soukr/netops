@@ -62,12 +62,12 @@ def _unknown(line, value):
 def ospf_neighbors(table, text, *, family):
     lines = _lines(text)
     if not _matches(lines[:3], (_OSPF_HEADERS[family], r'BFD Session State', r'={3,}')):
-        return _unknown(1, 'Unrecognized EXOS OSPF table header')
+        return _unknown(1, 'Unrecognized Switch Engine OSPF table header')
     entries = lines[3:]
     if family == 'ipv4':
         total = _OSPF_TOTAL.fullmatch(entries[-1][1]) if entries else None
         if total is None or int(total[1]) * 2 != len(entries) - 1:
-            return _unknown(lines[-1][0], 'Missing or inconsistent EXOS OSPF neighbor count')
+            return _unknown(lines[-1][0], 'Missing or inconsistent Switch Engine OSPF neighbor count')
         entries = entries[:-1]
     if len(entries) % 2:
         return _unknown(*entries[-1])
@@ -104,11 +104,11 @@ def _asn(value):
 def bgp_peers(table, text):
     lines = _lines(text)
     if not _matches(lines[:2], (_BGP_HEADER, r'-{3,}')):
-        return _unknown(1, 'Unrecognized EXOS BGP table header')
+        return _unknown(1, 'Unrecognized Switch Engine BGP table header')
     entries, footer = lines[2:-7], lines[-7:]
     if (not _matches(footer[:3], _BGP_LEGEND) or not _matches(footer[4:], _BGP_STATISTICS)
             or not (total := _BGP_TOTAL.fullmatch(footer[3][1])) or int(total[1]) != len(entries)):
-        return _unknown(lines[-1][0], 'Missing or inconsistent EXOS BGP statistics')
+        return _unknown(lines[-1][0], 'Missing or inconsistent Switch Engine BGP statistics')
 
     rows = []
     for number, value in entries:

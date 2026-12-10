@@ -357,3 +357,42 @@ def test_checks_running_startup_and_primary_after_maintenance(wire):
     after = restore.verify_configuration(*args, collect=lambda *_: replace(active, choices=choices))
     assert after == {"result": "mismatch", "primary_choice_matches": False,
                      "startup_matches": True, "running_matches": True}
+
+
+def test_restore_is_gated_only_for_a_backup_of_another_build(wire):
+    """admin_gate (1.0.19): a backup of the build the switch runs is not gated, also on an untested build; a backup of
+    another build meets the gate first (enforce: firmware_not_verified) and still needs the exact build in warn."""
+    from netops_admin import gate
+    from netops_core import security_modes
+
+    result = backup.run(wire.device, wire.credential, wire.directory, 1)
+    source = wire.directory / result["artifact"]
+    saved = backup.load(source)
+    other = replace(saved.identity, build="FEGNS9.9.9.9.0.GA")
+    staged = backup.accept_configuration(STARTUP.replace(b"ssh\n", b"ssh\nno telnet\n"), "startup")
+    enforce = gate.parse({"document": {"schema": security_modes.SCHEMA}, "error": None, "header": {}})
+    warn = gate.parse({"document": {"schema": security_modes.SCHEMA, "admin_gate": "warn"}, "error": None,
+                       "header": {}})
+
+    def run(backup_identity, running_identity, **options):
+        return restore.run(wire.device, wire.credential, source, CANDIDATE,
+                           load=lambda *_: replace(saved, identity=backup_identity),
+                           collect=lambda *_: replace(saved, identity=running_identity),
+                           read_candidate=lambda *_: staged, **options)
+
+    assert other.firmware_support()["status"] == "untested"
+    with gate.use(enforce), pytest.raises(Rejected) as same:
+        run(other, other)
+    # past the gate: the next restore check refuses the staged file that differs from the backup
+    assert same.value.reason_codes == ["fabric_engine_restore_candidate_mismatch"]
+    with gate.use(enforce):
+        refused = run(saved.identity, other)
+    assert refused["result"] == "refused" and "plan_sha256" not in refused
+    assert refused["reason_codes"] == ["firmware_not_verified"] and refused["backup_build"] == saved.identity.build
+    assert refused["firmware_support"]["observed"] == "FEGNS9.9.9.9.0.GA"
+    with gate.use(enforce), pytest.raises(Rejected) as applied:
+        run(saved.identity, other, expected_plan_sha256="a" * 64)
+    assert applied.value.reason_codes == ["firmware_not_verified"]
+    with gate.use(warn), pytest.raises(Rejected) as mismatch:
+        run(saved.identity, other)
+    assert mismatch.value.reason_codes == ["fabric_engine_restore_identity_mismatch"]

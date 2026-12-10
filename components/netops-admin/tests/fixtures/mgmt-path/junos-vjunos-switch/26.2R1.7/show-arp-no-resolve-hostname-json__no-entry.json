@@ -1,0 +1,10 @@
+{
+    "arp-table-information" : [
+    {
+        "data" : "198.51.100.250 (198.51.100.250) -- no entry", 
+        "attributes" : {"xmlns" : "http://xml.juniper.net/junos/26.2R0/junos-arp", 
+                        "junos:style" : "no-resolve"
+                       }
+    }
+    ]
+}

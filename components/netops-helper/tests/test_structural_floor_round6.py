@@ -320,7 +320,9 @@ def test_text_without_a_difference_takes_no_floor_pass(monkeypatch):
     def fail(*args):
         raise AssertionError("floor computed")
     monkeypatch.setattr(S, "_later_layers", fail)
-    assert redact("set password x\npassword: y\nENC abc") == "set password x\npassword: <REDACTED>\nENC <REDACTED>"
+    # Since 1.0.19 the last step (class credential-attribute, a value replacement local to the line) masks the value of
+    # the display set line too; it computes no floor either.
+    assert redact("set password x\npassword: y\nENC abc") == "set password <REDACTED>\npassword: <REDACTED>\nENC <REDACTED>"
     assert redact("username a secret 5 x") == "username a secret 5 <REDACTED>"
     # And the proxy only when its new rule changed the text.
     monkeypatch.setattr(S, "_covering_floor", fail)

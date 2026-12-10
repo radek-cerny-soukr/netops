@@ -1142,7 +1142,7 @@ def validate_query_inventory(
         raise ValueError("enrolled diagnostic recipe does not exist on this platform")
     dns_platforms = _JUNOS_PLATFORMS | {"fortiadc", "fortinet", "arista_eos", "extreme_exos"}
     if inventory.get("diagnostic_names") and normalized not in dns_platforms:
-        raise ValueError("enrolled diagnostic DNS names exist only on FortiADC, FortiOS, EOS, EXOS and Junos")
+        raise ValueError("enrolled diagnostic DNS names exist only on FortiADC, FortiOS, EOS, Extreme Switch Engine (EXOS) and Junos")
     if (inventory.get("diagnostic_http_endpoints") or inventory.get("adc_health_checks")) and normalized != "fortiadc":
         raise ValueError("enrolled diagnostic HTTP endpoints and health checks exist only on FortiADC")
     if inventory.get("diagnostic_virtual_servers") and normalized != "fortiadc":

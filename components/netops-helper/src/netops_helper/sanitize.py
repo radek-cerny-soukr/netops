@@ -11,9 +11,10 @@ import bisect
 from netops.redaction import PASSPHRASE_ASSIGNMENT, PVE_TOKEN, json_envelope
 from netops.redaction_spans import Marked, mask, dumps
 from netops import redaction_spans as _spans
+from netops_core import credential_attributes
 from netops_core.secret_classes import (
     AUTHORIZATION_SECRET_PARAMETER, FORTINET_SNMP_SECTION, SNMP_HOST_COMMUNITY, SNMP_LABELED_COMMUNITY,
-    junos_snmp_communities,
+    WEBHOOK_PATH_FORMS, WEBHOOK_PATH_SECRETS, junos_snmp_communities, labeled_redaction_spans,
 )
 
 
@@ -322,10 +323,15 @@ _LOG_AUTHFAIL_COMMUNITY = re.compile(
 _LOG_HTTP_AUTHORIZATION = re.compile(
     r"(?i)\bAuthorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+(?P<value>[A-Za-z0-9._~+/=-]+)"
 )
+# The secret query parameters of class url-secret, and `secret` (the OTP seed of an otpauth:// URI).
 _LOG_HTTP_QUERY = re.compile(
-    r"""(?i)(?:[?&]|(?<![\w-])http_qry=["']?)(?:token|apikey|access_token|sig|password)="""
+    r"""(?i)(?:[?&]|(?<![\w-])http_qry=["']?)(?:token|apikey|api_key|access_token|sig|signature|password|secret)="""
     r"""(?P<value>[^&#\s"'<>]+)"""
 )
+# The token in the path of an incoming webhook URL (class url-secret, netops_core.secret_classes.WEBHOOK_PATH_FORMS):
+# a service logs the URL it posts to (journalctl, systemctl status, FortiOS automation logs).
+_LOG_WEBHOOK_PATHS = tuple(re.compile(r"(?i)(?<![A-Za-z0-9.-])(?:" + prefix + r")(?P<value>" + token + ")")
+                           for prefix, token in WEBHOOK_PATH_FORMS)
 _LOG_HTTP_AUTH_PARAMETER = rf"""[\w-]+[ \t]*=[ \t]*(?:{_LOG_QUOTED}|[^\s,;"']+)"""
 _LOG_HTTP_STRUCTURED_AUTH = re.compile(
     rf"""(?i)\bAuthorization["']?[ \t]*[:=][ \t]*(?:Digest|OAuth)[ \t]+"""
@@ -555,7 +561,7 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
         output = edits(output, _linux_argv_edits(output))
         output = _mask_log_values(output, _LOG_LINUX_OPTIONS)
     output = _mask_log_values(output, _LOG_AUTHFAIL_COMMUNITY, _LOG_BAD_COMMUNITY,
-                              _LOG_HTTP_AUTHORIZATION, _LOG_HTTP_QUERY, _LOG_CREDENTIAL)
+                              _LOG_HTTP_AUTHORIZATION, *_LOG_WEBHOOK_PATHS, _LOG_HTTP_QUERY, _LOG_CREDENTIAL)
     return redact_log_secrets(output, secrets)
 
 
@@ -842,6 +848,9 @@ def _http_credentials(value):
     value = sub(HTTP_COOKIE, _replace_cookie, value)
     value = sub(HTTP_TOKEN_HEADER, _replace_value, value)
     value = sub(URL_USERINFO, _replace_value, value)
+    # The token in the path of an incoming webhook URL (url-secret, netops_core.secret_classes.WEBHOOK_PATH_FORMS).
+    for pattern in WEBHOOK_PATH_SECRETS:
+        value = sub(pattern, _replace_value, value)
     return sub(URL_QUERY_SECRET, _replace_value, value)
 
 
@@ -1604,7 +1613,55 @@ def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(CLI_OPTION_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(BEARER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = _assigned(ASSIGNED_BARE_SECRET, _replace_bare, value)
-    return value
+    return _credential_attributes(_redact_labeled_values(value))
+
+
+def _redact_labeled_values(value):
+    """The value after routing_key, service_key or activation-code that Core classifies as a secret (1.0.19,
+    netops_core.secret_classes.labeled_redaction_spans: plain and escaped JSON, free text), as the gateway and the
+    FortiOS value rules mask it. Idempotent: a placeholder is never masked again."""
+    spans = labeled_redaction_spans(str.__str__(value))
+    return edits(value, [(start, end, "<REDACTED>") for start, end in spans]) if spans else value
+
+
+def _credential_attributes(value):
+    """The last step (class credential-attribute, netops_core.credential_attributes): the value of a ``set
+    <attribute> <value>`` configuration line (FortiOS/FortiADC inside a ``config`` block, Junos display set) whose
+    attribute names a credential. Idempotent: a placeholder of an earlier rule is never masked again."""
+    plain = str.__str__(value)
+    if "set" not in plain:
+        return value
+    forti = credential_attributes.forti_context(plain)
+    rests = _private_key_rests(plain, forti)
+    if rests:
+        value = edits(value, rests)
+    return sub(credential_attributes.SET_LINE,
+               lambda match: credential_attributes.mask_set_line(match.group(0), lambda: "<REDACTED>",
+                                                                 forti=forti)[0], value)
+
+
+_PRIVATE_KEY_ARMOR = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+
+
+def _private_key_rests(plain, forti):
+    """(start, end, placeholder) for the rest of every private key block whose BEGIN armor lies in a ``set`` line value
+    that class credential-attribute masks: the step masks the armor with the value, so the later layers (the proxy and
+    the product, whose KEY_BEGIN also reads `RSAPRIVATE KEY`) no longer see where the block starts and would show its
+    body on the next lines. The block (LOG_PRIVATE_PEM, up to its END armor or the end of the text) after the end of
+    that line is hidden here; the step then only adds masks to what the later layers hide."""
+    changes = []
+    for block in LOG_PRIVATE_PEM.finditer(plain):
+        line_start = plain.rfind("\n", 0, block.start()) + 1
+        line = credential_attributes.SET_LINE.match(plain, line_start)
+        if line is None or line.end() <= block.start():
+            continue
+        rest = plain.find("\n", line.end())
+        if rest < 0 or rest + 1 >= block.end():
+            continue   # the whole block lies on the masked line
+        masked, count = credential_attributes.mask_set_line(line.group(0), lambda: "<REDACTED>", forti=forti)
+        if count and not _PRIVATE_KEY_ARMOR.search(masked):
+            changes.append((rest + 1, block.end(), "<PRIVATE-KEY-REDACTED>"))
+    return changes
 
 
 def redact(text: object, secrets: Iterable[str] = (), limit: int | None = None,

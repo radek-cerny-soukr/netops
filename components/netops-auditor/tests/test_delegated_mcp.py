@@ -30,6 +30,18 @@ OBSERVER = "synthetic-observer-authentication-token-for-tests"
 OUTSIDER = "synthetic-outsider-authentication-token-for-tests"
 SECOND_DEVICE = "other-firewall"
 PROFILE_PASSWORD = "audit-canary"
+SECURITY_MODES = {"admin_gate": "enforce", "admin_gate_source": "default"}
+
+
+def split_security_modes(result):
+    """Check the security_modes field the gateway adds to every tool response (structured and text) and return
+    the structured content without it, so the rest of the response is still compared exactly."""
+    structured = dict(result["structuredContent"])
+    assert structured.pop("security_modes") == SECURITY_MODES
+    texts = [json.loads(block["text"]) for block in result["content"] if block["type"] == "text"]
+    # A non-object result (a list) gets a separate text block that carries only the field.
+    assert any(isinstance(text, dict) and text.get("security_modes") == SECURITY_MODES for text in texts)
+    return structured
 
 
 def _profile(directory, device):
@@ -249,7 +261,7 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
                 assert PROFILE_PASSWORD not in json.dumps(result)
                 if case == "linux":
                     assert CANARY not in json.dumps(result)
-                return result["structuredContent"], result.get("isError", False)
+                return split_security_modes(result), result.get("isError", False)
 
             store_path = private / auditor_delegation.PROFILE_DIR / "collection" / "store.sqlite"
             if case != "scope":
@@ -360,7 +372,7 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
                     result = await rpc(COLLECTOR, "tools/call", {"name": "audit_collect",
                                                                 "arguments": {"device": DEVICE}})
                     assert PROFILE_PASSWORD not in json.dumps(result)
-                    assert (result["structuredContent"], result["isError"]) == failure
+                    assert (split_security_modes(result), result["isError"]) == failure
                 operator_log = capsys.readouterr().err
                 assert "Auditor delegated collection failed: OSError" in operator_log
                 assert PROFILE_PASSWORD not in operator_log

@@ -23,7 +23,7 @@ A unit is never built from several calls. Only the default VRF/VR is read (on Fo
 | `lldp` | `lldp_neighbor` | local port, neighbor | neighbor port, management IP |
 | `lag`, `port_vlan` | `lag`, `port_vlan` | LAG name or port | protocol and members, or mode and VLANs |
 | `dhcp_binding` | `dhcp_binding` | `mac` | IP, interface, VLAN, lease |
-| `dhcp` | `dhcp_binding` (FortiGate and ExtremeXOS with enrolled lease interfaces or VLANs) | `mac`, `ip` | interface, VLAN, hostname, expiry, lease |
+| `dhcp` | `dhcp_binding` (FortiGate and Extreme Switch Engine (EXOS) with enrolled lease interfaces or VLANs) | `mac`, `ip` | interface, VLAN, hostname, expiry, lease |
 | `user_devices` | `ssh_read` query `user_devices` (FortiGate) | `mac` | hostname, interface, seconds since last seen |
 | `wifi_clients` | `wifi_clients` (FortiGate), `ssh_read` query `clients` (Ruckus Unleashed) | `mac`, `ap` | VLAN, SSID, hostname |
 
@@ -36,19 +36,19 @@ as `switch_read`. History checks profile support directly for `user_devices` and
 checks the profile and enrolled lease scope before calling the dispatcher. The unit is reported in `missing` of the
 device and is never stored as an empty table in these cases:
 
-- `unsupported_platform`: the profile has no whole-table read. Examples include EXOS `route6`, `bgp6` and
+- `unsupported_platform`: the profile has no whole-table read. Examples include Switch Engine `route6`, `bgp6` and
   `dhcp_binding`, and the local `mac` table on a FortiGate without an enrolled software switch.
 - `source_limit`: the table exists only as a lookup of one port, aggregate or address. Examples: FortiGate-local
   `counters` and `lag`. The overview facts `poe` and `redundancy` are also `source_limit`, because they are
   assembled from several reads and cannot be stored as one unit.
 - `policy_scope`: the catalogue query is not enabled, the serial is not enrolled, or `dhcp` has no enrolled lease
-  scope (interfaces on FortiGate or VLANs on ExtremeXOS).
+  scope (interfaces on FortiGate or VLANs on Switch Engine).
 
 A missing unit has `required: true` when it makes the target incomplete: a kind named explicitly in `kinds` (not
 through `default`) of which the target serves no unit at all, an explicitly named serial, a unit that alone needs
 more commands than the per-target cap (`source_limit` from the plan), or any other refusal than `policy_scope`. A
 default kind that the platform or the policy lacks is neutral. An explicitly named kind never disappears: with
-`kinds=[mac,poe]` on EXOS, `mac` is stored and `poe` is in `missing` with `source_limit` and `required: true`, and
+`kinds=[mac,poe]` on Switch Engine, `mac` is stored and `poe` is in `missing` with `source_limit` and `required: true`, and
 the target is `partial`. A kind served per FortiLink switch (FortiGate `counters`) does not require its local unit.
 
 **Overview facts.** `poe` and `redundancy` are overview facts that the overview adapters assemble from several
@@ -178,7 +178,7 @@ that went down is `not_comparable` with `counter_reset`. A port missing in one s
 `missing: gap` and no values. Nothing is extrapolated. Unmeasured counters stay `null`, never zero. A port is
 listed when an error counter or its traffic moved, a counter was reset, the port is missing on one side, or an
 error counter differs across a gap; quiet ports stay out. Every gap is visible regardless: the unit's own series
-(`port: null`) lists each pair of samples with a missing sample between them. The ExtremeXOS parser has no byte counters, so
+(`port: null`) lists each pair of samples with a missing sample between them. The Switch Engine parser has no byte counters, so
 `utilization_pct` stays `null` there. Managed FortiSwitch port statistics provide RX and TX octets and the link
 speed. Utilization needs two usable samples with the same positive link speed and a valid octet delta.
 

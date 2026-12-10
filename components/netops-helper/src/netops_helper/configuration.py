@@ -17,9 +17,9 @@ import hmac
 import re
 import secrets
 import shlex
-from netops_core import prompt, ssh as core_ssh
+from netops_core import credential_attributes, prompt, ssh as core_ssh
 from netops_core.secret_classes import (REDACTION_ALIASES, SECRET_CLASS_REDACTION_VERSION, _AUTHORIZATION_SCHEMES,
-                                       mask_url_userinfo)
+                                       mask_labeled_secret_values, mask_url_userinfo, mask_webhook_path_secrets)
 from .config_limits import ConfigurationLimits, BASELINE_FILE_BYTES
 from .ruckus_profile import LEGACY_PROFILE as LEGACY_RUCKUS_PROFILE, RUCKUS_PROFILE
 import threading
@@ -64,14 +64,22 @@ class FullConfigPolicy:
     # 1: the allowlist scheme up to 1.0.17 (only its identifier is still computed, to read old records);
     # 2: secret classes only (docs/security/secret-classes.md).
     redaction_version: int = SECRET_CLASS_REDACTION_VERSION
+    # The value rules of the identifier (version 2): '' names the current _VALUE_RULES; RELEASED_VALUE_RULES computes
+    # the identifier of a 1.0.18 record (project_released).
+    value_rules: str = ''
+    # Secret fields that 1.0.18 published (config_fortios.RELEASED_PUBLIC_FIELDS): an empty value of one stays visible
+    # as 1.0.18 showed it (an empty value is no credential), so that a 1.0.18 record projects exactly. Not part of the
+    # identifier: the value rules (_VALUE_RULES) name this rule.
+    empty_public_fields: frozenset = frozenset()
 
     def __post_init__(self):
         if (self.platform not in ('fortios', 'fortiadc') or type(self.allow_vdom) is not bool or
                 self.redaction_version not in (1, SECRET_CLASS_REDACTION_VERSION) or
-                type(self.redaction_version) is not int):
+                type(self.redaction_version) is not int or
+                type(self.value_rules) is not str or self.value_rules not in ('', _VALUE_RULES, RELEASED_VALUE_RULES)):
             raise ValueError('invalid full configuration policy')
         groups = (self.public_fields, self.public_edit_sections, self.opaque_sections, self.header_keys, self.secret_fields, self.unverified_fields,
-                  self.inline_header_fields, self.sibling_header_fields, self.secret_names)
+                  self.inline_header_fields, self.sibling_header_fields, self.secret_names, self.empty_public_fields)
         if any(type(group) is not frozenset or len(group) > 65536 for group in groups):
             raise ValueError('invalid full configuration policy')
         def path_ok(path):
@@ -80,7 +88,8 @@ class FullConfigPolicy:
                         all(re.fullmatch(self.grammar, word) for word in part.split(' ')) for part in path))
         if any(type(item) is not tuple or len(item) != 2 or not path_ok(item[0]) or
                type(item[1]) is not str or not re.fullmatch(self.grammar, item[1])
-               for item in self.public_fields | self.secret_fields | self.unverified_fields | self.inline_header_fields):
+               for item in self.public_fields | self.secret_fields | self.unverified_fields | self.inline_header_fields |
+               self.empty_public_fields):
             raise ValueError('invalid full configuration policy')
         if any(type(item) is not tuple or len(item) != 3 or not path_ok(item[0]) or
                any(type(field) is not str or not re.fullmatch(self.grammar, field) for field in item[1:]) or
@@ -108,7 +117,7 @@ class FullConfigPolicy:
             # The identifier of the 1.0.17 allowlist scheme, unchanged, so that its records stay readable.
             digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
             return self.platform + '-full-2:' + digest
-        material = (*material, sorted(self.secret_names), _VALUE_RULES)
+        material = (*material, sorted(self.secret_names), self.value_rules or _VALUE_RULES)
         digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
         return self.platform + '-full-3:' + digest
 
@@ -274,7 +283,14 @@ def mask_credential_headers(lines, mask, *, folded=False):
 
 # Value rules of the secret classes inside a published value (docs/security/secret-classes.md). Each masks the value
 # only; the label, scheme, host, path and the other parameters stay. Part of the policy identifier.
-_VALUE_RULES = 'secret-class-values-2'
+# 3 (1.0.19): also the token in the path of an incoming webhook URL (netops_core.secret_classes.WEBHOOK_PATH_FORMS),
+# the JSON members routing_key and service_key, the value after the labels routing_key, service_key and activation-code
+# in any text (a comment; netops_core.secret_classes.mask_labeled_secret_values, as the Admin output and the gateway
+# mask it) and the secret fields that 1.0.18 published
+# (FullConfigPolicy.empty_public_fields, whose empty value stays visible); 2 was the value rules of 1.0.18
+# (RELEASED_VALUE_RULES). A record of 1.0.18 is read through project_released.
+_VALUE_RULES = 'secret-class-values-3'
+RELEASED_VALUE_RULES = 'secret-class-values-2'
 _PEM_BLOCK = re.compile(r'(-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----)(.*?)(-----END \2-----|\Z)', re.S)
 _HASH_TOKEN = re.compile(r'(?<![^\s"\'=:,(\[{])\$(?:1|2[aby]?|5|6|8|9|apr1|y)\$[^\s"\',;)\]}]+')
 _HEADER_LINE = re.compile(r'([ \t]*)(' + _HTTP_TOKEN + r')([ \t]*:[ \t]*)([^\r\n]*?)([ \t]*)')
@@ -284,8 +300,20 @@ _HEADER_LINE = re.compile(r'([ \t]*)(' + _HTTP_TOKEN + r')([ \t]*:[ \t]*)([^\r\n
 _HEADER_NAME_CHARS = "[!#$%&*+.^_`~0-9A-Za-z-]"
 _HEADER_NAME_AT = re.compile(r"(?<!" + _HEADER_NAME_CHARS + ")(" + _HEADER_NAME_CHARS + r"+)([ \t]*:[ \t]*)")
 _URL_QUERY = re.compile(r'(?i)([?&](?:token|apikey|api_key|access_token|sig|signature|password)=)([^&#\s"\']+)')
-_JSON_SECRET = re.compile(r'(?i)("(?:password|passwd|secret|token|access_token|refresh_token|api_key|apikey|api-key|'
-                          r'client_secret)"[ \t]*:[ \t]*")((?:[^"\\]|\\.)+)(")')
+_JSON_SECRET_MEMBERS = ('password', 'passwd', 'secret', 'token', 'access_token', 'refresh_token', 'api_key', 'apikey',
+                        'api-key', 'client_secret', 'routing_key', 'service_key')
+# The members that the value rules of 1.0.18 (RELEASED_VALUE_RULES) published.
+_RELEASED_JSON_PUBLIC = ('routing_key', 'service_key')
+
+
+def _json_secret(members):
+    return re.compile(r'(?i)("(?:' + '|'.join(re.escape(member) for member in members) +
+                      r')"[ \t]*:[ \t]*")((?:[^"\\]|\\.)+)(")')
+
+
+_JSON_SECRET = _json_secret(_JSON_SECRET_MEMBERS)
+_RELEASED_JSON_SECRET = _json_secret(tuple(member for member in _JSON_SECRET_MEMBERS
+                                           if member not in _RELEASED_JSON_PUBLIC))
 # A line of a free-format value: a line end, an escaped one (\r\n, \n) or %0a (the line end of a custom command).
 _CLI_LINE_END = re.compile(r'(\r?\n|\\r\\n|\\n|%0[aA])')
 _CLI_WORD = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[^\s"\']+')
@@ -343,6 +371,170 @@ def _masked_value(values, credential):
     if len(values) > 1 and values[0] == 'ENC':
         return 'ENC ' + credential()
     return credential()
+
+
+def _credential_attribute(field, values):
+    """Whether the value of a ``set`` line is masked by class credential-attribute (netops_core.credential_attributes):
+    ``values`` the words without quotes; an ENC prefix is not part of the value, a placeholder never masked again."""
+    if values and values[0] == 'ENC' and len(values) > 1:
+        values = values[1:]
+    if any(_MARKER_TEXT.fullmatch(value) for value in values):
+        return False
+    return credential_attributes.attribute_masked(field, list(values), fortinet=True)
+
+
+def _mask_json_secrets(text, mask, *, masked=None, released=False):
+    """``text`` with the value of every JSON secret member (_JSON_SECRET; with ``released`` those of the value rules of
+    1.0.18) replaced by ``mask()``; a value that ``masked`` accepts (already a placeholder) stays."""
+    def replace(match):
+        if masked is not None and masked(match.group(2)):
+            return match.group(0)
+        return match.group(1) + mask() + match.group(3)
+
+    return (_RELEASED_JSON_SECRET if released else _JSON_SECRET).sub(replace, text)
+
+
+# The stored form of a FortiOS or FortiADC full record (StreamRedactor): `config`, `edit`, `next` and `end` lines
+# unindented, `set` lines indented by four blanks; a value word is bare (_quoted_value), a JSON string or a
+# placeholder of a masked secret field (_masked_value, also after ENC).
+_STORED_SET = re.compile(r'    set ([^ \n]+) (.+)')
+_STORED_WORD = re.compile(r'"(?:[^"\\]|\\.)*"|[^\s"]+')
+# A placeholder added by project_released before the numbering (never a placeholder of a capture: no leading 0).
+_PROJECTED_MARKER = '<REDACTED:credential#0%d>'
+_ANY_MARKER = re.compile(r'<REDACTED:credential#(0?)([1-9][0-9]*)>')
+_PROJECTED_TEXT = re.compile(r'<REDACTED:credential#0[0-9]*>')
+
+
+def _stored_words(rest):
+    """The words of the value of a stored `set` line, each (stored form, value; None for a placeholder of a masked
+    secret field and its ENC prefix); None when the value is not in the stored form."""
+    words, position = [], 0
+    while True:
+        match = _STORED_WORD.match(rest, position)
+        if match is None:
+            return None
+        word = match.group(0)
+        if word.startswith('"'):
+            try:
+                value = json.loads(word)
+            except ValueError:
+                return None
+            if type(value) is not str or _quoted_value(value) != word:
+                return None
+        elif _MARKER_TEXT.fullmatch(word) or word == 'ENC':
+            value = None
+        elif _quoted_value(word) != word:
+            return None
+        else:
+            value = word
+        words.append((word, value))
+        position = match.end()
+        if position == len(rest):
+            return words
+        if rest[position] != ' ':
+            return None
+        position += 1
+
+
+def project_released(text, platform, *, empty_public_fields=frozenset(), released=True):
+    """The text that the current value rules (_VALUE_RULES) give for the capture that a record of 1.0.18
+    (RELEASED_VALUE_RULES) stored as ``text``: (projected text, lines newly withheld, placeholders added).
+
+    Every record of redaction version 2 also gets the class credential-attribute (1.0.19,
+    netops_core.credential_attributes; docs/security/redaction-versions.md, read projection): the whole value of a
+    ``set`` line whose attribute names a credential, as StreamRedactor._set masks it in a capture (_masked_value).
+    ``released`` False reads a record of the current value rules: only that class is applied.
+
+    Applies only what the value rules of 1.0.19 added, with the functions of the capture: the token in the path of an
+    incoming webhook URL (mask_webhook_path_secrets), the JSON secret members (_mask_json_secrets; the members
+    1.0.18 masked already hold a placeholder and stay) and the value after routing_key, service_key or activation-code
+    (mask_labeled_secret_values) inside every published value, and the whole value of a secret
+    field that 1.0.18 published (``empty_public_fields``, the FortiOS activation-code; _masked_value) unless it is
+    empty or already masked.  The placeholders are numbered as a capture numbers them: an added one follows the
+    placeholders before it in the text and every later placeholder moves up by one.  Idempotent: an existing
+    placeholder and an empty value are never masked again, so the text of a record of the current rules is returned
+    unchanged.  Raises ValueError when a line that the rules change is not in the stored form (the record is then not
+    read)."""
+    if platform not in ('fortios', 'fortiadc') or type(text) is not str or _PROJECTED_TEXT.search(text):
+        raise ValueError('invalid configuration record')
+    added = [0]
+
+    def mask():
+        added[0] += 1
+        return _PROJECTED_MARKER % added[0]
+
+    def placeholder(value):
+        return bool(_MARKER_TEXT.fullmatch(value) or _PROJECTED_TEXT.fullmatch(value))
+
+    lines = text.split('\n')
+    contexts, withheld = [], 0
+    for index, line in enumerate(lines):
+        found = _STORED_SET.fullmatch(line)
+        if found is None:
+            # The configuration context of the field (StreamRedactor: a `config` opens one, `end` closes it).
+            words = line.split(' ')
+            if words[0] == 'config' and len(words) > 1:
+                contexts.append(' '.join(words[1:]))
+            elif words[0] == 'edit':
+                contexts.append(None)
+            elif words in (['next'], ['end']) and contexts:
+                contexts.pop()
+            continue
+        field, rest = found.groups()
+        words = _stored_words(rest)
+        if words is None:
+            if released and (mask_webhook_path_secrets(rest, lambda: '') != rest or
+                             re.search(r'(?i)routing_key|service_key|activation-code', rest) or
+                             field in {item[1] for item in empty_public_fields}):
+                raise ValueError('invalid configuration record')
+            continue
+        values = [word if value is None else value for word, value in words]
+        if released and (tuple(part for part in contexts if part is not None), field) in empty_public_fields:
+            if all(value is None for _, value in words) or values == ['']:
+                continue   # masked by 1.0.18 already (ENC, a known secret of the target) or empty
+            changed = '    set ' + field + ' ' + _masked_value(values, mask)
+        elif _credential_attribute(field, values):
+            # Class credential-attribute: the capture masks the whole value before the value rules (StreamRedactor._set).
+            changed = '    set ' + field + ' ' + _masked_value(values, mask)
+        elif not released:
+            continue
+        else:
+            rendered = []
+            for word, value in words:
+                if value is not None:
+                    projected = mask_labeled_secret_values(
+                        _mask_json_secrets(mask_webhook_path_secrets(value, mask), mask, masked=placeholder), mask)
+                    if projected != value:
+                        word = _quoted_value(projected)
+                rendered.append(word)
+            changed = '    set ' + field + ' ' + ' '.join(rendered)
+        if changed != line:
+            if not _ANY_MARKER.search(line):
+                withheld += 1
+            lines[index] = changed
+    if not added[0]:
+        return text, 0, 0
+    projected = '\n'.join(lines)
+    # Number the placeholders: an added one follows the highest placeholder before it in the text, every later one
+    # moves up.
+    found = list(_ANY_MARKER.finditer(projected))
+    highest, order = 0, []
+    for position, match in enumerate(found):
+        if match.group(1):
+            order.append((highest, 1, position))
+        else:
+            highest = max(highest, int(match.group(2)))
+            order.append((int(match.group(2)), 0, position))
+    numbers, offset = {}, 0
+    for number, new, position in sorted(order):
+        offset += new
+        numbers[position] = number + offset
+    pieces, start = [], 0
+    for position, match in enumerate(found):
+        pieces += [projected[start:match.start()], '<REDACTED:credential#%d>' % numbers[position]]
+        start = match.end()
+    pieces.append(projected[start:])
+    return ''.join(pieces), withheld, added[0]
 
 def response_content(content, secrets, *, profile=None):
     """The whole helper → proxy → worker chain, before and after terminal cleanup.
@@ -722,19 +914,26 @@ class ConfigurationRefusedError(ValueError):
 
 
 class StreamRedactor:
-    def __init__(self, forbidden, section, *, policy=None, limits=None, _embedded_depth=0, _script_mode=False):
+    def __init__(self, forbidden, section, *, policy=None, limits=None, released=False, _embedded_depth=0,
+                 _script_mode=False):
+        """``released``: the caller asks explicitly for the public text of 1.0.18 (Admin compares a plan of 1.0.18
+        with it, netops_admin.fortios_redact); only then is a policy of the value rules of 1.0.18
+        (RELEASED_VALUE_RULES) accepted, and only such a policy with it. A capture never passes it, so a policy of
+        those rules (computed in the Helper only for its identifier) can never turn off a value rule of a capture."""
         self.limits = ConfigurationLimits() if limits is None else limits
         if type(self.limits) is not ConfigurationLimits:
             raise ValueError("invalid configuration limits")
         if policy is None:
-            # The former FortiOS minimal profile is an alias of full (docs/security/redaction-versions.md, rule 3);
-            # without a firmware identity the field policy of the newest tested FortiOS build applies.
+            # Without a firmware identity the field policy of the newest tested FortiOS build applies.
             from . import config_fortios
             policy = config_fortios.default_policy()
         if type(policy) is not FullConfigPolicy or policy.redaction_version != SECRET_CLASS_REDACTION_VERSION:
             raise ValueError('invalid full configuration policy')
+        if type(released) is not bool or (policy.value_rules == RELEASED_VALUE_RULES) is not released:
+            raise ValueError('invalid full configuration policy')
         if type(_script_mode) is not bool:
             raise ValueError('invalid embedded script mode')
+        self._released = released
         self._embedded_depth = _embedded_depth
         self._script_mode = _script_mode
         self._operational_seen = False
@@ -783,7 +982,7 @@ class StreamRedactor:
             return ''
         if len(values) != 1 or self._embedded_depth >= 2:
             return None
-        nested = StreamRedactor(self.forbidden, 'all', policy=self.policy,
+        nested = StreamRedactor(self.forbidden, 'all', policy=self.policy, released=self._released,
                                 limits=self.limits, _embedded_depth=self._embedded_depth + 1, _script_mode=True)
         nested.credential_count = self.credential_count
         nested.frame_first = False
@@ -991,9 +1190,17 @@ class StreamRedactor:
         if cli if enc is None else enc:
             text = _ENC_VALUE.sub(lambda match: match.group(0) if _MARKER_TEXT.match(match.group(2))
                                   else match.group(1) + mask(), text)
+        # A policy of the value rules of 1.0.18 (RELEASED_VALUE_RULES) gives the public text of 1.0.18: Admin compares a
+        # plan of 1.0.18 with it (netops_admin.fortios_redact, released public text); a capture never uses it. Only
+        # an explicit request accepts such a policy (__init__, ``released``).
+        released = self._released
         text = mask_url_userinfo(text, mask, keep=_published_userinfo)
+        if not released:
+            text = mask_webhook_path_secrets(text, mask)
         text = _URL_QUERY.sub(lambda match: match.group(1) + mask(), text)
-        text = _JSON_SECRET.sub(lambda match: match.group(1) + mask() + match.group(3), text)
+        text = _mask_json_secrets(text, mask, released=released)
+        if not released:
+            text = mask_labeled_secret_values(text, mask)
         for secret in sorted({secret for secret in self.forbidden if secret}, key=len, reverse=True):
             if secret in text:
                 text = re.sub(re.escape(secret), lambda match: mask(), text)
@@ -1158,6 +1365,13 @@ class StreamRedactor:
         item = (context, field)
         policy = self.policy
         if _snmp_credential(context, field) or policy.secret(item):
+            if values == [''] and item in policy.empty_public_fields:
+                # An empty value is no credential; 1.0.18 published this field (project_released).
+                return 'set ' + field + ' ""', False, None
+            return 'set ' + field + ' ' + _masked_value(values, self._credential), True, None
+        if _credential_attribute(field, values):
+            # Class credential-attribute (1.0.19): an attribute named like a credential that the policy publishes or
+            # does not list; the same decision as project_released and the response chain.
             return 'set ' + field + ' ' + _masked_value(values, self._credential), True, None
         if values == ['']:
             return 'set ' + field + ' ""', False, None
@@ -2190,7 +2404,7 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
             profile_redaction_version(platform, profile) != redaction_version):
         # The profile names the scheme that wrote the text; a record whose version field says otherwise is not read.
         raise ValueError()
-    predecessor = False
+    predecessor = released = False
     if platform == 'fortios' and record['profile'] != PROFILE:
         from . import config_fortios
         # An older full policy may have saved credentials in otherwise valid records. Only the current policy, the
@@ -2199,8 +2413,14 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
         # paged as stored and compared only with version 1 records.
         firmware, backup = tuple(record['firmware']), origin == 'backup'
         if redaction_version == SECRET_CLASS_REDACTION_VERSION:
-            if record['profile'] != config_fortios.policy_for(firmware, backup=backup).identifier:
-                raise ValueError()
+            policy = config_fortios.policy_for(firmware, backup=backup)
+            current = policy.identifier
+            if record['profile'] != current:
+                # A record of the 1.0.18 value rules is read through the projection of the current value rules
+                # (project_released, below): the text the current policy gives for the same capture.
+                if record['profile'] != config_fortios.released_identifier(firmware, backup=backup):
+                    raise ValueError()
+                profile, released = current, policy.empty_public_fields
         else:
             current = config_fortios.legacy_identifier(firmware, backup=backup)
             if record['profile'] != current:
@@ -2211,9 +2431,14 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
         from . import config_fortiadc
 
         if (record['section'] != 'all' or not record['include_defaults'] or
-                len(record['firmware']) != 3 or
-                record['profile'] not in config_fortiadc.readable_identifiers(tuple(record['firmware']))):
+                len(record['firmware']) != 3):
             raise ValueError()
+        if record['profile'] not in config_fortiadc.readable_identifiers(tuple(record['firmware'])):
+            # A 1.0.18 archive is read through the projection of the current value rules (project_released).
+            if record['profile'] != config_fortiadc.released_identifier(tuple(record['firmware'])):
+                raise ValueError()
+            policy = config_fortiadc.policy_for(tuple(record['firmware']))
+            profile, released = policy.identifier, policy.empty_public_fields
     metadata = _capture_metadata(record['metadata'] if record['profile'] != PROFILE else None)
     if origin == 'backup' and (record['section'] != 'all' or record['profile'] == PROFILE or not metadata or
                                record['include_defaults'] != (platform == 'fortiadc') or
@@ -2228,13 +2453,45 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
         builder.close()
     if content.sha256 != record['content_sha256']:
         raise ValueError()
+    redacted_count = record['redacted_count']
+    projection = None
+    if released is not False:
+        # docs/security/redaction-versions.md, rule 1: a record of 1.0.18 is read as the record the current value rules
+        # give for the same capture; the file stays as stored. Its content hash, placeholder count and withheld lines
+        # are those of the projected text. Nothing else derives from a hidden value: a full record keeps no digest of
+        # one (store refuses hidden records for a full profile, _capture_metadata has a closed set of keys) and a
+        # retained record is never compared by hidden records, also for an account with full visibility.
+        projection = lambda text: project_released(text, platform, empty_public_fields=released)
+    elif (platform in ('fortios', 'fortiadc') and redaction_version == SECRET_CLASS_REDACTION_VERSION and
+          record['profile'] != PROFILE):
+        # Read projection of class credential-attribute (1.0.19) for every record of redaction version 2: the same
+        # identifier, the text the current capture gives (docs/security/redaction-versions.md).
+        projection = lambda text: project_released(text, platform, released=False)
+    elif platform in ('juniper_junos', 'juniper_junos_els'):
+        from . import config_junos_adapter
+        if record['profile'] == config_junos_adapter.PROFILE:
+            projection = config_junos_adapter.project_credential_attributes
+    if projection is not None:
+        text, withheld, masks = projection(record['text'])
+        if masks:
+            builder = ContentBuilder(maximum, serialized_markers=False)
+            try:
+                builder.add(text)
+                content = builder.finish()
+            finally:
+                builder.close()
+            redacted_count += withheld
+            counted = {key: list(value) if type(value) is tuple else value for key, value in metadata}
+            if 'credential_redactions' in counted:
+                counted['credential_redactions'] += masks
+                metadata = _capture_metadata(counted)
     if predecessor and config_fortios.predecessor_equivalent(content.lines(), record['metadata']):
         # The stored text and metadata are what the current policy gives for the same capture: the record is
         # compared and paged as one of the current policy. Otherwise it keeps its own identifier: readable and
         # comparable with records of that identifier only.
         profile = predecessor
     loaded = Snapshot(scope(auth, platform), content, HiddenRecords(), time.monotonic(),
-                      record['redacted_count'], record['section'], tuple(record['firmware']),
+                      redacted_count, record['section'], tuple(record['firmware']),
                       profile, record['include_defaults'], metadata, historical=True,
                       origin=origin, captured_at=record['approved_at'], started_at=record.get('started_at'),
                       redaction_version=redaction_version)
@@ -2567,6 +2824,47 @@ def _read_history_snapshot(auth, platform, directory, identity, *, staged=0, key
     except FileNotFoundError:
         return None
     return loaded
+
+
+def saved_snapshot_names(auth, platform):
+    """The configuration history of the target from disk, newest file first: (target id, [(snapshot id, name)]).
+
+    Only the directory is listed (no file is read, no device is contacted). Without config read access, a history
+    location or a saved snapshot the list is empty; FortiADC archives are not listed.
+    """
+    from .history import store
+
+    require(auth, platform, 'read')
+    directory = _history_directory(auth, platform) if platform != 'fortiadc' else None
+    if directory is None:
+        return None, []
+    entries = []
+    try:
+        with store.open_directory(directory, root=directory.parent) as fd:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            for name in os.listdir(fd):
+                match = _HISTORY_NAME.fullmatch(name)
+                if match is not None:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    entries.append((info.st_mtime_ns, match[1], name))
+    except FileNotFoundError:
+        return directory.name, []
+    entries.sort(reverse=True)
+    return directory.name, [(identity, name) for _, identity, name in entries]
+
+
+def saved_snapshot_text(auth, platform, name):
+    """(section, text) of one verified saved configuration snapshot of the target (``saved_snapshot_names``)."""
+    from .history import store
+
+    match = _HISTORY_NAME.fullmatch(name)
+    directory = _history_directory(auth, platform) if match is not None and platform != 'fortiadc' else None
+    if directory is None:
+        raise ValueError('configuration history is unavailable')
+    with store.open_directory(directory, root=directory.parent) as fd:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        loaded = _verify_history_file(auth, platform, directory, directory / name, match, dir_fd=fd)
+    return loaded.section, b''.join(loaded.text.chunks).decode('utf-8', 'replace')
 
 
 @dataclass(frozen=True)

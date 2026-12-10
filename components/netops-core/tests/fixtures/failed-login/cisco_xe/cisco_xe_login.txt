@@ -1,0 +1,14 @@
+Dec  8 23:48:33.221: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-nouser-1019] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 00:48:33 CET Wed Dec 9 2026
+Dec  8 23:48:35.225: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-nouser-1019] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 00:48:35 CET Wed Dec 9 2026
+Dec  8 23:48:35.227: %SSH-5-SSH2_USERAUTH: User '' authentication for SSH2 Session from 192.0.2.36 (tty = 0) using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' Failed
+Dec  8 23:48:35.228: %SSH-5-SSH2_CLOSE: SSH2 Session from 192.0.2.36 (tty = 0) for user '' using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' closed
+Dec  8 23:48:37.374: %SSH-5-SSH2_SESSION: SSH2 Session request from 192.0.2.36 (tty = 0) using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' Succeeded
+Dec  8 23:48:39.631: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-check] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 00:48:39 CET Wed Dec 9 2026
+Dec  8 23:48:41.738: %SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: netops-check] [Source: 192.0.2.36] [localport: 22] [Reason: Login Authentication Failed] at 00:48:41 CET Wed Dec 9 2026
+Dec  8 23:48:41.743: %SSH-5-SSH2_USERAUTH: User '' authentication for SSH2 Session from 192.0.2.36 (tty = 0) using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' Failed
+Dec  8 23:48:41.743: %SSH-5-SSH2_CLOSE: SSH2 Session from 192.0.2.36 (tty = 0) for user '' using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' closed
+Dec  8 23:48:47.099: %SSH-5-SSH2_SESSION: SSH2 Session request from 192.0.2.36 (tty = 0) using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' Succeeded
+Dec  8 23:48:47.430: %SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: netops-ro] [Source: 192.0.2.36] [localport: 22] at 00:48:47 CET Wed Dec 9 2026
+Dec  8 23:48:47.430: %SSH-5-SSH2_USERAUTH: User 'netops-ro' authentication for SSH2 Session from 192.0.2.36 (tty = 0) using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' Succeeded
+Dec  8 23:48:55.053: %SYS-6-LOGOUT: User netops-ro has exited tty session 2(192.0.2.36)
+Dec  8 23:48:55.053: %SSH-5-SSH2_CLOSE: SSH2 Session from 192.0.2.36 (tty = 0) for user 'netops-ro' using crypto cipher 'chacha20-poly1305@openssh.com', hmac 'hmac-sha2-256-etm@openssh.com' closed

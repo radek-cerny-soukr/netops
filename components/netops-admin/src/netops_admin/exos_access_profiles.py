@@ -35,7 +35,7 @@ def refuse(message, code=SCOPE):
 
 
 def unreadable(table):
-    refuse("The ExtremeXOS operational output for %s is incomplete or unsupported" % table, UNREADABLE)
+    refuse("The Switch Engine operational output for %s is incomplete or unsupported" % table, UNREADABLE)
 
 
 def _lower(command):
@@ -67,7 +67,7 @@ def line(table, command):
 
 def entries(snapshot, table, entry_type):
     if MODULES[table] not in snapshot.configuration.modules:
-        refuse("The ExtremeXOS snapshot is missing the ipSecurity module")
+        refuse("The Switch Engine snapshot is missing the ipSecurity module")
     found, seen = {}, set()
     for command in snapshot.commands:
         if command.module != MODULES[table] or command.upm_profile:

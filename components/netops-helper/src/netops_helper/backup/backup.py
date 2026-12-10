@@ -69,6 +69,8 @@ def capture(auth, arguments):
         return failed("configuration_capture_failed")
     if retained.get("history_retained") is not True:
         return failed(retained.get("error_code") or "history_not_retained")
+    # The reply names the archive only (no firmware or firmware_support); a config_read of its snapshot_id reports
+    # the stored firmware identity and, against the identities listed for config_backup, its firmware_support.
     fields = ("snapshot_id", "captured_at", "bytes", "retention", "identical_to")
     complete = retained.get("configuration_complete") is True
     return {**response, "ok": True, "status": "complete" if complete else "incomplete", "history_retained": True,

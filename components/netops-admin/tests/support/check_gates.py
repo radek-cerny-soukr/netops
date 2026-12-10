@@ -27,12 +27,29 @@ VALIDATION = {"netops_core.validation": frozenset(("unprintable_character",))}
 ACLI_ERROR = {"netops_core.session": frozenset(("SessionError",))}
 FABRIC_CONFIG = {"netops_core.fabric_engine_config": frozenset(("Context", "Snapshot"))}
 FILE_RULES = {
+    # The Admin gate (1.0.19): the mode of the call in a context variable, the operator input in the environment and
+    # the Core decision of the security modes (resolve, accepted); no device I/O.
+    "gate.py": (PLANNING_MODULES | {"os"}, {
+        "contextlib": frozenset(("contextmanager",)),
+        "contextvars": frozenset(("ContextVar",)),
+        "netops_core": frozenset(("security_modes", "tested")),
+    }),
+    # The port check of a one-shot action (1.0.19): the facts of the prechecks of one plan in a context variable; no I/O.
+    "port_guard.py": (PLANNING_MODULES, {
+        "contextlib": frozenset(("contextmanager",)),
+        "contextvars": frozenset(("ContextVar",)),
+    }),
+    # The output projection of stored plans of 1.0.18 (1.0.19): the secret classes of the gateway redaction; no I/O.
+    "public_output.py": (PLANNING_MODULES, {
+        "netops.redaction": frozenset(("SECRET_CLASS_FIELDS", "VAULT_REFERENCE", "redact_secret_class_values")),
+    }),
     # Admin uses the packaged FortiOS policies and text masking shared with Helper.
     "fortios_redact.py": (PLANNING_MODULES | {"hmac"}, {
         "functools": frozenset(("lru_cache",)),
         "logging": frozenset(("getLogger",)),
         "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION",
-                                                 "URL_USERINFO", "_AUTHORIZATION_SCHEMES", "mask_url_userinfo")),
+                                                 "URL_USERINFO", "_AUTHORIZATION_SCHEMES", "mask_url_userinfo",
+                                                 "mask_webhook_path_secrets")),
         "netops_helper": frozenset(("config_fortios", "configuration")),
         "netops.redaction": frozenset(("SECRET_FIELDS", "redact")),
         "urllib.parse": frozenset(("unquote",)),
@@ -101,6 +118,8 @@ FILE_RULES = {
                                     "netops.redaction": frozenset(("redact",)),
                                     "netops_core": frozenset(("fabric_engine", "firmware_warnings")),
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
+    # firmware_warnings: the in-process observation of the firmware read by the same call (observed_model, no I/O)
+    "engine.py": (PLANNING_MODULES, {"netops_core": frozenset(("firmware_warnings",))}),
     "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
     # FortiSwitch port-stats header pattern shared with Helper and Auditor
     "exec_fortios.py": (EXECUTION_MODULES, {"netops_core": frozenset(("fortios",))}),
@@ -163,6 +182,8 @@ FILE_RULES = {
         "inspect": frozenset(("signature",)),
         "jsonschema": frozenset(("ValidationError", "validate")),
         "netops_core.firmware_warnings": frozenset(("with_firmware_warnings",)),
+        # the published schema of the admin_gate parameter (enum: enforce only)
+        "pydantic": frozenset(("WithJsonSchema",)),
         # the device name of a journal record for the model of firmware_support (a plain attribute holder)
         "types": frozenset(("SimpleNamespace",)),
     }),

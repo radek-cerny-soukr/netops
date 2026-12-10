@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from netops_admin import __version__, changeset, fortios_maintenance, ios, junos_aaa
+from netops_admin import __version__, changeset, fortios_maintenance, gate, ios, public_output
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
@@ -60,7 +60,7 @@ def _ports(value):
 
 
 def _emit(document) -> None:
-    document = junos_aaa.public_document(document)
+    document = public_output.public_record(document)
     sys.stdout.write(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
 
 
@@ -315,10 +315,18 @@ def _fabric_engine_files(args, *, require_export):
             else:
                 result = backup_fabric_engine.run(device, access.credential, args.directory, args.keep)
     _emit(result)
+    if result["result"] == "refused":
+        return EXIT_REJECTED
     return 0 if result["result"] in ("ready", "confirmed", "matched") else EXIT_NOT_CONFIRMED
 
 
 def main(argv=None, *, require_export=True) -> int:
+    # admin_gate: `netops admin` passes the security modes of the instance in the environment (gate.ENVIRONMENT)
+    with gate.use(gate.environment_input()):
+        return _main(argv, require_export=require_export)
+
+
+def _main(argv=None, *, require_export=True) -> int:
     parser = argparse.ArgumentParser(
         prog="netops-admin",
         description="Preview and apply a bounded device change with readback. Configuration requests use a return "
@@ -333,7 +341,7 @@ def main(argv=None, *, require_export=True) -> int:
     plan.add_argument("--firmware")
     plan.add_argument("--vdom", help="FortiOS: select one named VDOM from a multi-VDOM snapshot")
     plan.add_argument("--policy", type=Path)
-    plan.add_argument("--ports", help="ExtremeXOS: the ports the switch lists in show ports no-refresh, e.g. 1-12")
+    plan.add_argument("--ports", help="Extreme Switch Engine (EXOS): the ports the switch lists in show ports no-refresh, e.g. 1-12")
     schema_plan = commands.add_parser("schema-plan", help="plan a bounded transaction against a pinned schema and rollback calibration")
     schema_plan.add_argument("--library", required=True, type=Path)
     schema_plan.add_argument("--schema-sha256", required=True)
@@ -422,7 +430,7 @@ def main(argv=None, *, require_export=True) -> int:
     export_ios.add_argument("--legacy-ssh", choices=("rsa-sha1", "rsa-sha1-dh14"))
     export_ios.add_argument("--keep", type=int, default=7)
     export_ios.add_argument("--confirm", help="plan_sha256 from the preview. Reads NETOPS_BACKUP_KEY and NETOPS_BACKUP_PASSWORD")
-    export_exos = commands.add_parser("backup-exos", help="preview or export an encrypted saved ExtremeXOS configuration")
+    export_exos = commands.add_parser("backup-exos", help="preview or export an encrypted saved Extreme Switch Engine (EXOS) configuration")
     export_exos.add_argument("--host", required=True)
     export_exos.add_argument("--port", type=int, default=22)
     export_exos.add_argument("--login", required=True)
@@ -435,7 +443,7 @@ def main(argv=None, *, require_export=True) -> int:
     export_exos.add_argument("--directory", required=True, type=Path, help="private directory outside a Git worktree")
     export_exos.add_argument("--keep", type=int, default=7)
     export_exos.add_argument("--confirm", help="plan_sha256 from the preview; reads NETOPS_BACKUP_KEY")
-    unseal_exos = commands.add_parser("backup-exos-unseal", help="extract an authenticated ExtremeXOS backup to a private .cfg file")
+    unseal_exos = commands.add_parser("backup-exos-unseal", help="extract an authenticated Extreme Switch Engine (EXOS) backup to a private .cfg file")
     unseal_exos.add_argument("--input", required=True, type=Path)
     unseal_exos.add_argument("--output", required=True, type=Path)
     export_fabric = commands.add_parser("backup-fabric-engine",
@@ -520,7 +528,7 @@ def main(argv=None, *, require_export=True) -> int:
                                        "expire (self-test, ends as reverted)")
     enrollment_scope.add_argument("--zoneflex", action="store_true",
                                   help="ZoneFlex standalone: record AP identity and built-in account without writing")
-    enrollment_scope.add_argument("--probe", help="unused IPv4 subnet for FortiOS, unused VLAN tag for EXOS, "
+    enrollment_scope.add_argument("--probe", help="unused IPv4 subnet for FortiOS, unused VLAN tag for Extreme Switch Engine (EXOS), "
                         "an unused Ethernet interface for EOS, IOS, IOS XE and NX-OS (its description is set and returned), "
                         "POOL:MEMBER:REAL_SERVER:PORT (an unused member number, created disabled) or "
                         "certificate/GROUP:MEMBER:REPLACEMENT (an existing test certificate group member) for FortiADC")
@@ -549,14 +557,14 @@ def main(argv=None, *, require_export=True) -> int:
     back.add_argument("--endpoint-impact", help="accept the client impact of undoing Ruckus WLAN tuning or roaming")
     back.add_argument("--preview", action="store_true",
                       help="run the planning checks of the undo and print its plan, without any change; the undo checks again")
-    cycle = commands.add_parser("poe-cycle", help="ExtremeXOS, Arista EOS, FortiOS, Junos and Cisco IOS/IOS XE: "
+    cycle = commands.add_parser("poe-cycle", help="Extreme Switch Engine (EXOS), Arista EOS, FortiOS, Junos and Cisco IOS/IOS XE: "
                                                   "power-cycle one PoE port; no undo")
-    bounce = commands.add_parser("port-bounce", help="ExtremeXOS, Arista EOS, FortiOS, Junos, NX-OS and Cisco IOS/IOS XE: bounce one Ethernet port "
+    bounce = commands.add_parser("port-bounce", help="Extreme Switch Engine (EXOS), Arista EOS, FortiOS, Junos, NX-OS and Cisco IOS/IOS XE: bounce one Ethernet port "
                                                      "with a verified down and up sequence; no undo")
     for parser_ in (cycle, bounce):
         parser_.add_argument("--config", required=True, type=Path)
         parser_.add_argument("--device", required=True)
-        parser_.add_argument("--port", required=True, help="one port: number or slot:port on EXOS, EthernetN on EOS, SERIAL:portN on FortiOS, the full name (GigabitEthernet1/0/5) on IOS")
+        parser_.add_argument("--port", required=True, help="one port: number or slot:port on Extreme Switch Engine (EXOS), EthernetN on EOS, SERIAL:portN on FortiOS, the full name (GigabitEthernet1/0/5) on IOS")
         parser_.add_argument("--reason", required=True)
         parser_.add_argument("--user-request", required=True, help="the request of the person, as written")
         parser_.add_argument("--request-id", required=True)
@@ -583,7 +591,7 @@ def main(argv=None, *, require_export=True) -> int:
     cert_import.add_argument("--certificate", type=Path, required=True)
     cert_import.add_argument("--key", type=Path, required=True)
     cert_import.add_argument("--confirm", help="approved plan_sha256 from the import preview")
-    restore_exos = commands.add_parser("exos-restore", help="preview or select a verified saved ExtremeXOS "
+    restore_exos = commands.add_parser("exos-restore", help="preview or select a verified saved Extreme Switch Engine (EXOS) "
                                        "configuration as the boot configuration, optionally with a restart")
     restore_exos.add_argument("--config", type=Path, required=True)
     restore_exos.add_argument("--device", required=True)
@@ -594,7 +602,7 @@ def main(argv=None, *, require_export=True) -> int:
     restore_exos.add_argument("--console-verified-at", help="UTC time YYYY-MM-DDTHH:MM:SSZ when a separate console of "
                               "the switch was last proven to answer; required with --restart")
     restore_exos.add_argument("--confirm", help="plan_sha256 from the preview")
-    maintain_exos = commands.add_parser("exos-maintenance", help="ExtremeXOS boot state, image download into the "
+    maintain_exos = commands.add_parser("exos-maintenance", help="Extreme Switch Engine (EXOS) boot state, image download into the "
                                         "inactive partition, boot image choice and restart")
     maintain_exos.add_argument("--config", type=Path, required=True)
     maintain_exos.add_argument("--device", required=True)
@@ -662,7 +670,7 @@ def main(argv=None, *, require_export=True) -> int:
             # restarting (not yet verified) and incomplete (a restore whose requested restart was refused) are no
             # success: only a preview, a read and a confirmed write exit 0
             return {"ready": 0, "read": 0, "confirmed": 0, "unknown": EXIT_UNKNOWN,
-                    "incomplete": EXIT_NOT_CONFIRMED}.get(result["result"], EXIT_NOT_CONFIRMED)
+                    "incomplete": EXIT_NOT_CONFIRMED, "refused": EXIT_REJECTED}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == "certificate-import":
             from netops_admin import fortiadc_certificate_import
             from netops_admin.config import load_config
@@ -676,7 +684,7 @@ def main(argv=None, *, require_export=True) -> int:
             result = fortiadc_certificate_import.import_certificate(runtime, device,
                                                  args.name, args.certificate, args.key, args.confirm)
             _emit(result)
-            return EXIT_UNKNOWN if result["result"] == "unknown" else 0
+            return {"unknown": EXIT_UNKNOWN, "refused": EXIT_REJECTED}.get(result["result"], 0)
         if args.command == "backup":
             from netops_admin import backup
             _emit(backup.run(args.host, args.port, args.login, args.tls_sha256, args.directory, args.keep, args.confirm))
@@ -746,7 +754,7 @@ def main(argv=None, *, require_export=True) -> int:
             result = backup_junos.restore(args.host, args.port, args.login, args.ssh_sha256, args.input, args.minutes,
                                           args.confirm)
             _emit(result)
-            return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED,
+            return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED, "refused": EXIT_REJECTED,
                     "unknown": EXIT_UNKNOWN, "revert-failed": EXIT_UNKNOWN}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == "fortios-maintenance":
             from netops_admin.config import load_config
@@ -781,7 +789,8 @@ def main(argv=None, *, require_export=True) -> int:
                 target=args.target, plan=_json(args.plan, "maintenance plan") if args.plan else None,
                 execute=args.execute, confirm=args.confirm, wait=args.wait, audit=audit)
             _emit(result)
-            return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED}.get(result["result"], EXIT_UNKNOWN)
+            return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED, "refused": EXIT_REJECTED}.get(
+                result["result"], EXIT_UNKNOWN)
         if args.command == "backup-exos-unseal":
             from netops_admin import backup_exos
             _emit(backup_exos.unseal(args.input, args.output))

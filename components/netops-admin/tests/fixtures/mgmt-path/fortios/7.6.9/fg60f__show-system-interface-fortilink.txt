@@ -1,0 +1,16 @@
+
+config system interface
+    edit "fortilink"
+        set vdom "root"
+        set fortilink enable
+        set ip 198.51.100.1 255.255.255.0
+        set allowaccess ping fabric
+        set type aggregate
+        set member "a" "b"
+        set lldp-reception enable
+        set lldp-transmission enable
+        set snmp-index 17
+        set switch-controller-nac "fortilink"
+        set switch-controller-dynamic "fortilink"
+    next
+end

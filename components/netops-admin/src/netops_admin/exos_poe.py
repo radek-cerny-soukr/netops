@@ -77,7 +77,7 @@ def _admissible(runtime, device_name, action):
     """Platform and safeguard margin of the target, from the configuration only: no device read or write."""
     device = runtime.config.devices.get(device_name)
     if device is not None and device.platform != "exos":
-        raise Rejected(["this cycle operation is for ExtremeXOS switches"], reason_codes=["action_unsupported"])
+        raise Rejected(["this cycle operation is for Extreme Switch Engine (EXOS) switches"], reason_codes=["action_unsupported"])
 
 
 def _budget(action):
@@ -131,7 +131,7 @@ def apply(runtime, device_name: str, cycle_request, *, action=ACTION, expected_p
     try:
         _admissible(runtime, device_name, action)
         if expected_plan_sha256 is None:
-            raise Rejected(["ExtremeXOS cycle apply requires the approved preview's plan_sha256"],
+            raise Rejected(["Switch Engine cycle apply requires the approved preview's plan_sha256"],
                            reason_codes=["plan_changed"])
         expected_plan = execute._expected_plan(cycle_request, expected_plan_sha256)
     except Rejected:

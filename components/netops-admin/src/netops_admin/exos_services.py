@@ -87,7 +87,7 @@ def canonical_changes(table, changes):
 
 
 def unreadable(table):
-    refuse("The ExtremeXOS operational output for %s is incomplete or unsupported" % table,
+    refuse("The Switch Engine operational output for %s is incomplete or unsupported" % table,
            "exos_service_readback_unreadable")
 
 
@@ -202,7 +202,7 @@ def _syslog_line(tokens, lower):
 
 def entries(snapshot, table, entry_type):
     if MODULES[table] not in snapshot.configuration.modules:
-        refuse("The ExtremeXOS snapshot is missing the management service module")
+        refuse("The Switch Engine snapshot is missing the management service module")
     found = {}
     for command in snapshot.commands:
         if command.module != MODULES[table] or command.upm_profile:
@@ -210,7 +210,7 @@ def entries(snapshot, table, entry_type):
         try:
             item = line(table, command)
         except (ValueError, IndexError):
-            refuse("The ExtremeXOS snapshot holds an unrecognised management service line")
+            refuse("The Switch Engine snapshot holds an unrecognised management service line")
         if item is None:
             continue
         key, attribute, value = item
@@ -255,7 +255,7 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
             refuse("Use the canonical IP, VR and, for syslog, UDP port and facility in the key")
         if table == NTP_SERVER and any(other != key and other.split("/")[1] == parts[1]
                                        for other in entries_by_key):
-            refuse("ExtremeXOS deletes an NTP server by address, which must be unique across VRs")
+            refuse("Switch Engine deletes an NTP server by address, which must be unique across VRs")
     elif table == NTP:
         vr = key
         if after and any(command.tokens == ("enable", "sntp-client") for command in snapshot.commands):
@@ -269,14 +269,14 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
     elif table == SUFFIX and not re.fullmatch(HOST, key):
         refuse("The DNS suffix must be a valid domain")
     elif table == NAME and not all(re.fullmatch(SYSTEM_NAME, (state or {}).get("sysname", "")) for state in (before, after)):
-        refuse("Both the current and requested system names must be usable ExtremeXOS prompt names")
+        refuse("Both the current and requested system names must be usable Switch Engine prompt names")
 
     if vr is not None:
         from netops_admin.exos import SYSTEM_VRS, virtual_routers
         if vr not in SYSTEM_VRS and vr not in virtual_routers(snapshot):
-            refuse("The requested VR is not present in the ExtremeXOS configuration")
+            refuse("The requested VR is not present in the Switch Engine configuration")
     if before is not None and after is None and table in (DNS, SUFFIX) and key != next(reversed(entries_by_key)):
-        refuse("ExtremeXOS appends restored DNS entries. Remove the last configured entry to preserve order on undo")
+        refuse("Switch Engine appends restored DNS entries. Remove the last configured entry to preserve order on undo")
 
     last = table in (NTP_SERVER, DNS) and after is None and sum(
         configured.startswith(vr + "/") for configured in entries_by_key) == 1
@@ -455,7 +455,7 @@ def observe(access, table, key):
         status, text = access.check_query_status(command)
     except AccessError as exc:
         if "timeout" in str(exc).casefold() or "timed out" in str(exc).casefold():
-            refuse("ExtremeXOS operational read timed out", "exos_service_read_timeout")
+            refuse("Switch Engine operational read timed out", "exos_service_read_timeout")
         unreadable(table)
     if status or exos.cli_error(text) is not None:
         unreadable(table)

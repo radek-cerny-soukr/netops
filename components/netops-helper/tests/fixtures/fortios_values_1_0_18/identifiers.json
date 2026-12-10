@@ -1,0 +1,16 @@
+{
+ "7.6.8": {
+  "backup": "fortios-full-3:6f07ece32eb38a674fbc21890358be1c6b74f39584c0f5efacc6ac3f76409b55",
+  "read": "fortios-full-3:6f07ece32eb38a674fbc21890358be1c6b74f39584c0f5efacc6ac3f76409b55"
+ },
+ "8.0.2": {
+  "backup": "fortios-full-3:15011c2d0d2e8ffe913b03ba2f0623a9779ee8775adc51e89a9a395aaabea202",
+  "read": "fortios-full-3:15011c2d0d2e8ffe913b03ba2f0623a9779ee8775adc51e89a9a395aaabea202"
+ },
+ "fortiadc": {
+  "7.6.7": {
+   "archive": "fortiadc-full-3:a46e029800966c1ee925b9650e0f10ef85358eb4daf833d676c25ef0634f3cca",
+   "version_1": "fortiadc-full-2:5fe9b880284cbd3a53531c3ae29067ee9c5b3e4d84fd4b5b69009e94aaa8eef9"
+  }
+ }
+}

@@ -1,4 +1,6 @@
-# Extreme Networks Switch Engine CLI references
+# Extreme Switch Engine (EXOS) CLI references
+
+<a name="extreme-networks-switch-engine-cli-references"></a>
 
 ## Review baseline and limits
 
@@ -19,8 +21,8 @@ All output is sensitive, untrusted device data. Interface descriptions, topology
 The fixed `lag_summary` query reads `show sharing` for `switch_read table="lag"`.
 Earlier measurements on physical 33.7.1.6 switches found complete
 Load Sharing Monitor output with native STATUS -6 and SSH exit status 250.
-The existing EXOS completion rule now accepts nonempty exit-250 output only
-without EXOS error markers and preserves `rc: 250` and `exit_status_250`.
+The existing Switch Engine completion rule now accepts nonempty exit-250 output only
+without Switch Engine error markers and preserves `rc: 250` and `exit_status_250`.
 Other exit codes and empty/error output remain failures. The legacy query name
 `sharing` stays excluded; enroll `lag_summary` explicitly.
 
@@ -31,12 +33,13 @@ A populated physical X440G2 33.7.1.6 sharing group with members was captured on 
 
 ## Identity and log history dates
 
-Helper identifies the `extreme_exos` profile from the `Image` line of `show version`. ExtremeXOS switches print
+Helper identifies the `extreme_exos` profile from the `Image` line of `show version` and accepts both of its measured
+forms. EXOS-VM 33.6.1.14 and X435/X440-G2 with 33.7.1.6-patch1-11 print
 `Image : ExtremeXOS version <version> <build>`; the universal hardware models 5320-48T-8XE and 4220-12P-4X with
 33.7.1.6-patch1-32 print `Image : Extreme Networks Switch Engine version <version> <build>`. Both lines give the same
 version and build, and `show switch` names the model (`System Type`), for example `5320-48T-8XE-SwitchEngine`.
 
-The EXOS `triage_health` report includes rejected rows from `version`, `cpu_monitoring`,
+The Switch Engine `triage_health` report includes rejected rows from `version`, `cpu_monitoring`,
 `mlag_peer`, `ntp`, and the temperature, fan, power and stacking reads in
 `coverage.<query>.unparsed_lines_text`. Credential values are masked and the
 existing `missing` entries still describe any gap.
@@ -189,9 +192,11 @@ Every `{interface}` slot is exactly one enrolled physical-port token. The conser
 
 Each decimal component is canonical, non-zero, and bounded to three digits. Ranges, lists, `all`, tags, wildcards, whitespace, extra CLI tokens, mixed separators, and three-component slash forms are rejected. The official `configure system ports notation [slot:port | slot/port]` command documents the optional standalone notation only; that mutating command is not present in the Phase-1 catalog.
 
-### ExtremeXOS 33.7.1 query grammar
+<a name="extremexos-3371-query-grammar"></a>
 
-The ExtremeXOS 33.7.1 read profile uses exact documented grammar for stacking, stacking_support, inline_power, access_list_counters, qos_profiles, licenses, ntp, sntp_client, sessions, elrp, mcast_cache_summary, mirror, edp_neighbors and stp_detail. The NetOps 1.0.7 additions (`ports_description`, `ports_rx_errors`, `ports_tx_errors`, `ipconfig`, `route_table`, `ipv6_route_table`, `lldp_neighbors_detail`, `stp_ports`, `mlag_peer`, `mlag_ports`, `inline_power_stats`, `ntp_association`, `log_messages`, `log_warnings`, `log_configuration`) were run on four physical switches (X435-8P-4S and three X440G2-12p-10G4, all 33.7.1.6); their output is stored in `tests/fixtures/real/exos`. Account permissions and feature availability must be validated for the enrolled build; catalogue presence is not an authorization grant.
+### Switch Engine 33.7.1 query grammar
+
+The Switch Engine 33.7.1 read profile uses exact documented grammar for stacking, stacking_support, inline_power, access_list_counters, qos_profiles, licenses, ntp, sntp_client, sessions, elrp, mcast_cache_summary, mirror, edp_neighbors and stp_detail. The NetOps 1.0.7 additions (`ports_description`, `ports_rx_errors`, `ports_tx_errors`, `ipconfig`, `route_table`, `ipv6_route_table`, `lldp_neighbors_detail`, `stp_ports`, `mlag_peer`, `mlag_ports`, `inline_power_stats`, `ntp_association`, `log_messages`, `log_warnings`, `log_configuration`) were run on four physical switches (X435-8P-4S and three X440G2-12p-10G4, all 33.7.1.6); their output is stored in `tests/fixtures/real/exos`. Account permissions and feature availability must be validated for the enrolled build; catalogue presence is not an authorization grant.
 
 `inline_power_port` follows `show inline-power info {detail} ports {port_list}` with one enrolled port. The `all` token is not an enrolled single-port value and is refused; verify the exact build and account permission for that slotted query.
 
@@ -206,9 +211,9 @@ Measured refusals from the same session, recorded as facts rather than candidate
 
 Every catalogue template available at that time (slot values `1`, VLAN `Default`) was run on the EXOS-VM 33.6.1.14 of the GNS3 lab with a user-level account on 2026-11-08; the anonymised output is `tests/fixtures/real/exos/exosvm_33.6.1.14` (`vlan_details`, `interface_details`, `ipv6_route_summary`, `ipv6_neighbor_address` and `stacking` end with exit status 250, `stacking_support` and `qos_profiles` with 254).
 
-The virtual-switch profile is bounded to ExtremeXOS 33.6.1.14, its user-level account and explicit legacy SSH policy. Exit status and parser interpretation are separate from device feature availability; compatibility with an unlisted physical switch is not implied. See [compatibility boundaries](../../../../docs/compatibility-boundaries.md).
+The virtual-switch profile is bounded to Switch Engine 33.6.1.14, its user-level account and explicit legacy SSH policy. Exit status and parser interpretation are separate from device feature availability; compatibility with an unlisted physical switch is not implied. See [compatibility boundaries](../../../../docs/compatibility-boundaries.md).
 
-The ExtremeXOS 33.6.1.14 virtual-image profile differs from the 33.7.1 hardware profile: `show qosprofile` can be incomplete, `show stacking-support` unrecognized, and `show stacking` can report `Method is not implemented on this platform.` with status 250 (measured before NetOps 1.0). Helper reports that unsupported-platform response as `device_cli_error`; a status alone does not establish successful interpretation.
+The Switch Engine 33.6.1.14 virtual-image profile differs from the 33.7.1 hardware profile: `show qosprofile` can be incomplete, `show stacking-support` unrecognized, and `show stacking` can report `Method is not implemented on this platform.` with status 250 (measured before NetOps 1.0). Helper reports that unsupported-platform response as `device_cli_error`; a status alone does not establish successful interpretation.
 
 ### Version, model, and feature constraints
 

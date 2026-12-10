@@ -268,6 +268,57 @@ def test_fuzz_cut_redact_output_keeps_the_released_floors():
     assert changed > 5, changed
 
 
+# Fuzz case 143 (size 34), found on 1.0.19: class credential-attribute (1.0.19) masked the quoted value of
+# `set password` together with the BEGIN armor of a private key in it, so the product (KEY_BEGIN also reads
+# `RSAPRIVATE KEY`) no longer saw the block and showed its body on the next lines, with a cut and without one.
+# The released chains hide the body; the step now hides the rest of such a block itself.
+CASE_143 = 'set password "圶圷圸-----BEGIN RSAPRIVATE KEY-----"\n圼圽圾\n-----END RSAPRIVATE KEY-----'
+
+
+def _case_143_leaks(text):
+    chars = _cjk_set(text)
+    hidden = FLOOR._hidden
+    floor = secret_floor(text, hidden(text, R6._old_helper_chain(text)) | hidden(text, R6._old_helper_chain_1_0_6(text)))
+    helper = str.__str__(FLOOR.RULES_1_0_8._redact_credentials(text, ()))
+    leaks = []
+    for size in [None, *range(1, len(text.encode()) + 2)]:
+        cleaned = redact(text, cut_bytes=size)
+        returned = cleaned if size is None else _cut(cleaned, size)
+        old = _released_1_0_8(text, size if size is not None else len(helper.encode()))
+        shown_old = chars & set(old)
+        hidden_cut = secret_floor(text, (chars & set(_cut(helper, size or len(helper.encode())))) - shown_old)
+        forbidden = (floor | hidden_cut) - shown_old
+        for value in (returned, {"untrusted_device_output": returned}):
+            leak = chars & set(_client(value)) & forbidden
+            if leak:
+                leaks.append((size, sorted(leak)))
+    return leaks
+
+
+def test_fuzz_case_143_private_key_armor_in_a_masked_set_value():
+    assert redact(CASE_143) == 'set password "<REDACTED>"\n<PRIVATE-KEY-REDACTED>'
+    # The released chain hides the whole value and the key body.
+    assert _released_1_0_8(CASE_143, 34) == "set password [REDACTED]"
+    assert not _case_143_leaks(CASE_143)
+    # Every prefix of the output and the output without a cut: nothing of the value or the key body.
+    for size in [None, *range(1, len(CASE_143.encode()) + 2)]:
+        cleaned = redact(CASE_143, cut_bytes=size)
+        returned = cleaned if size is None else _cut(cleaned, size)
+        assert not _cjk_set(_client(returned)), size
+    # In a FortiOS block (indented set line) and with a longer key body the same.
+    block = ('config system admin\n    edit "ops"\n        set password "圶圷圸-----BEGIN RSAPRIVATE KEY-----"\n'
+             '圼圽圾\n圿址坁\n-----END RSAPRIVATE KEY-----\n    next\nend')
+    assert not _cjk_set(_client(redact(block)))
+    assert redact(block).endswith('set password "<REDACTED>"\n<PRIVATE-KEY-REDACTED>\n    next\nend')
+
+
+def test_fuzz_case_143_leaks_without_the_private_key_rest(monkeypatch):
+    # The 1.0.19 behaviour before the fix: the masked armor leaves the key body to the later layers, which show it.
+    monkeypatch.setattr(S, "_private_key_rests", lambda plain, forti: [])
+    assert redact(CASE_143) == 'set password "<REDACTED>"\n圼圽圾\n-----END RSAPRIVATE KEY-----'
+    assert (34, ["圼", "圽"]) in _case_143_leaks(CASE_143)
+
+
 def test_fuzz_finds_the_leak_without_the_cut_floor(monkeypatch):
     # The r6 behaviour (the floor checked over the whole output only): the fuzz finds a leak.
     monkeypatch.setattr(S, "_cut", lambda value, size: value)

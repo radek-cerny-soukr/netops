@@ -1,0 +1,44 @@
+
+Vdom: root
+Managed Switch : S108ENTQ00000001	0
+
+Capability codes:
+	R:Router, B:Bridge, T:Telephone, C:DOCSIS Cable Device
+	W:WLAN Access Point, P:Repeater, S:Station, O:Other
+
+MED TLV Capability codes:
+	C:Capabilities, P:Network Policies, L:Location, S:MDI PSE
+	D:MDI PD, I:Inventory
+
+_______________________________________________________________
+Neighbor learned on port port1 by LLDP protocol
+Last change 1796794617 seconds ago
+Last packet received 16 seconds ago
+
+Chassis ID: 00:00:5e:00:53:26 (mac)
+System Name: FortiGate-60F
+System Description:
+FortiGate-60F v7.6.9,build3752,261124 (GA.M)
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: R
+MED type: Network Connectivity Device
+MED Capabilities: CPI
+
+Port ID: a (ifname)
+IEEE802.1, VLAN Names:
+ ID: 100 Name: PVE-MGMT
+ ID: 1 Name: _default
+ ID: 4088 Name: nac_segment
+ ID: 4089 Name: onboarding
+ ID: 4093 Name: quarantine
+ ID: 4092 Name: rspan
+ ID: 4090 Name: video
+ ID: 4091 Name: voice
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 3
+ Info: (18 bytes)
+  [...0..00005E0053]   0000 0130 000C 3734 3738 4136 4445 3043 
+  [26]                 3236 

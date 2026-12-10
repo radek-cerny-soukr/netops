@@ -52,7 +52,7 @@ def request(profile, interface):
     if interface is not None:
         if profile == 'extreme_exos':
             if not isinstance(interface, str) or not re.fullmatch(r'[1-9]\d*(?::[1-9]\d*){0,2}', interface):
-                raise ValueError('invalid EXOS port')
+                raise ValueError('invalid Switch Engine port')
             value = interface
         elif profile == 'arista_eos':
             # This is a local filter over whole-port reads, not a CLI slot.

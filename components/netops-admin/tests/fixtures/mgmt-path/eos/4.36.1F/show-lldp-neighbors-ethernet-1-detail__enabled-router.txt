@@ -1,0 +1,20 @@
+Interface Ethernet1 detected 1 LLDP neighbors:
+
+  Neighbor 0000.5e00.5311/"Gi0/2", age 32 seconds
+  Discovered 7 days, 3:48:38 ago; Last changed 7 days, 3:48:38 ago
+  - Chassis ID type: MAC address (4)
+    Chassis ID     : 0000.5e00.5311
+  - Port ID type: Interface name(5)
+    Port ID     : "Gi0/2"
+  - Time To Live: 120 seconds
+  - Port Description: "GigabitEthernet0/2"
+  - System Name: "host02"
+  - System Description: "Cisco IOS Software, vios_l2 Software (vios_l2-ADVENTERPRISEK9-M), Experimental Version 15.2(20200924:215240) [sweickge-sep24-2020-l2iol-release 135]\x0aCopyright (c) 1986-2020 by Cisco Systems, Inc.\x0aCompiled Tue 29-Sep-20 11:53 by sweickge"
+  - System Capabilities : Bridge, Router
+    Enabled Capabilities: Router
+  - Management Address Subtype: ('IPv4 ',)
+    Management Address        : 198.51.100.2
+    Interface Number Subtype  : ifIndex (2)
+    Interface Number          : 11
+    OID String                : 
+

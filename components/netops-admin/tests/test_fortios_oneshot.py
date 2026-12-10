@@ -164,6 +164,38 @@ def prepare(runtime, switch, action):
     return request, preview
 
 
+@pytest.mark.parametrize("action", ["port-bounce", "poe-cycle"])
+def test_operator_cli_supplies_the_config_for_port_actions(tmp_path, monkeypatch, capsys, action):
+    from netops import operator
+    from netops_admin import cli, config, gate
+
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    monkeypatch.setattr(operator, "STATE", tmp_path)
+    monkeypatch.setattr(operator, "demote", lambda uid: None)
+    monkeypatch.setattr(operator, "role_environment", lambda role: None)
+    monkeypatch.setenv(gate.ENVIRONMENT, "")
+    monkeypatch.setattr(operator, "admin_security_modes", lambda: json.dumps({
+        "document": {"schema": "netops-security-modes-1", "admin_gate": "warn"}}))
+
+    def load_config(path):
+        assert path == tmp_path / "admin" / "config.json"
+        return runtime.config
+
+    monkeypatch.setattr(config, "load_config", load_config)
+    monkeypatch.setattr(cli, "build_runtime", lambda config, require_export: runtime)
+    args = [action, "--device", "lab", "--port", switch.key, "--reason", "maintenance",
+            "--user-request", "restart the endpoint", "--request-id", "operator-cycle-1",
+            "--endpoint-impact", switch.key]
+    assert operator._role_main("admin", [*args, "--preview"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["result"] == "ready", preview
+    assert operator._role_main("admin", [*args, "--expect-plan-sha256", preview["plan_sha256"]]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["result"] == "confirmed", result
+
+
 def apply(runtime, action, request, preview):
     return exec_fortios.apply(runtime, "lab", action, request, expected_plan_sha256=preview["plan_sha256"])
 
@@ -233,7 +265,7 @@ def test_bounce_observes_scoped_fortilink_samples(tmp_path, monkeypatch, case, r
     switch.status = (CAPTURES / "bounce-port24-up.out").read_text()
     runtime = runtime_for(tmp_path, switch)
     request, preview = prepare(runtime, switch, "port-bounce")
-    assert preview["oneshot"]["criteria"]["off_seconds"] == 20
+    assert preview["oneshot"]["criteria"]["off_seconds"] == exec_fortios.BOUNCE_OFF_SECONDS == 60
     read = switch.check_query
     answers = iter(replies)
 
@@ -268,7 +300,7 @@ def test_bounce_observes_scoped_fortilink_samples(tmp_path, monkeypatch, case, r
         assert result["reason_codes"] == ["action_effect_unverified"]
         assert cycle["phase_failures"] == {"down": failure}
         assert "down" not in cycle
-        assert len(samples) == 20
+        assert len(samples) == exec_fortios.BOUNCE_OFF_SECONDS
         for second, sample in enumerate(samples):
             assert sample == ({"elapsed_ms": second * 1000, "admin": None, "link": None, "outcome": "unreadable"}
                               if failure == "unreadable" else
@@ -366,13 +398,147 @@ def test_bounce_requires_both_readable_link_observations(tmp_path, monkeypatch, 
     assert cycle["before"] == approved["cycle_state"] == {"admin": "up", "link": initial_link}
     assert cycle["phase_failures"] == {failed_phase: "not_observed"}
     assert failed_phase not in cycle
-    elapsed = range(30 if failed_phase == "after" else 20)
+    elapsed = range(exec_fortios.BOUNCE_ON_SECONDS if failed_phase == "after" else exec_fortios.BOUNCE_OFF_SECONDS)
     admin, link = ("up", "down") if failed_phase == "after" else ("down", "up")
     assert cycle["samples"][failed_phase] == [
         {"elapsed_ms": second * 1000, "admin": admin, "link": link, "outcome": "not_matched"}
         for second in elapsed
     ]
     assert switch.applied_blocks == [step["commands"] for step in approved["oneshot"]["steps"]]
+
+
+class PropagatingSwitch(Switch):
+    """A FortiSwitch that applies each status write only after a FortiLink delay, in the order of the writes; the
+    configuration of the FortiGate holds the written status at once. Every port-stats read takes read_cost seconds.
+    All waits run on the one device clock: runtime.monotonic and runtime.sleep of runtime_for, the deadlines of the
+    observation windows and the read limits derived from them."""
+
+    def __init__(self, down_delay, up_delay, read_cost=0.25):
+        super().__init__("fg80-spare")
+        self.delays, self.read_cost, self.applied_at = [down_delay, up_delay], read_cost, []
+
+    def _run(self, lines, automatic=False):
+        done = super()._run(lines, automatic)
+        due = self.clock + datetime_delta(self.delays[len(self.applied_at)])
+        if self.applied_at:
+            due = max(due, self.applied_at[-1][0])
+        self.applied_at.append((due, self.admin))
+        return done
+
+    def check_query(self, command):
+        if command != f"{exec_fortios.SWITCH_INFO} port-stats {self.serial} {self.port}":
+            return super().check_query(command)
+        self.advance(self.read_cost)
+        configured = self.admin
+        self.admin = next((state for due, state in reversed(self.applied_at) if due <= self.clock), "up")
+        try:
+            return super().check_query(command)
+        finally:
+            self.admin = configured
+
+
+def datetime_delta(seconds):
+    from datetime import timedelta
+    return timedelta(seconds=seconds)
+
+
+@pytest.mark.parametrize("down_delay, up_delay", [
+    (4.9, 11), (6.7, 27.9),
+    # the unknown run of 2026-12-09: the down state showed only after 19.1 s, about 22 s after the write
+    (22.5, 1.5),
+    (55, 55),
+])
+def test_bounce_through_a_slow_fortilink_is_confirmed_within_the_windows(tmp_path, down_delay, up_delay):
+    """The measured delays of the FortiLink (FortiGate-60F with NetOps 1.0.18, HA FortiGate-80F 8.0.3 over a VPN)
+    end confirmed; the wait ends at the first matching sample, not at the limit."""
+    switch = PropagatingSwitch(down_delay, up_delay)
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    criteria = preview["oneshot"]["criteria"]
+    assert (criteria["off_seconds"], criteria["on_seconds"]) == (60, 60)
+    result = apply(runtime, "port-bounce", request, preview)
+    assert result["result"] == "confirmed", result
+    samples = result["cycle"]["samples"]
+    down, after = samples["down"][-1], samples["after"][-1]
+    assert down["outcome"] == after["outcome"] == "accepted"
+    assert down_delay * 1000 <= down["elapsed_ms"] <= (down_delay + 1.5) * 1000
+    assert after["elapsed_ms"] <= (max(up_delay, 0) + 1.5) * 1000
+    assert all(sample["outcome"] == "not_matched" for sample in samples["down"][:-1] + samples["after"][:-1])
+    assert result["steps"][-1]["step"] == "postcheck_passed"
+
+
+@pytest.mark.parametrize("side", ["down", "after"])
+def test_bounce_not_observed_within_the_window_stays_unknown(tmp_path, side):
+    """A longer window changes no safety rule: an action whose state is not observed within the limit stays unknown,
+    blocks the device and keeps its samples."""
+    switch = PropagatingSwitch(75 if side == "down" else 1, 75 if side == "after" else 1)
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    started = runtime.monotonic()
+    result = apply(runtime, "port-bounce", request, preview)
+    assert result["result"] == "unknown", result
+    assert result["reason_codes"] == ["action_effect_unverified" if side == "down" else "action_up_failed"]
+    assert result["cycle"]["phase_failures"] == {side: "not_observed"}
+    window = exec_fortios.BOUNCE_OFF_SECONDS if side == "down" else exec_fortios.BOUNCE_ON_SECONDS
+    assert window - 1.5 <= result["cycle"]["samples"][side][-1]["elapsed_ms"] / 1000 < window
+    assert runtime.store.blocked("lab")["change_id"] == result["change_id"]
+    # both writes were sent; the whole action is bounded by the windows, the hold and the reads around them
+    assert len(switch.applied_blocks) == 2
+    assert runtime.monotonic() - started < 2 * 60 + 2 + 30
+
+
+@pytest.mark.parametrize("windows", [(20, 60), (60, 30), (21, 30), (10, 30)])
+def test_bounce_plan_with_other_windows_is_invalid(tmp_path, windows):
+    """Only the current windows and those of earlier builds (exec_fortios.FORMER_BOUNCE_WINDOWS, with their criteria
+    texts) are read; any other pair, also a mix of old and new, is an invalid plan."""
+    switch = Switch("fg80-spare")
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    plan = deepcopy(apply(runtime, "port-bounce", request, preview)["plan"])
+    plan["oneshot"]["criteria"].update(off_seconds=windows[0], on_seconds=windows[1])
+    plan["plan_sha256"] = engine.plan_digest(plan)
+    with pytest.raises(Rejected, match="invalid one-shot"):
+        engine._read_plan(plan)
+
+
+@pytest.mark.parametrize("foreign_change", [False, True])
+def test_first_preview_and_apply_after_unblock_and_restart_have_the_same_plan(tmp_path, foreign_change):
+    """Finding 2 of the 1.0.19 live check: after admin unblock and a restart the first apply returned plan_changed.
+    Unblock removes the block and the account baseline (execute.unblock); the baseline is not bound in the plan
+    (engine.plan_digest) and is written only after the plan check of an apply, and the secret tag key stays with the
+    state. So the first preview and apply after unblock and a restart have the same plan_sha256 and run; only a
+    configuration change between them (here another port of the same switch, as the concurrent change of the live
+    check) is plan_changed."""
+    switch = PropagatingSwitch(75, 1)
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    first = apply(runtime, "port-bounce", request, preview)
+    assert first["result"] == "unknown" and runtime.store.blocked("lab")["change_id"] == first["change_id"]
+    assert runtime.store.baseline_document("lab") is not None
+    assert execute.unblock(runtime, "lab", "the port was checked after the unknown bounce")
+    assert runtime.store.blocked("lab") is None and runtime.store.baseline_document("lab") is None
+    switch.delays += [1, 1]
+    # a restart: a new runtime over the same state directory and configuration
+    restarted = execute.Runtime(runtime.config, lambda _device: switch, sleep=switch.advance)
+    restarted.monotonic = runtime.monotonic
+    again = exec_fortios.request("port-bounce", "lab", switch.key, "test", "bounce after unblock", "oneshot-test-2")
+    approved = exec_fortios.preview(restarted, "lab", "port-bounce", again)
+    assert approved["result"] == "ready", approved
+    if foreign_change:
+        switch.config = switch.config.replace('            edit "port1"\n',
+                                              '            edit "port1"\n                set description "x"\n', 1)
+    try:
+        result = exec_fortios.apply(restarted, "lab", "port-bounce", again,
+                                    expected_plan_sha256=approved["plan_sha256"])
+    except Rejected as exc:
+        result = {"result": "rejected", "reason_codes": exc.reason_codes}
+    if foreign_change:
+        assert result["result"] == "rejected" and result["reason_codes"] == ["plan_changed"], result
+        assert len(switch.applied_blocks) == 2
+        return
+    assert result["result"] == "confirmed", result
+    assert restarted.store.baseline_document("lab") is not None
+    assert len(switch.applied_blocks) == 4
 
 
 def test_bounce_late_readable_sample_is_not_unreadable(tmp_path, monkeypatch):
@@ -391,7 +557,7 @@ def test_bounce_late_readable_sample_is_not_unreadable(tmp_path, monkeypatch):
     assert result["result"] == "unknown"
     assert result["cycle"]["phase_failures"] == {"down": "not_observed"}
     assert result["cycle"]["samples"]["down"] == [
-        {"elapsed_ms": 21000, "admin": "down", "link": "down", "outcome": "late"},
+        {"elapsed_ms": (exec_fortios.BOUNCE_OFF_SECONDS + 1) * 1000, "admin": "down", "link": "down", "outcome": "late"},
     ]
 
 
@@ -772,9 +938,13 @@ def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, mo
 
 
 @pytest.mark.parametrize("criteria", [
-    {"off": "admin down and link down", "off_seconds": 10, "outage_estimate": "two-second hold plus link renegotiation"},
+    {"off": "admin down and link down", "off_seconds": 10, "on_seconds": 30,
+     "outage_estimate": "two-second hold plus link renegotiation"},
     {"off": "software admin down and link down if it was up before the action"},
-])
+    # the observation windows of NetOps 1.0.18 and earlier builds of 1.0.19 (20 s down, 30 s up)
+    {"off": "software admin down and link down if it was up before the action", "off_seconds": 20, "on_seconds": 30},
+    {"off_seconds": 20, "on_seconds": 30},
+], ids=["legacy", "former-text", "former-text-1018-windows", "1018-windows"])
 def test_recover_reads_bounce_records_with_former_criteria(tmp_path, criteria):
     switch = Switch("fg80-spare")
     runtime = runtime_for(tmp_path, switch)

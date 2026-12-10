@@ -479,6 +479,10 @@ def declaration(tree, path, old_version, new_version, *, source=True):
     for item in document["changes"]:
         if isinstance(item, dict):
             key = item.get("tool"), item.get("kind")
+            if item.get("kind") in ("definition", "response") and not any(
+                    item.get(field) for field in ("added_keys", "removed_keys", "changed_keys")):
+                raise ValueError("%s has invalid item %s %s: needs added_keys, removed_keys or changed_keys" % (
+                    path, item.get("tool"), item.get("kind")))
             entries.setdefault(key, []).append(item)
     registrations = document.get("source_registrations", {})
     roles = {role for role, _ in REGISTRATION_SOURCES}

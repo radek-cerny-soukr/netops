@@ -20,7 +20,7 @@ class VerifiedFirmwareTest(unittest.TestCase):
         independent = {
             "fortios": ("fortigate-60f", "fortigate-80f"),
             "fortiadc": ("fortiadc-kvm",),
-            "exos": ("exos-vm", "x435", "x440-g2"),
+            "exos": ("exos-vm", "x435", "x440-g2", "4220", "5320"),
             "fabric_engine": ("fabric-engine-vm", "fabric-engine-5320", "fabric-engine-4220"),
             "cisco_ios": ("iosv", "iosvl2"),
             "cisco_xe": ("iol-xe", "iol-l2-xe"),
@@ -33,7 +33,10 @@ class VerifiedFirmwareTest(unittest.TestCase):
         }
         models = {"ceoslab": evidence["platforms"]["ceoslab"]["name"], "fabric-engine-vm": "5520-24T",
                   "fabric-engine-5320": evidence["platforms"]["fabric-engine-5320"]["name"],
-                  "fabric-engine-4220": evidence["platforms"]["fabric-engine-4220"]["name"], "ruckus-zoneflex": "7055"}
+                  "fabric-engine-4220": evidence["platforms"]["fabric-engine-4220"]["name"], "ruckus-zoneflex": "7055",
+                  # Switch Engine on universal hardware: the System Type that show switch prints for the model
+                  "4220": evidence["platforms"]["4220"]["name"] + "-SwitchEngine",
+                  "5320": evidence["platforms"]["5320"]["name"] + "-SwitchEngine"}
         self.assertEqual(registered.keys(), independent.keys())
         for platform, entries in registered.items():
             evidence_ids = independent[platform]

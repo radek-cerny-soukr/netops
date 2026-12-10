@@ -406,7 +406,7 @@ def _all_pages(env, first, **options):
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
-@pytest.mark.parametrize("redaction", [None, "full", "minimal"])
+@pytest.mark.parametrize("redaction", [None, "full"])
 def test_config_read_returns_the_real_capture_with_only_secret_values_masked(fortios_spec, env, redaction):
     env["spec"]["command"] = "show"
     env["wire"].config = _base() + SECRET_BLOCK.replace(SECRETS["known"], env["spec"]["b_secret"])
@@ -816,7 +816,7 @@ def _rewrite_saved(path, record, legacy):
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
-@pytest.mark.parametrize("redaction", [None, "minimal", "full"])
+@pytest.mark.parametrize("redaction", [None, "full"])
 def test_a_saved_minimal_record_of_1_0_17_stays_readable_and_is_refused_for_comparison(
         fortios_spec, env, tmp_path, monkeypatch, redaction):
     # Review sanit-w6, 2: a record of the 1.0.17 minimal profile pages as stored (redaction-versions.md, rules 1, 3).
@@ -851,6 +851,33 @@ def test_a_saved_minimal_record_of_1_0_17_stays_readable_and_is_refused_for_comp
         engine._config_read(_engine_auth(env), "fortios", "all", True, snapshot_id=first["snapshot_id"], persist=True)
     assert persist_refusal.value.code == "redaction_version_changed"
     assert str(persist_refusal.value) == refused["structuredContent"]["error"]
+
+
+@pytest.mark.parametrize("env", ["fortios"], indirect=True)
+def test_minimal_redaction_is_refused_on_fortios_by_proxy_and_engine_and_full_is_unchanged(fortios_spec, env):
+    # 1.0.19: proxy and engine apply one rule; full keeps working; the call never reaches the device.
+    env["spec"]["command"] = "show"
+    env["wire"].config = _base()
+    first = _ok(_read(env))
+    assert first["redaction"] == "full" and first["redaction_version"] == 2
+    assert _ok(_read(env, redaction="full"))["redaction"] == "full"
+    for platform in ("fortios", "fortinet"):
+        response = _read(env, platform=platform, redaction="minimal")
+        assert response["isError"] is True
+        error = json.loads(response["content"][0]["text"])
+        assert error["code"] == -32602 and error["data"]["field"] == "redaction"
+        assert error["data"]["category"] == "redaction_profile_removed"
+        assert env["bridge"].proxy.emitted["error"]["code"] == -32602
+        assert "full" in error["data"]["hint"] and "alias" not in json.dumps(error)
+    auth = _engine_auth(env)
+    with pytest.raises(ValueError, match="redaction_profile_removed: .*redaction='full'"):
+        engine.config_read(auth, "fortios", "all", True, redaction="minimal")
+    with pytest.raises(ValueError, match="redaction_profile_removed"):
+        engine.config_read(auth, "fortios", "all", True, snapshot_id=first["snapshot_id"], redaction="minimal")
+    adc = _read(env, platform="fortiadc", redaction="minimal")
+    adc = json.loads(adc["content"][0]["text"])
+    assert adc["code"] == -32602 and adc["data"]["field"] == "redaction"
+    assert adc["data"]["category"] == "invalid_params"
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)

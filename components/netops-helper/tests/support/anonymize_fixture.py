@@ -32,6 +32,9 @@ length, the spaces after it are widened or narrowed (never below one space).
 Mapping is by order of first appearance, so the same input set in the same
 order always gives the same output. The mapping object holds the real values;
 keep a saved ``--map`` file outside the repository and never commit it.
+
+Captures of TCP sessions are taken with ``show tcp brief numeric``: without ``numeric`` the
+command may show host names instead of addresses, and those are not anonymised as addresses.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ DOC_NETS = ("192.0.2", "198.51.100", "203.0.113")
 DOC_MAC = "00005e0053"
 KEEP_MACS = {"000000000000", "ffffffffffff", "00e02b000000", "00e02b000001", "00e02b000002"}
 VERSION_CONTEXT = re.compile(
-    r"(?i)\b(?:version|ver|release|build|rev|revision|bootrom|boot|img|image|fw|firmware|loader|rom)\b[^0-9\n]{0,24}$")
+    r"(?i)\b(?:version|sion|ver|release|build|rev|revision|bootrom|boot|img|image|fw|firmware|loader|rom)\b[^0-9\n]{0,24}$")
 LABEL_VALUES = {
     # label regex -> kind of the labelled value
     r"SysName": "name", r"SysLocation": "name", r"System Name": "name", r"Host ?name": "name",
@@ -76,6 +79,8 @@ HEX12 = _B + r"[0-9A-Fa-f]{12}" + _A
 # systemd/udev names a link after its MAC (`altname enx0a1b2c3d4e5f`); the hex digits are the address.
 ENX = _B + r"enx[0-9a-f]{12}" + _A
 IPV4 = r"(?<![0-9A-Za-z_.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9A-Za-z_]|\.\d)"
+# `show tcp brief` and file names write an address and its port as one dotted token: 192.0.2.36.22
+IPV4_PORT = r"(?<![0-9A-Za-z_.])\d{1,3}(?:\.\d{1,3}){3}\.[1-9]\d{0,4}(?![0-9A-Za-z_]|\.\d)"
 IPV6 = r"(?<![0-9A-Za-z_:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[A-Za-z0-9_.-]+)?(?![0-9A-Za-z_:.])"
 # EXOS prompt "[* ]<host name>.<n> # ": the host name is replaced even when it equals the model
 EXOS_PROMPT = r"(?:^|(?<=\* ))[A-Za-z0-9][\w-]*(?=\.\d+ [#>](?:[ \t]|$))"
@@ -85,7 +90,11 @@ SERIAL_SHAPES = (r"\b\d{4}[A-Z]-\d{5}\b", r"\b\d{4}[A-Z]\d-\d{5}\b", r"\b[A-Z]{3
 def _fit(old: str, new: str, tail: str) -> tuple[str, int]:
     """Return the replacement plus how many following spaces to drop or add."""
     spaces = len(tail) - len(tail.lstrip(" "))
-    if spaces == 0 or len(old) == len(new):
+    if len(old) == len(new):
+        return new, 0
+    if spaces == 0:
+        if tail[:1].isalnum():          # the next column starts right behind a full-width cell: keep the width
+            return (new.ljust(len(old)) if len(new) < len(old) else new + " "), 0
         return new, 0
     if len(new) < len(old):
         return new + " " * (len(old) - len(new)), 0
@@ -251,7 +260,7 @@ class Anonymizer:
 
     def _compile(self):
         parts = [("bridge8", BRIDGE8), ("mac_colon", MAC_COLON), ("mac_dash", MAC_DASH), ("mac_dot", MAC_DOT),
-                 ("enx", ENX), ("hex16", HEX16), ("hex12", HEX12), ("ipv6", IPV6), ("ipv4", IPV4)]
+                 ("enx", ENX), ("hex16", HEX16), ("hex12", HEX12), ("ipv6", IPV6), ("ipv4port", IPV4_PORT), ("ipv4", IPV4)]
         parts.append(("hexdump", HEXDUMP))
         parts.append(("label", r"(?P<lead>(?<![A-Za-z0-9])(?:" + "|".join(LABEL_VALUES) + r")[ \t]*[:=][ \t]*\"?)(?P<lval>[^\"\r\n]*?)(?=\"?[ \t]*(?:\r?\n|$))"))
         for kind in ("serial", "name", "ssid", "user", "desc"):
@@ -273,10 +282,12 @@ class Anonymizer:
         """Learn MACs (for bare-hex forms), version numbers (kept as they are) and the IPv4 host addresses."""
         for match in re.finditer(IPV4, text):
             self._ipv4_seen.add(match[0])
+        for match in re.finditer(IPV4_PORT, text):
+            self._ipv4_seen.add(match[0].rsplit(".", 1)[0])
         for pattern in (MAC_COLON, MAC_DASH, MAC_DOT):
             for match in re.finditer(pattern, text):
                 self._known_macs.add(re.sub(r"[:.\-]", "", match[0]).lower())
-        for match in re.finditer(r"(?i)\b(?:version|ver|release|build|bootrom|img|fw|firmware|rom|loader)\b[^0-9\n]{0,24}(\d+(?:\.\d+){3})", text):
+        for match in re.finditer(r"(?i)\b(?:version|sion|ver|release|build|bootrom|img|fw|firmware|rom|loader)\b[^0-9\n]{0,24}(\d+(?:\.\d+){3})", text):
             self.keep.add(match[1])
         for match in re.finditer(r"(?mi)^[ \t]*System Type[ \t]*:[ \t]*(\S+)[ \t]*$", text):
             self.models.add(match[1].lower())       # a host named like its model: the model stays readable
@@ -300,6 +311,10 @@ class Anonymizer:
             self.add("name", match[1])
         for name in self._ios_hostnames(text):
             self.add("name", name)
+        for index, width in self._neighbor_cells(text):
+            cell = text.splitlines()[index][:width].strip()
+            if not self._is_mac_text(cell):                                     # a chassis-id MAC is not a name
+                self.add("name", cell)                                          # show lldp neighbors (IOS)
         lines = text.splitlines()
         for number, line in enumerate(lines):
             if re.search(r"\bSystem Name\s*$", line) and number + 2 < len(lines):      # LLDP summary table
@@ -357,12 +372,12 @@ class Anonymizer:
                 return old
             new = self._format_mac(self._mac(old.lower()), old)
         elif kind == "ipv4":
-            octets = [int(part) for part in old.split(".")]
-            if any(part > 255 for part in octets) or any(len(p) > 1 and p.startswith("0") for p in old.split(".")):
+            new = self._host_or_same(old, text, match.start())
+        elif kind == "ipv4port":
+            address, port = old.rsplit(".", 1)
+            if int(port) > 65535:
                 return old
-            if old in self.keep or self._not_host(octets, old, text, match.start()):
-                return old
-            new = self._ipv4(old)
+            new = self._host_or_same(address, text, match.start()) + "." + port
         elif kind == "ipv6":
             try:
                 ipaddress.IPv6Address(old.split("%")[0])
@@ -381,6 +396,14 @@ class Anonymizer:
             else:
                 new = self._word(kind, old, pattern)
         return new
+
+    def _host_or_same(self, old: str, text: str, start: int) -> str:
+        octets = [int(part) for part in old.split(".")]
+        if any(part > 255 for part in octets) or any(len(p) > 1 and p.startswith("0") for p in old.split(".")):
+            return old
+        if old in self.keep or self._not_host(octets, old, text, start):
+            return old
+        return self._ipv4(old)
 
     @staticmethod
     def _format_mac(digits: str, original: str) -> str:
@@ -430,12 +453,45 @@ class Anonymizer:
                 lines[index] = lines[index][:start] + new + lines[index][end:]
         return "".join(lines)
 
+    @staticmethod
+    def _is_mac_text(value: str) -> bool:
+        return any(re.fullmatch(p, value) for p in (MAC_COLON, MAC_DASH, MAC_DOT))
+
+    @staticmethod
+    def _neighbor_cells(text: str):
+        """(line index, column width) of each Device ID cell in an IOS/IOS XE `show lldp neighbors` table."""
+        lines = text.splitlines()
+        number = 0
+        while number < len(lines):
+            header = re.match(r"Device ID[ \t]+(?=Local Intf\b)", lines[number])
+            number += 1
+            if header:
+                width = header.end()
+                while number < len(lines) and lines[number].strip():
+                    if len(lines[number]) > width and lines[number][:width].strip():
+                        yield number, width
+                    number += 1
+
+    def _neighbor_columns(self, text: str) -> str:
+        """Device ID cells keep the column width; a full-width cell touches the next column."""
+        lines = text.splitlines(keepends=True)
+        for index, width in self._neighbor_cells(text):
+            value = lines[index][:width].rstrip()
+            if self._is_mac_text(value):
+                continue            # chassis-id MAC: the MAC mapping replaces it, same as in the detail output
+            if not PLACEHOLDER.fullmatch(value):
+                new = self._word("name", value, "host{:02d}")
+                lines[index] = new.ljust(width) + lines[index][width:] if len(new) < width else \
+                    new[:width - 1] + " " + lines[index][width:]
+        return "".join(lines)
+
     def text(self, text: str) -> str:
         text = ZONEFLEX_SNMP_PRIVATE.sub(r"\1[REDACTED]", text)
         text = ZONEFLEX_NTP_NAME.sub(self._zoneflex_ntp_name, text)
         self.prime(text)
         self._compile()     # priming may have added names (SysName) that must go everywhere
         text = self._name_columns(text)
+        text = self._neighbor_columns(text)
         out, position = [], 0
         for match in self._regex.finditer(text):
             start, end = match.span()
@@ -553,6 +609,13 @@ class Anonymizer:
             link_local = address in ipaddress.IPv6Network("fe80::/10") and int(address) & ((1 << 64) - 1) <= 0xFFFF
             if not (documentation or link_local or address.is_multicast or address.is_unspecified or address.is_loopback):
                 found.append("ipv6 " + match[0])
+        for match in re.finditer(IPV4_PORT, text):
+            octets = [int(p) for p in match[0].split(".")[:4]]
+            address = match[0].rsplit(".", 1)[0]
+            if any(p > 255 for p in octets) or address in self.keep or address.rsplit(".", 1)[0] in DOC_NETS \
+                    or self._not_host(octets, address, text, match.start()):
+                continue
+            found.append("ipv4 " + address)
         for match in re.finditer(IPV4, text):
             octets = [int(p) for p in match[0].split(".")]
             if any(p > 255 for p in octets) or match[0] in self.keep:

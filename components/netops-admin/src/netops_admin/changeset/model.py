@@ -136,6 +136,10 @@ def inverse(device, request, plan, before_text):
         batch, predicted = engine.build_batch(
             device.platform, before_text.encode("utf-8"), request, plan["firmware"], device.protected,
             device=device.name, manual_policy_uuid=manual_policy_uuid)
+        if engine.SECURITY_MODES in plan:
+            # the approved plan binds the admin_gate mode of its preview (execute.gate_plan); the rebuilt one too
+            batch = dict(batch, **{engine.SECURITY_MODES: plan[engine.SECURITY_MODES]})
+            batch["plan_sha256"] = engine.plan_digest(batch)
         if batch["plan_sha256"] != plan["plan_sha256"]:
             raise Rejected(["the original batch prediction did not match"])
         returned, _ = engine.build_batch(

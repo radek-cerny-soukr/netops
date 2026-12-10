@@ -75,12 +75,22 @@ class _Observations:
         with self.lock:
             return (self.targets.get(target) or {}).get("device_version")
 
+    def settled(self, target, observed):
+        """The observation compared again with the model that a model-only read (show switch) named afterwards:
+        a Switch Engine build is tested on named models only, and show version names none."""
+        model = self.models.get(target)
+        if (observed["status"] == tested.UNTESTED and observed["model"] is None and model is not None
+                and observed["platform"] in _MODEL_COMMANDS):
+            return tested.device_firmware(observed["platform"], observed["device_version"], model) or observed
+        return observed
+
     def append(self, result):
         if not isinstance(result, dict):
             return result
         with self.lock:
+            settled = ((target, self.settled(target, observed)) for target, observed in self.targets.items())
             warnings = [_warning(target, observed, self.models.get(target))
-                        for target, observed in self.targets.items() if observed["status"] != tested.TESTED]
+                        for target, observed in settled if observed["status"] != tested.TESTED]
         return {**result, "warnings": [*result.get("warnings", ()), *warnings]} if warnings else result
 
 

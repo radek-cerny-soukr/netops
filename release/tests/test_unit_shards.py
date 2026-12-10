@@ -37,17 +37,29 @@ JOB_MAX_SECONDS = {
 # Jobs that the 1.0.18 redesign added or changed have no Jobs API samples of their
 # current form before the first 1.0.18 candidate; their timeouts come from estimates
 # in seconds (the push unit shard from that candidate's measurement):
-# timeout = max(5, ceil(1.5 x estimate / 60)) minutes.
+# timeout = max(5, ceil(1.5 x estimate / 60)) minutes, for the unit shard jobs (push, pull request
+# and manual) max(5, ceil(UNIT_TIMEOUT_FACTOR x estimate / 60)) minutes.
 # - gates 1.5 min, build without the installed unit tests 4 min and tooling per test
 #   directory 5 min (estimates of the redesign);
-# - unit per shard on push: 497 s, the longest amd64 unit shard measured on the first
-#   1.0.18 candidate (Actions CI run 47950490281, shards 460-497 s);
+# - unit per shard on push: 304 s for eight shards, 55 s job overhead plus the longest estimate of
+#   release/unit_shards.py --check (249 s, CI seconds: module durations measured on a reference workstation times
+#   0.91, the redaction corpus partition 0.91 x (66 + 1580 / 8) s, plus the serial module).
+#   A 1.0.18 release candidate (a five-shard CI run, jobs 424-481 s) spent at most
+#   55 s of a unit job outside "Run the installed product unit tests" (checkout, image build,
+#   selftest) and at most 426 s in that step; the same split simulated with the module durations
+#   measured on the workstation gives 468 s for its longest shard (0.91 = 426 / 468);
 # - a manual CI run keeps the whole redaction corpus in shard 1: 1091 s measured for
 #   that shard with three shards, at most 226 s for a shard without the corpus;
-# - arm64 unit shards: the amd64 estimates times the arm64/amd64 ratio of the whole
-#   installed unit suite in the candidate build before the redesign (1932/1669 s).
-ARM64_UNIT_RATIO = 1932 / 1669
-UNIT_SHARD_SECONDS = {"push": 497, "manual with the corpus": 1091, "manual": 226}
+# - arm64 unit shards: the amd64 estimates times the arm64/amd64 ratio of the unit test steps of
+#   the same commit, that 1.0.18 release candidate (release candidate run unit-arm64 1-5, 1874 s,
+#   against the CI run unit 1-5, 1994 s).
+# UNIT_TIMEOUT_FACTOR 2.0: the timeout of a unit shard guards against a hung job and must not stop
+# a healthy run on a slow runner. The unit shards of the 1.0.18 candidates varied by up to 1.6x
+# between runners of one run (candidate 2: 687 s against a median of about 430 s) and candidate 1
+# failed on the unit shard timeout; 2.0 covers that spread with a reserve.
+UNIT_TIMEOUT_FACTOR = 2.0
+ARM64_UNIT_RATIO = 1874 / 1994
+UNIT_SHARD_SECONDS = {"push": 304, "manual with the corpus": 1091, "manual": 226}
 
 
 def unit_estimates(job, shards, ratio=1.0):
@@ -66,8 +78,8 @@ def job_estimate_seconds(shards):
     }
 
 
-def estimated_timeout(seconds):
-    return max(5, math.ceil(1.5 * seconds / 60))
+def estimated_timeout(seconds, factor=1.5):
+    return max(5, math.ceil(factor * seconds / 60))
 
 
 def workflow_text():
@@ -423,7 +435,9 @@ class Workflow(unittest.TestCase):
             if workflow == "ci":
                 # One 5 s sample; the floor covers artifact retrieval and check publishing.
                 expected["report"] = 5
-            expected.update({key: estimated_timeout(seconds) for key, seconds in estimates[workflow].items()})
+            expected.update({key: estimated_timeout(seconds, UNIT_TIMEOUT_FACTOR if key.split("/")[0] == UNIT_JOBS[workflow]
+                                                    else 1.5)
+                             for key, seconds in estimates[workflow].items()})
             self.assertEqual(set(jobs), {key.split("/")[0] for key in expected})
             for job, body in jobs.items():
                 with self.subTest(workflow=workflow, job=job):

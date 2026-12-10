@@ -1,6 +1,8 @@
-# Tagged VLAN on four isolated trunks: ExtremeXOS, IOS XE, EOS and Junos
+# Tagged VLAN on four isolated trunks: Extreme Switch Engine (EXOS), IOS XE, EOS and Junos
 
-A development build of NetOps 1.0.14 verified this four-switch tagged-VLAN changeset and its reverse-order undo on ExtremeXOS VM 33.6.1.14, IOL-L2 XE 17.18.2, cEOSLab 4.36.1F and vJunos-switch 26.2R1.7. See the [live acceptance](../verified-support.md#live-acceptance-of-admin-in-netops-1014).
+<a name="tagged-vlan-on-four-isolated-trunks-extremexos-ios-xe-eos-and-junos"></a>
+
+A development build of NetOps 1.0.14 verified this four-switch tagged-VLAN changeset and its reverse-order undo on EXOS-VM 33.6.1.14, IOL-L2 XE 17.18.2, cEOSLab 4.36.1F and vJunos-switch 26.2R1.7. See the [live acceptance](../verified-support.md#live-acceptance-of-admin-in-netops-1014).
 
 One changeset adds one new tagged VLAN to one prepared, isolated trunk port on each of four lab switches. Each step adds only the new tag. The native VLAN, PVID, mode and existing members stay unchanged. The changeset has four steps and one shared return.
 
@@ -15,7 +17,7 @@ Admin refuses before any write when it detects one of these cases. A used VID or
 
 | Step | Platform | Baseline of the port | Request (lists are complete) |
 | --- | --- | --- | --- |
-| 1 | ExtremeXOS | Only the existing VLAN tagged, no untagged VLAN | `vlan` create `<name>`: `tag <vid>`, `tagged-ports ["<port>"]` |
+| 1 | Extreme Switch Engine (EXOS) | Only the existing VLAN tagged, no untagged VLAN | `vlan` create `<name>`: `tag <vid>`, `tagged-ports ["<port>"]` |
 | 2 | IOS XE, VTP Transparent | Static dot1q trunk, explicit allowed `<existing>`, native 1 | `batch`: `vlan` create `<vid>` with `name <name>`, then `vlan-membership` update `<port>` with `allowed-vlans "<existing>,<vid>"` and `endpoint_impact <port>` |
 | 3 | EOS | Static trunk, explicit allowed `<existing>`, native 1 | `batch`: `vlan` create `<vid>` with `name <name>`, then `vlan-membership` update `<port>` with `allowed-vlans "<existing>,<vid>"` and `endpoint_impact <port>` |
 | 4 | Junos | Trunk unit with only the explicit member `<existing-name>`, no native and no voice VLAN | `batch`: `vlan` create `<vid>` with `name <name>`, then `vlan-membership` update `<port>` with `trunk-vlans ["<existing-name>","<name>"]` |
@@ -24,7 +26,7 @@ Admin refuses before any write when it detects one of these cases. A used VID or
 
 Use a new ID of the form `<scenario>-<YYYYMMDDHHMM>-<n>`. Preview the changeset, review the predicted state of every step and approve `changeset_sha256`. Apply with that hash. Each batch creates the VLAN before it extends the membership.
 
-After apply, compare the predicted state with the configuration readback on every switch. Normalize the documented port alias, VLAN name to VID mapping and list order, including IOS XE and EOS ranges. Only the new tagged VLAN may be added. Record the save result of every step separately from the active configuration hashes. On ExtremeXOS, also confirm a prompt without the unsaved marker.
+After apply, compare the predicted state with the configuration readback on every switch. Normalize the documented port alias, VLAN name to VID mapping and list order, including IOS XE and EOS ranges. Only the new tagged VLAN may be added. Record the save result of every step separately from the active configuration hashes. On Switch Engine, also confirm a prompt without the unsaved marker.
 
 A result other than a clean `confirmed` stops the run. Record the stopped step, its operation ID and reason code, and write nothing more without an instruction.
 

@@ -90,7 +90,10 @@ class ReleasedApi(unittest.TestCase):
                  if kind == "added" and tool.startswith("admin_")}
         self.assertEqual(set(unslotted), set(released) | added)
         changes = api_compare.compare({"api": released}, {"api": unslotted})
-        allowed = declared("1.0.13", "1.0.14") | declared("1.0.14", "1.0.15") | declared("1.0.15", "1.0.16")
+        # every later definition change of an Admin tool is declared too (1.0.19: admin_gate of admin_schema_*)
+        allowed = set().union(*(declared(old, new) for old, new in (
+            ("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"),
+            ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"))))
         rows = api_compare.check_declaration(changes, allowed, "declaration")
         self.assertEqual([row for row in rows if row[0] == "FAIL"], [])
         self.assertEqual(api_compare.digest(api_compare.registrations(source)),
@@ -108,7 +111,7 @@ class ReleasedApi(unittest.TestCase):
     def test_registered_tool_descriptions_match_latest_declarations(self):
         tree = Tree(ROOT)
         expected = {}
-        for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18")):
+        for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19")):
             path = ROOT / "release" / "acceptance" / f"api-changes-{old}-{new}.json"
             self.assertTrue(path.is_file(), path)
             entries, problems, _ = load_api_changes(path, {"FROM_VERSION": old, "TO_VERSION": new})
@@ -155,6 +158,19 @@ class ReleasedApi(unittest.TestCase):
         self.assertIn(("FAIL", "audit_status definition is not declared in api-changes-1.0.12-1.0.13.json"), rows)
         self.assertEqual(api_compare.check_declaration(changes, None, "x.json")[0][0], "FAIL")
         self.assertEqual(api_compare.check_declaration([], None, "x.json"), [])
+
+    def test_definition_or_response_without_keys_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            for kind in ("definition", "response"):
+                path = Path(temporary) / (kind + ".json")
+                path.write_text(json.dumps({"from": "1.0.0", "to": "1.0.1", "changes": [
+                    {"tool": "admin_apply", "kind": kind, "reason": "behaviour only"}]}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "invalid item admin_apply " + kind):
+                    api_compare.declaration(None, str(path), "1.0.0", "1.0.1")
+                path.write_text(json.dumps({"from": "1.0.0", "to": "1.0.1", "changes": [
+                    {"tool": "admin_apply", "kind": kind, "reason": "new key",
+                     "added_keys": {"/x": {"sha256": "0" * 64}}}]}), encoding="utf-8")
+                self.assertIn((("admin_apply", kind)), api_compare.declaration(None, str(path), "1.0.0", "1.0.1")[1])
 
     def test_declared_change_without_source_change_is_information(self):
         rows = api_compare.check_declaration([], {("network_overview", "added")}, "d.json")
@@ -360,7 +376,8 @@ class SourceTree(unittest.TestCase):
         declaration = self.repo / "release" / "acceptance" / "api-changes-1.0.13-1.0.13.json"
         declaration.parent.mkdir(parents=True)
         declaration.write_text(json.dumps({"from": "1.0.13", "to": "1.0.13", "changes": [
-            {"tool": "helper_status", "kind": "definition", "reason": "Accept verbose."}]}))
+            {"tool": "helper_status", "kind": "definition", "reason": "Accept verbose.",
+             "added_keys": {"/inputSchema/properties/verbose": {"sha256": "0" * 64}}}]}))
         proc = subprocess.run(args + ["--enforce"], capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("api_compare=PASS", proc.stdout)

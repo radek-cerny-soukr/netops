@@ -1,0 +1,15 @@
+config system interface
+    edit "LTE-OP1"
+        set vdom "root"
+        set mode dhcp
+        set type fext-wan
+        set description "LTE operator 1 of FEX-1 FXE11FTQ00000001"
+        set alias "FEX-1-LTE"
+        set monitor-bandwidth enable
+        set role wan
+        set snmp-index 17
+        set defaultgw disable
+        set dns-server-override disable
+        set mtu-override enable
+    next
+end

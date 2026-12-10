@@ -16,6 +16,7 @@ from fastmcp.exceptions import NotFoundError
 from fastmcp.server.middleware import Middleware
 from mcp.shared.exceptions import MCPError
 from fastmcp.tools import Tool, ToolResult
+from netops_core import security_modes
 from mcp.types import ContentBlock, TextContent
 from pydantic import TypeAdapter
 from starlette.responses import JSONResponse
@@ -45,6 +46,10 @@ CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology"
 MAX_PROGRESS_EVENTS = 64
 PROGRESS_SINK = contextvars.ContextVar("netops_progress_sink", default=None)
 AUDITOR_GRANT = contextvars.ContextVar("netops_auditor_grant", default=None)
+# The security modes input of the current tools/call for the Admin worker (netops_admin.gate): the validated
+# document of security-modes.json, the problem of an unusable file and the client header. The Admin user cannot read
+# the private gateway file and resolves each device it touches with the Core functions.
+ADMIN_SECURITY_MODES = contextvars.ContextVar("netops_admin_security_modes", default=None)
 LOGGER = logging.getLogger(__name__)
 
 def _tool_request(scope, body):
@@ -59,6 +64,128 @@ def _tool_request(scope, body):
             and isinstance(params.get("name"), str)):
         return message
     return None
+
+
+def modes_target(request):
+    """Target or device that a tools/call names (None: the instance-wide mode applies)."""
+    arguments = request["params"].get("arguments") if request is not None else None
+    if not isinstance(arguments, dict):
+        return None
+    for key in ("target", "device"):
+        if isinstance(arguments.get(key), str):
+            return arguments[key]
+    nested = arguments.get("arguments")
+    if isinstance(nested, dict) and isinstance(nested.get("device"), str):
+        return nested["device"]
+    return None
+
+
+# Admin tools with the optional parameter admin_gate (admin_submit: in its arguments)
+ADMIN_GATE_TOOLS = frozenset({"admin_preview", "admin_apply", "admin_schema_preview", "admin_schema_apply",
+                              "admin_submit"})
+
+
+def requested_modes(request, modes):
+    """The modes of the answer with the admin_gate parameter of the call applied as Admin applies it: enforce can
+    only make the mode stricter (admin_gate_source: request)."""
+    params = request["params"] if request is not None else {}
+    arguments = params.get("arguments")
+    if params.get("name") not in ADMIN_GATE_TOOLS or not isinstance(arguments, dict):
+        return modes
+    value = arguments.get("admin_gate")
+    nested = arguments.get("arguments")
+    if value is None and params["name"] == "admin_submit" and isinstance(nested, dict):
+        value = nested.get("admin_gate")
+    strictest = security_modes.AXES["admin_gate"][0]
+    if value == strictest and modes.get("admin_gate") != strictest:
+        return {**modes, "admin_gate": strictest, "admin_gate_source": "request"}
+    return modes
+
+
+def _structured_text(text, structured):
+    """The text block with the security modes inserted, when the block is the JSON form of structured."""
+    body = text.rstrip()
+    if not (body.startswith("{") and body.endswith("}")):
+        return None
+    try:
+        value = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    if value != structured:
+        return None
+    return value
+
+
+def with_security_modes(message, modes):
+    """Add the security_modes field to one JSON-RPC response: to error.data of an error; to the
+    structuredContent object of a result and to the text block that carries its JSON form, otherwise as an
+    extra text block. Other text (device output) is never changed. Returns whether the message changed."""
+    if not isinstance(message, dict):
+        return False
+    error = message.get("error")
+    if isinstance(error, dict):
+        data = error.get("data")
+        if data is None:
+            error["data"] = data = {}
+        if not isinstance(data, dict):
+            return False
+        data["security_modes"] = modes
+        return True
+    result = message.get("result")
+    if not isinstance(result, dict):
+        return False
+    structured = result.get("structuredContent")
+    content = result.get("content")
+    field = json.dumps(modes, separators=(",", ":"), ensure_ascii=False)
+    matched = None
+    if isinstance(structured, dict) and isinstance(content, list):
+        for block in content:
+            if (isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+                    and _structured_text(block["text"], structured) is not None):
+                matched = block
+                break
+    if isinstance(structured, dict):
+        structured["security_modes"] = modes
+    if matched is not None:
+        text = matched["text"]
+        body = text.rstrip()
+        insert = ('"security_modes":' if body == "{}" or body[:-1].rstrip().endswith("{") else ',"security_modes":') + field
+        matched["text"] = body[:-1] + insert + "}" + text[len(body):]
+    elif isinstance(content, list):
+        content.append({"type": "text", "text": '{"security_modes":' + field + "}"})
+    elif not isinstance(structured, dict):
+        return False
+    return True
+
+
+def decorated_response(emitted, raw_response, modes):
+    """Buffered response events and body with the security modes added (unchanged if not JSON-RPC)."""
+    try:
+        message = json.loads(raw_response)
+    except (ValueError, RecursionError):
+        return emitted, raw_response
+    if not with_security_modes(message, modes):
+        return emitted, raw_response
+    body = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode()
+    events = []
+    for event in emitted:
+        if event["type"] == "http.response.start":
+            headers = [(name, str(len(body)).encode() if name.lower() == b"content-length" else value)
+                       for name, value in event.get("headers", [])]
+            events.append({**event, "headers": headers})
+    events.append({"type": "http.response.body", "body": body, "more_body": False})
+    return events, body
+
+
+def modes_refusal(body, problem, modes):
+    """JSON-RPC error for a client header that asks to relax a security mode."""
+    try:
+        message = json.loads(body)
+    except (ValueError, RecursionError):
+        message = None
+    identifier = message.get("id") if isinstance(message, dict) else None
+    return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": problem, "data": {
+        "category": "invalid_params", "field": security_modes.HEADER_NAMES["admin_gate"], "security_modes": modes}}}
 
 
 def progress_request(scope, body, *, request=None):
@@ -143,8 +270,19 @@ SCHEMA_LIMITS = {"minimum": "is at least {}", "maximum": "is at most {}", "minIt
                  "maxItems": "holds at most {} items", "minLength": "holds at least {} characters",
                  "maxLength": "holds at most {} characters", "uniqueItems": "holds distinct items", "enum": "is one of {}"}
 
+ADMIN_GATE_HINT = ("admin_gate accepts only enforce; relaxing it is operator-only: docker compose exec netops netops "
+                   "mode set --admin-gate warn [--device NAME] --reason \"...\" or netops mode accept-firmware")
+
+
+def relaxes_admin_gate(error):
+    """A schema error of the admin_gate parameter (also in arguments of admin_submit): only enforce is accepted."""
+    return "admin_gate" in [str(part) for part in error.absolute_path]
+
+
 def schema_hint(field, error):
     # Repeats the published limit of the field, never the refused value.
+    if relaxes_admin_gate(error):
+        return ADMIN_GATE_HINT
     if error.validator not in SCHEMA_LIMITS:
         return "Use the required fields and types shown by tools/list"
     limit = error.validator_value
@@ -162,6 +300,8 @@ class RemoteTool(Tool):
             raise RoleUnavailable("Tool schema could not be validated; no automatic retry") from None
         if error is not None:
             message = "Tool arguments do not match tools/list inputSchema"
+            if relaxes_admin_gate(error):
+                message += "; " + ADMIN_GATE_HINT
             if error.validator == "required" and isinstance(error.instance, dict):
                 missing = [name for name in error.validator_value if name not in error.instance]
                 message += "; missing required fields: " + ", ".join(missing)
@@ -173,6 +313,9 @@ class RemoteTool(Tool):
             return ToolResult(content=[TextContent(type="text", text=json.dumps(payload))], is_error=True)
         sink = PROGRESS_SINK.get() if self.role == "helper" and self.name in PROGRESS_TOOLS else None
         message = {"action": "call", "name": self.name, "arguments": arguments}
+        admin_modes = ADMIN_SECURITY_MODES.get() if self.role == "admin" else None
+        if admin_modes is not None:
+            message["security_modes"] = admin_modes
         if authorization is not None:
             key, grant = authorization
             message["auditor_grant"] = {"caller": grant.caller, "profile": grant.profile, "collect": grant.collect}
@@ -405,6 +548,16 @@ class AuditBoundary:
         self.waiting = 0
         self.no_waiters = asyncio.Event()
         self.no_waiters.set()
+        self.security_modes = security_modes.Store(STATE / "gateway", UIDS["gateway"])
+
+    async def modes(self, target=None, header=None):
+        # Read for each request: a change of security-modes.json applies without a restart.
+        return await asyncio.to_thread(self.security_modes.resolve, target, header)
+
+    async def admin_modes(self, header=None):
+        """The input of the Admin gate for this request (ADMIN_SECURITY_MODES)."""
+        config = await asyncio.to_thread(self.security_modes.current)
+        return {"document": config.document, "error": config.error, "header": dict(header or {})}
 
     def token(self):
         return read_private(STATE / "gateway" / "token", 256, UIDS["gateway"]).decode().strip()
@@ -642,6 +795,19 @@ class AuditBoundary:
                 await self.audit.record("response", response, correlation, secret_values=(original_token,), status=200, heavy=False)
                 await JSONResponse(response)(scope, receive, send)
                 return
+            request = _tool_request(scope, body)
+            modes = None
+            if scope["path"] == "/mcp" and scope["method"] == "POST":
+                try:
+                    header_modes = security_modes.requested(header_pairs)
+                except security_modes.ConfigError as problem:
+                    response = modes_refusal(body, str(problem), await self.modes(modes_target(request)))
+                    await self.audit.record("response", response, correlation, secret_values=(original_token,), status=200, heavy=False)
+                    await JSONResponse(response)(scope, receive, send)
+                    return
+                if request is not None:
+                    modes = requested_modes(request, await self.modes(modes_target(request), header_modes))
+                    ADMIN_SECURITY_MODES.set(await self.admin_modes(header_modes))
             if large_request(scope) and await client_gone(receive):
                 await self.audit.record("client_disconnect", {"phase": "before_dispatch", "complete_body": True, "received_bytes": len(body), "operation_executed": False}, correlation, heavy=False)
                 await self.audit.record("connection_end", {"delivery": "not_started"}, correlation, heavy=False)
@@ -662,7 +828,6 @@ class AuditBoundary:
                     delivered = True
                     return {"type": "http.request", "body": bytes(body), "more_body": False}
                 return await dispatch_receive()
-            request = _tool_request(scope, body)
             asked = progress_request(scope, body, request=request)
             overview_call = request is not None and request["params"]["name"] in CANCELLABLE_TOOLS
             dispatch_receive = receive
@@ -670,6 +835,8 @@ class AuditBoundary:
             async def refuse_streamed(message):
                 # The 200 and the event stream are already on the wire: the outcome is the last event.
                 response = {"jsonrpc": "2.0", "id": asked[0], "error": message}
+                if modes is not None:
+                    with_security_modes(response, modes)
                 response_headers = {}
                 for name, value in STREAM_HEADERS:
                     response_headers.setdefault(name.decode("latin-1").lower(), []).append(value.decode("latin-1"))
@@ -749,9 +916,14 @@ class AuditBoundary:
             if streamed:
                 # The stream already carries its 200 and headers; the audit records the event that is really delivered.
                 message = streamed_result(status, raw_response, asked[0])
+                if modes is not None:
+                    with_security_modes(message, modes)
                 delivery = [{"type": "http.response.body", "body": server_event(message), "more_body": True}]
                 raw_response, status = json.dumps(message, separators=(",", ":")).encode(), 200
                 starts = [{"type": "http.response.start", "status": 200, "headers": STREAM_HEADERS}]
+            elif modes is not None:
+                delivery, raw_response = decorated_response(emitted, raw_response, modes)
+                starts = [event for event in delivery if event["type"] == "http.response.start"]
             response_headers = {}
             for event in starts:
                 for name, value in event.get("headers", []):

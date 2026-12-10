@@ -1,0 +1,48 @@
+{
+    "ipv6-nd-information" : [
+    {
+        "attributes" : {"xmlns" : "http://xml.juniper.net/junos/26.2R0/junos-ipv6-nd", 
+                        "junos:style" : "normal"
+                       }, 
+        "ipv6-nd-entry" : [
+        {
+            "ipv6-nd-neighbor-address" : [
+            {
+                "data" : "2001:db8:20::99"
+            }
+            ], 
+            "ipv6-nd-neighbor-l2-address" : [
+            {
+                "data" : "00:00:5e:00:53:b6"
+            }
+            ], 
+            "ipv6-nd-state" : [
+            {
+                "data" : "stale"
+            }
+            ], 
+            "ipv6-nd-expire" : [
+            {
+                "data" : "1178"
+            }
+            ], 
+            "ipv6-nd-isrouter" : [
+            {
+                "data" : "no"
+            }
+            ], 
+            "ipv6-nd-issecure" : [
+            {
+                "data" : "no"
+            }
+            ], 
+            "ipv6-nd-interface-name" : [
+            {
+                "data" : "irb.20 [ge-0/0/1.0]"
+            }
+            ]
+        }
+        ]
+    }
+    ]
+}

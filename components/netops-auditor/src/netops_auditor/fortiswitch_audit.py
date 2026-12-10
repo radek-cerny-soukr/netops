@@ -360,12 +360,18 @@ def _lldp(lines, serial):
         index += 1
         cells = [line[start:end].strip() for start, end in zip(starts, starts[1:] + [len(line)])]
         port, status, device, ttl, capability, med, port_id = cells
-        if (not port or " " in port or port in rows or status not in ("Up", "Down") or not device
+        if (not port or " " in port or status not in ("Up", "Down") or not device
                 or not (ttl == "-" or ttl.isdigit()) or not (capability == "-" or LLDP_CAPABILITY.fullmatch(capability))
                 or not med or " " in med or not port_id):
             return None
-        rows[port] = {"up": status == "Up", "device": device, "ttl": ttl, "capability": capability,
-                      "med": med, "port_id": port_id}
+        # A port prints one row per LLDP neighbour (a host with virtual machines behind one port lists two). The
+        # rows of one port print the same port status, and a row without a neighbour ("-") is the only row of its
+        # port; anything else is not the documented table.
+        neighbors = rows.setdefault(port, [])
+        if neighbors and (neighbors[0]["up"] != (status == "Up") or device == "-" or neighbors[0]["device"] == "-"):
+            return None
+        neighbors.append({"up": status == "Up", "device": device, "ttl": ttl, "capability": capability,
+                          "med": med, "port_id": port_id})
     # The table ends at its first blank line; a row after it would be silently lost.
     if any(line.strip() for line in lines[index:]) or not rows:
         return None

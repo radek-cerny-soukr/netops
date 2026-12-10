@@ -59,8 +59,8 @@ ACCOUNT_LIST_PLATFORMS = ("exos", "eos", "ios", "iosxe", "nxos", "junos")
 # platforms whose snapshot does not name the full firmware: the device entry states it and the prechecks compare it
 # with the live show version (Junos names it in the "set version" line of its snapshot)
 FIRMWARE_PLATFORMS = ("exos", "ios", "iosxe", "fabric_engine")
-PLATFORM_NAMES = {"exos": "ExtremeXOS", "eos": "EOS", "ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "nxos": "NX-OS",
-                  "junos": "Junos", "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine",
+PLATFORM_NAMES = {"exos": "Switch Engine", "eos": "EOS", "ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "nxos": "NX-OS",
+                  "junos": "Junos", "ruckus": "Ruckus Unleashed", "fabric_engine": "Fabric Engine",
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 # Junos commits the change with "commit confirmed 10" (the timer of the safeguard restarts with every commit
 # confirmed, so the change commit carries the same minutes); a commit took up to 150 s on the measured vJunos, so the
@@ -340,7 +340,7 @@ def _device(name, data) -> Device:
              "admin and user"
              % name,
              field='config.devices[].managed_accounts', code='distinct-names')
-    _require(data["platform"] == "exos" or not managed, "device %s: managed_accounts is an ExtremeXOS field" % name,
+    _require(data["platform"] == "exos" or not managed, "device %s: managed_accounts is an Extreme Switch Engine (EXOS) field" % name,
              field='config.devices[].managed_accounts', code='managed-accounts')
     check_address = data.get("check_address")
     if check_address is not None:

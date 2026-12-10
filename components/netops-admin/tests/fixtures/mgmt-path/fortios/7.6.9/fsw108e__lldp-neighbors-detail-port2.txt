@@ -1,0 +1,11 @@
+
+Vdom: root
+Managed Switch : S108ENTQ00000001	0
+
+Capability codes:
+	R:Router, B:Bridge, T:Telephone, C:DOCSIS Cable Device
+	W:WLAN Access Point, P:Repeater, S:Station, O:Other
+
+MED TLV Capability codes:
+	C:Capabilities, P:Network Policies, L:Location, S:MDI PSE
+	D:MDI PD, I:Inventory

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from netops.files import write_private
 from netops_core.sftp import FABRIC_ENGINE_CONFIG_PATH
 
+from . import gate
 from . import backup_fabric_engine as archive
 from . import backup
 from .errors import Rejected, redaction_changed
@@ -149,6 +150,16 @@ def run(device, credential, source, candidate, *, expected_plan_sha256=None, col
         raise _reject("fabric_engine_restore_request_invalid", "The confirmation is not a plan SHA-256")
     saved = _saved_startup(source, load)
     current = collect(device, credential)
+    # admin_gate: a backup of the build the switch runs is not gated; a backup of another build goes through the gate
+    # first, and if the gate lets it pass, _require_same_device still refuses it: a restore needs the exact build
+    try:
+        gate.decide(gate.restore_kind(saved.identity.build, current.identity.build),
+                    current.identity.firmware_support(), platform="fabric_engine",
+                    device=getattr(device, "name", None), preview=expected_plan_sha256 is None)
+    except gate.Refused as refused:
+        return gate.refused_reply(refused, action="restore", candidate=candidate,
+                                  version=current.identity.version, build=current.identity.build,
+                                  backup_build=saved.identity.build)
     _require_same_device(current, saved)
     if not _matches(current.running, current.startup):
         raise _reject("fabric_engine_restore_unsaved_changes", "Running and active startup configurations differ")

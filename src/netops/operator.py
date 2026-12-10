@@ -948,7 +948,23 @@ def _exception_outcome(outcome, error):
         outcome["exception"] = type(error).__name__
 
 
+def admin_security_modes():
+    """The security modes input of the Admin operator command (netops_admin.gate), read as root before the demotion:
+    the Admin user cannot read the private gateway file. A file change without an audit record is recorded first
+    (security_modes.Store); an unusable file is passed as its problem, so Admin applies the default mode."""
+    from netops_core import security_modes
+    try:
+        config = security_modes.Store(STATE / "gateway", UIDS["gateway"]).current()
+        value = {"document": config.document, "error": config.error}
+    except (OSError, ValueError) as error:
+        value = {"error": "the security modes could not be read (" + type(error).__name__ + ")"}
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
 def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
+    if role == "admin":
+        from netops_admin.gate import ENVIRONMENT
+        os.environ[ENVIRONMENT] = admin_security_modes()
     if shared_target_lock:
         demote(UIDS[role], target_lock=True)
     else:
@@ -960,7 +976,7 @@ def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
         from netops_admin.cli import main
         state_commands = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",
                           "pool-member", "pool-member-add", "pool-member-remove", "certificate-import",
-                          "restore-lab-measurement-state", "exos-restore", "exos-maintenance"}
+                          "restore-lab-measurement-state", "exos-restore", "exos-maintenance", "port-bounce", "poe-cycle"}
         if arguments and arguments[0] in state_commands:
             arguments = [arguments[0], "--config", str(STATE / role / "config.json"), *arguments[1:]]
         return main(arguments, require_export=False)

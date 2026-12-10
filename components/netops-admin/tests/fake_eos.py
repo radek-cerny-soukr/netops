@@ -28,6 +28,8 @@ EOS_SWITCHPORT_ADMIN = Path(__file__).parent / "fixtures" / "eos_eos_switchport_
 # Eos port maintenance: hardware, MTU, PoE and status outputs of cEOSLab 4.36.1F (Ethernet12) and the Arista EOS manual
 EOS_PORT_MAINTENANCE = Path(__file__).parent / "fixtures" / "eos_eos_port_maintenance"
 EOS_MLAG_ADMIN = Path(__file__).parent / "fixtures" / "eos_eos_mlag_admin"
+# port check of admin_gate enforce (NetOps 1.0.19): route, ARP, FDB and spanning-tree reads of cEOSLab 4.36.1F
+MGMT_PATH = Path(__file__).parent / "fixtures" / "mgmt-path" / "eos" / "4.36.1F"
 START_EPOCH = 1794781830.0  # show clock | json of the measurement (2026-11-15 22:30:30 UTC)
 
 
@@ -41,6 +43,10 @@ def eos_switchport_admin(name: str) -> str:
 
 def eos_mlag_admin(name: str) -> str:
     return (EOS_MLAG_ADMIN / name).read_text(encoding="utf-8")
+
+
+def mgmt_path(name: str) -> str:
+    return (MGMT_PATH / name).read_text(encoding="utf-8")
 
 
 def eos_port_maintenance(name: str) -> str:
@@ -99,6 +105,9 @@ class FakeEos:
         self.poe_after_cycle = None
         self.status_reads = []
         self.all_status = None
+        # port check (admin_gate enforce): answers of the guard reads by command (text, or an exception to raise);
+        # the spanning-tree role of a port and the route to the SSH peer default to the measured answers
+        self.guard_answers = {}
 
     # ---- clock and the commit timer ----
     def advance(self, seconds):
@@ -419,8 +428,24 @@ class FakeEos:
         raise AssertionError("unexpected exec line %r" % " ".join(words))
 
     # ---- reads of the write account ----
+    def guard_answer(self, command):
+        if command in self.guard_answers:
+            answer = self.guard_answers[command]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        match = re.fullmatch(r"show spanning-tree interface (Ethernet[0-9]+) \| json", command)
+        if match:
+            return mgmt_path("show-spanning-tree-interface-Ethernet10-json.json").replace("Ethernet10", match[1])
+        if command == "show ip route vrf default %s | json" % self.ssh_source:
+            return mgmt_path("show-ip-route-vrf-default-192.0.2.36-json__default-via-management0.json")
+        return None
+
     def query(self, command):
         self._fire()
+        answer = self.guard_answer(command)
+        if answer is not None:
+            return answer
         if command == "show running-config":
             return self.snapshot()
         if command == "show privilege":

@@ -541,6 +541,7 @@ def ssh_read(
     FortiADC certificate_inventory logs in with the target's password credential over the enrolled HTTPS
     port and SHA-256 pin (fortios_rest_port and fortios_rest_certificate_sha256), which also verify the product.
     An optional SSH read adds the ACME state; when it fails, missing lists acme_status.
+    user#xxxxxxxx is a stable pseudonym of a name from a failed management login that is not an account of the target.
     """
     return engine_ssh_read(
         _paged_auth(target, auth_context, redaction_context), platform, query, parameters, offset, max_bytes,
@@ -614,6 +615,7 @@ def fortios_diagnostics(
     optionally narrowed by destination_port and policy_id; policy_id also narrows a whole tuple. FortiOS sniffer:
     sniffer_filter host, port (destination_port, optional protocol 6/17; address "" = any host) or arp (address "" =
     all ARP); interface "any" must be enrolled in interfaces and needs a host address except for arp.
+    user#xxxxxxxx is a stable pseudonym of a name from a failed management login that is not an account of the target.
     """
     return engine_fortios_diagnostics(
         _paged_auth(target, auth_context, redaction_context), recipe, address, interface, count,
@@ -627,7 +629,7 @@ def fortios_diagnostics(
 @mcp.tool
 @_refusals
 async def triage_health(target: str, auth_context: str = "", ctx: Context = CurrentContext()) -> dict[str, Any]:
-    """Read FortiOS, IOS, IOS XE, NX-OS, EXOS, Junos or Ruckus Unleashed health facts. Unleashed checks AP resources, links, roles and mesh. Reports progress per read."""
+    """Read FortiOS, IOS, IOS XE, NX-OS, Extreme Switch Engine (EXOS), Junos or Ruckus Unleashed health facts. Unleashed checks AP resources, links, roles and mesh. Reports progress per read."""
     return await _triage(ctx, engine_triage_health, _auth(target, auth_context))
 
 
@@ -782,7 +784,7 @@ def config_read(target: str, platform: str, section: str, include_all: bool = Fa
                 redaction_context: list[str] | None = None, approve_baseline: bool = False) -> dict[str, Any]:
     """Read opted-in configuration; only secret values are masked. Full mode reports visibility limits.
 
-    redaction="full" is the default; on FortiOS "minimal" is accepted as an alias of full.
+    redaction="full" is the default and the only accepted value.
 
     On Cisco, use section="interface", "interface NAME", "vlan" or "vlan ID" with full redaction
     and include_all=False. NX-OS can include defaults for a named Ethernet interface.
@@ -805,7 +807,7 @@ def config_diff(target: str, platform: str, base_snapshot: str,
                 auth_context: str = "", redaction_context: list[str] | None = None) -> dict[str, Any]:
     """Compare redacted captures, including retained FortiOS and FortiADC snapshot IDs. Use base_snapshot="baseline" for the last approved capture.
 
-    On ExtremeXOS, use other_snapshot="running" and base_snapshot="saved", "booted" or
+    On Extreme Switch Engine (EXOS), use other_snapshot="running" and base_snapshot="saved", "booted" or
     "saved:<name>" to read the switch's change counts and unsaved-change indicator.
 
     For Cisco IOS, Cisco IOS XE, Arista EOS and Cisco NX-OS, use base_snapshot="startup" with
@@ -843,7 +845,7 @@ def switch_read(target: str, table: SwitchTable, vlan_id: str | None = None,
 
     Filters are strict literals applied locally; interface filters port_vlan and ip_interface by interface name
     and selects the interface_errors port. Route IP must also be enrolled for the existing catalogue lookup.
-    EXOS vr selects an enrolled virtual router for route and neighbor_l3 tables.
+    Extreme Switch Engine (EXOS) vr selects an enrolled virtual router for route and neighbor_l3 tables.
     NX-OS L3 tables accept an enrolled vrf. NX-OS mac_entry and neighbor_l3 prefer enabled
     device-side MAC, VLAN and IP lookups. IOS, IOS XE and NX-OS dhcp_binding filters by IP, MAC, VLAN and interface.
     NX-OS route/bgp_peer/ospf_neighbor/neighbor_l3 accept address_family=ipv4 or ipv6.
@@ -925,11 +927,11 @@ if registry.unpublished():
 @mcp.tool
 @_refusals
 def triage_port(target: str, interface: str, domain: str = "s0", auth_context: str = "") -> dict[str, Any]:
-    """Read port evidence and sourced findings on EXOS, Arista EOS, Junos ELS, Cisco IOS or IOS XE.
+    """Read port evidence and sourced findings on Extreme Switch Engine (EXOS), Arista EOS, Junos ELS, Cisco IOS or IOS XE.
 
     Ports must be enrolled in interfaces.
     On Cisco, reports interface and spanning-tree observations with source lines.
-    domain selects the STP domain on EXOS and must be enrolled in read_inventory.services.
+    domain selects the STP domain on Switch Engine and must be enrolled in read_inventory.services.
     Use the default s0 on other platforms.
     Missing, denied and unsupported reads, and partly read MLAG evidence on EOS, make the verdict incomplete.
     """

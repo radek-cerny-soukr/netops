@@ -345,7 +345,7 @@ def render_document(
         "",
         f"It records {total} exact named query templates across {len(PROFILE_ORDER)} canonical profiles. Parameters follow the type and enrollment rules of the listed slots. `high-volume: yes` is a maintainer advisory that the fixed command returns a variable collection or history known or conservatively expected to require continuation pages. It does not change authorization, opt-in, rate accounting, timeout, snapshot or cache behavior, or the 2,000,000-byte capture cap. `high-volume: no` is not a promise that output is small, cheap, or bounded.",
         "",
-        "The Phase-1 catalog excludes configuration writes, software installation, arbitrary CLI, running or startup configuration dumps, debug changes, support bundles, packet capture, file contents and shell access. Fixed configuration views, the Fabric Engine snapshot projection and selected log views have individual redaction and authorization rules. NX-OS `upgrade_impact` is an explicit opt-in installer precheck with potential CPU and installer-lock impact.",
+        "The Phase-1 catalog excludes configuration writes, software installation, arbitrary CLI, running or startup configuration dumps, debug changes, support bundles, packet capture, file contents and shell access. Fixed configuration views, the Extreme Fabric Engine (VOSS) snapshot projection and selected log views have individual redaction and authorization rules. NX-OS `upgrade_impact` is an explicit opt-in installer precheck with potential CPU and installer-lock impact.",
         "",
         "Use `config_read` for [Cisco configuration sections](tools.md#cisco-configuration-sections) and `snmp_walk` for [SNMP table reads](tools.md#snmp-table-reads).",
         "",

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 
-from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, fortios_tables, oneshot, prediction, privileges
+from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, fortios_tables, gate, oneshot, prediction, privileges
 from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, observed_model, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
 from netops_admin.errors import Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
+from netops_core import tested
 
 OK = "ok"
 MISSING = "missing"
@@ -178,8 +179,56 @@ def _operations(platform, firmware, *, lab_measurement=False) -> dict:
     return tables
 
 
-def _firmware_support(platform, firmware) -> dict:
-    return {table: firmware_support(profile, firmware) for table, profile in _profiles(platform)}
+def _firmware_support(platform, firmware, model=None) -> dict:
+    return {table: firmware_support(profile, firmware, model=model) for table, profile in _profiles(platform)}
+
+
+def _listed_support(platform, firmware, versions):
+    """tested.support of an operation with its own tested versions; without any it is untested (as the plan)."""
+    if not versions:
+        return {"status": tested.UNTESTED, "platform": platform, "device_version": firmware, "model": None,
+                "tested_versions": [], "message": None}
+    return tested.support(platform, firmware, versions, function="this operation")
+
+
+def _clear_versions(platform) -> dict:
+    """The scoped clears whose plans carry the tested versions of their own module (engine clear plans)."""
+    from netops_admin import eos_clear, exos, fortios_lease, ios, junos_clear, nxos_clear
+
+    if platform in ios.PLATFORMS:
+        return {**{"clear " + table: versions for table, versions in ios.CLEAR_FIRMWARE.items()},
+                "clear " + ios.WIRELESS_CLIENT: ios.WIRELESS_FIRMWARE}
+    lists = {"eos": ("clear", eos_clear.FIRMWARE), "nxos": ("clear", nxos_clear.FIRMWARE),
+             "exos": ("clear", exos.CLEAR_FIRMWARE), "junos": ("clear", junos_clear.FIRMWARE),
+             "fortiadc": ("clear", fortiadc.CLEAR_FIRMWARE),
+             "fortios": ("clear " + fortios_lease.TABLE, fortios_lease.FIRMWARE)}
+    return dict([lists[platform]]) if platform in lists else {}
+
+
+def gate_operations(platform, firmware, model=None) -> dict:
+    """{name: (gate kind, firmware_support)} of the operations with a firmware support of their own: a field without
+    a live measurement (PoE and the like), a key family without one (Junos IPv6 static routes), a one-shot action (port bounce, PoE cycle), the Switch Engine port admin
+    state and a scoped clear. The doctor reports the gate of each next to the gate of each table. model is the System
+    Type of an ExtremeXOS device (show switch): it selects the builds of universal hardware with live Admin evidence."""
+    from netops_admin import exos
+
+    operations = {}
+    for table, profile in _profiles(platform):
+        for field in sorted(engine.unmeasured_fields(platform, table)):
+            operations["%s %s" % (table, field)] = (gate.CHANGE, firmware_support(profile, firmware,
+                                                                                    unmeasured_operation=True))
+        family = engine.UNMEASURED_KEYS.get((platform, table))
+        if family is not None:
+            operations["%s %s" % (table, family[0])] = (gate.CHANGE, firmware_support(profile, firmware,
+                                                                                       unmeasured_operation=True))
+        if oneshot.kind(profile, platform):
+            name = table if table == profile.action else "%s %s" % (table, profile.action)
+            operations[name] = (gate.ONESHOT, firmware_support(profile, firmware, model=model))
+        elif platform == "exos" and table in engine.PORT_TABLES:
+            operations["%s admin-state" % table] = (gate.CHANGE, exos.port_action_support(firmware, table, model))
+    for name, versions in _clear_versions(platform).items():
+        operations[name] = (gate.CLEAR, _listed_support(platform, firmware, versions))
+    return operations
 
 
 def doctor(runtime, device_name: str, *, local=False, oneshot=False, allow_lab=False) -> dict:
@@ -190,6 +239,16 @@ def doctor(runtime, device_name: str, *, local=False, oneshot=False, allow_lab=F
         result, _ = oneshot_report(runtime, device)
     else:
         result = _doctor(runtime, device_name, local=local, allow_lab=allow_lab)
+    device = runtime.config.devices[device_name]
+    # admin_gate: the mode of the device and, for each table and each operation with a firmware support of its own,
+    # whether it would pass the gate (doctor only reports it; it never refuses itself)
+    supports = result.get("firmware_support") or {}
+    firmware = result.get("firmware")
+    result.update(gate.doctor(device.platform, device.name, firmware,
+                              {table: support for table, support in supports.items() if isinstance(support, dict)},
+                              None if firmware is None else gate_operations(
+                                  device.platform, firmware,
+                                  observed_model(device.name) if device.platform == "exos" else None)))
     result["configuration"] = configuration_summary(runtime.config)
     return result
 
@@ -454,7 +513,8 @@ def _prechecks(adapter, access, device, text):
 def _result(report, device, firmware, *, junos_model="") -> dict:
     operations = {} if firmware is None else _operations(
         device.platform, firmware, lab_measurement=report.lab_measurement)
-    versions = {} if firmware is None else _firmware_support(device.platform, firmware)
+    versions = {} if firmware is None else _firmware_support(
+        device.platform, firmware, observed_model(device.name) if device.platform == "exos" else None)
     if firmware is not None and device.platform == "junos" and junos_model.lower().startswith(("srx", "vsrx")):
         from .junos_srx import FAILOVER
 

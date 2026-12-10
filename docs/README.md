@@ -34,7 +34,7 @@
 
 ## Releases and verification
 
-- [Release notes](../release/notes-1.0.18.md) describe NetOps 1.0.18.
+- [Release notes](../release/notes-1.0.19.md) describe NetOps 1.0.19.
 - [Release verification](testing-1.0.md#release-verification-and-acceptance) explains what the signature covers.
 - [Qualification](testing-1.0.md) explains how to test from a checkout of the release commit.
 - [Changelog](../CHANGELOG.md) lists release changes.

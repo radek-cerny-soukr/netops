@@ -148,23 +148,33 @@ def strip_dynamic(value, product):
 def tool_payload(reply, product):
     result = (reply or {}).get("result") or {}
     content = result.get("structuredContent")
-    if content is None:
+    is_error = bool(result.get("isError"))
+    if content is None and is_error:
+        # Index unstructured error blocks so the comparison can pin an added block
+        # and still compare the original error text and block type.
+        content = {str(index): block for index, block in enumerate(result.get("content", []))}
+    elif content is None:
         texts = [c.get("text", "") for c in result.get("content", [])]
         try:
             content = [json.loads(t) for t in texts]
         except ValueError:
             content = texts
-    return {"isError": bool(result.get("isError")), "content": strip_dynamic(content, product)}
+    return {"isError": is_error, "content": strip_dynamic(content, product)}
 
 
-def diff_manifest(old, new, may_change):
+def diff_manifest(old, new, may_change, *, upgrade=None):
     problems = []
     for path in sorted(set(old) | set(new)):
         audit = path.startswith("gateway/audit/") and path.endswith(".jsonl")
         if path not in new:
             problems.append("missing " + path)
         elif path not in old:
-            if not audit:
+            if upgrade == ("1.0.18", "1.0.19") and path == "helper/pseudonym.key":
+                # The manifest generator (STATE_MANIFEST in docs/quickstart-1.0.md) asserts
+                # st_nlink == 1 for every regular file, so a digest means a single-link regular file.
+                if new[path][:4] != [51001, 51001, 0o600, 32] or new[path][4] is None:
+                    problems.append("unsafe private file " + path)
+            elif not audit:
                 problems.append("new " + path)
         elif old[path] == new[path]:
             continue
@@ -497,7 +507,8 @@ def report(args):
     except (KeyError, ValueError) as error:
         check("configuration-unchanged", False, "%s: %s" % (type(error).__name__, error))
 
-    problems = diff_manifest(m0, m1, MAY_CHANGE) if m0 and m1 else ["manifest missing"]
+    transition = env["FROM_VERSION"], env["TO_VERSION"]
+    problems = diff_manifest(m0, m1, MAY_CHANGE, upgrade=transition) if m0 and m1 else ["manifest missing"]
     roles = sorted(p for p in m0 if p.split("/")[0] in ("helper", "auditor", "admin") and m0[p][4] is not None)
     populated = all(any(p.startswith(role + "/") for p in roles) for role in ("helper", "auditor", "admin"))
     check("role-data-unchanged", not problems and populated,

@@ -37,14 +37,14 @@ With Helper enabled, `prompts/list` advertises `internet_or_vpn`, `everything_sl
 | history_capture | Store one snapshot per selected target, kind and FortiLink switch; at most 16 device commands per target; unfinished units in pending ([guide](history.md)) |
 | topology | Link topology from authorized snapshots or bounded live reads ([guide](topology.md)) |
 | history_changes | What changed between stored snapshots since a time, with gaps and counter trend; reads no device ([guide](history.md)) |
-| triage_health | Fixed read-only health chain with findings, missing steps and a verdict on FortiOS (ten catalogue reads; tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251, [guide](#fortios-health-triage-triage_health)), Cisco IOS, IOS XE, NX-OS, EXOS, Junos and Ruckus Unleashed (AP resources, links, roles and mesh) |
+| triage_health | Fixed read-only health chain with findings, missing steps and a verdict on FortiOS (ten catalogue reads; tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251, [guide](#fortios-health-triage-triage_health)), Cisco IOS, IOS XE, NX-OS, Extreme Switch Engine (EXOS), Junos and Ruckus Unleashed (AP resources, links, roles and mesh) |
 | triage_routing | Read-only route chain for one enrolled IPv4 address with sourced findings, hypotheses and what is not simulated. FortiOS: route, policy routes, SD-WAN and ARP, tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251 ([guide](#fortios-route-triage-triage_routing)). Cisco IOS/IOS XE: the RIB and, for an enrolled `vrf`, the next-hop ARP entry; `sla_id` adds a separate IP SLA observation. Junos and Junos ELS: the active route and OSPF/BGP neighbors; `vrf` and `sla_id` are refused there and on FortiOS |
 | triage_flow | One IPv4 flow (`src`, `dst`, `port`, `proto` tcp, udp or icmp) through the firewall: route to the destination (egress) and to the source (ingress), policy lookup and, when the target enrols it, the sessions of the flow, with sourced findings and a verdict; on FortiOS tested on FortiGate-80F 8.0.2 build 0251 and refused with VDOMs enabled ([guide](#fortios-flow-triage-triage_flow)). On Cisco IOS and IOS XE pass the enrolled ingress `interface` and enrolled addresses; the RIB and CEF use the ingress routing table, named VRFs and their read queries must be enrolled, and ingress ACL and policy routing are separate observations |
 | triage_vpn | One named FortiOS IPsec tunnel: four base catalogue reads (plus the enrolled phase-1/phase-2 detail reads), findings, missing steps and a verdict ([guide](#fortios-vpn-triage-triage_vpn)) |
 | wifi_triage | One Wi-Fi client by MAC, IPv4 or hostname: significant history, three signal snapshots, access point, radio, SSID and RF context from read-only reads, with findings, missing steps (the switch port, which `locate_endpoint` finds, and live RSSI without REST enrollment) and a verdict that is `fault_found`, `rf_concern_found`, `no_rf_fault_found`, `client_not_associated` or `incomplete`, never healthy; on FortiOS tested on FortiGate-80F 8.0.2 build 0251 ([guide](#wi-fi-client-triage-wifi_triage)); on a Catalyst 9800 controller only the MAC selector, with the controller association, access point and client statistics; on Ruckus Unleashed select the client by `mac` or `ip` (`name` is refused); the signal comes from the client record, the station counters are read once instead of three snapshots and the verdict is `fault_found`, `client_not_associated`, `incomplete` or, after complete reads without a fault, `no_fault_observed` |
 | triage_slb | One enrolled FortiADC virtual server: configuration and runtime chain virtual server, pool (or the schedule-pool candidates of a virtual server with `schedule-list enable`, or the content-routing candidates of one with `content-routing enable`), members, health checks, TLS, WAF and DoS with sourced findings and a verdict; tested on FortiADC 7.6.7 build 0676 ([guide](#fortiadc-load-balancing-triage-triage_slb)) |
 | triage_nxos_path | One enrolled NX-OS port and one IPv4 destination in the default VRF: link, STP, LLDP, local vPC for a port channel, RIB, FIB, next-hop ARP and ACL bindings with sources; sends no packet and makes no permit/deny decision ([guide](#nx-os-path-triage-triage_nxos_path)) |
-| triage_port | One enrolled port on EXOS, Arista EOS, Junos ELS or Cisco IOS/IOS XE: port evidence and sourced findings ([guide](#port-triage-triage_port)) |
+| triage_port | One enrolled port on Switch Engine, Arista EOS, Junos ELS or Cisco IOS/IOS XE: port evidence and sourced findings ([guide](#port-triage-triage_port)) |
 | vpc_compare | The same vPC ID on two enrolled Nexus peers ([guide](#nx-os-vpc-comparison-vpc_compare)) |
 | firewall_policy_hits | FortiOS root VDOM policy hit, byte and last-use counters through an enrolled read-only REST token ([guide](#fortios-rest-overviews-firewall_policy_hits-fortiswitch_overview)) |
 | fortiswitch_overview | Every FortiSwitch managed through FortiLink in the root VDOM of a FortiGate, through an enrolled read-only REST token; no serial is needed; when the health read fails, the connection records stay with null uptime and health, and `health_missing` reports the failure ([guide](#fortios-rest-overviews-firewall_policy_hits-fortiswitch_overview)) |
@@ -170,7 +170,7 @@ Measured on a FortiGate-60F 7.6.8 build 3744 in multi-VDOM mode on 2026-11-14 (w
 - **Interfaces.** In multi-VDOM `switch_read` `ip_interface`, `interface` and `lldp_neighbor` assign every row to its VDOM from `show system interface` read in the same VDOM context (the command of the `interface_vlan_ids` query, which must be enabled; only interface names and `set vdom` values are used, the text is never returned; its projection is cited as an `interface_vlan_ids` source). Only rows of the session VDOM are returned, `other_vdom_records` counts the rows of other VDOMs that were left out. Without `interface_vlan_ids`, or when an interface has no single `set vdom`, the table is `unparsed` with `error_code: vdom_membership_unverified`, no records and the warning `interface_vlan_ids_join_not_enabled` where it applies. The `vlan` table and `ssh_read` `interface_vlan_ids` take the owner from the `set vdom` of each VLAN entry before the projection drops it: only VLAN interfaces of the session VDOM are projected (`data_scope: vdom`, `other_vdom_records` counts the others); a VLAN entry without a single `set vdom` refuses the read with `vdom_membership_unverified`.
 - **Triage.** `triage_routing`, `triage_vpn` and `triage_health` stop after `system_status` with `error_code: vdom_scope_required` or `vdom_not_found` (`verdict: incomplete`, `vdom_mode`, `current_vdom`) when the session VDOM is not enrolled. Otherwise every later read runs in the verified VDOM context, and a read that does not carry that VDOM is missing with `reason: vdom_unverified`, so `no_fault_in_checked_data` is given only for data of the verified VDOM. The results carry `vdom_mode` and `vdom`; `triage_routing` and `triage_vpn` also `current_vdom`. In multi-VDOM `F-VPN-NOT-FOUND` names the VDOM (`... in VDOM <vdom>`), because the tunnel summary lists only the tunnels of the current VDOM. In multi-VDOM `triage_health` keeps the scope of every part: `data_scopes` maps each checked read to `device` or `vdom`, `chain.sessions.data_scope` is `device` (the session counters of the whole device), and each finding carries the `data_scope` of its data. The physical ports (`get system interface physical` lists every VDOM's ports) are assigned from `show system interface` read in the same VDOM context (`interface_vlan_ids` must be enabled); only the ports of the session VDOM are `chain.links.physical`, `chain.links.other_vdom_ports` counts the others, and without an assignment for every port the step is missing with `reason: vdom_membership_unverified` (verdict `incomplete`). FortiOS refuses the global system state commands inside a VDOM context (`-61`, measured on the 60F 7.6.8), so in multi-VDOM `triage_health` reads `performance`, `conserve_state`, `ha_status`, `ha_checksum`, `ntp_status` and `autoupdate_versions` each in its own SSH session inside `config global` (verified by an accepted `config global` and the `<host> (global) #`/`$` prompt, as FortiOS prints no marker there) and reports them with `data_scope: device`; an account that may not enter `config global` gets these steps missing with `reason: permission_denied` (another prompt: `vdom_unverified`), never data from another context, and the verdict is `incomplete`.
 - **Sessions.** The `fortios_diagnostics` `sessions` recipe on a multi-VDOM device (selector `vdom` = the session VDOM, as before) enters `config vdom` / `edit <vdom>`, checks the interface owner and sets the filter there, adds `diagnose sys session filter vd <index>` and refuses the result (`ScopeRefused`, filter restored) when any listed session block does not carry `vd=<index>`. A profile without diagnose gets `PermissionRefused` (`the account profile has no diagnose commands in this VDOM ...`) before any filter is set.
-- **Still refused / not qualified.** `triage_flow` keeps refusing multi-VDOM (`config_platform_not_supported`; `config_read` with `redaction="minimal"` is the full read since 1.0.18): a VDOM-scoped account could not log in through an interface of another VDOM in the measurement (`name_invalid`, and three failures locked the source address out for 60 s for every account), so a VDOM-scoped login is not qualified for them; the context read is measured for a global `super_admin` and `super_admin_readonly` only, the per-VDOM administrator's login context as described above. Reading a VDOM other than the login VDOM, `config global` catalogue reads (other than these `triage_health` steps) and the other diagnostic recipes in multi-VDOM are not part of this scope. Separately, full `config_read` reads the global/VDOM structure as visible to the account, with `config_scope: device-account-visible` and `vdom-coverage-not-verified`; it selects no VDOM context and does not assign the capture to a single VDOM.
+- **Still refused / not qualified.** `triage_flow` keeps refusing multi-VDOM (`config_platform_not_supported`): a VDOM-scoped account could not log in through an interface of another VDOM in the measurement (`name_invalid`, and three failures locked the source address out for 60 s for every account), so a VDOM-scoped login is not qualified for them; the context read is measured for a global `super_admin` and `super_admin_readonly` only, the per-VDOM administrator's login context as described above. Reading a VDOM other than the login VDOM, `config global` catalogue reads (other than these `triage_health` steps) and the other diagnostic recipes in multi-VDOM are not part of this scope. Separately, full `config_read` reads the global/VDOM structure as visible to the account, with `config_scope: device-account-visible` and `vdom-coverage-not-verified`; it selects no VDOM context and does not assign the capture to a single VDOM.
 
 ## Catalogue pages
 
@@ -202,7 +202,7 @@ For Linux targets, fresh `ssh_read` calls also verify identity with `uname -a` b
 
 The first call (`offset=0`, `content_sha256` omitted or `null`) fetches a fresh capture with the identity verification described above and returns one page with `total_bytes`, `returned_bytes`, `offset`, `next_offset` (`null` after the last page), `complete` and `content_sha256`. To read the next page repeat the same call with `offset=<next_offset>` and the `content_sha256` of the first page; it is served from the stored result, contacts no device and is not counted by the rate limit. The stored result lives 120 seconds in process memory and is dropped on restart or upgrade.
 
-FortiOS reads in the pinned Fortinet session (except the two DNS cache reads, which read the same session up to its prompt) and the exec reads of the normalized EXOS, IOS/IOS XE, NX-OS, EOS, Junos and Linux profiles (`ssh_read`, `switch_read`, `locate_endpoint`) replace only known secret literals, longest first, before and after converting `\r\n` to `\n`; the literals include original, LF and carriage-return-free forms. This preserves configuration syntax for `schema_read`, which parses the result and redacts its structured values. `ssh_read`, triage, `switch_read` and `locate_endpoint` then apply the full redaction rules in their callers before hashing and paging. Full output redaction always includes original, LF and carriage-return-free forms of known secrets, protecting PTY, prompt and sequence reads too. Thus `content_sha256`, the byte counts and offsets describe the returned text. FortiADC reads do not use this conversion; the Fortinet session and other PTY reads remove line-end carriage returns. The change applies to newly fetched captures; snapshots are process-local and expire after 120 seconds. Canonical output cleanup also removes lone `\r` characters before hashing and delivery.
+FortiOS reads in the pinned Fortinet session (except the two DNS cache reads, which read the same session up to its prompt) and the exec reads of the normalized Switch Engine, IOS/IOS XE, NX-OS, EOS, Junos and Linux profiles (`ssh_read`, `switch_read`, `locate_endpoint`) replace only known secret literals, longest first, before and after converting `\r\n` to `\n`; the literals include original, LF and carriage-return-free forms. This preserves configuration syntax for `schema_read`, which parses the result and redacts its structured values. `ssh_read`, triage, `switch_read` and `locate_endpoint` then apply the full redaction rules in their callers before hashing and paging. Full output redaction always includes original, LF and carriage-return-free forms of known secrets, protecting PTY, prompt and sequence reads too. Thus `content_sha256`, the byte counts and offsets describe the returned text. FortiADC reads do not use this conversion; the Fortinet session and other PTY reads remove line-end carriage returns. The change applies to newly fetched captures; snapshots are process-local and expire after 120 seconds. Canonical output cleanup also removes lone `\r` characters before hashing and delivery.
 
 A continuation (`offset` > 0) is refused before any device contact, as a tool error (`isError: true`, not a JSON-RPC `-32603`), with a structured result `{"ok": false, "error_code": ..., "error": ..., "restart_offset": 0}` (`schema_redaction_unverified` is the one refusal that omits `restart_offset`):
 
@@ -218,7 +218,7 @@ Check `isError` and `error_code`; do not parse `-32603`. The codes are new, the 
 
 `ssh_read` applies the Helper engine, proxy and worker redaction rules to the whole output before storing, hashing and splitting it. This canonical redaction includes all known target, session and transport secrets, passed through the private proxy-to-engine handoff before hashing or paging. A secret split across page boundaries is therefore already hidden in the complete output. The proxy and worker retain their response redaction as a second layer. `content_sha256` is the SHA-256 of that complete redacted text in UTF-8; `total_bytes`, `offset`, `next_offset` and `returned_bytes` count bytes of the same text. Concatenating the successful pages' `untrusted_device_output` as UTF-8 produces exactly that length and hash. Take `next_offset` from the previous page.
 
-- Response redaction masks only the values of the [secret classes](../../../docs/security/secret-classes.md) and retains the credential keywords: `set password` and `set passwd` values become `[REDACTED]`, `password: x` becomes `password: [REDACTED]`. A BGP community, route target or extended community (`Community: 65000:100`, `Extcommunity: RT:65000:20`, route-map `set community 65000:100 additive`, the `community` of a JSON BGP path) is returned; `community` is a secret only in SNMP syntax (`snmp-server community`, `snmp community`, `rocommunity`, `SNMP community string is:`, `bad community name (…)`, a `community` key in an SNMP object). Sudoers `NOPASSWD:` and vault references such as `<vault-secret:NAME>` stay visible. A Proxmox `PVEAPIToken=` assignment keeps its token ID and masks its value, including without an authorization header. Canonical, value-free numbered markers such as `set psksecret <REDACTED:credential#1>` and `set community <REDACTED:credential#1>` survive; a marker with trailing credential text does not. In SNMP configuration, `set community` and SNMP `set name` hide the full value through the end of the line, including numeric and unquoted values. A route-map command such as `set community 65000:100 additive` keeps the BGP list and its options. SNMP community strings, including FortiOS/FortiADC `set name` in SNMP community blocks and EXOS community commands, are hidden. SNMP context is recorded on the original text (LF, CRLF or CR), including blocks after unmatched outer `config`/`end` lines; the original credential ranges are carried through the helper → proxy → worker chain before masking, so legacy quote or cross-line matches cannot reveal a credential hidden by 1.0.6. A value-less `unset password` deliberately keeps the following line (`next`/`end`); it carries no credential. Terminal controls are removed between complete passes. A JSON output whose string values hold CLI account lines (`username … secret|password …`, `enable secret|password …`) keeps its structure and its other values: the credential values are hidden, together with every secret-class value of a key or a string value that the 1.0.8 rules hid. In `enable secret|password` and `username … secret|password` lines the hidden value is the one after the type: a number (`enable secret 9 …`), an algorithm name (Arista EOS `enable password sha512 …`, also `sha256`, `scrypt`, `pbkdf2`, `md5`, `sha1`), any word directly followed by a `$…` hash, after `level N` (`enable secret level 15 5 …`) and after IOS XE `algorithm-type …` (`enable algorithm-type scrypt secret …`); an `enable` line without a known type hides its first two tokens (an unknown type word and its value, or ASA `enable password <hash> encrypted`). This holds in plain text, after a prompt (`R1(config)#enable …`), inside JSON string values and in the Helper's standalone redaction; a type word that the 1.0.8 rules hid stays hidden, so a plain `enable secret sha512 <hash>` becomes `enable secret <REDACTED> <REDACTED>`. A bare wrapped `secret|password <algorithm> <hash>` line is hidden by the response chain (proxy rule). A JSON string that itself holds a JSON document keeps its structure the same way. The historical credential floor applies to classified string values in JSON. A known secret that crosses JSON tokens masks the affected string parts and scalar values. Colliding keys receive distinct suffixes so every record remains present. The output is withheld (`redaction could not be verified; output withheld`) only when the redaction layers do not settle.
+- Response redaction masks the values of the [secret classes](../../../docs/security/secret-classes.md) and retains the credential keywords; from 1.0.19 device logs also get [failed-login pseudonyms](../../../docs/security/secret-classes.md#behavior): `set password` and `set passwd` values become `[REDACTED]`, `password: x` becomes `password: [REDACTED]`. A BGP community, route target or extended community (`Community: 65000:100`, `Extcommunity: RT:65000:20`, route-map `set community 65000:100 additive`, the `community` of a JSON BGP path) is returned; `community` is a secret only in SNMP syntax (`snmp-server community`, `snmp community`, `rocommunity`, `SNMP community string is:`, `bad community name (…)`, a `community` key in an SNMP object). Sudoers `NOPASSWD:` and vault references such as `<vault-secret:NAME>` stay visible. A Proxmox `PVEAPIToken=` assignment keeps its token ID and masks its value, including without an authorization header. Canonical, value-free numbered markers such as `set psksecret <REDACTED:credential#1>` and `set community <REDACTED:credential#1>` survive; a marker with trailing credential text does not. In SNMP configuration, `set community` and SNMP `set name` hide the full value through the end of the line, including numeric and unquoted values. A route-map command such as `set community 65000:100 additive` keeps the BGP list and its options. SNMP community strings, including FortiOS/FortiADC `set name` in SNMP community blocks and Switch Engine community commands, are hidden. SNMP context is recorded on the original text (LF, CRLF or CR), including blocks after unmatched outer `config`/`end` lines; the original credential ranges are carried through the helper → proxy → worker chain before masking, so legacy quote or cross-line matches cannot reveal a credential hidden by 1.0.6. A value-less `unset password` deliberately keeps the following line (`next`/`end`); it carries no credential. Terminal controls are removed between complete passes. A JSON output whose string values hold CLI account lines (`username … secret|password …`, `enable secret|password …`) keeps its structure and its other values: the credential values are hidden, together with every secret-class value of a key or a string value that the 1.0.8 rules hid. In `enable secret|password` and `username … secret|password` lines the hidden value is the one after the type: a number (`enable secret 9 …`), an algorithm name (Arista EOS `enable password sha512 …`, also `sha256`, `scrypt`, `pbkdf2`, `md5`, `sha1`), any word directly followed by a `$…` hash, after `level N` (`enable secret level 15 5 …`) and after IOS XE `algorithm-type …` (`enable algorithm-type scrypt secret …`); an `enable` line without a known type hides its first two tokens (an unknown type word and its value, or ASA `enable password <hash> encrypted`). This holds in plain text, after a prompt (`R1(config)#enable …`), inside JSON string values and in the Helper's standalone redaction; a type word that the 1.0.8 rules hid stays hidden, so a plain `enable secret sha512 <hash>` becomes `enable secret <REDACTED> <REDACTED>`. A bare wrapped `secret|password <algorithm> <hash>` line is hidden by the response chain (proxy rule). A JSON string that itself holds a JSON document keeps its structure the same way. The historical credential floor applies to classified string values in JSON. A known secret that crosses JSON tokens masks the affected string parts and scalar values. Colliding keys receive distinct suffixes so every record remains present. The output is withheld (`redaction could not be verified; output withheld`) only when the redaction layers do not settle.
 - `content_sha256`, `total_bytes`, `offset`, `returned_bytes`, `next_offset` and `complete` are typed protocol metadata computed by the engine. The proxy and worker keep them unchanged in both `structuredContent` and the JSON text, even when a known secret equals a byte count or occurs in the hash. Fields of another type or shape remain subject to redaction. This metadata protection applies to both paged tools.
 - For both paged tools, the worker compares the final page text and all six metadata fields with the engine result in both representations. A changed page is withheld with `error_code: page_changed_by_redaction`, `restart_offset: 0` and `changed_fields` containing only field names. Restart with a different `max_bytes` if the text changed, for example where a page boundary cut a redaction marker.
 - A page of `ssh_read` that is not the last one ends after the last newline inside it, so `returned_bytes` can be smaller than `max_bytes` and a redaction marker on a line (`Passphrase = [REDACTED]`) is not cut. The cut keeps UTF-8 characters whole and `offset`, `next_offset` and `returned_bytes` count the bytes the client receives; `content_sha256` and `total_bytes` do not depend on `max_bytes`. Only a page without any newline, such as a very long single line, is cut at the byte limit and can be withheld as above. A page of `schema_read` that is not the last one ends after the last comma outside a JSON string before the first byte a later layer would change (at most 16 tries), so neither that page ends nor the next one starts inside a key, a value or a marker. A page that cannot be made stable that way is still withheld.
@@ -240,7 +240,7 @@ Nothing is readable until the target opts in. In the existing `helper.read_inven
 object of the alias, set `"config_access": ["read"]` for `config_read`, or
 `["read", "compare"]` to add `config_diff`; `compare` without `read` is refused at
 load time. Leave the field out to disable both tools. The same opt-in applies to the
-ExtremeXOS, Cisco IOS, IOS XE, NX-OS and Arista EOS full captures (`platform` exactly
+Switch Engine, Cisco IOS, IOS XE, NX-OS and Arista EOS full captures (`platform` exactly
 `extreme_exos`, `cisco_ios`, `cisco_xe`, `cisco_nxos` or `arista_eos`, matching the
 target's enrolled platform): `config_diff` needs both `read` and `compare`. The `helper` section itself,
 next to `read_inventory` and not inside it, must set
@@ -251,8 +251,8 @@ port in its egress policy. A client never sends credentials or `auth_context`.
 For FortiOS, the device account stays read-only. Its profile must allow CLI get and CLI show
 (`cli-show enable`) and keep `cli-config` disabled ([account model](../../../docs/account-model.md)).
 An account that can authenticate but is refused `show` produces a failed capture,
-not an empty configuration. For EXOS, Cisco and Arista configuration reads,
-see the [accepted identities and device-rights limits](../../../docs/helper-configuration.md#configuration-captures-on-exos-cisco-and-arista):
+not an empty configuration. For Switch Engine, Cisco and Arista configuration reads,
+see the [accepted identities and device-rights limits](../../../docs/helper-configuration.md#configuration-captures-on-switch-engine-cisco-and-arista):
 a read-only catalogue account may refuse the configuration read; numeric privilege
 does not prove read-only access.
 
@@ -314,8 +314,8 @@ snapshot comparison.
 | Whole configuration | `section="all", include_all=true` | `show` |
 | With default values | `include_defaults=true` with a section or the whole-configuration arguments | `show full-configuration [<section>]` |
 
-`redaction="full"` is the default; `redaction="minimal"` is accepted as an alias of
-`full` (the reply reports `redaction: "full"`). Any other `section`/`include_all`
+`redaction="full"` is the default and the only accepted value (`redaction="minimal"`
+is refused with `-32602`, category `redaction_profile_removed`). Any other `section`/`include_all`
 combination is refused before a device command. The read returns the configuration
 as the device prints it and masks only the value of a secret (secret fields of the
 field policy, the SNMP community, ENC ciphertext with its `ENC` prefix kept, hashes,
@@ -407,7 +407,7 @@ matching lines, so an added or removed hidden line is one line and a changed hid
 shown, and `secrets_changed` stays empty; records of different redaction versions are refused with
 `error_code: redaction_version_changed`, take a fresh pair of captures); more than 3000 changed lines (also a pure insertion or
 deletion) or a comparison over the configuration memory budget are refused with
-`error_code: config_diff_limit_exceeded`; it reads no device. These responses add `hidden_lines_compared: false`. On ExtremeXOS,
+`error_code: config_diff_limit_exceeded`; it reads no device. These responses add `hidden_lines_compared: false`. On Switch Engine,
 Cisco IOS, IOS XE, NX-OS and Arista EOS (redaction version 2) there are no hidden lines: every line
 is returned and compared, and only the values of the secret classes are the constant `<REDACTED>` in
 both captures. So `identical=true` means only that the redacted text is equal, and a change confined to a
@@ -417,7 +417,7 @@ masked. The content counts (`unverified_count`,
 `other_capture`) do not make a pair incomparable. On Cisco IOS and IOS XE the visible `Current configuration :
 N bytes` line can still change when only secret values changed, as it already does in
 `config_read`. A saved snapshot, backup or baseline of the earlier Cisco or Arista allowlist profile
-(redaction version 1) is refused with `config_snapshot_redaction_changed`; an ExtremeXOS one has another
+(redaction version 1) is refused with `config_snapshot_redaction_changed`; a Switch Engine one has another
 redaction profile and is not compared with new captures; take fresh captures. No hashes of hidden lines are kept. `secrets_changed` stays empty for
 these platforms. Captures that differ in section, firmware (EOS includes the image
 build), redaction profile, `include_defaults` or `config_scope` are refused with the
@@ -593,7 +593,7 @@ The tool reserves the longest eligible prefix of its read plan, up to 30 reads p
 
 ## Unparsed CLI rows
 
-FortiOS, IOS, IOS XE, NX-OS, ExtremeXOS, Junos and Ruckus Unleashed health triage
+FortiOS, IOS, IOS XE, NX-OS, Switch Engine, Junos and Ruckus Unleashed health triage
 put rejected device rows in `coverage.<query>.unparsed_lines_text` (`list[str]`).
 Rows keep their device order and the same credential-value masking as the CLI
 response. A query appears in `coverage` when it contributes rejected text. The
@@ -1095,7 +1095,7 @@ timezone; the other records stay usable.
 
 ## Port triage (`triage_port`)
 
-`triage_port(target, interface, domain="s0")` reads the evidence of one port listed in `interfaces` and returns `evidence`, sourced `findings` and `missing`. On EXOS it reads the normalized `interface`, `port_vlan`, `interface_errors`, `lldp_neighbor`, `poe_port`, `optics_port` and `lacp_member` tables, `stp_port_detail` of the STP `domain` (which must be listed in `services`) and the MLAG peer and port reads; MLAG that is not configured on a standalone switch is `not_applicable`. On Arista EOS (including partly read MLAG evidence), Junos ELS and Cisco IOS/IOS XE it uses the enabled port reads of that platform, and on Cisco it reports interface and spanning-tree observations with source lines; `domain` applies only to EXOS. Each read must be enabled for the target; a read that is not enabled is `permission_denied`. Missing, denied and unsupported reads make the result incomplete (`ok: false`).
+`triage_port(target, interface, domain="s0")` reads the evidence of one port listed in `interfaces` and returns `evidence`, sourced `findings` and `missing`. On Switch Engine it reads the normalized `interface`, `port_vlan`, `interface_errors`, `lldp_neighbor`, `poe_port`, `optics_port` and `lacp_member` tables, `stp_port_detail` of the STP `domain` (which must be listed in `services`) and the MLAG peer and port reads; MLAG that is not configured on a standalone switch is `not_applicable`. On Arista EOS (including partly read MLAG evidence), Junos ELS and Cisco IOS/IOS XE it uses the enabled port reads of that platform, and on Cisco it reports interface and spanning-tree observations with source lines; `domain` applies only to Switch Engine. Each read must be enabled for the target; a read that is not enabled is `permission_denied`. Missing, denied and unsupported reads make the result incomplete (`ok: false`).
 
 ## NX-OS vPC comparison (`vpc_compare`)
 
@@ -1112,7 +1112,7 @@ Both tools use the read-only REST token enrolled as `helper.fortios_rest_credent
 ## Normalized tables (switch_read)
 
 
-Fabric Engine uses the pinned interactive ACLI transport. The normalized views include port state,
+Extreme Fabric Engine (VOSS) uses the pinned interactive ACLI transport. The normalized views include port state,
 VLAN membership and tagging, local and remote forwarding, LLDP, MLT and LACP, IP and VRF state,
 routing neighbors, I-SID, and SPBM forwarding. A remote fabric entry reports the tunnel or B-MAC
 and any separately identified egress. With `vlan_id`, `mac_entry` uses `mac_table_backbone_vlan`
@@ -1232,11 +1232,11 @@ On Junos it is required and must be enrolled in `read_inventory.interfaces`.
 | Cisco IOS / IOS XE errors | `interfaces_counters_errors`; on unsupported, denied or empty output, `interfaces_details` (`show interfaces`) | Both read all ports; `interface` is a local filter; fallback needs its own enabled query |
 | NX-OS | `interfaces_counters_errors` | Existing singular `show interface counters errors`; discard columns where printed |
 | Arista EOS errors | `interfaces_counters_errors`, plus `interfaces_counters_discards` when enabled | Joined by normalized port |
-| EXOS | `ports_rx_errors`, `ports_tx_errors` | Joined CRC and TX Errors; no aggregate RX total in these sources |
+| Extreme Switch Engine (EXOS) | `ports_rx_errors`, `ports_tx_errors` | Joined CRC and TX Errors; no aggregate RX total in these sources |
 | Junos / ELS | `interface_details` | Extensive errors, drops, Last flapped, Carrier transitions, receive CRC/Align |
 
 Each source requires its own existing `enabled_queries` authorization; slotted
-reads retain inventory checks. Missing EXOS TX authorization makes coverage
+reads retain inventory checks. Missing Switch Engine TX authorization makes coverage
 incomplete. Optional EOS discards without authorization stay `null`, with
 `discards_query_not_enabled`. Partial/failed reads retain their source statuses.
 IOS syntax/view refusals cannot distinguish an unsupported image from a command
@@ -1246,7 +1246,7 @@ extracts input errors, CRC, output errors, input queue drops and total output
 drops where printed. Last input/output and interface resets are not flaps;
 unknown values stay null. Empty counter output or a filter with no ports has
 `ok: false`, `coverage.complete: false`. Transport failures, truncation and
-unrecognized counter output do not trigger a retry. EXOS/EOS joins and possible
+unrecognized counter output do not trigger a retry. Switch Engine/EOS joins and possible
 IOS/XE fallback reserve two read slots, including requests without `interface`.
 
 
@@ -1292,11 +1292,11 @@ table response; no identity fields are inferred from unrelated output.
 
 For Cisco IOS, IOS XE and NX-OS, `lldp_neighbor.management_ip` is the first advertised IPv4 management address (`IP:` or `Management Address:`). A neighbour that advertises only an IPv6 address (`IPV6:` or `Management Address IPV6:`) reports that address in compressed lower-case form. A value that is not an IPv6 address, or a further different IPv6 address of an IPv6-only neighbour, appears in `unparsed`.
 
-This table lists Helper read results. ExtremeXOS VLAN renames (`name`), tagged and untagged port membership (`tagged-ports`, `untagged-ports`), VLAN Layer 3 attributes, static routes in `iproute` and VRRP in `vrrp` are Admin configuration plans; see the [Admin configuration guide](../../../docs/admin-configuration.md).
+This table lists Helper read results. Switch Engine VLAN renames (`name`), tagged and untagged port membership (`tagged-ports`, `untagged-ports`), VLAN Layer 3 attributes, static routes in `iproute` and VRRP in `vrrp` are Admin configuration plans; see the [Admin configuration guide](../../../docs/admin-configuration.md).
 
 `port_vlan` accepts an optional local `interface` filter (short and canonical port
 names compare equally). IOS/IOS XE/NX-OS/EOS combine `interfaces_trunk` with
-`interfaces`; Junos ELS uses `ethernet_switching_interfaces`; EXOS uses the new
+`interfaces`; Junos ELS uses `ethernet_switching_interfaces`; Switch Engine uses the new
 slot-free `vlan_detail` (`show vlan detail`) and, when enabled, `ports` for link
 state. Every source needs its existing per-target `enabled_queries` permission;
 no role or device permission is added. Missing secondary reads leave incomplete
@@ -1338,7 +1338,7 @@ retain that behavior.
 The narrow table exception applies in `normalized_query`, `switch_read` and
 `locate_endpoint` only to `permission_denied`, `unsupported` and `not_applicable`
 when the parser returns data rows. It never overrides `transport_error` or a
-nonzero rc that would fail without the refusal-like line (including EXOS 250
+nonzero rc that would fail without the refusal-like line (including Switch Engine 250
 with an error marker). The parser treats that line as ordinary unknown data:
 status is `unparsed` when unknown lines remain, otherwise `ok`. Coverage is
 incomplete and `coverage.warnings` and `warnings` contain
@@ -1379,7 +1379,7 @@ Physical verification is pending.
 
 #### Switch chassis and Routing Engine observations
 
-Use `ssh_read` and enroll each required query. EXOS `stacking_detail`,
+Use `ssh_read` and enroll each required query. Switch Engine `stacking_detail`,
 `stacking_ports` and `stack_slot_detail` include current and configured node
 settings, port link state and per-slot image and configuration selections.
 `Config Selected` names the configuration selected for the next boot.
@@ -1427,7 +1427,7 @@ plus no profile at rc 0/1/250, with three `command` variants. Linux network capt
 Refusal detection matches `1fad86c` on every capture. The retained pager rule
 necessarily changes two complete Junos ELS logs (`log_messages` and
 `log_interactive_commands`): `truncated` → `ok` at rc 0, and to `transport_error`
-at rc 1/250, except EXOS rc 250 which is `ok` under its historical success rule.
+at rc 1/250, except Switch Engine rc 250 which is `ok` under its historical success rule.
 These 72 raw status differences are separate from the parsed-table exception.
 Raw `ssh_read` already removed this Junos artifact before classification; the
 product correction now also removes its standalone line and following blank
@@ -1439,7 +1439,7 @@ and check real refusal shapes on every profile.
 | Profile | Interface | VLAN / MAC | ARP / ND | LLDP | Route |
 |---|---|---|---|---|---|
 | Linux | `links` (state, flags, MAC), or enrolled `overview_link_statistics` (adds MTU and bond kind, mode, members and member state); enrolled `interface_link` with `interface` adds MTU and bond fields | no VLAN table; `bridge_fdb` including multicast/local rows | `neighbors` for ARP and ND; NUD state in `type` | unsupported | `routes` (IPv4 whole table, optional local longest-prefix lookup); IPv6 routes unsupported |
-| EXOS | `ports` (display string as description, speed, `trunk` = more than one VLAN); VLAN tag absent | summary VLAN lacks ports (tag 4095 of `Mgmt` included); FDB with VLAN name and tag | yes, with VR | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` (whole table); `ip` narrows it locally to the longest prefix; IPv6 unsupported |
+| Extreme Switch Engine (EXOS) | `ports` (display string as description, speed, `trunk` = more than one VLAN); VLAN tag absent | summary VLAN lacks ports (tag 4095 of `Mgmt` included); FDB with VLAN name and tag | yes, with VR | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` (whole table); `ip` narrows it locally to the longest prefix; IPv6 unsupported |
 | IOS / IOS XE | status, name, speed, VLAN/trunk; admin may be absent | yes; CPU and SVI rows are not hosts | yes | detail | `route_table` (whole table without `ip`); `route_lookup` with `ip`, with whole-table fallback on empty IPv4 lookup |
 | NX-OS | status | yes (`Legend:`, vPC peer-link) | yes | detail (`lldp_neighbors`) | existing address lookup, or the whole default-VRF table (`route_table`) |
 | EOS | status | yes (Cpu is no port, PEt is the MLAG peer) | yes | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` (whole table without `ip`); `route_lookup` with `ip` |
@@ -1487,7 +1487,7 @@ and coverage reports that missing field. FortiSwitch firmware was not captured.
 
 `ip_interface` has one record per IPv4 address on existing switch adapters or per IPv4/IPv6 address on Linux
 (an interface without an address emits no record; its state is in `interface`). `prefix_length` is a number, `vlan_id` the VLAN of an SVI (`Vlan10`, Junos `irb.10`,
-the EXOS VLAN), never derived from a subinterface number such as `Gi0/1.10`, whose dot1Q tag the output does not
+the Switch Engine VLAN), never derived from a subinterface number such as `Gi0/1.10`, whose dot1Q tag the output does not
 print. `admin_status` is `up`/`down`; `oper_status` is `up`/`down` on existing switch adapters, while Linux preserves its additional printed states. Unprinted values stay null.
 
 | Profile | Source of `ip_interface` | What it gives |
@@ -1495,7 +1495,7 @@ print. `admin_status` is `up`/`down`; `oper_status` is `up`/`down` on existing s
 | IOS / IOS XE | `ip_interfaces` (`show ip interface brief`) + `route_table` | address, Status (administratively down → admin down) and Protocol (oper); the brief output has no mask, so `prefix_length` comes from the connected route (`C`) of the same interface that contains the address; without that route (interface down) or without `route_table` in `enabled_queries` it stays null (warning `route_table_join_not_enabled`) |
 | NX-OS | `ip_interfaces` + `route_table` | as IOS (`direct` route), `admin-`/`protocol-` state and `vrf` from the VRF heading |
 | EOS | `ip_interfaces` | address with prefix length, Status (`admin down` → admin down) and Protocol |
-| EXOS | `ipconfig` (`show ipconfig`) + `vlan_summary` | the routed VLANs with address and mask, flag `E` (enabled) and `U` (up); `vlan_id` is the tag of the VLAN of the same name from `vlan_summary` (warning `vlan_summary_join_not_enabled` without it) |
+| Extreme Switch Engine (EXOS) | `ipconfig` (`show ipconfig`) + `vlan_summary` | the routed VLANs with address and mask, flag `E` (enabled) and `U` (up); `vlan_id` is the tag of the VLAN of the same name from `vlan_summary` (warning `vlan_summary_join_not_enabled` without it) |
 | Junos, Junos ELS | `interfaces` (`show interfaces terse`) | every `inet` address of a logical interface, continuation lines included; an address printed without a mask (`lo0.0`) keeps `prefix_length` null; `inet6` is not part of this table |
 | FortiOS | `system_interfaces` (`get system interface`) | every interface with an address other than `0.0.0.0`, mask as prefix length; `status` is the configured state (`admin_status`), the output has no link state and no VLAN ID, so `oper_status` and `vlan_id` stay null |
 
@@ -1506,7 +1506,7 @@ states are null. In multi-VDOM mode the table uses the `interface_vlan_ids`
 ownership check before returning rows for the session VDOM.
 
 The `interface` filter also applies to `interface`, `port_vlan` and supported `interface_errors` reads (FortiGate-local tables reject it).
-It uses the profile normalizer (`Gi0/1.10` → `GigabitEthernet0/1.10`; Linux preserves names). Enabled auxiliary reads are `route_table` (IOS/IOS XE/NX-OS), `vlan_summary` (EXOS), and Linux `links`/`routes`.
+It uses the profile normalizer (`Gi0/1.10` → `GigabitEthernet0/1.10`; Linux preserves names). Enabled auxiliary reads are `route_table` (IOS/IOS XE/NX-OS), `vlan_summary` (Switch Engine), and Linux `links`/`routes`.
 Sources and failures share the envelope. Linux route joins report unknown defaults as `routes_partial`
 and leave gateways unknown when an unreadable multipath default can affect them. Raw unknown route
 lines are available in `route`. An IOS or IOS XE target that declares `device_types` `router` without `switch` reads the
@@ -1514,8 +1514,8 @@ lines are available in `route`. An IOS or IOS XE target that declares `device_ty
 `admin_status` and `oper_status` only (`speed`, `vlan_id` and `trunk` stay null; only `vlan_id` and `trunk`
 are listed in `coverage.missing_fields`).
 
-`aggregate` exists for EXOS only (`lacp`: `show lacp`): the LAG master ports, which the EXOS FDB prints like
-physical ports. `locate_endpoint` prefers enabled `lag_summary` (`show sharing`) on EXOS vantages,
+`aggregate` exists for Switch Engine only (`lacp`: `show lacp`): the LAG master ports, which the Switch Engine FDB prints like
+physical ports. `locate_endpoint` prefers enabled `lag_summary` (`show sharing`) on Switch Engine vantages,
 which identifies both LACP and static master ports as transit. Without that permission it reads
 `aggregate` to identify LACP transit ports, but cannot rule out static aggregation: an edge is not
 promised (`aggregation_not_verified`). A failed or unparsed sharing read also leaves the edge unverified.
@@ -1539,9 +1539,9 @@ layouts offline. Other layouts are retained in `unparsed` rather than discarded.
 IPv4/IPv6 literal (no hostname, prefix, zone, whitespace or CLI metacharacters).
 Filters run locally over the classified full capture. `neighbor_l3` selects
 ARP by default, ND when `ip` is IPv6; Linux `neighbors` returns both families without an IP filter. `route` with `ip` uses the catalogue lookup (the address must
-also be enrolled under `addresses`) or, on EXOS and Linux, narrows the whole IPv4 table locally;
+also be enrolled under `addresses`) or, on Switch Engine and Linux, narrows the whole IPv4 table locally;
 `route` without `ip` returns the whole table where supported (`route_table` on IOS, IOS XE,
-NX-OS, EOS, Junos and EXOS; `routing_table` on FortiOS; `routes` on Linux). Elsewhere a missing `ip` returns a tool error result containing `code: -32602` with `data.field: "ip"`.
+NX-OS, EOS, Junos and Switch Engine; `routing_table` on FortiOS; `routes` on Linux). Elsewhere a missing `ip` returns a tool error result containing `code: -32602` with `data.field: "ip"`.
 `ospf_neighbor`, `bgp_peer`, `lag` and `stp_port` exist for IOS, IOS XE, NX-OS and EOS (`ospf_neighbors`,
 `bgp_summary`, `lag_summary`/`port-channel dense`, `stp_tree`) and for Junos (`ospf_neighbors`, `bgp_summary`,
 `lacp_interfaces`; `stp_interfaces` on ELS only; the Junos spanning-tree `instance` is the instance number, `0` for RSTP/CIST); a
@@ -1658,8 +1658,8 @@ switches whose MAC table holds the MAC; a switch without it is a branch away fro
 endpoint and costs its MAC table only. There LLDP is read first. On native switches, a port with an LLDP
 switch neighbour is transit, so its `interface` stays null and its `vlan_membership`
 `missing` (not read, no `missing` entry). Only when a matched port has no LLDP switch
-neighbour do the EXOS, IOS/IOS XE, NX-OS, EOS and Junos profiles read the enabled
-interface summary, `port_vlan` membership and, on EXOS, `show lacp`. The VLAN table is
+neighbour do the Switch Engine, IOS/IOS XE, NX-OS, EOS and Junos profiles read the enabled
+interface summary, `port_vlan` membership and, on Switch Engine, `show lacp`. The VLAN table is
 read only to turn a VLAN name of the MAC table into its tag (Junos ELS), joined when
 unambiguous. On FortiLink-managed switches a MAC on a FortiLink/ICL trunk is transit without further
 reads, the switch's own MAC on its `internal` port is `own_interface_of_target`, port state is read only
@@ -1671,17 +1671,17 @@ router, every locate query enabled), the offline replay of their read-only outpu
 28 reads for either the router VLAN interface address or its MAC
 (`own_interface_of_target`) and 25–28 for a host behind the NX-OS or vJunos access port (`located`);
 the earlier read order stopped at 40 reads (`read_limit`). Each read keeps its
-existing catalogue authorization and mandatory audit. Endpoint location reserves `min(40, helper.rate_limit.requests, 7 + exos + vlan_reads + managed_reads * managed_switches)` reads per alias. `exos` is 1 on EXOS, otherwise 0; `vlan_reads` is 1 when the profile's port-VLAN query is enabled, plus 1 on campus profiles (IOS/IOS XE/NX-OS/EOS) or EXOS for its join. `managed_reads` is 2 (MAC/LLDP), plus 1 with FortiOS `managed_switch_port_stats`, plus 2 when both `managed_switch_port_vlans` and `interface_vlan_ids` are enabled. The worker caps actual reads per alias at that reservation, including identity and joins; exhaustion returns incomplete coverage with `target_read_limit`. The reservation permits a call to start under the default 30-request limit, but does not guarantee completion. FortiOS connection starts on one FortiGate are at least five seconds apart; the number of reads completed within the 59.5-second deadline depends on transport latency and queueing. An IP lookup needs ARP, per-switch MAC reads and auxiliary evidence for edge candidates; the practical switch count depends on enabled queries, transport latency and the deadline. Larger sites, including twelve or thirty switches, return partial findings with incomplete coverage when the deadline or read limit is reached; startup time, latency and additional matched switches can reduce this capacity. Unused reservations are not refunded: a reservation of 30 blocks subsequent calls to that alias for the rest of its 60-second rate window, even if fewer reads run. Each alias uses its own total `rate_limit`, without the triage sublimit; if any alias lacks the reservation the whole call is refused with `rate_limit` and no alias is charged.
+existing catalogue authorization and mandatory audit. Endpoint location reserves `min(40, helper.rate_limit.requests, 7 + exos + vlan_reads + managed_reads * managed_switches)` reads per alias. `exos` is 1 on Switch Engine, otherwise 0; `vlan_reads` is 1 when the profile's port-VLAN query is enabled, plus 1 on campus profiles (IOS/IOS XE/NX-OS/EOS) or Switch Engine for its join. `managed_reads` is 2 (MAC/LLDP), plus 1 with FortiOS `managed_switch_port_stats`, plus 2 when both `managed_switch_port_vlans` and `interface_vlan_ids` are enabled. The worker caps actual reads per alias at that reservation, including identity and joins; exhaustion returns incomplete coverage with `target_read_limit`. The reservation permits a call to start under the default 30-request limit, but does not guarantee completion. FortiOS connection starts on one FortiGate are at least five seconds apart; the number of reads completed within the 59.5-second deadline depends on transport latency and queueing. An IP lookup needs ARP, per-switch MAC reads and auxiliary evidence for edge candidates; the practical switch count depends on enabled queries, transport latency and the deadline. Larger sites, including twelve or thirty switches, return partial findings with incomplete coverage when the deadline or read limit is reached; startup time, latency and additional matched switches can reduce this capacity. Unused reservations are not refunded: a reservation of 30 blocks subsequent calls to that alias for the rest of its 60-second rate window, even if fewer reads run. Each alias uses its own total `rate_limit`, without the triage sublimit; if any alias lacks the reservation the whole call is refused with `rate_limit` and no alias is charged.
 
 An LLDP neighbour is a *switch* when it is an enrolled target (alias or management
 address) or advertises bridge/router capability. A neighbour that advertises no capabilities
-(EXOS sends neither capabilities nor a management address) is an enrolled target too when its
+(Switch Engine sends neither capabilities nor a management address) is an enrolled target too when its
 system name equals the host name of another enrolled target already read in this call, compared
-without case and without a domain: the host name of the identity check (`show version`), on EXOS
+without case and without a domain: the host name of the identity check (`show version`), on Switch Engine
 and EOS the identity supplement `switch` (sysName of `show switch`) or `hostname` when that query is
 enabled, read once per such target and counted against the budget (it fits the existing per-alias
-reservation). Two enrolled EXOS in a row then give `transit` on the link and `located` at the edge of
-the other switch with `lag_summary` enabled on the EXOS vantage; otherwise the edge remains
+reservation). Two enrolled Switch Engine switches in a row then give `transit` on the link and `located` at the edge of
+the other switch with `lag_summary` enabled on the Switch Engine vantage; otherwise the edge remains
 `aggregation_not_verified`. The LLDP chassis ID is not part of the table and is not compared. A neighbour with telephone (T) or
 WLAN AP (W) capability and no router capability is a *phone* or *ap*; a WLAN AP that is also a
 station (FortiAP advertises `B,W,R,S`) or whose system name starts with FortiAP/FAP is an *ap* too. An aggregate,
@@ -1708,7 +1708,7 @@ several interfaces of the same target can share a MAC. Ownership uses explicit
 local/interface ARP evidence or matching addresses already read from interface
 tables; when nothing located the endpoint, the enabled `ip_interface` read of each target that
 no complete ARP cache rules out (IOS/IOS XE list their own addresses there; a cache holding the endpoint
-learned it) finds EOS, NX-OS, Junos, EXOS and FortiOS addresses, for a MAC those its ARP entries resolve to. Transit findings are preserved without `edge_beyond_enrolled_targets`;
+learned it) finds EOS, NX-OS, Junos, Switch Engine and FortiOS addresses, for a MAC those its ARP entries resolve to. Transit findings are preserved without `edge_beyond_enrolled_targets`;
 failures of other reads remain visible in `missing`.
 
 Catalogue field gaps (`coverage.complete: false`, `missing_fields` or
@@ -1716,7 +1716,7 @@ Catalogue field gaps (`coverage.complete: false`, `missing_fields` or
 correlation. Decisions use the observed MAC/port and existing LLDP capability
 rules; absent unrelated fields such as LLDP management IP do not block an edge.
 Interface/VLAN field gaps alone also do not block it. A missing VLAN tag on a
-matched finding is still reported as `vlan_id_absent`. EXOS, IOS router IP
+matched finding is still reported as `vlan_id_absent`. Switch Engine, IOS router IP
 lookups, FortiLink and Junos ELS with a successful VLAN join can therefore return
 `located` despite unrelated catalogue gaps. Unsupported layouts are explicit;
 LLDP advertisements remain

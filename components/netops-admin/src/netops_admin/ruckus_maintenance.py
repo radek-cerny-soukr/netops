@@ -41,7 +41,9 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from netops_admin import gate
 from netops_admin.errors import Rejected
+from netops_core import tested
 
 FORMAT = "netops-ruckus-maintenance-v1"
 SCOPES = ("all", "failover", "policy")
@@ -393,8 +395,6 @@ def run(access, device: str, action: str, *, scope=None, server=None, file_name=
         if backup is None:
             _reject("name the local copy of the backup to restore (--backup)")
         built = restore_plan(device, state, scope, server, file_name, backup, current_backup)
-        if execute:
-            return execute_restore(access, built, confirm, sleep=sleep, clock=clock, audit=audit)
     elif action == "upgrade":
         if image is None or target is None:
             _reject("name the firmware image (--image) and the target version (--target)")
@@ -403,4 +403,21 @@ def run(access, device: str, action: str, *, scope=None, server=None, file_name=
             _reject(UPGRADE_REASON, CODE_UPGRADE)
     else:
         _reject("the maintenance action is restore, upgrade or verify")
+    # admin_gate: the restore and the upgrade plan are maintenance actions, decided before the restore is typed
+    try:
+        decision = gate.decide(gate.MAINTENANCE, support(state["firmware"]), platform="ruckus", device=device,
+                               preview=not execute)
+    except gate.Refused as refused:
+        return gate.refused_reply(refused, device=device, operation=action, commands=built["commands"])
+    built["security_modes"] = gate.plan_field(decision)
+    built["plan_sha256"] = _digest(built)
+    if execute:
+        return execute_restore(access, built, confirm, sleep=sleep, clock=clock, audit=audit)
     return {"result": "ready", "plan_sha256": built["plan_sha256"], "plan": built}
+
+
+def support(firmware) -> dict:
+    """firmware_support of a restore or an upgrade: the controller reads are verified, the restore and the upgrade
+    return only by replay, so both are untested on every build (no tested versions)."""
+    return {"status": tested.UNTESTED if firmware else tested.UNKNOWN, "platform": "Ruckus Unleashed",
+            "device_version": firmware or None, "model": None, "tested_versions": [], "message": None}

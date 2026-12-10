@@ -267,7 +267,7 @@ def _exos_batch(host, port, credential, host_key_line, legacy_ssh, command, *, d
                               timeout=DEFAULT_TIMEOUT_SECONDS, env=environment,
                               pass_fds=() if descriptor is None else (descriptor,))
     except (OSError, subprocess.TimeoutExpired):
-        raise SftpError("ExtremeXOS configuration transfer is unavailable") from None
+        raise SftpError("Switch Engine configuration transfer is unavailable") from None
     finally:
         ssh_module._released(workspace, owner)
 
@@ -275,29 +275,29 @@ def _exos_batch(host, port, credential, host_key_line, legacy_ssh, command, *, d
 def read_exos_configuration(host, port, credential, host_key_line, filename, *, legacy_ssh=None):
     """Download one named EXOS XML configuration into an anonymous file."""
     if not isinstance(filename, str) or not EXOS_CONFIG_FILE.fullmatch(filename):
-        raise SftpError("invalid ExtremeXOS backup filename")
+        raise SftpError("invalid Switch Engine backup filename")
     target = (host, port, credential, host_key_line, legacy_ssh)
     listing = _exos_batch(*target, f"ls -ln {filename}\n")
     if listing.returncode:
-        raise SftpError("ExtremeXOS did not list the requested configuration")
+        raise SftpError("Switch Engine did not list the requested configuration")
     rows = _listing(listing.stdout)
     entry = _listed(rows[0]) if len(rows) == 1 else None
     if entry is None or entry[0] != KIND_FILE or entry[4] != filename:
-        raise SftpError("ExtremeXOS configuration listing is unverified")
+        raise SftpError("Switch Engine configuration listing is unverified")
     expected = entry[2]
     if not 0 < expected <= EXOS_CONFIG_MAX_BYTES:
-        raise SftpError("ExtremeXOS configuration size is out of bounds")
+        raise SftpError("Switch Engine configuration size is out of bounds")
     fd = os.memfd_create("netops-exos-backup", os.MFD_CLOEXEC)
     try:
         os.fchmod(fd, 0o600)
         # The second connection needs its own one-attempt askpass workspace.
         result = _exos_batch(*target, f"get {filename} /proc/self/fd/{fd}\n", descriptor=fd)
         if result.returncode or os.fstat(fd).st_size != expected:
-            raise SftpError("ExtremeXOS configuration transfer failed or was incomplete")
+            raise SftpError("Switch Engine configuration transfer failed or was incomplete")
         with os.fdopen(os.dup(fd), "rb") as source:
             data = source.read(expected + 1)
         if len(data) != expected:
-            raise SftpError("ExtremeXOS configuration transfer size changed")
+            raise SftpError("Switch Engine configuration transfer size changed")
         return data
     finally:
         os.close(fd)
@@ -305,7 +305,7 @@ def read_exos_configuration(host, port, credential, host_key_line, filename, *, 
 
 def _exos_policy_file(name):
     if not isinstance(name, str) or not EXOS_POLICY_NAME.fullmatch(name):
-        raise SftpError("invalid ExtremeXOS policy name")
+        raise SftpError("invalid Switch Engine policy name")
     return name + ".pol"
 
 
@@ -317,16 +317,16 @@ def read_exos_policy(host, port, credential, host_key_line, legacy_ssh, name):
     if listing.returncode:
         if not rows and _reported(listing, host) == [f'Can\'t ls: "/config/{filename}" not found']:
             return None
-        raise SftpError("ExtremeXOS policy listing failed")
+        raise SftpError("Switch Engine policy listing failed")
     entry = _listed(rows[0]) if len(rows) == 1 else None
     if entry is None or entry[0] != KIND_FILE or entry[4] != filename or entry[2] > EXOS_POLICY_MAX_BYTES:
-        raise SftpError("ExtremeXOS policy listing is unverified")
+        raise SftpError("Switch Engine policy listing is unverified")
     with _policy_buffer() as buffer:
         fd = buffer.fileno()
         os.fchmod(fd, 0o600)
         result = _exos_batch(*target, f"get {filename} /proc/self/fd/{fd}\n", descriptor=fd)
         if result.returncode or os.fstat(fd).st_size != entry[2]:
-            raise SftpError("ExtremeXOS policy transfer failed or was incomplete")
+            raise SftpError("Switch Engine policy transfer failed or was incomplete")
         buffer.seek(0)
         return buffer.read(EXOS_POLICY_MAX_BYTES + 1)
 
@@ -338,7 +338,7 @@ def _policy_buffer():
 def put_exos_policy(host, port, credential, host_key_line, legacy_ssh, name, data):
     filename = _exos_policy_file(name)
     if not isinstance(data, bytes) or not 0 < len(data) <= EXOS_POLICY_MAX_BYTES:
-        raise SftpError("invalid ExtremeXOS policy size")
+        raise SftpError("invalid Switch Engine policy size")
     with _policy_buffer() as buffer:
         fd = buffer.fileno()
         os.fchmod(fd, 0o600)
@@ -347,21 +347,21 @@ def put_exos_policy(host, port, credential, host_key_line, legacy_ssh, name, dat
         result = _exos_batch(host, port, credential, host_key_line, legacy_ssh,
                              f"put /proc/self/fd/{fd} {filename}\n", descriptor=fd)
     if result.returncode:
-        raise SftpError("ExtremeXOS policy upload failed")
+        raise SftpError("Switch Engine policy upload failed")
 
 
 def rename_exos_policy(host, port, credential, host_key_line, legacy_ssh, source, destination):
     src, dst = _exos_policy_file(source), _exos_policy_file(destination)
     result = _exos_batch(host, port, credential, host_key_line, legacy_ssh, f"rename {src} {dst}\n")
     if result.returncode:
-        raise SftpError("ExtremeXOS policy replacement failed")
+        raise SftpError("Switch Engine policy replacement failed")
 
 
 def remove_exos_policy(host, port, credential, host_key_line, legacy_ssh, name):
     filename = _exos_policy_file(name)
     result = _exos_batch(host, port, credential, host_key_line, legacy_ssh, f"rm {filename}\n")
     if result.returncode:
-        raise SftpError("ExtremeXOS policy removal failed")
+        raise SftpError("Switch Engine policy removal failed")
 
 
 def stat(

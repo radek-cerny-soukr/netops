@@ -111,6 +111,19 @@ switch between the `neighbors-detail` echo and the session's closing prompt, wit
 `bad` sessions take the same live answer: the test objects of that state did not touch LLDP. The HA
 secondary sessions leave the step unanswered.
 
+### Two LLDP neighbours on one port (`live-ro/lldp_neighbors_summary_serial3_two_neighbors.txt`)
+
+The `neighbors-summary` answer of the first 224E-POE (`serial3`) read on 2026-12-09 through the HA primary
+(FortiOS v8.0.3 build0253, FortiSwitchOS v8.0.2 build0107) by the Helper `ssh_read` query `managed_switch_lldp`:
+the device text of that answer, LF line ends, without echo and prompt (the test frames it with the echo and the
+closing prompt of the captured session, as for `neighbors-detail` above). `port16` lists two neighbours, a Linux
+host with a bridge (`BRWS`) and a virtual machine behind it that advertises no capability. Since the captures above
+the second FortiGate of the HA pair moved from `port23` to `port24`.
+
+Redaction: `anonymize_fixture.py` with the switch and controller serials and both host names given explicitly
+(mapping not kept); the serial pseudonyms were then set to those of the sessions above (`S000SSSS00000003`,
+`S000SSSS00000004`, `SSS00SSS00000001`, `SSS00SSS00000002`). The model-default name `FortiAP-23JK` stays.
+
 ## Derived fixtures (`derived/`)
 
 Not device output: each file is made from the named captured file by the stated change only, for

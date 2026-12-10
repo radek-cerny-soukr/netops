@@ -1,9 +1,9 @@
 {
   "components": {
     "netops-admin": {
-      "branches": 245,
-      "covered": 190,
-      "min_percent": 77,
+      "branches": 247,
+      "covered": 193,
+      "min_percent": 78,
       "modules": {
         "netops_admin/audit.py": {
           "branches": 8,
@@ -12,10 +12,10 @@
           "min_percent": 87
         },
         "netops_admin/execute.py": {
-          "branches": 204,
-          "branches_in_source": 204,
-          "covered": 154,
-          "min_percent": 75
+          "branches": 206,
+          "branches_in_source": 206,
+          "covered": 157,
+          "min_percent": 76
         },
         "netops_admin/notify.py": {
           "branches": 3,
@@ -32,20 +32,20 @@
       }
     },
     "netops-auditor": {
-      "branches": 96,
-      "covered": 81,
+      "branches": 98,
+      "covered": 83,
       "min_percent": 84,
       "modules": {
         "netops_auditor/cli.py": {
-          "branches": 43,
+          "branches": 44,
           "branches_in_source": 44,
-          "covered": 32,
+          "covered": 33,
           "min_percent": 74
         },
         "netops_auditor/collect.py": {
-          "branches": 41,
+          "branches": 42,
           "branches_in_source": 42,
-          "covered": 37,
+          "covered": 38,
           "min_percent": 90
         },
         "netops_auditor/store.py": {
@@ -82,20 +82,20 @@
       }
     },
     "netops-helper": {
-      "branches": 354,
-      "covered": 337,
+      "branches": 352,
+      "covered": 336,
       "min_percent": 95,
       "modules": {
         "netops_helper/engine.py": {
-          "branches": 238,
+          "branches": 235,
           "branches_in_source": 235,
-          "covered": 231,
+          "covered": 229,
           "min_percent": 97
         },
         "netops_helper/proxy.py": {
-          "branches": 116,
-          "branches_in_source": 116,
-          "covered": 106,
+          "branches": 117,
+          "branches_in_source": 117,
+          "covered": 107,
           "min_percent": 91
         }
       }

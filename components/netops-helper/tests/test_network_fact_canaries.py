@@ -190,10 +190,26 @@ def test_complete_bootp_line_of_exos():
     assert_kept(_exos_log(body), "DHCP server unreachable on VLAN Default")
 
 
-def test_user_name_of_an_exos_authfail():
+def test_user_name_of_an_exos_authfail(tmp_path, monkeypatch):
+    # 1.0.19: the name of a failed management login stays when it is an account of the target (here the NetOps
+    # login); a name that is no account gets its stable pseudonym user#xxxxxxxx (secret-classes.md, Behavior).
+    from dataclasses import replace
+
+    from conftest import _target
+    from netops import files
+    from netops_core import pseudonym
+    from netops_helper import login_pseudonyms
+
+    (tmp_path / "helper").mkdir()
+    monkeypatch.setattr(files, "STATE", tmp_path)
+    monkeypatch.setattr(pseudonym, "_KEYS", {})
     body = ("<Warn:AAA.authFail> Login failed due to invalid username/password for user netops-op "
             "through ssh (192.0.2.9)")
-    assert_kept(_exos_log(body), "user netops-op")
+    auth = replace(_target("extreme_exos", "log_warnings"), login="netops-op")
+    assert_kept(login_pseudonyms.pseudonymize(_exos_log(body), auth, "extreme_exos"), "user netops-op")
+    unknown = login_pseudonyms.pseudonymize(_exos_log(body.replace("netops-op", "netops-typo")), auth, "extreme_exos")
+    assert "netops-typo" not in unknown
+    assert_kept(unknown, "Login failed due to invalid username/password for user user#", "through ssh (192.0.2.9)")
 
 
 # ---- W10: Cisco and Arista logs ----------------------------------------------------------------------------------

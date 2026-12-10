@@ -1,4 +1,6 @@
-# ExtremeXOS and Switch Engine
+# Extreme Switch Engine (EXOS)
+
+<a name="extremexos-and-switch-engine"></a>
 
 Auditor reads `show configuration` over pinned SSH or from a configuration
 file. The rules compare effective command order, including port ranges, with
@@ -12,16 +14,16 @@ their established IDs and semantics.
 
 | Rules | Account permissions and required reads |
 | --- | --- |
-| `exos.mgmt.unsaved-configuration` | Read access to `show switch` and `show configuration difference <file> context 0`. |
+| `exos.mgmt.unsaved-configuration` | Read access to `show switch` and `show configuration difference <file> context 256 \| count`. |
 | `exos.ports.poe-admin-state` | Read access to `show inline-power info detail ports <port>` for each port in the policy. |
-| All other EXOS rules, including `exos.l2.lag-membership` and `exos.l2.bpdu-guard` | An EXOS administrator-level account for `show configuration`. Live proof of configuration modules also uses `show version` and, when needed, `show switch` for the model. |
+| All other Switch Engine rules, including `exos.l2.lag-membership` and `exos.l2.bpdu-guard` | A Switch Engine administrator-level account for `show configuration`. Live proof of configuration modules also uses `show version` and, when needed, `show switch` for the model. |
 
 The SSH collection reports the identity it read in `collection`: `model` (from `show switch`),
 `version` (image and patch from `show version`) and `firmware_support` (`tested`, or `untested`
-with the same model and version as the `firmware_untested` warning), like the Fabric Engine and
+with the same model and version as the `firmware_untested` warning), like the Extreme Fabric Engine (VOSS) and
 Ruckus collections. Before 1.0.18 only the warning named the identity.
 
-Auditor uses read commands with either account level. A read-only EXOS account on the
+Auditor uses read commands with either account level. A read-only Switch Engine account on the
 X440-G2 can run the operational commands in the first two rows. If `show configuration`
 returns exit status 254 with the reply `This user does not have permissions for this command.`
 and the policy requests at least one of those checks, Auditor evaluates the requested checks
@@ -48,7 +50,7 @@ The existing management policy still selects the expected native VLAN.
 
 ## Configuration and port intent
 
-Enable the additional checks with an EXOS policy passed to `auditor collect --policy`.
+Enable the additional checks with a Switch Engine policy passed to `auditor collect --policy`.
 
 ```json
 {
@@ -63,12 +65,12 @@ Enable the additional checks with an EXOS policy passed to `auditor collect --po
 `exos.mgmt.unsaved-configuration` compares the `Config Selected` file from `show switch` with
 running using `show configuration difference <file> context 256 | count`. A framed difference yields a
 finding. Exact moves of `create sshd2 user-key` and `configure sshd2 user-key ... add user` lines within
-module `exsshd` are not a difference: after a reboot ExtremeXOS prints the user keys in another order
-(X435-8P-4S with ExtremeXOS 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines), so
+module `exsshd` are not a difference: after a reboot Switch Engine prints the user keys in another order
+(X435-8P-4S with Switch Engine 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines), so
 the rule passes while the switch's own count is not 0. A changed key or bound user is a finding. The answer counts only with its last line `Total lines: N` matching the lines before it;
-`Total lines: 0` means matching configurations (read on X440-G2 with ExtremeXOS 33.7.1.6-patch1-11,
+`Total lines: 0` means matching configurations (read on X440-G2 with Switch Engine 33.7.1.6-patch1-11,
 4220-12P-4X and 5320-48T-8XE with Switch Engine 33.7.1.6-patch1-32 and X435-8P-4S with
-ExtremeXOS 33.7.1.6, 2026-12-06). Without the filter the one-shot answer of the X440-G2 is empty
+Switch Engine 33.7.1.6, 2026-12-06). Without the filter the one-shot answer of the X440-G2 is empty
 whenever the comparison is longer than about 8 KB, also when the files differ, so an empty or
 uncounted answer leaves the rule `not-evaluated`; before 1.0.18 it counted as no difference.
 Without `compare_saved` the rule reads nothing and is reported `not-evaluated` with reason
@@ -81,7 +83,7 @@ evaluation incomplete. Before 1.0.18 it was reported as an evaluated pass.
 A port declaration with only `poe_enabled` activates only the PoE check for that port. Add
 `role: edge`, `role: trunk`, or `role: unused` to apply the corresponding port rules.
 The match and mismatch against an enabled port were verified on a physical X440-G2 running
-ExtremeXOS 33.7.1.6 by changing the policy expectation.
+Switch Engine 33.7.1.6 by changing the policy expectation.
 
 The auxiliary commands share one pinned SSH connection. A refused, malformed or
 incomplete readback leaves the affected rule
@@ -132,7 +134,7 @@ a setting that has no line:
 | `rate-limit flood broadcast` | `vlan` | no limit |
 
 The defaults are the lines of `show configuration detail` that `show
-configuration` leaves out, measured on ExtremeXOS 33.6.1.14 and 33.7.1.6.
+configuration` leaves out, measured on Switch Engine 33.6.1.14 and 33.7.1.6.
 On X435-8P-4S and X440G2-12p-10G4 (33.7.1.6-patch1-11) and EXOS-VM
 (33.6.1.14), `show configuration detail cfgmgr` reports the enabled 20-minute
 CLI idle timer. The normal `show configuration cfgmgr`

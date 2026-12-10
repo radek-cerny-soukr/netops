@@ -89,8 +89,9 @@ SWITCH_ENGINE = Path(__file__).resolve().parents[2] / (
 
 
 @pytest.mark.parametrize("switch", ["5320", "4220"])
-def test_switch_engine_banner_is_an_untested_exos_build(switch):
-    # Universal hardware prints "Extreme Networks Switch Engine version" for the ExtremeXOS image.
+def test_switch_engine_banner_without_the_model_is_an_untested_exos_build(switch):
+    # Universal hardware prints "Extreme Networks Switch Engine version" for the ExtremeXOS image. The build is tested
+    # on named models only and show version names none: without show switch the build stays untested.
     output = (SWITCH_ENGINE / f"{switch}-version.out").read_bytes()
     with warnings.firmware_result() as finish:
         warnings.observe_cli("device", "exos", "show version", 0, output)
@@ -110,8 +111,9 @@ MODELS = {"5320": "5320-48T-8XE-SwitchEngine", "4220": "4220-12P-4X-SwitchEngine
 
 @pytest.mark.parametrize("switch", sorted(MODELS))
 @pytest.mark.parametrize("order", ["switch-first", "version-first"])
-def test_exos_warning_names_the_model_of_show_switch(switch, order):
+def test_switch_engine_build_on_its_live_tested_model_makes_no_warning(switch, order):
     # show version of ExtremeXOS has no model line; show switch, read by every role, names it in System Type.
+    # 5320-48T-8XE and 4220-12P-4X with 33.7.1.6-patch1-32 have live evidence of all three roles (1.0.18).
     version = (SWITCH_ENGINE / f"{switch}-version.out").read_bytes()
     switch_text = (SWITCH_ENGINE / f"{switch}-switch.out").read_text()
     reads = [("show version", version), ("show switch", switch_text)]
@@ -120,9 +122,25 @@ def test_exos_warning_names_the_model_of_show_switch(switch, order):
             warnings.observe_cli("device", "exos", command, 0, output)
         assert warnings.observed_model("device") == MODELS[switch]
         assert warnings.observed_model("other") is None
+        assert finish({}) == {}
+    assert tested.is_tested(tested.device_firmware("exos", "33.7.1.6-patch1-32", MODELS[switch]))
+
+
+@pytest.mark.parametrize("model", ["5420F-48P-4XE-SwitchEngine", "5320-24T-8XE-SwitchEngine"])
+@pytest.mark.parametrize("order", ["switch-first", "version-first"])
+def test_exos_warning_names_the_model_of_show_switch(model, order):
+    # Another universal model with the same build is not tested; the warning names the model of show switch.
+    version = (SWITCH_ENGINE / "5320-version.out").read_bytes()
+    switch_text = (SWITCH_ENGINE / "5320-switch.out").read_text().replace(MODELS["5320"], model)
+    reads = [("show version", version), ("show switch", switch_text)]
+    with warnings.firmware_result() as finish:
+        for command, output in (reads if order == "version-first" else reversed(reads)):
+            warnings.observe_cli("device", "exos", command, 0, output)
+        assert warnings.observed_model("device") == model
         [warning] = finish({})["warnings"]
     assert (warning["code"], warning["model"], warning["device_version"]) == (
-        "firmware_untested", MODELS[switch], "33.7.1.6-patch1-32")
+        "firmware_untested", model, "33.7.1.6-patch1-32")
+    assert "5320-48T-8XE-SwitchEngine 33.7.1.6-patch1-32" in warning["verified_versions"]
 
 
 def test_show_switch_alone_makes_no_warning_and_a_refused_one_no_model():

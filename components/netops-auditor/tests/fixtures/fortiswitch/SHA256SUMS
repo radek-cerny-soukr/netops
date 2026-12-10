@@ -707,4 +707,5 @@ dce781430e2b865490b6b7bdce6dc9b2a3af8335af3411003cbd55c8db85cf1f  ./fg80f-ha-8.0
 f416481debead7353e6292a55c2a69cb618bfdd877c04f499f1b209d601331ff  ./fg80f-ha-8.0.3/live-ro/lldp_neighbors_detail_serial3.txt
 164a2d5e897c7128c200e24e3efd92198fe7e497320290142fddeb2e3cb92410  ./fg80f-ha-8.0.3/live-ro/lldp_neighbors_detail_serial4.txt
 500df3d033f205466bcb7b644cec0c61a5d4d7f33b02dee5566002f59f21c8bc  ./fg80f-ha-8.0.3/live-ro/lldp_neighbors_summary_serial3.txt
+5a3e6353874776ecff70f65a6c0d25a04281298eb6599bcbdbaf6f63baedcc8f  ./fg80f-ha-8.0.3/live-ro/lldp_neighbors_summary_serial3_two_neighbors.txt
 31b5985def30e727f02bd214279ce6304a26abef05d2da6d1e1689bfff4a9c42  ./fg80f-ha-8.0.3/live-ro/lldp_neighbors_summary_serial4.txt

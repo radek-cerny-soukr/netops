@@ -1,0 +1,5 @@
+{
+    "errors": [
+        "IP Routing table for VRF NOSUCH does not exist."
+    ]
+}

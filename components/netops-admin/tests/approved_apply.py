@@ -29,6 +29,7 @@ def plan_hash(runtime, device_name, request, preview=None, *, preview_call=execu
     digests = []
     original = engine.plan_digest
     original_schema = schema_runtime.build
+    original_schema_digest = schema_runtime.digest
 
     def recorded(plan):
         digest = original(plan)
@@ -40,9 +41,16 @@ def plan_hash(runtime, device_name, request, preview=None, *, preview_call=execu
         digests.append(plan["plan_sha256"])
         return plan
 
+    def recorded_schema_digest(plan):
+        # the gate binds the security modes in the schema plan and computes its plan_sha256 again (execute.gate_plan)
+        digest = original_schema_digest(plan)
+        digests.append(digest)
+        return digest
+
     if preview is None:
         engine.plan_digest = recorded
         schema_runtime.build = recorded_schema
+        schema_runtime.digest = recorded_schema_digest
         try:
             preview = preview_call(runtime, device_name, request)
         except Exception:  # noqa: BLE001 - only the hash is wanted here; the apply itself meets the same failure
@@ -50,6 +58,7 @@ def plan_hash(runtime, device_name, request, preview=None, *, preview_call=execu
         finally:
             engine.plan_digest = original
             schema_runtime.build = original_schema
+            schema_runtime.digest = original_schema_digest
     if preview.get("plan_sha256"):
         return preview["plan_sha256"], preview.get("result") == "ready"
     if preview.get("result") == "known-request":

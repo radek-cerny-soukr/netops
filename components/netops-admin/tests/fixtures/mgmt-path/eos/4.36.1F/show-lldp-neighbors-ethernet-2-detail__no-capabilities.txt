@@ -1,0 +1,12 @@
+Interface Ethernet2 detected 1 LLDP neighbors:
+
+  Neighbor 0000.5e00.5312/"1", age 16 seconds
+  Discovered 7 days, 3:45:31 ago; Last changed 7 days, 3:45:31 ago
+  - Chassis ID type: MAC address (4)
+    Chassis ID     : 0000.5e00.5312
+  - Port ID type: Interface name(5)
+    Port ID     : "1"
+  - Time To Live: 120 seconds
+  - System Name: "host03"
+  - System Description: "ExtremeXOS (EXOS-VM) version 33.6.1.14 by release-manager on Tue Mar 24 02:04:32 PM UTC 2026"
+

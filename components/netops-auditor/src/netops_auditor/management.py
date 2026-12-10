@@ -252,7 +252,7 @@ def _prefix(value):
 
 def validate_intent(intent, platform):
     _require(isinstance(intent, dict) and set(intent) <= INTENT_FIELDS, "invalid audit_intent fields")
-    _require(platform == "exos" or not EXOS_INTENT & intent.keys(), "EXOS audit_intent fields require EXOS")
+    _require(platform == "exos" or not EXOS_INTENT & intent.keys(), "Switch Engine audit_intent fields require the Extreme Switch Engine (EXOS) platform")
     _require(platform == "fabric-engine" or not FABRIC_ENGINE_INTENT & intent.keys(),
              "Fabric Engine audit_intent fields require Fabric Engine")
     _require(platform == "linux" or not LINUX_INTENT & intent.keys(), "Linux audit_intent fields require Linux")
@@ -317,7 +317,7 @@ def validate_intent(intent, platform):
         if field in intent:
             _intent_list(intent[field], valid, field)
     _require("account_lockout_required" not in intent or platform == "exos",
-             "audit_intent account_lockout_required applies to EXOS")
+             "audit_intent account_lockout_required applies to Extreme Switch Engine (EXOS)")
     ports = intent.get("ports", {})
     _require(isinstance(ports, dict) and len(ports) <= 4096, "invalid audit_intent ports")
     poe_ports = 0
@@ -330,7 +330,7 @@ def validate_intent(intent, platform):
             _require(re.fullmatch(FABRIC_ENGINE_PORT, name) is not None, "invalid Fabric Engine audit_intent port")
         if "poe_enabled" in settings:
             _require(platform == "exos" and _exos_port(name) and type(settings["poe_enabled"]) is bool,
-                     "invalid EXOS audit_intent poe_enabled")
+                     "invalid Switch Engine audit_intent poe_enabled")
             poe_ports += 1
         if "native_vlan" in settings:
             _require(_vlan(settings["native_vlan"]), "invalid audit_intent native_vlan")

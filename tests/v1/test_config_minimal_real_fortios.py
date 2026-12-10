@@ -74,7 +74,7 @@ class MinimalRealFortiOS(TestCase):
         }
         for section, (fields, secrets) in sections.items():
             raw = f'config {section}\n {fields} next\nend\n'
-            for mode, defaults in (('minimal', False), ('full', False), ('full', True)):
+            for mode, defaults in (('full', False), ('full', True)):
                 with self.subTest(section=section, mode=mode, defaults=defaults):
                     command = ('show full-configuration ' if defaults else 'show ') + section
                     with mock.patch.object(engine, 'read_from_device', side_effect=wire(raw, command)):
@@ -135,7 +135,7 @@ class MinimalConfigurationClientError(IsolatedAsyncioTestCase):
                 @server._refusals
                 def read():
                     return engine.config_read(auth, 'fortios', 'all', True,
-                        redaction='full' if category == 'device-refused' else 'minimal')
+                        redaction='full')
                 bridge = worker.HelperBridge.__new__(worker.HelperBridge)
                 bridge.proxy = SimpleNamespace(emitted=None, session_secrets=(), transport_secrets=(),
                     request=lambda payload: payload, response=lambda payload: payload)

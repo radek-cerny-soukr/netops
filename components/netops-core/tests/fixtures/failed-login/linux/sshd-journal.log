@@ -1,0 +1,19 @@
+Dec 08 23:46:46 host01        sshd-session[935556]: Accepted publickey for ai-login from 192.0.2.36    port 59926 ssh2: ED25519 SHA256:KEYFINGERPRINT
+Dec 08 23:46:46 host01        sshd-session[935556]: pam_unix(sshd:session): session opened for user ai-login(uid=1000) by ai-login(uid=0)
+Dec 08 23:46:47 host01        sshd-session[935556]: pam_unix(sshd:session): session closed for user ai-login
+Dec 08 23:46:47 host01        sshd-session[935588]: Invalid user netops-nouser-1019 from 192.0.2.36    port 59936
+Dec 08 23:46:47 host01        sshd-session[935588]: Connection closed by invalid user netops-nouser-1019 192.0.2.36    port 59936 [preauth]
+Dec 08 23:46:47 host01        sshd-session[935590]: Invalid user netops-check from 192.0.2.36    port 59942
+Dec 08 23:46:47 host01        sshd-session[935590]: Connection closed by invalid user netops-check 192.0.2.36    port 59942 [preauth]
+Dec 08 23:46:50 host01        sshd-session[935592]: Accepted publickey for ai-login from 192.0.2.36    port 59946 ssh2: ED25519 SHA256:KEYFINGERPRINT
+Dec 08 23:46:50 host01        sshd-session[935592]: pam_unix(sshd:session): session opened for user ai-login(uid=1000) by ai-login(uid=0)
+Dec 08 23:46:50 host01        sshd-session[935592]: pam_unix(sshd:session): session closed for user ai-login
+Dec 08 23:46:50 host01        sshd-session[935605]: Accepted publickey for ai-login from 192.0.2.36    port 59952 ssh2: ED25519 SHA256:KEYFINGERPRINT
+Dec 08 23:46:50 host01        sshd-session[935605]: pam_unix(sshd:session): session opened for user ai-login(uid=1000) by ai-login(uid=0)
+Dec 08 23:46:50 host01        sshd-session[935605]: pam_unix(sshd:session): session closed for user ai-login
+Dec 08 23:46:58 host01        sshd-session[935624]: Connection closed by authenticating user ai-login 192.0.2.36    port 39244 [preauth]
+Dec 08 23:46:59 host01        sshd-session[935626]: Accepted publickey for ai-login from 192.0.2.36    port 39246 ssh2: ED25519 SHA256:KEYFINGERPRINT
+Dec 08 23:46:59 host01        sshd-session[935626]: pam_unix(sshd:session): session opened for user ai-login(uid=1000) by ai-login(uid=0)
+Dec 08 23:46:59 host01        sshd-session[935626]: pam_unix(sshd:session): session closed for user ai-login
+Dec 08 23:47:06 host01        sshd-session[935642]: Accepted publickey for ai-login from 192.0.2.36    port 39254 ssh2: ED25519 SHA256:KEYFINGERPRINT
+Dec 08 23:47:06 host01        sshd-session[935642]: pam_unix(sshd:session): session opened for user ai-login(uid=1000) by ai-login(uid=0)

@@ -1,0 +1,34 @@
+Command Execution Time: Wed Dec 02 19:45:00 2026 UTC
+
+==========================================================================================
+                                      LLDP Neighbor
+==========================================================================================
+
+Port: 1/1       Index    : 1
+                Protocol : LLDP
+                ChassisId: MAC Address        00:00:5e:00:53:20
+                PortId   : IfName             1/1
+                SysName  : switch-b
+                SysCap   : Br / Br
+                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/1
+                SysDescr : 5520-24T-FabricEngine (9.3.1.0)
+                Address  : 192.0.2.61
+           IPv6 Address  : 0:0:0:0:0:0:0:0
+
+Port: 1/2       Index    : 2
+                Protocol : LLDP
+                ChassisId: MAC Address        00:00:5e:00:53:20
+                PortId   : IfName             1/2
+
+                SysName  : switch-b
+                SysCap   : Br / Br
+                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/2
+                SysDescr : 5520-24T-FabricEngine (9.3.1.0)
+                Address  : 192.0.2.61
+           IPv6 Address  : 0:0:0:0:0:0:0:0
+------------------------------------------------------------------------------------------
+Total Neighbors : 2
+------------------------------------------------------------------------------------------
+Capabilities Legend: (Supported/Enabled)
+B= Bridge,    D= DOCSIS,    O= Other,     R= Repeater,
+S= Station,   T= Telephone, W= WLAN,      r= Router

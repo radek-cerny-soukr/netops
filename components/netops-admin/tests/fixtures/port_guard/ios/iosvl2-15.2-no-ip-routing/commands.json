@@ -1,0 +1,12 @@
+{
+ "show_ip_arp_203.0.113.1.out": "show ip arp 203.0.113.1",
+ "show_ip_arp_203.0.113.53.out": "show ip arp 203.0.113.53",
+ "show_ip_route.out": "show ip route",
+ "show_ip_route_0.0.0.0.out": "show ip route 0.0.0.0",
+ "show_ip_route_198.51.100.36.out": "show ip route 198.51.100.36",
+ "show_ip_route_203.0.113.1.out": "show ip route 203.0.113.1",
+ "show_ip_route_203.0.113.53.out": "show ip route 203.0.113.53",
+ "show_mac_address_table_address_0000.5e00.5301_vlan_99.out": "show mac address-table address 0000.5e00.5301 vlan 99",
+ "show_mac_address_table_address_0000.5e00.5305_vlan_99.out": "show mac address-table address 0000.5e00.5305 vlan 99",
+ "show_tcp_brief.out": "show tcp brief"
+}

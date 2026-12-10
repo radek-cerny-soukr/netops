@@ -22,7 +22,7 @@ import ipaddress
 import json
 import re
 
-from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_identity, eos_l2, eos_l3, eos_routing, eos_services, oneshot
+from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_identity, eos_l2, eos_l3, eos_routing, eos_services, oneshot, port_guard
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -343,7 +343,7 @@ def _cycle_management_precheck(access, device, plan, snapshot_text, *, action):
         if neighbors:
             code = "port_uplink" if trunk else "port_lldp_neighbor"
             identities = _confirm_lldp_endpoint(access.query, key, neighbors, code)
-            endpoint_neighbors.guard_switch(plan, neighbors, identities, code)
+            endpoint_neighbors.guard_switch(plan, neighbors, identities, code, tagged=trunk)
     if trunk:
         if neighbors != 1:
             raise Rejected(["trunk port %s requires exactly one confirmed endpoint" % key], reason_codes=["port_uplink"])
@@ -439,6 +439,191 @@ def port_neighbor_ages(answers, key):
     """The age of each LLDP entry in the interface detail that port_neighbors read (age N seconds), or None."""
     text = answers.get(lldp_detail_command(key))
     return None if text is None else [int(age) for age in LLDP_DETAIL_AGE.findall(text)]
+
+
+# --- admin_gate enforce: the facts of the port check (port_guard) for a one-shot action on a port without an LLDP
+# neighbor (NetOps 1.0.19). Measured on cEOSLab 4.36.1F (tests/fixtures/mgmt-path/eos/4.36.1F). In enforce, a port
+# without an LLDP neighbor gets both the spanning-tree and the management-path reads; an identified access point,
+# phone or station gets only the management-path reads (port_guard rule g); warn keeps the reads of 1.0.18.
+QUERY_GUARD_STP = "show spanning-tree interface %s | json"
+QUERY_GUARD_ROUTE = "show ip route vrf %s %s | json"
+QUERY_GUARD_ARP = "show ip arp vrf %s %s | json"
+QUERY_GUARD_FDB = "show mac address-table address %s vlan %s | json"
+GUARD_VLAN = re.compile(r"Vlan([1-9][0-9]{0,3})")
+GUARD_CHANNEL = re.compile(r"Port-Channel([1-9][0-9]*)")
+
+
+class _GuardUnreadable(Exception):
+    """One step of a port check reading failed; the message names the step (no answer text of the device)."""
+
+
+def _guard_json(access, command):
+    try:
+        text = access.query(command)
+    except Exception:
+        raise _GuardUnreadable("%s: the command failed" % command) from None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise _GuardUnreadable("%s: the answer is not JSON" % command) from None
+    if not isinstance(data, dict):
+        raise _GuardUnreadable("%s: the answer is not a JSON object" % command)
+    if "errors" in data:
+        # measured: "IP Routing table for VRF NOSUCH does not exist." with exit status 1 (the query fails first)
+        raise _GuardUnreadable("%s: the switch reports an error" % command)
+    return data
+
+
+def guard_stp_root(access, key):
+    """True when the port is the root port of a spanning-tree instance (show spanning-tree interface N | json:
+    spanningTreeInstances.<instance>.role; measured "designated", an empty object for a port outside spanning tree
+    such as a LAG member)."""
+    command = QUERY_GUARD_STP % key
+    data = _guard_json(access, command)
+    instances = data.get("spanningTreeInstances")
+    if data.get("interface") != key or not isinstance(instances, dict):
+        raise _GuardUnreadable("%s: the answer is not recognised" % command)
+    roles = [instance.get("role") if isinstance(instance, dict) else None for instance in instances.values()]
+    if any(not isinstance(role, str) or not role for role in roles):
+        raise _GuardUnreadable("%s: the role of the port is not recognised" % command)
+    return "root" in roles
+
+
+def _guard_channel_members(snapshot, name):
+    number = GUARD_CHANNEL.fullmatch(name)[1]
+    members = {interface for interface in snapshot.interfaces
+               if any(re.fullmatch(r"channel-group %s mode \S+" % number, line)
+                      for line in snapshot.interface_lines(interface))}
+    if not members:
+        raise _GuardUnreadable("the members of %s are not in the running configuration" % name)
+    return members
+
+
+def _guard_route(access, vrf, peer):
+    """The vias [(interface, next hop or None)] of the route to the peer in the VRF; [] when the VRF has no route."""
+    command = QUERY_GUARD_ROUTE % (vrf, peer)
+    data = _guard_json(access, command)
+    try:
+        routes = data["vrfs"][vrf]["routes"]
+        if not isinstance(routes, dict):
+            raise ValueError
+        vias = []
+        for prefix, route in routes.items():
+            if peer not in ipaddress.ip_network(prefix) or not isinstance(route, dict):
+                raise ValueError
+            listed = route["vias"]
+            if not isinstance(listed, list) or not listed:
+                raise ValueError
+            for via in listed:
+                interface, nexthop = via["interface"], via.get("nexthopAddr")
+                if not isinstance(interface, str) or nexthop is not None and _ip(nexthop) is None:
+                    raise ValueError
+                vias.append((interface, nexthop))
+    except (KeyError, TypeError, ValueError):
+        raise _GuardUnreadable("%s: the answer is not recognised" % command) from None
+    return vias
+
+
+def _guard_dotted(value):
+    plain = endpoint_neighbors.mac_address(value)
+    return "%s.%s.%s" % (plain[0:4], plain[4:8], plain[8:12])
+
+
+def _guard_next_hop_ports(access, snapshot, vrf, vlan, nexthop):
+    """ARP of the next hop on the SVI, then the FDB entry of its MAC address in the VLAN: the physical ports."""
+    command = QUERY_GUARD_ARP % (vrf, nexthop)
+    data = _guard_json(access, command)
+    try:
+        rows = [row for row in data["ipV4Neighbors"] if row["address"] == nexthop]
+        # measured "Vlan10, Ethernet1": the port is only a hint, the FDB decides
+        mac = {_guard_dotted(row["hwAddress"]) for row in rows
+               if row["interface"].split(",")[0].strip() == "Vlan" + vlan}
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise _GuardUnreadable("%s: the answer is not recognised" % command) from None
+    if len(mac) != 1:
+        raise _GuardUnreadable("%s: no single ARP entry of the next hop on Vlan%s" % (command, vlan))
+    mac = mac.pop()
+    command = QUERY_GUARD_FDB % (mac, vlan)
+    data = _guard_json(access, command)
+    try:
+        names = {row["interface"] for row in data["unicastTable"]["tableEntries"]
+                 if row["vlanId"] == int(vlan) and _guard_dotted(row["macAddress"]) == mac}
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise _GuardUnreadable("%s: the answer is not recognised" % command) from None
+    if len(names) != 1:
+        raise _GuardUnreadable("%s: the MAC address of the next hop is not learned on a single port" % command)
+    name = names.pop()
+    if isinstance(name, str) and eos.ETHERNET.fullmatch(name):
+        return {name}, mac, name
+    if isinstance(name, str) and GUARD_CHANNEL.fullmatch(name):
+        return _guard_channel_members(snapshot, name), mac, name
+    raise _GuardUnreadable("%s: the MAC address of the next hop is learned on %s, which Admin does not follow"
+                           % (command, name))
+
+
+def guard_management_path(access, snapshot, key):
+    """(result, detail) of the management path of the Admin session (port_guard rule g): the SSH peers
+    of the write and the check account (show users detail | json), the SSH VRFs (show management ssh), per VRF the
+    route to the peer, for an SVI the ARP entry of the next hop and the FDB entry of its MAC address. A management
+    interface is out of band (elsewhere). Any via on the port means this port (ECMP)."""
+    try:
+        peers = _ssh_sources_by_account(access)
+        vrfs = _ssh_vrfs(access, vrfs=snapshot_vrfs(snapshot))
+    except Rejected as exc:
+        raise _GuardUnreadable("; ".join(exc.reasons)) from None
+    if not peers[access.credential.login]:
+        raise _GuardUnreadable("show users detail | json: the SSH session of the write account is not listed")
+    if not vrfs:
+        raise _GuardUnreadable("show management ssh: no VRF with SSH enabled")
+    paths = []
+    for peer in sorted(set().union(*peers.values()), key=str):
+        if peer.version != 4:
+            raise _GuardUnreadable("the SSH peer %s is IPv6; Admin follows the management path only over IPv4" % peer)
+        reached = False
+        for vrf in sorted(vrfs):
+            for interface, nexthop in _guard_route(access, vrf, peer):
+                reached = True
+                if eos.MANAGEMENT.fullmatch(interface):
+                    paths.append("peer %s leaves through the out-of-band interface %s" % (peer, interface))
+                    continue
+                if eos.ETHERNET.fullmatch(interface):
+                    ports, how = {interface}, "the routed port %s" % interface
+                elif GUARD_CHANNEL.fullmatch(interface):
+                    ports, how = _guard_channel_members(snapshot, interface), interface
+                elif GUARD_VLAN.fullmatch(interface):
+                    vlan = GUARD_VLAN.fullmatch(interface)[1]
+                    hop = nexthop or str(peer)
+                    ports, mac, learned = _guard_next_hop_ports(access, snapshot, vrf, vlan, hop)
+                    how = "next hop %s %s learned on %s in VLAN %s" % (hop, mac, learned, vlan)
+                else:
+                    raise _GuardUnreadable("%s: the route to %s leaves through %s, which Admin does not follow"
+                                           % (QUERY_GUARD_ROUTE % (vrf, peer), peer, interface))
+                if key in ports:
+                    return port_guard.THIS_PORT, "peer %s in VRF %s, %s" % (peer, vrf, how)
+                paths.append("peer %s in VRF %s, %s" % (peer, vrf, how))
+        if not reached:
+            raise _GuardUnreadable("no SSH VRF has a route to the SSH peer %s" % peer)
+    return port_guard.ELSEWHERE, "; ".join(paths)
+
+
+def _observe_port_guard(access, plan, snapshot_text, key, *, stp=True):
+    """admin_gate enforce: the spanning-tree role (stp, a port without an LLDP neighbor) and the management path of
+    the port of a one-shot action (port_guard rule g, also for an identified access point, phone or station)."""
+    if stp:
+        try:
+            root = guard_stp_root(access, key)
+        except _GuardUnreadable as exc:
+            port_guard.observe_port_unreadable("stp_root", str(exc))
+            return
+        port_guard.observe_port(stp_root=root)
+        if root:
+            return
+    try:
+        result, detail = guard_management_path(access, eos.load(snapshot_text, None), key)
+    except _GuardUnreadable as exc:
+        port_guard.observe_management(None, str(exc))
+        return
+    port_guard.observe_management(result, detail)
 
 
 def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_vlans=()) -> list:
@@ -537,7 +722,18 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_v
         raise
     if action and lldp and not identities:
         identities = _confirm_lldp_endpoint(access.query, key, neighbor_count, "port_lldp_neighbor")
-        endpoint_neighbors.guard_switch(plan, neighbor_count, identities, "port_lldp_neighbor")
+        endpoint_neighbors.guard_switch(plan, neighbor_count, identities, "port_lldp_neighbor", tagged=trunk)
+    elif action and not lldp:
+        port_guard.observe_neighbors(plan, 0, [], tagged=trunk)
+    if action:
+        # _cycle_prechecks and eos.prechecks refused a LAG member and a routed port of the running configuration
+        port_guard.observe_port(lag=False, routed=False, mac_count=macs)
+        if not lldp and not trunk and macs <= 1 and port_guard.enforced(plan):
+            _observe_port_guard(access, plan, snapshot_text, key)
+        elif (lldp and port_guard.enforced(plan)
+              and port_guard.management_needed(identities, neighbor_count, tagged=trunk)):
+            # an identified access point, phone or station: the management path only (rule g)
+            _observe_port_guard(access, plan, snapshot_text, key, stp=False)
     endpoint_neighbors.bind(plan, identities)
     if cycle:
         plan["cycle_state"].update(lldp=str(lldp), learned_macs=str(macs))

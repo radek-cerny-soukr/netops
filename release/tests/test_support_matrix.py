@@ -17,7 +17,7 @@ def categories(findings):
     return sorted({category for category, _ in findings})
 
 
-ACCEPTED_RELEASE = "1.0.17"
+ACCEPTED_RELEASE = "1.0.18"
 
 
 class SupportMatrixTest(unittest.TestCase):
@@ -153,7 +153,8 @@ class SupportMatrixTest(unittest.TestCase):
             cells = [cell.strip() for cell in line.split("|")[1:-1]]
             self.assertRegex(cells[2], r"^20[0-9]{2}-[0-9]{2}-[0-9]{2}")
             self.assertEqual(cells[0] == "current release", cells[1] == ACCEPTED_RELEASE, line)
-        self.assertIn("| current release | 1.0.17 | 2026-12-05 | Claude Code | 2.1.337 |", hosts)
+        self.assertIn("| current release | 1.0.18 | 2026-12-08 | Claude Code | 2.1.337 |", hosts)
+        self.assertIn("| historical | 1.0.17 | 2026-12-05 | Claude Code | 2.1.337 |", hosts)
         self.assertIn("| historical | 1.0.16 | 2026-12-03 | Claude Code | 2.1.336 |", hosts)
         self.assertIn("| historical | 1.0.15 | 2026-12-01 | Claude Code | 2.1.333 |", hosts)
         self.assertIn("| historical | 1.0.13 | 2026-11-24 | Codex CLI | 0.172.0 |", hosts)
@@ -163,31 +164,31 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_current_qualification_follows_recorded_evidence(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.18"\n', encoding="utf-8")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.19"\n', encoding="utf-8")
         for name in (sm.README, sm.VERIFIED):
             shutil.copyfile(ROOT / name, root / name)
         self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
-        hosts = sm.render_hosts(self.data, "1.0.18", ACCEPTED_RELEASE)
+        hosts = sm.render_hosts(self.data, "1.0.19", ACCEPTED_RELEASE)
         self.assertNotIn("| current release |", hosts)
-        self.assertEqual(hosts.count("| previous release | 1.0.17 |"), 5)
-        self.assertIn("| previous release | 1.0.17 | 2026-12-05 | Claude Code |", hosts)
+        self.assertEqual(hosts.count("| previous release | 1.0.18 |"), 5)
+        self.assertIn("| previous release | 1.0.18 | 2026-12-08 | Claude Code |", hosts)
         rc, output = self.cli(root, enforce=True)
         self.assertEqual(rc, 0, output)
         self.assertIn("0 finding(s)", output)
         data = copy.deepcopy(self.data)
-        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][0], release="1.0.18"))
-        self.assertEqual(sm.qualification_release(root, data), "1.0.18")
-        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.18"), self.copies(root, data))
+        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][0], release="1.0.19"))
+        self.assertEqual(sm.qualification_release(root, data), "1.0.19")
+        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.19"), self.copies(root, data))
 
     def test_qualification_rejects_a_gap_in_evidence(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.19"\n', encoding="utf-8")
-        self.assertEqual(sm.qualification_release(root, self.data), "1.0.19")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.20"\n', encoding="utf-8")
+        self.assertEqual(sm.qualification_release(root, self.data), "1.0.20")
         rc, output = self.cli(root, enforce=True)
         self.assertEqual(rc, 1, output)
-        self.assertIn("the overview has no host qualification for 1.0.19", output)
+        self.assertIn("the overview has no host qualification for 1.0.20", output)
         for client in ("Codex CLI", "Claude Code"):
-            self.assertIn(f"the overview needs one version of {client} for 1.0.19", output)
+            self.assertIn(f"the overview needs one version of {client} for 1.0.20", output)
 
     def test_helper_qualification_is_generated_and_checked(self):
         root = self.tree()
@@ -261,7 +262,7 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn("ruckus", registered["Auditor"])
         self.assertIn("linux", registered["Auditor"])
         rows = {row["platform"]: set(row["roles"]) for row in self.data["devices"]["rows"]}
-        for platform in ("ExtremeXOS", "Cisco IOS / IOS XE", "Cisco NX-OS", "Arista EOS", "Juniper Junos",
+        for platform in ("Extreme Switch Engine (EXOS)", "Cisco IOS / IOS XE", "Cisco NX-OS", "Arista EOS", "Juniper Junos",
                          "Ruckus Unleashed"):
             self.assertEqual(rows[platform], {"Helper", "Auditor", "Admin"}, platform)
         self.assertEqual(rows["Ruckus ZoneFlex standalone"], {"Helper", "Auditor", "Admin"})
@@ -363,8 +364,8 @@ class SupportMatrixTest(unittest.TestCase):
         table = sm.render_role_table(self.data)
         self.assertIn(table, readme)
         self.assertIn(table, sm.section(verified, sm.ROLE_HEADING)[0])
-        self.assertIn("| Cisco IOS / IOS XE | Auditor | IOL-L2 XE 17.18.2 | live | 1 | 2026-12-07 | 1.0.18 | current |",
-                      verified)
+        self.assertIn("| Cisco IOS / IOS XE | Auditor | IOL-L2 XE 17.18.2 | live | 2 | 2026-12-07 to 2026-12-09 | 1.0.18, "
+                      "1.0.19 | current |", verified)
         self.assertIn("Proxmox VE on Debian 13.7 is listed in [Role evidence by build](#role-evidence-by-build).", verified)
         self.assertEqual(self.copies(root), [])
         # An edited cell in one copy only is a finding, and so is a missing guide section.
@@ -409,6 +410,8 @@ class SupportMatrixTest(unittest.TestCase):
             ("devices", "Juniper Junos: Helper has no live or replay evidence on the listed builds"),
             ("devices", "Juniper Junos: Auditor has no live or replay evidence on the listed builds"),
             ("devices", "Juniper Junos: Admin has no live or replay evidence on the listed builds"),
+            ("devices", "live role scope 1.0.19: nexus-9000v 9.3(12) is not a listed tested firmware build"),
+            ("devices", "live role scope 1.0.19: vjunos-switch 26.2R1.7 is not a listed tested firmware build"),
         ])
 
     def test_every_catalogued_platform_has_a_row_or_a_reason(self):
@@ -425,6 +428,9 @@ class SupportMatrixTest(unittest.TestCase):
             ("devices", "platform ubuntu is listed in a row and in devices.unlisted"),
             ("devices", "the code registers Auditor platform fortiswitch, but no overview row names it"),
             ("devices", "live role exception fortiswitch-224e-poe 8.0.1 build0069 is not a listed tested firmware build"),
+            ("devices", "live role scope 1.0.19: fortiswitch-108e 7.4.9 build0946 is not a listed tested firmware build"),
+            ("devices", "live role scope 1.0.19: fortiswitch-224e-poe 8.0.2 build0107 is not a listed tested firmware "
+                        "build"),
         ])
 
     def test_role_evidence_must_exercise_a_platform_key_of_its_row(self):
@@ -936,6 +942,172 @@ class LiveRoleTest(unittest.TestCase):
         awaited["awaiting_live"] = "next"
         self.assertEqual(firmware_findings(), [
             ("devices", "ExtremeXOS: tested firmware X440-G2 33.7.2 has awaiting_live 'next', not a release 1.0.N")])
+
+
+class LiveRoleScopeTest(unittest.TestCase):
+    """The live role check of a release with a live_role_scope: its own evidence inside, the baseline elsewhere."""
+
+    @staticmethod
+    def records(build, release, kind=("live",)):
+        return [{"id": f"exos.{name}.{release}", "platforms": sorted(build), "build": build, "function": function,
+                 "kind": list(kind), "date": "2026-12-09", "release": release, "commit": "abcdef3", "limits": "test"}
+                for name, function in (("read", {"tool": "switch_read"}), ("auditor", {"profile": "exos"}),
+                                       ("admin", {"admin_profile": ["exos", "vlan"]}))]
+
+    def scoped(self):
+        """small_overview with a third build (EXOS-VM) and a 1.0.19 scope naming only the X435 patch build."""
+        data = small_overview()
+        data["platforms"]["exos-vm"] = {"name": "EXOS-VM", "builds": ["33.6.1.14"]}
+        row = data["devices"]["rows"][0]
+        row["platforms"].append("exos-vm")
+        row["firmware"].append({"label": "EXOS-VM", "version": "33.6.1.14", "builds": {"exos-vm": ["33.6.1.14"]}})
+        data["live_role_scope"] = {"1.0.19": {"baseline_release": "1.0.18", "changed": "test roles",
+                                              "builds": {"x435": ["33.7.1.6-patch1-11"]}}}
+        patch = {"x435": ["33.7.1.6-patch1-11"], "x440-g2": ["33.7.1.6-patch1-11"]}
+        data["evidence"] += self.records(patch, "1.0.18") + self.records({"exos-vm": ["33.6.1.14"]}, "1.0.18")
+        return data
+
+    def test_inside_the_scope_the_release_itself_is_required(self):
+        data = self.scoped()
+        gaps = sm.live_role_gaps(data, "1.0.19")
+        self.assertEqual(gaps, [("ExtremeXOS", role, "x435", "33.7.1.6-patch1-11") for role in sm.ROLES])
+        data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19")
+        self.assertEqual(sm.live_role_gaps(data, "1.0.19"), [])
+        # Replay of the release does not count inside the scope.
+        data = self.scoped()
+        data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19", kind=("replay",))
+        self.assertEqual(len(sm.live_role_gaps(data, "1.0.19")), 3)
+
+    def test_outside_the_scope_baseline_or_later_live_evidence_suffices(self):
+        data = self.scoped()
+        data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19")
+        self.assertEqual(sm.live_role_gaps(data, "1.0.19"), [])
+        # A later release than the baseline also counts outside the scope.
+        data["evidence"] = [record for record in data["evidence"]
+                            if not (record["release"] == "1.0.18" and "exos-vm" in record["build"])]
+        data["evidence"] += self.records({"exos-vm": ["33.6.1.14"]}, "1.0.19")
+        self.assertEqual(sm.live_role_gaps(data, "1.0.19"), [])
+
+    def test_outside_the_scope_without_baseline_evidence_is_missing(self):
+        data = self.scoped()
+        data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19")
+        # Only evidence older than the baseline (1.0.17) on EXOS-VM; a null build or replay never counts.
+        data["evidence"] = [record for record in data["evidence"]
+                            if not (record["release"] == "1.0.18" and "exos-vm" in record["build"])]
+        data["evidence"] += self.records({"exos-vm": ["33.6.1.14"]}, "1.0.17")
+        data["evidence"] += self.records({"exos-vm": ["33.6.1.14"]}, "1.0.18", kind=("replay",))
+        self.assertEqual(sm.live_role_gaps(data, "1.0.19"),
+                         [("ExtremeXOS", role, "exos-vm", "33.6.1.14") for role in sm.ROLES])
+
+    def test_release_without_a_scope_requires_every_build(self):
+        data = self.scoped()
+        data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19")
+        # Release 1.0.18 has no scope, so every listed build needs live evidence of 1.0.18 (it has it here)...
+        self.assertEqual(sm.live_role_gaps(data, "1.0.18"), [])
+        # ...and 1.0.20 without a scope needs its own evidence everywhere, as before the scope existed.
+        gaps = sm.live_role_gaps(data, "1.0.20")
+        self.assertEqual({(gap[2], gap[3]) for gap in gaps},
+                         {("x435", "33.7.1.6-patch1-11"), ("x440-g2", "33.7.1.6-patch1-11"), ("exos-vm", "33.6.1.14")})
+        self.assertEqual(len(gaps), 9)
+        # Without any scope the 1.0.19 check is the same as before: every build.
+        data.pop("live_role_scope")
+        self.assertEqual(len(sm.live_role_gaps(data, "1.0.19")), 6)
+
+    def test_exceptions_stay_exempt_inside_and_outside_the_scope(self):
+        data = self.scoped()
+        # The excepted x440-g2 33.7.1.6 has only 1.0.17 evidence and is never required, even when the scope names it.
+        data["live_role_scope"]["1.0.19"]["builds"]["x440-g2"] = ["33.7.1.6"]
+        data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19")
+        self.assertEqual(sm.live_role_gaps(data, "1.0.19"), [])
+        self.assertIn(("x440-g2", "33.7.1.6"), sm.LIVE_ROLE_EXCEPTIONS)
+        self.assertEqual(len(sm.LIVE_ROLE_EXCEPTIONS), 5)
+
+    def test_command_line_reports_inside_and_outside(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        data = {**sm.load_evidence(), **self.scoped()}
+        data["evidence"] = [record for record in data["evidence"]
+                            if not (record["release"] == "1.0.18" and "exos-vm" in record["build"])]
+        evidence = directory / "evidence.json"
+        evidence.write_text(json.dumps(data), encoding="utf-8")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(sm.main(["--check-live-roles", "--release", "1.0.19", "--evidence", str(evidence)]), 1)
+        text = output.getvalue()
+        self.assertIn("MISSING live 1.0.19: ExtremeXOS / Admin / x435 33.7.1.6-patch1-11", text)
+        self.assertIn("MISSING live 1.0.18 or later (outside the 1.0.19 scope): ExtremeXOS / Helper / exos-vm 33.6.1.14",
+                      text)
+        self.assertIn("SCOPE 1.0.19: live evidence of 1.0.19 required on 1 platform build(s); elsewhere live evidence "
+                      "of 1.0.18 or later; missing 3 inside, 3 outside", text)
+        self.assertIn("live roles 1.0.19: FAIL, 6 missing", text)
+
+    def test_check_reports_a_scope_build_that_is_not_listed(self):
+        data = self.scoped()
+        findings = sm.Findings()
+        sm.check_device_roles(ROOT, data, findings)
+        self.assertEqual([m for _, m in findings if "live role scope" in m], [])
+        data["live_role_scope"]["1.0.19"]["builds"]["x435"] = ["33.7.9"]
+        data["live_role_scope"]["1.0.19"]["baseline_release"] = "1.0.19"
+        findings = sm.Findings()
+        sm.check_device_roles(ROOT, data, findings)
+        messages = [m for _, m in findings if "live role scope" in m]
+        self.assertIn("live role scope 1.0.19: x435 33.7.9 is not a listed tested firmware build", messages)
+        self.assertTrue(any("earlier baseline_release" in m for m in messages), messages)
+
+    def test_generated_sentence_names_the_scope_builds(self):
+        data = self.scoped()
+        sentence = sm.render_live_scope(data)
+        # The scope names only X435 of the X435/X440-G2 item: the sentence names X435 alone, not the item label.
+        self.assertEqual(sentence, "For NetOps 1.0.19, the roles whose behaviour changed in 1.0.19 (test roles) were "
+                                   "tested live again on these builds: ExtremeXOS (X435 33.7.1.6-patch1-11). "
+                                   "On the other current builds the newest live evidence is from NetOps 1.0.18.")
+        self.assertNotIn("X440", sentence)
+        self.assertTrue(sm.render_role_table(data).endswith(sm.ROLE_LEGEND + "\n\n" + sentence))
+        # A scope naming every platform of the item names the item itself; an unrelated item stays out.
+        data["live_role_scope"]["1.0.19"]["builds"]["x440-g2"] = ["33.7.1.6-patch1-11"]
+        self.assertIn("these builds: ExtremeXOS (X435/X440-G2 33.7.1.6-patch1-11). ", sm.render_live_scope(data))
+        self.assertNotIn("EXOS-VM", sm.render_live_scope(data))
+        self.assertEqual(sm.render_live_scope(small_overview()), "")
+        self.assertTrue(sm.render_role_table(small_overview()).endswith(sm.ROLE_LEGEND))
+        self.assertIn("not necessarily with the current NetOps release", sm.ROLE_LEGEND)
+
+
+class ReleaseScopeEvidenceTest(unittest.TestCase):
+    """The 1.0.19 scope of the evidence overview of this tree."""
+
+    INSIDE = {("ceoslab", "4.36.1F"), ("nexus-9000v", "9.3(12)"), ("iosv", "15.9(3)M12"),
+              ("iosvl2", "15.2(20200924:215240)"), ("iol-xe", "17.18.2"), ("iol-l2-xe", "17.18.2"),
+              ("exos-vm", "33.6.1.14"), ("x435", "33.7.1.6-patch1-11"), ("x440-g2", "33.7.1.6-patch1-11"),
+              ("vjunos-switch", "26.2R1.7"), ("fortigate-60f", "7.6.9 build3752"), ("fortigate-80f", "8.0.3 build0253"),
+              ("fortiswitch-108e", "7.4.9 build0946"), ("fortiswitch-224e-poe", "8.0.2 build0107")}
+
+    def test_scope_of_1_0_19_names_the_changed_builds(self):
+        data = sm.load_evidence()
+        scope = sm.live_role_scope(data, "1.0.19")
+        self.assertEqual(scope["baseline_release"], "1.0.18")
+        self.assertEqual(sm.build_pairs(scope["builds"]), self.INSIDE)
+        self.assertIsNone(sm.live_role_scope(data, "1.0.18"))
+
+    def test_scope_sentence_limits_pseudonyms_to_builds_whose_logs_carry_the_name(self):
+        # The 1.0.19 Helper records of Switch Engine (EXOS-VM, X435/X440-G2), IOSvL2 and cEOSLab exercised no
+        # failed-login name (masked by the switch, an empty user field, not in the read log): the generated sentence
+        # must not claim live pseudonyms there.
+        sentence = sm.render_live_scope(sm.load_evidence())
+        self.assertIn("failed-login pseudonyms, the latter only where the log read carries the failed-login user "
+                      "name (not on Switch Engine, IOSvL2 and cEOSLab)", sentence)
+
+    def test_only_scope_builds_can_miss_1_0_19_evidence(self):
+        data = sm.load_evidence()
+        gaps = sm.live_role_gaps(data, "1.0.19")
+        self.assertTrue({(platform, build) for _, _, platform, build in gaps} <= self.INSIDE, gaps)
+        # Outside the scope the 1.0.18 matrix covers every role; dropping it there gives MISSING.
+        outside = [record for record in data["evidence"]
+                   if not ("fortiadc-kvm" in (record.get("build") or {}) and record.get("release") == "1.0.18")]
+        gaps = sm.live_role_gaps({**data, "evidence": outside}, "1.0.19")
+        self.assertEqual({gap[1:] for gap in gaps if gap[2] == "fortiadc-kvm"},
+                         {(role, "fortiadc-kvm", "7.6.7 build0676") for role in sm.ROLES})
+        # The 1.0.18 check (no scope) still passes on the published evidence.
+        self.assertEqual(sm.live_role_gaps(data, "1.0.18"), [])
 
 
 if __name__ == "__main__":

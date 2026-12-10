@@ -10,10 +10,10 @@ with `selection_limit`.
 ```
 
 Live mode reserves up to ten catalogue commands per target, including identity and scope checks.
-ExtremeXOS reserves up to 27 to cover LLDP, interfaces, EDP, VLANs, LAG and redundancy with their identity
+Extreme Switch Engine (EXOS) reserves up to 27 to cover LLDP, interfaces, EDP, VLANs, LAG and redundancy with their identity
 checks. Set the target's `rate_limit.requests` to at least 27 for that full plan when the rate window is unused.
 Each read has a ten-second budget, each target has up to thirty seconds, and up to four targets run concurrently.
-Fortinet reads for one target share a pinned SSH session. Each ExtremeXOS step checks identity and
+Fortinet reads for one target share a pinned SSH session. Each Switch Engine step checks identity and
 reads its sources over one pinned connection. The `commands_reserved`, `sessions` and
 `duration_ms` counters describe different aspects of each attempted read. A denied or omitted step appears
 under the node's `missing` field with its reason.
@@ -33,7 +33,7 @@ or its advertised name to an exact alias, enrolled SSH host name, or managed-swi
 adjacent ends report the same port pair within fifteen minutes. Each edge lists its source protocols and
 observations. Multiple protocols on the same ports are grouped. The graph reports contradictory evidence
 as `conflict`. An unresolved, ambiguous, or unreciprocated advertisement remains `one_sided` with its reason.
-On ExtremeXOS, the normalized LLDP row includes `neighbor_port_subtype: "ifName"` when the
+On Switch Engine, the normalized LLDP row includes `neighbor_port_subtype: "ifName"` when the
 device explicitly reports it. A numeric LLDP port ID requires that subtype. An EDP ID with slot 1
 can match an unqualified port on a peer whose interface table uses standalone numbering.
 MAC and ARP tables provide endpoint information and do not establish physical links.

@@ -10,7 +10,8 @@ import stat
 import time
 from uuid import uuid4
 
-from netops_admin import execute
+from netops_admin import execute, gate
+from netops_core import tested
 from netops_admin.access import AccessError, operation
 from netops_admin.errors import Rejected
 from netops_admin.state import REQUEST_NAME
@@ -29,6 +30,7 @@ VERIFY_SECONDS = 900
 FIRMWARE_VERIFY_SECONDS = 3600
 RECONNECT_SECONDS = 20
 MEASURED_ACTIONS = frozenset()
+GATE = "_gate"
 SHA = re.compile(r"[0-9a-f]{64}")
 SERIAL = r"[A-Z0-9]{10,20}"
 VERSION = re.compile(r"(\d+\.\d+\.\d+)(?:[,-]build|\s*\()(\d{1,5})\)?")
@@ -918,11 +920,18 @@ def _build(devices, accesses, action, request, now):
             "return_note": note or "The operation has no automatic undo.",
             "firmware_support": {"status": "measured" if (identity["model"], identity["version"],
                                                           identity["build"], action) in MEASURED_ACTIONS else "untested"}}
+    # admin_gate: a maintenance action without a measurement of this model, build and action is untested
+    support = {"status": tested.TESTED if plan["firmware_support"]["status"] == "measured" else tested.UNTESTED,
+               "device_version": "%s build%04d" % (identity["version"], identity["build"]), "tested_versions": []}
+    decision = gate.evaluate(gate.MAINTENANCE, support, platform="fortios", device=device.name)
+    if decision["gate"] == gate.ALLOWED:
+        plan["security_modes"] = gate.plan_field(decision)
     plan["plan_sha256"] = _digest({**plan, "request": request})
     if observed_impact:
         plan["observed_impact"] = observed_impact
     return {"result": "ready", "plan_sha256": plan["plan_sha256"], "plan": plan,
-            "baseline": {"joined": joined, "uptime": _uptime(access) if action == "restart" else None}}
+            "baseline": {"joined": joined, "uptime": _uptime(access) if action == "restart" else None},
+            GATE: decision}
 
 
 def _request(action, supplied):
@@ -1291,6 +1300,16 @@ def run(runtime, device_name, action, request=None, *, expected_plan_sha256=None
         built = _build(devices, accesses, action, request, runtime.store.budget_now)
         if action == "status":
             return built
+        decision = built.pop(GATE)
+        if decision["gate"] != gate.ALLOWED:
+            # before the preview ticket and before any write; a refused preview has no plan_sha256
+            if applying:
+                raise gate.refusal(decision, gate.MAINTENANCE)
+            refused = gate.Refused(decision, built["plan"], gate.MAINTENANCE)
+            return {"result": "refused", "device": device_name, "reasons": refused.reasons,
+                    "reason_codes": refused.reason_codes, "reason_details": refused.reason_details,
+                    "operation": action, "firmware_support": decision["refusal"]["firmware_support"],
+                    "commands": list(built["plan"].get("commands") or [])}
         baseline = built.pop("baseline")
         digest = built["plan_sha256"]
         if not applying:

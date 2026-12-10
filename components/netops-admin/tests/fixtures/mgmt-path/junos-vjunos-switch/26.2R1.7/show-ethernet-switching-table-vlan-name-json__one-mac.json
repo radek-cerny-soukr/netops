@@ -1,0 +1,70 @@
+{
+    "l2ng-l2ald-rtb-macdb" : [
+    {
+        "l2ng-l2ald-mac-entry-vlan" : [
+        {
+            "attributes" : {"junos:style" : "brief-rtb"}, 
+            "mac-count-global" : [
+            {
+                "data" : "1"
+            }
+            ], 
+            "learnt-mac-count" : [
+            {
+                "data" : "1"
+            }
+            ], 
+            "l2ng-l2-mac-routing-instance" : [
+            {
+                "data" : "default-switch"
+            }
+            ], 
+            "l2ng-l2-vlan-id" : [
+            {
+                "data" : "20"
+            }
+            ], 
+            "l2ng-mac-entry" : [
+            {
+                "l2ng-l2-mac-vlan-name" : [
+                {
+                    "data" : "D20"
+                }
+                ], 
+                "l2ng-l2-mac-address" : [
+                {
+                    "data" : "00:00:5e:00:53:a2"
+                }
+                ], 
+                "l2ng-l2-mac-flags" : [
+                {
+                    "data" : "D"
+                }
+                ], 
+                "l2ng-l2-mac-age" : [
+                {
+                    "data" : "-"
+                }
+                ], 
+                "l2ng-l2-mac-logical-interface" : [
+                {
+                    "data" : "ge-0/0/1.0"
+                }
+                ], 
+                "l2ng-l2-mac-fwd-next-hop" : [
+                {
+                    "data" : "0"
+                }
+                ], 
+                "l2ng-l2-mac-rtr-id" : [
+                {
+                    "data" : "0"
+                }
+                ]
+            }
+            ]
+        }
+        ]
+    }
+    ]
+}

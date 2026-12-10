@@ -21,6 +21,14 @@ X435 = "exos/x435-8p-4s_33.7.1.6"
 DIAGNOSTIC = "Unknown event on Port 11: VLAN 42, 192.0.2.99, 00:00:5e:00:53:12, STP BLOCKING"
 
 
+def _user_key():
+    """The pseudonym key the Helper uses in this test (conftest._pseudonym_root)."""
+    from netops_core import pseudonym
+    from netops_helper import login_pseudonyms
+
+    return pseudonym.key_for(login_pseudonyms.root_path())
+
+
 def _read(monkeypatch, platform, query, command, source, *, parameters=None, inventory=None, complete=True,
           expected_snapshot=None, secrets=(), linux_version=None, status=None):
     identity = FIXTURES / "identity" / (platform + ".txt")
@@ -87,7 +95,10 @@ def _read(monkeypatch, platform, query, command, source, *, parameters=None, inv
 ])
 def test_exos_real_log_snapshot_preserves_rows_and_masks_authfail(monkeypatch, query, command):
     capture = (REAL / X435 / (query + ".txt")).read_text()
-    expected = capture
+    # 1.0.19: user01 and user02 have no account list here and no successful login in the warnings.
+    expected = re.sub(r"(<Warn:exsshd\.KeyAuthFail> Key authentication failed for user )(\S+)",
+                      lambda found: found[1] + _user_key().user(found[2]), capture)
+    assert expected != capture or query != "log_warnings"
     if query != "log_configuration":
         prefix = "11/20/2026 08:04:00.01 "
         extra_rows = (
@@ -174,7 +185,9 @@ def test_linux_journal_preserves_unrecognized_diagnostics(monkeypatch):
     )
     options = {"parameters": {"service": "ssh.service"}, "inventory": {"services": ("ssh.service",)}}
     command = "journalctl --no-pager -u ssh.service --since -1h"
-    assert _read(monkeypatch, "linux", "service_logs_recent", command, source, **options) == source
+    # 1.0.19: sshd says synthetic-typo does not exist (pseudonym); operator exists and stays.
+    assert _read(monkeypatch, "linux", "service_logs_recent", command, source, **options) == source.replace(
+        "invalid user synthetic-typo", "invalid user " + _user_key().user("synthetic-typo"))
     assert _read(monkeypatch, "linux", "service_logs_recent", command, source, secrets=("synthetic-typo",),
                  **options) == source.replace("synthetic-typo", "<REDACTED>")
 

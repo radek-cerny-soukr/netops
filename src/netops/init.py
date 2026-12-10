@@ -9,6 +9,7 @@ import sys
 from . import __version__
 from .bootstrap import demote, prepare
 from .certificates import create_ca, server_name, renew
+from netops_core.pseudonym import ROOT_BYTES as PSEUDONYM_ROOT_BYTES, ROOT_FILE as PSEUDONYM_ROOT_FILE
 from .files import STATE, UIDS, check_regular, read_private, write_private
 from .state import read_state_settings, validate_syslog_host
 
@@ -145,6 +146,7 @@ def initialize(args):
     write_private(STATE / "gateway" / "token", (secrets.token_urlsafe(48) + "\n").encode(), UIDS["gateway"])
     write_private(STATE / "helper" / "inventory.json", b'{"version":2,"devices":[]}\n', UIDS["helper"])
     write_private(STATE / "helper" / "vault.json", b'{"version":2,"credentials":{}}\n', UIDS["helper"])
+    write_private(STATE / "helper" / PSEUDONYM_ROOT_FILE, secrets.token_bytes(PSEUDONYM_ROOT_BYTES), UIDS["helper"])
     write_private(STATE / "admin" / "vault.json", b'{"version":2,"credentials":{}}\n', UIDS["admin"])
     write_private(STATE / "auditor" / "config.json", b'{"tenant":"default","catalog":"fortios"}\n', UIDS["auditor"])
     admin = {"version": 1, "state_dir": str(STATE / "admin" / "changes"), "audit_file": str(STATE / "admin" / "operations.jsonl"), "devices": {}}

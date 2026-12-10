@@ -1,0 +1,50 @@
+config vpn ipsec phase1-interface
+    edit "VPN-T3"
+        set interface "LTE-OP2"
+        set ike-version 2
+        set peertype any
+        set net-device enable
+        set exchange-interface-ip enable
+        set proposal aes256gcm-prfsha384
+        set localid "SITE-O3"
+        set dpd on-idle
+        set comments "SD-WAN overlay O3 to the hub (translated CPE address), BGP per overlay"
+        set dhgrp 20
+        set addke1 ml-kem-768
+        set remote-gw 203.0.113.196
+        set psksecret *
+        set dpd-retryinterval 1
+    next
+    edit "VPN-T2"
+        set interface "wan1"
+        set ike-version 2
+        set peertype any
+        set net-device enable
+        set exchange-interface-ip enable
+        set proposal aes256gcm-prfsha384
+        set localid "SITE-O1"
+        set dpd on-idle
+        set comments "SD-WAN overlay O1 to the hub, BGP per overlay"
+        set dhgrp 20
+        set addke1 ml-kem-768
+        set remote-gw 203.0.113.29
+        set psksecret *
+        set dpd-retryinterval 1
+    next
+    edit "VPN-T1"
+        set interface "LTE-OP1"
+        set ike-version 2
+        set peertype any
+        set net-device enable
+        set exchange-interface-ip enable
+        set proposal aes256gcm-prfsha384
+        set localid "SITE-O2"
+        set dpd on-idle
+        set comments "SD-WAN overlay O2 to the hub, BGP per overlay"
+        set dhgrp 20
+        set addke1 ml-kem-768
+        set remote-gw 203.0.113.29
+        set psksecret *
+        set dpd-retryinterval 1
+    next
+end

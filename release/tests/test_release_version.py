@@ -17,11 +17,12 @@ class ReleaseVersion(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/candidate.yml').read_text()
         self.assertRegex(workflow, rf'(?m)^  VERSION: {re.escape(version)}$')
         self.assertTrue((ROOT / f'release/notes-{version}.md').is_file())
+        self.assertIn(f'(release/notes-{version}.md)', (ROOT / 'README.md').read_text())
 
     def test_signing_gate_requires_the_current_predecessor(self):
         tool = (ROOT / 'release/sign/netops-release-sign.ps1').read_text()
         self.assertIn('$MinimumVersion = [version]"1.0.13"', tool)
-        self.assertIn('$UpgradeFromVersion = "1.0.17"', tool)
+        self.assertIn('$UpgradeFromVersion = "1.0.18"', tool)
         image = re.search(r'(?m)^FROM_IMAGE=(.+)$', (ROOT / 'release/acceptance/release.env').read_text())[1]
         self.assertIn(f'$UpgradeFromImage = "{image}"', tool)
 
@@ -161,18 +162,18 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_upgrade_environment_pins_published_predecessor(self):
         env = (ROOT / 'release/acceptance/release.env').read_text()
-        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.17 -> 1.0.18.', env)
-        self.assertIn('TO_IMAGE=netops-candidate:1.0.18', env)
-        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:eb3604eb5c55de1c795b451b8599537c48ce8abceeb9a18d739ed0ffca9b0b59', env)
+        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.18 -> 1.0.19.', env)
+        self.assertIn('TO_IMAGE=netops-candidate:1.0.19', env)
+        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:7fed78916aa8c8c0d2a7df4d542fe339ec477b2c5949412d00f9d094e67f94c8', env)
 
     def test_upgrade_declaration_is_valid_for_configured_release(self):
         here = ROOT / 'release/acceptance'
         spec = importlib.util.spec_from_file_location('release_verify_version', here / 'verify_state.py')
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
-        path = here / 'api-changes-1.0.17-1.0.18.json'
-        self.assertTrue(path.is_file(), f'{path.name} is missing: capture and declare the 1.0.17 -> 1.0.18 MCP API changes')
-        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.17', 'TO_VERSION': '1.0.18'})
+        path = here / 'api-changes-1.0.18-1.0.19.json'
+        self.assertTrue(path.is_file(), f'{path.name} is missing: capture and declare the 1.0.18 -> 1.0.19 MCP API changes')
+        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.18', 'TO_VERSION': '1.0.19'})
         self.assertEqual(problems, [])
         self.assertEqual(info['file'], path.name)
 

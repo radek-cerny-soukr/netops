@@ -111,7 +111,9 @@ def test_firmware_is_required_and_an_untested_one_is_planned_without_a_message(e
         document = plan(exos_snapshot, firmware=firmware)
         support = document["firmware_support"]
         assert support["status"] == "untested" and support["device_version"] == firmware
-        assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"]
+        # the profile versions and the builds with live Admin evidence of the table (live_admin_builds, 1.0.19)
+        assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14", "33.7.1.6-patch1-11",
+                                              "4220-12P-4X-SwitchEngine 33.7.1.6-patch1-32"]
         assert support["message"] is None
         assert document["commands"] == tested["commands"] and document["inverse"] == tested["inverse"]
         assert document["plan_sha256"] != tested["plan_sha256"]

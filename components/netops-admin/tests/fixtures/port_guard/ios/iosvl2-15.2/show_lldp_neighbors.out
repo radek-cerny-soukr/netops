@@ -1,0 +1,18 @@
+Capability codes:
+    (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+    (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+
+Device ID           Local Intf     Hold-time  Capability      Port ID
+switch-f            Gi0/0          120                        mgmt
+switch-c              Gi0/0          120        B,R             mgmt0
+router-b.examplGi0/0          120        R               Et0/0
+switch-b.exampleGi0/0          120        B,R             Et0/0
+router-a.example  Gi0/1          120        R               Gi0/1.10
+router-a.example  Gi0/1          120        R               Gi0/1.20
+switch-d              Gi0/0          120        B,R             Management0
+switch-d              Gi0/2          120        B,R             Ethernet1
+switch-e              Gi0/0          120                        mgmt
+router-a.example  Gi0/0          120        R               Gi0/0
+router-a.example  Gi0/1          120        R               Gi0/1
+
+Total entries displayed: 11

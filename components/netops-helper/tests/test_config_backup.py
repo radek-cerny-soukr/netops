@@ -723,3 +723,53 @@ def test_switch_engine_backup_is_retained(env, monkeypatch, switch, configuratio
     retained = result["structuredContent"]
     assert retained["history_retained"] is True and retained["ok"] is True, retained
     assert retained["status"] == "incomplete"
+
+
+SWITCH_ENGINE_MODELS = {"5320": "5320-48T-8XE-SwitchEngine", "4220": "4220-12P-4X-SwitchEngine"}
+
+
+@pytest.mark.parametrize("switch, configuration_file", [("5320", "5320-48T-8XE__show-configuration.conf"),
+                                                         ("4220", "4220-12P-4X__show-configuration.conf")])
+@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+def test_switch_engine_backup_stays_untested(env, monkeypatch, switch, configuration_file):
+    """config_read and config_diff ran live on 5320/4220 with 33.7.1.6-patch1-32 (2026-12-06), config_backup did not:
+    the pages of a stored backup report firmware_support untested with the model, a fresh read of the same switch
+    is tested (no firmware_support).  The config_backup reply itself names the archive only (backup.capture): it
+    carries neither firmware nor firmware_support, tested or not, for a new backup and for a repeated one."""
+    from netops_helper import config_exos_adapter as adapter
+
+    model = SWITCH_ENGINE_MODELS[switch]
+    monkeypatch.setitem(env["spec"], "identity", {
+        "show version": (SWITCH_ENGINE / f"{switch}-version.out").read_text(),
+        "show switch": (SWITCH_ENGINE / f"{switch}-switch.out").read_text()})
+    env["wire"].config = (SWITCH_ENGINE_CONFIG / configuration_file).read_text()
+    firmware = (model, "33.7.1.6", "patch1-32")
+    expected = {"status": "untested", "platform": "Switch Engine", "device_version": "33.7.1.6 patch1-32", "model": model,
+                "tested_versions": ["X440G2-12p-10G4 33.7.1.6 patch1-11", "EXOS-VM 33.6.1.14"], "message": None}
+    assert adapter.firmware_support(firmware, backup=True) == expected
+    assert adapter.firmware_support(firmware)["status"] == "tested"
+
+    retained = backup(env)
+    assert retained["history_retained"] is True and retained["origin"] == "backup", retained
+    assert not [key for key in retained if key.startswith("firmware")], retained
+    again = backup(env)
+    assert again["history_retained"] is True and again["snapshot_id"] != retained["snapshot_id"], again
+    assert not [key for key in again if key.startswith("firmware")], again
+    reply = read(env, snapshot_id=retained["snapshot_id"], limit=4096)
+    assert not reply["isError"], reply
+    first = reply["structuredContent"]
+    assert first["firmware"] == dict(zip(("model", "version", "build"), firmware))
+    assert first["firmware_support"] == expected
+    assert first["next_offset"]
+    reply = read(env, snapshot_id=retained["snapshot_id"], offset=first["next_offset"],
+                 content_sha256=first["content_sha256"], limit=4096)
+    assert not reply["isError"], reply
+    assert reply["structuredContent"]["firmware_support"] == expected
+    reply = read(env, snapshot_id=again["snapshot_id"], limit=4096)
+    assert not reply["isError"], reply
+    assert reply["structuredContent"]["firmware_support"] == expected
+
+    reply = read(env, limit=4096)
+    assert not reply["isError"], reply
+    fresh = reply["structuredContent"]
+    assert fresh["firmware"] == first["firmware"] and "firmware_support" not in fresh

@@ -499,7 +499,13 @@ async def run(role):
                                                      collection_locks)
                     else:
                         result = _admin_configuration_refusal(module) if role == "admin" else None
-                        if result is None:
+                        if result is None and role == "admin":
+                            # the admin_gate input of this call (gateway.ADMIN_SECURITY_MODES); without it the
+                            # default (strictest) mode applies
+                            with module.security_modes(message.get("security_modes")):
+                                output = await module.mcp.call_tool(name, arguments)
+                            result = await _worker_result(output, directory)
+                        elif result is None:
                             output = await module.mcp.call_tool(name, arguments)
                             result = await _worker_result(output, directory)
                     response = {"result": result}

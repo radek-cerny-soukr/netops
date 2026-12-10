@@ -97,10 +97,14 @@ def read_plan(plan):
     # A live plan binds its snapshot input format and secret digest. Legacy plans with neither field
     # can be read, but live verification refuses them. A partial pair is reported as unreadable state.
     marks={"snapshot_input","secret_digest"}
-    marked=isinstance(plan,dict) and set(plan)==fields|marks
-    if isinstance(plan,dict) and plan.get("format")==FORMAT and fields<set(plan)<fields|marks:
+    # a gated plan of 1.0.19 binds the admin_gate mode and its basis (gate.plan_field), covered by the digest below
+    keys=set(plan)-{"security_modes"} if isinstance(plan,dict) else set()
+    if isinstance(plan,dict) and "security_modes" in plan and (not isinstance(plan["security_modes"],dict) or set(plan["security_modes"])!={"admin_gate","gate_basis"} or not all(isinstance(v,str) for v in plan["security_modes"].values())):
+        raise Rejected(["schema live transaction security modes are invalid"])
+    marked=isinstance(plan,dict) and keys==fields|marks
+    if isinstance(plan,dict) and plan.get("format")==FORMAT and fields<keys<fields|marks:
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
-    if not isinstance(plan,dict) or (set(plan)!=fields and not marked) or plan.get("format")!=FORMAT:
+    if not isinstance(plan,dict) or (keys!=fields and not marked) or plan.get("format")!=FORMAT:
         raise Rejected(["schema live transaction plan fields are invalid"])
     if marked and plan["snapshot_input"] == "redacted-v1":
         raise redaction_changed()
@@ -144,6 +148,10 @@ def _version(value):
 
 def legacy(plan):
     return is_plan(plan) and "snapshot_input" not in plan
+
+def digest(plan):
+    """plan_sha256 of a live transaction plan (as read_plan verifies it)."""
+    return schema_plan._digest({k:v for k,v in plan.items() if k not in ("plan_sha256","safeguard_id")})
 
 def build(device,request,text,enrolling=False):
     if not enrolling and any(key.casefold().startswith("netops-enroll-") for operation in request.operations for key in operation["owners"]):

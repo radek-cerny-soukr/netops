@@ -37,7 +37,7 @@ import ipaddress
 import re
 
 from netops_admin import cisco_routing, cisco_tracking_profiles
-from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_acl, ios_save, oneshot
+from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_acl, ios_port_guard, ios_save, oneshot, port_guard
 from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
 from netops_admin.errors import Rejected
@@ -464,12 +464,16 @@ def clear_readback(target, before, observed, *, platform):
     return retained and not observed["entries"], observed
 
 
-def _management(access, snapshot, *, require_all=False) -> tuple:
+def _management(access, snapshot, *, require_all=False, seen=None) -> tuple:
     """Interfaces that carry the SSH sessions of the device (show tcp brief, show ip interface brief) and the VLANs
-    of such interfaces (an SVI VlanN); IOS accepts every change on them, so Admin refuses them."""
-    addresses = ios.session_addresses(_query(access, QUERY_TCP, "TCP connections"))
+    of such interfaces (an SVI VlanN); IOS accepts every change on them, so Admin refuses them. seen (a dict) keeps
+    the answers for the port check of a one-shot action (ios_port_guard), which then reads no command twice."""
+    tcp = _query(access, QUERY_TCP, "TCP connections")
+    addresses = ios.session_addresses(tcp)
     interfaces = dict(snapshot.addresses())
     interfaces.update(ios.ip_interfaces(_query(access, QUERY_ADDRESSES, "interface addresses")))
+    if seen is not None:
+        seen.update(tcp=tcp, interfaces=interfaces)
     found = {interfaces[address] for address in addresses if address in interfaces}
     if not found or (require_all and not addresses <= interfaces.keys()):
         raise Rejected(["the management interface (the local address of the SSH session) cannot be identified; "
@@ -939,7 +943,8 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
         raise Rejected(ios.absent(snapshot, table, key))
     xe = device.platform == "iosxe"
     oneshot_action = bool(plan.get("oneshot"))
-    management, management_vlans = _management(access, snapshot, require_all=xe or oneshot_action)
+    sessions = {}
+    management, management_vlans = _management(access, snapshot, require_all=xe or oneshot_action, seen=sessions)
     if xe or oneshot_action:
         management_vlans.update(_inventory_management_vlans(device))
     if oneshot_action:
@@ -1017,7 +1022,8 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
     discovered = any(counts)
     if oneshot_action:
         count, identities = port_neighbors(access.query, key, counts=counts, trunk=trunk, xe=xe)
-        endpoint_neighbors.guard_switch(plan, count, identities, "port_uplink" if tagged else "port_lldp_neighbor")
+        endpoint_neighbors.guard_switch(plan, count, identities, "port_uplink" if tagged else "port_lldp_neighbor",
+                                        tagged=tagged)
         if tagged and count != 1:
             raise Rejected(["tagged port %s requires exactly one confirmed endpoint" % key], reason_codes=["port_uplink"])
         if discovered and not impact:
@@ -1041,6 +1047,14 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
                        or (oneshot_action and table == ios.POE_CYCLE_TABLE)):
         raise Rejected(["the active port %s requires endpoint_impact naming the port" % key],
                        reason_codes=["endpoint_impact_required"])
+    if oneshot_action:
+        # admin_gate enforce (port_guard): the port facts these prechecks read; every one-shot action needs the
+        # management path (rule g, also an identified access point, phone or station), a port without a discovery
+        # neighbor also the spanning-tree role
+        port_guard.observe_port(lag=any(ios.LAG.match(line) for line in snapshot.interface_lines(key)),
+                                routed=False, mac_count=macs)
+        if port_guard.enforced(plan) and (not count or port_guard.management_needed(identities, count, tagged=tagged)):
+            ios_port_guard.observe(access.query, snapshot, key, sessions["tcp"], sessions["interfaces"], stp=not count)
     plan["prechecks"].append(("endpoint impact explicitly accepted on %s (MACs %d, LLDP/CDP neighbor %s); traffic, phone "
                               "or AP connectivity may be interrupted" % (key, macs, discovered)) if impact else
                              "port %s is a free port (no LLDP/CDP neighbor, no learned MAC address) and does not carry "

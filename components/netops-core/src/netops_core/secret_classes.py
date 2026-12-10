@@ -5,9 +5,11 @@ belongs to one of the classes below, on every path (MCP answer, page cache, the 
 ``content_sha256``, audit, saved snapshot, backup). Network information, protocol data and
 every other fact that decides whether there is a network problem is returned unchanged: IP
 and MAC addresses, host names, VLANs, BGP communities and route targets, VRF, policy and
-key-chain names, complete log lines, the user name of a failed login and subscriber
-identifiers (IMSI, ICCID, MSISDN). A user name is masked only where it equals a known secret
-of the target (class ``known-target-secret``).
+key-chain names, complete log lines and subscriber identifiers (IMSI, ICCID, MSISDN). A user
+name is masked only where it equals a known secret of the target (class ``known-target-secret``).
+The name of a failed management login that is no account of the target is returned as its
+stable pseudonym ``user#xxxxxxxx`` (``netops_core.failed_login``, ``netops_core.pseudonym``);
+a pseudonym is not a hidden secret value.
 
 This module describes the secret classes and provides context for the redactors, tests
 and redaction analysis. Every example value is the placeholder
@@ -31,7 +33,7 @@ PLATFORMS = ("ios", "nxos", "eos", "exos", "junos", "voss", "fortios", "fortiadc
              "arubaos-switch", "aos-cx", "asa", "huawei", "mikrotik", "wlc")
 PLATFORM_NAMES = {
     "ios": "Cisco IOS / IOS XE", "nxos": "Cisco NX-OS", "eos": "Arista EOS",
-    "exos": "ExtremeXOS / Switch Engine", "junos": "Juniper Junos", "voss": "VOSS / Fabric Engine",
+    "exos": "Extreme Switch Engine (EXOS)", "junos": "Juniper Junos", "voss": "Extreme Fabric Engine (VOSS)",
     "fortios": "FortiOS / FortiSwitchOS", "fortiadc": "FortiADC", "ruckus": "Ruckus Unleashed / ZoneFlex",
     "linux": "Linux", "arubaos-switch": "ArubaOS-Switch", "aos-cx": "Aruba AOS-CX", "asa": "Cisco ASA",
     "huawei": "Huawei VRP", "mikrotik": "MikroTik RouterOS", "wlc": "Cisco WLC",
@@ -131,7 +133,7 @@ CLASSES: tuple[SecretClass, ...] = (
         "snmp-community", "SNMP community",
         "SNMPv1/v2c community strings, also positional and table forms: snmp-server host … <community>, "
         "Community name/Index/SecurityName, show snmp host user in v1/v2c, NX-OS SecName and the first column "
-        "of the community table, EXOS snmpv3 community index and name, Junos community and trap-group, FortiOS "
+        "of the community table, Switch Engine snmpv3 community index and name, Junos community and trap-group, FortiOS "
         "set name in an SNMP community block, a JSON object keyed by the community and the value of an SNMP "
         "AuthFail log line. BGP communities are not SNMP communities.",
         _s("ios", "snmp-server community {secret} RO 10", "snmp-server host 192.0.2.61 traps version 2c {secret}",
@@ -191,10 +193,19 @@ CLASSES: tuple[SecretClass, ...] = (
     ),
     SecretClass(
         "token", "Token, bearer or API key",
-        "API keys, access, refresh and session tokens, bearer values, FortiToken seeds and the value of "
-        "--token/--api-key options.",
+        "API keys, access, refresh and session tokens, bearer values, FortiToken seeds and activation codes, "
+        "integration keys in a JSON request body (routing_key, service_key) and the value of --token/--api-key "
+        "options.",
         _s("eos", "management api http-commands / token {secret}")
         + _s("fortios", 'config system api-user / edit "netops" / set api-key ENC {secret}', "access_token={secret}")
+        # FortiOS 7.6.8 CLI reference: the FortiToken Mobile activation code provisions the OTP seed; a PagerDuty
+        # Events integration key in the JSON body of a webhook.
+        + _s("fortios", 'config user fortitoken / edit "FTKMOB1234567890" / set activation-code "{secret}"',
+             'config system automation-action / edit "pagerduty" / set http-body '
+             '"{\\"routing_key\\": \\"{secret}\\", \\"event_action\\": \\"trigger\\"}"')
+        # The same key in a plain JSON request body (a log of the sending service, an API answer).
+        + _s("linux", '{"routing_key": "{secret}", "event_action": "trigger"}',
+             '{"service_key": "{secret}", "event_type": "trigger"}')
         + _s("fortiadc", "set token ENC {secret}")
         + _s("ruckus", "  Token= {secret}")
         + _s("linux", "api_token={secret}", "--api-key={secret}", '{"token": "{secret}"}'),
@@ -215,10 +226,23 @@ CLASSES: tuple[SecretClass, ...] = (
     ),
     SecretClass(
         "url-secret", "Secret inside a URL",
-        "The password of URL userinfo (scheme://user:{secret}@host) and the query parameters token, apikey, "
-        "api_key, access_token, sig, signature and password. Host, path and other parameters stay visible.",
+        "The password of URL userinfo (scheme://user:{secret}@host), the query parameters token, apikey, "
+        "api_key, access_token, sig, signature and password and the token in the path of a Slack, Discord, "
+        "Microsoft Teams or Telegram incoming webhook URL. Host, the rest of the path and other parameters stay "
+        "visible.",
         _s("ios", "boot system tftp://backup:{secret}@192.0.2.7/image.bin")
         + _s("fortios", 'config system automation-action / edit "hook" / set uri "https://hooks.example.com/notify?token={secret}"')
+        # Incoming webhook URLs with the token in the path (WEBHOOK_PATH_FORMS; FortiOS 7.6.8 CLI reference,
+        # automation-action slack-notification, microsoft-teams-notification and webhook with a separate protocol).
+        + _s("fortios", 'config system automation-action / edit "slack" / set uri '
+                        '"https://hooks.slack.com/services/T0PRB1A2B3C/B0PRB4D5E6F/{secret}"',
+             'config system automation-action / edit "discord" / set uri '
+             '"discord.com/api/webhooks/1187364520918273645/{secret}"',
+             'config system automation-action / edit "teams" / set uri "https://contoso.webhook.office.com/webhookb2/'
+             '5f2b1c3d-8a9e-4b7f-9c1d-2e3f4a5b6c7d@0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d/IncomingWebhook/{secret}"',
+             'config system automation-action / edit "telegram" / set uri "api.telegram.org/bot{secret}/sendMessage"')
+        + _s("linux", "Dec 08 10:00:01 host1 alert-relay[812]: POST "
+                      "https://discord.com/api/webhooks/1187364520918273645/{secret} status=204")
         + _s("fortiadc", "GET /api/report?access_token={secret}&page=2")
         + _s("linux", "Acquire::http::Proxy \"http://proxy:{secret}@proxy.example.com:3128\";"),
     ),
@@ -302,6 +326,26 @@ CLASSES: tuple[SecretClass, ...] = (
         "name equal to such a secret is masked.",
         tuple(Syntax(platform, "login: {secret}") for platform in PLATFORMS),
     ),
+    # 1.0.19: the value of a `set <attribute> <value>` configuration line whose attribute names a credential by its
+    # last word (credential_name) and that no class above knows; the final credential-attribute pass of the response
+    # redaction chains (netops_core.credential_attributes, docs/security/secret-classes.md). Only the configuration
+    # syntax of FortiOS, FortiSwitch (through FortiOS), FortiADC, Junos display set and Junos hierarchical leaves;
+    # JSON keys, NAME=value files, XML, positional CLI, free text and logs are outside it.
+    SecretClass(
+        "credential-attribute", "Credential named by its configuration attribute",
+        "The value of a configuration line `set <attribute> <value>` (FortiOS, FortiSwitch, FortiADC; Junos display "
+        "set `set ... <attribute> <value>`) whose attribute ends with a credential word (password, passwd, pwd, pass, "
+        "passphrase, secret, psk, token, key, credential; also password-hash, key-string, authentication-text) and "
+        "that no other class covers. Settings, algorithms, key ids, references, file names, public material, network "
+        "addresses and own placeholders stay; key ids, key chains, public, host and CA keys, hash keys and object "
+        "identifiers (mkey) are no credentials.",
+        # FortiADC OSPF: config router ospf / config ospf-interface / edit <n> / set authentication-text <v> (the
+        # forms name one configuration level).
+        _s("fortiadc", "config ospf-interface / edit 1 / set authentication-text {secret}")
+        + _s("fortios", 'config system ddns / edit 1 / set ddns-key "{secret}"',
+             'config system sdn-connector / edit "aws" / set secret-key "{secret}"')
+        + _s("junos", 'set system license keys key "{secret}"'),
+    ),
 )
 
 CLASS_IDS = tuple(item.id for item in CLASSES)
@@ -327,7 +371,133 @@ NOT_SECRET = (
     ("user-name", "Login failed for user netops-op / SNMPv3 user name / security model v3 user",
      "an account name is not a secret unless it equals a known secret"),
     ("subscriber-id", "IMSI / ICCID / MSISDN / IMEI", "subscriber identifiers are returned unchanged"),
+    # Class credential-attribute (1.0.19): what the attribute name rule (credential_name) and the value gate
+    # (credential_value_exception) leave visible on a `set <attribute> <value>` line.
+    ("attribute-state", "set auth-password-required enable / set login-passwd '' / set password-expire 90",
+     "a setting, a state or an empty value (not set) is diagnostics, no credential"),
+    ("attribute-algorithm", "set secret-hash sha256 … / set auth-key md5 …", "an algorithm or type before the value"),
+    ("attribute-key-id", "set key 1 / set ntp-key 3", "a key id (up to 5 digits) after a `key` attribute"),
+    ("credential-reference", "set private-key-file \"srv.key\" / set client-key \"/etc/ssl/srv.pem\" / "
+     "<vault-secret:NAME> / set password-ref …", "a file name, a path or a vault reference, not the value"),
+    ("public-material", "set public-key \"ssh-rsa AAAA…\" / -----BEGIN CERTIFICATE-----", "public material"),
+    ("access-key-id", "set access-key \"AKIA…\"", "the access key id names an account; the secret key is masked"),
+    ("http-header-name", "config http-headers / set key \"Authorization\" / set value … / FortiADC mysql-sharding "
+     "set key account_id", "the name of an HTTP header or a column (the bare Fortinet `key`); a header value is masked "
+     "by http-credential, a secret `key` field is ENC"),
+    ("object-identifier", "mkey (FortiADC) / set hash-key … / set enhanced-hash-key … (Junos)",
+     "an object identifier or a load-balancing hash statement"),
+    ("attribute-network-fact", "set prefix-list vpn-key 192.0.2.0/24", "an address or prefix is a network fact"),
+    ("own-mark", "<REDACTED> / <REDACTED:credential#3> / ENC <redacted-secret> / ********",
+     "a placeholder of a redaction (idempotence)"),
 )
+
+# ----------------------------------------------------------------------------------------------------------
+# Class credential-attribute (1.0.19). credential_name(name) decides from the attribute name alone; the value gate
+# credential_value_exception(name, value, following) lets obvious non-values through. Used by
+# netops_core.credential_attributes (the masking step) and by classify (the analysis).
+# ----------------------------------------------------------------------------------------------------------
+
+CREDENTIAL_HEADS = frozenset((
+    "password", "passwords", "passwd", "pwd", "pass", "passphrase", "secret", "secrets", "psk", "psksecret", "token",
+    "tokens", "apikey", "authkey", "enckey", "privkey", "key", "credential", "credentials"))
+CREDENTIAL_MODIFIERS = frozenset(("hash", "string", "text", "value", "data", "enc", "encrypted", "b64", "base64",
+                                  "hex"))
+# A `key` after one of these words is public material, a host or CA key or a load-balancing hash statement (Junos
+# hash-key and enhanced-hash-key).
+KEY_NOT_SECRET_PREFIX = frozenset(("public", "pub", "host", "ca", "trusted", "verify", "hash"))
+# Attribute names that are never credentials whatever the rule says: object identifiers and statements (FortiADC mkey,
+# Junos hash-key and enhanced-hash-key) and public fields of the FortiOS 7.6.8/8.0.2 field policy whose value is a
+# name or a reference (config-fortios-*.json: user radius sso-attribute-key, casb search-key, switch-controller
+# parent-key, certificate hsm-local gch-cryptokey, the certificate object of system interface wifi-networks
+# wifi-private-key and of wireless-controller wtp-profile radio-N sam-private-key; tests/v1 test_config_full_fortios).
+CREDENTIAL_NAME_EXCEPTIONS = frozenset(("mkey", "hash-key", "enhanced-hash-key", "sso-attribute-key", "search-key",
+                                        "parent-key", "gch-cryptokey", "wifi-private-key", "sam-private-key"))
+# The bare attribute `key` of the Fortinet `set` syntax names a header (automation-action http-headers, FortiADC header
+# tables) or a column (FortiADC load-balance profile mysql-sharding); a secret `key` field (TACACS+, NTP, HA) is printed
+# ENC and listed by the field policy (netops_core.credential_attributes).
+FORTINET_NAME_EXCEPTIONS = frozenset(("key",))
+_NAME_SEPARATOR = re.compile(r"[-_.\s]+")
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def credential_words(name: str) -> tuple:
+    """The words of an attribute name: lower case, split at - _ . blanks and camelCase, trailing digits removed."""
+    words = []
+    for part in _NAME_SEPARATOR.split(_CAMEL_BOUNDARY.sub(" ", name.strip("\"'"))):
+        word = part.lower().rstrip("0123456789")
+        if word:
+            words.append(word)
+    return tuple(words)
+
+
+def credential_name(name) -> bool:
+    """Whether an attribute name carries a credential: its last word (the head of the compound) is a credential word
+    (``auth-type`` ends with *type*, ``key-id`` with *id*), or a modifier after a credential word
+    (``password-hash``, ``key-string``, ``authentication-text``). ``auth`` alone and ``community``/``cookie`` are no
+    heads (an enumeration, the SNMP class, a cookie name)."""
+    if type(name) is not str or name.lower() in CREDENTIAL_NAME_EXCEPTIONS:
+        return False
+    words = credential_words(name)
+    if not words:
+        return False
+    if words[-1] in CREDENTIAL_HEADS:
+        return not (words[-1] == "key" and len(words) > 1 and words[-2] in KEY_NOT_SECRET_PREFIX)
+    return (words[-1] in CREDENTIAL_MODIFIERS and len(words) > 1 and
+            (words[-2] in CREDENTIAL_HEADS or (words[-2] in ("auth", "authentication") and
+                                               words[-1] in ("string", "text"))))
+
+
+# Also the options of FortiOS `config user group` `set password auto-generate|specify|disable` (a public field).
+_CREDENTIAL_STATE_EXTRA = frozenset(("valid", "active", "inactive", "present", "absent", "not-set", "auto-generate",
+                                     "specify"))
+_OWN_MARK = re.compile(r"(?i)^(?:<[^<>\r\n]{1,60}>|\[REDACTED\]|\*+|(?:user|imsi|iccid|msisdn|imei)#[0-9a-f]{6,8}"
+                       r"(?:-[0-9]{4})?|SECRET-DATA|NETOPS_REDACTED)$")
+# A file name with a key/certificate suffix or a path: absolute, ./ or ~/, with a further segment or a suffix and only
+# file-name characters (no base64 `+` or `=`). A base64 value that merely starts with / is masked.
+_FILE_REFERENCE = re.compile(r"(?i)\.(?:pem|key|crt|cer|p12|pfx|jks)$|"
+                             r"^(?:/|\./|~/)[\w.@-]+(?:/[\w.@-]+)+/?$|^(?:/|\./|~/)[\w@-][\w.@-]*\.[a-z0-9]{1,5}$")
+_PUBLIC_MATERIAL = re.compile(r"^(?:ssh-rsa |ssh-ed25519 |ssh-dss |ecdsa-sha2-|sk-ssh-ed25519@|sk-ecdsa-sha2-|"
+                              r"-----BEGIN CERTIFICATE|-----BEGIN PUBLIC KEY|-----BEGIN RSA PUBLIC KEY)")
+_AWS_ACCESS_KEY_ID = re.compile(r"^(?:AKIA|ASIA)[A-Z0-9]{16}$")
+_HTTP_HEADER_NAMES = frozenset((
+    "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "user-agent", "accept", "accept-encoding",
+    "accept-language", "content-type", "content-length", "referer", "origin", "via", "forwarded", "connection",
+    "cache-control", "pragma", "location", "server", "upgrade", "etag", "if-none-match", "if-match", "range",
+    "www-authenticate", "proxy-authenticate", "strict-transport-security", "content-security-policy"))
+_HTTP_HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
+
+
+def credential_value_exception(name: str, value: str, following=()) -> str:
+    """The NOT_SECRET id that lets ``value`` of the credential attribute ``name`` stay visible, or '' when the value
+    is masked. ``value`` is one word without its quotes; ``following`` the words after it on the line. No entropy and
+    no length: a human password has a low entropy, a serial number a high one; only obvious non-values pass."""
+    words = credential_words(name)
+    head = words[-1] if words else ""
+    text = value.strip()
+    lowered = text.lower()
+    if not text:
+        return "attribute-state"
+    if _OWN_MARK.match(text):
+        return "own-mark"
+    if lowered in _STATE_WORDS or lowered in _CREDENTIAL_STATE_EXTRA or (
+            lowered.rstrip(".,;") in _DIAGNOSTIC_WORDS and not following):
+        return "attribute-state"
+    if following and (_ALGORITHM_VALUE.fullmatch(text) or _TYPE_TOKEN.fullmatch(text)):
+        return "attribute-algorithm"
+    if head == "key" and re.fullmatch(r"[0-9]{1,5}", text):
+        return "attribute-key-id"
+    if _FILE_REFERENCE.search(text) and " " not in text:
+        return "credential-reference"
+    if _PUBLIC_MATERIAL.match(text):
+        return "public-material"
+    if head == "key" and _AWS_ACCESS_KEY_ID.match(text):
+        return "access-key-id"
+    if name.lower() in ("key", "name", "header", "header-name") and _HTTP_HEADER_NAME.fullmatch(text) and (
+            lowered in _HTTP_HEADER_NAMES or lowered.startswith("x-")):
+        return "http-header-name"
+    if _fact_kind(text) in ("ipv4", "ipv6", "mac"):
+        return "attribute-network-fact"
+    return ""
 
 # ----------------------------------------------------------------------------------------------------------
 # Context classifier. ``classify(prefix, value, line=…, section=…)`` names the class of a hidden value from the
@@ -362,6 +532,27 @@ _PASSWORD_SETTING = re.compile(r"(?i)^(?:hash|complexity|aging(?:-time)?|lockout
                                r"change|reuse|rules?|options?|required|default-?\S*)(?:\s+[A-Za-z0-9-]{1,16})?$")
 _SECRET_WORD = re.compile(r"(?i)(?:pass|secret|\bkey\b|key-string|-key\b|token|communit|psk|credential|\bauth\b|"
                           r"\bpriv\b|cookie|\bcak\b|authorization|signature|\bsig\b|enc\b)")
+
+
+# A token in the path of an incoming webhook URL (class url-secret): whoever knows it posts to
+# the channel, so it is a credential like a token query parameter. Only the services whose URL carries the token at a
+# fixed place of the path are recognized, with or without a scheme (a FortiOS webhook names the protocol apart):
+# Slack (/services/T…/B…/<token>, /workflows/T…/A…/<id>/<token>, /triggers/T…/<id>/<token>), Discord
+# (/api[/vN]/webhooks/<id>/<token>), Microsoft Teams Office 365 connectors (…/IncomingWebhook/<id>/<creator>[/V2<signature>]: the rest of the path) and
+# Telegram (/bot<token>/<method>). The host, the IDs before the token and the path after it stay. Power Automate
+# and Logic Apps carry their signature in the query parameter `sig` (URL query rule). A path of another service is not
+# classified: a word of a path is no credential by itself. Each form has a fixed number of ID segments, so a second
+# pass over a masked URL finds no token and never takes an ID for one (idempotence; the response chain applies the
+# forms again to the Helper's own output). (path before the token, token)
+WEBHOOK_PATH_FORMS = (
+    (r"hooks\.slack\.com/(?:services/(?:[A-Za-z0-9]+/){2}|workflows/(?:[A-Za-z0-9]+/){3}|"
+     r"triggers/(?:[A-Za-z0-9]+/){2})", r"[A-Za-z0-9_-]+"),
+    (r"(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api(?:/v[0-9]{1,2})?/webhooks/[0-9]+/", r"[A-Za-z0-9_-]+"),
+    (r"(?:[a-z0-9-]+\.webhook\.office\.com/webhookb2|outlook\.office(?:365)?\.com/webhook)/[^/\s\"'<>]+/"
+     r"IncomingWebhook/", r"[A-Za-z0-9_@:=-]+(?:/[A-Za-z0-9_@:=-]+)*"),
+    (r"api\.telegram\.org/(?:file/)?bot", r"[A-Za-z0-9:_-]+"),
+)
+_WEBHOOK_PATH = r"(?<![A-Za-z0-9.-])(?:" + "|".join(prefix for prefix, _ in WEBHOOK_PATH_FORMS) + ")"
 
 
 def _rule(pattern):
@@ -400,6 +591,7 @@ _CLASS_RULES = (
     ("http-credential", "token-header", _rule(r"(?:x-api-key|x-[\w-]*-token|[\w-]+-token)\s*:\s*")),
     ("url-secret", "userinfo", _rule(r"[a-z][a-z0-9+.-]*://[^/\s:@\"']*:")),
     ("url-secret", "query", _rule(r"[?&;](?:token|apikey|api_key|access_token|sig|signature|password|passwd|key)=")),
+    ("url-secret", "webhook-path", _rule(_WEBHOOK_PATH)),
     ("snmp-v3-key", "localized", _rule(r"localized(?:v2)?key\s+(?:\S+\s+)?")),
     ("snmp-v3-key", "auth-priv-pwd", _rule(r"(?:set\s+)?(?:auth|priv)-pwd\s+(?:ENC\s+)?")),
     ("snmp-v3-key", "junos-usm", _rule(r"(?:authentication|privacy)-(?:key|password)\s+\"?")),
@@ -462,7 +654,12 @@ _CLASS_RULES = (
     ("protocol-key", "ospf-md5", _rule(r"authentication\s+(?:encrypted\s+)?md5\s+\d+\s+(?:key\s+)?\"?")),
     ("token", "token-label",
      _rule(r"(?<!\w)(?:api[_ -]?key|api[_ -]?token|access[_ -]?token|refresh[_ -]?token|session[_ -]?token|token|bearer|"
-           r"fortitoken\S*)\s*[:=]?\s*(?:ENC\s+)?\"?")),
+           r"fortitoken\S*|activation-code)\s*[:=]?\s*(?:ENC\s+)?\"?")),
+    # PagerDuty Events integration keys in a JSON request body (a FortiOS webhook `http-body`).
+    # The plain JSON member ({"routing_key": "…"}) reaches the rules as `routing_key: ` (_JSON_KEY); the escaped one of a
+    # FortiOS http-body ({\\"routing_key\\": \\"…) keeps its quotes.
+    ("token", "json-integration-key",
+     _rule(r'(?:\\?"(?:routing_key|service_key)\\?"|(?<![\w-])(?:routing_key|service_key))\s*:\s*\\?"?')),
     ("token", "cli-option", _rule(r"--(?:token|api-key|api-token|access-token)(?:=|\s+)")),
     ("password-hash", "enc", _rule(r"\bENC\s+")),
     ("password-hash", "cisco-typed", _rule(r"(?:password|key|key-string|md5)\s+[67]\s+")),
@@ -519,7 +716,7 @@ _EXCEPTIONS = (
     ("crypto-key-generate", _rule(r"crypto\s+key(?:\s+\S+)*")),
 )
 
-# URL userinfo (class url-secret), one rule for Helper, Admin and Auditor collection errors (§83). RFC 3986: the
+# URL userinfo (class url-secret), one rule for Helper, Admin and Auditor collection errors. RFC 3986: the
 # authority ends at the first "/", "?" or "#", so an "@" in a query or fragment keeps the host, port and query visible
 # (https://host:8443?to=ops@example.org stays whole). A raw "?" or "#" in a password crosses that end only when the
 # text before it holds ":" and a value that cannot be a port (user:pa?ss#1@host). Group 1 is the scheme with "://",
@@ -530,7 +727,7 @@ URL_USERINFO = re.compile(r"""(?i)(\b[a-z][a-z0-9+.-]*://)([^/?#\s"']+|""" + URL
 
 def mask_url_userinfo(text, mask, keep=None):
     """``text`` with the whole userinfo of every URL (URL_USERINFO) replaced by ``mask()``; the scheme, the "@", the
-    host, the port, the path and the query stay. One behaviour for Helper, Admin and Auditor (§83): the user is masked
+    host, the port, the path and the query stay. One behaviour for Helper, Admin and Auditor: the user is masked
     with the password, because a token often stands in the place of the user (``https://KEY:@host``, ``curl -u KEY:``,
     ``https://ghp_TOKEN:x-oauth-basic@github.com``). ``keep(userinfo)`` true leaves a userinfo that is already a
     placeholder of a redaction (no second masking of a published text)."""
@@ -540,6 +737,18 @@ def mask_url_userinfo(text, mask, keep=None):
         return match[1] + mask() + "@"
 
     return URL_USERINFO.sub(replace, text)
+
+
+# The rule of WEBHOOK_PATH_FORMS for the redactors: group 1 is everything up to the token, group 2 the token.
+WEBHOOK_PATH_SECRETS = tuple(re.compile(r"(?i)(?<![A-Za-z0-9.-])(" + prefix + r")(" + token + ")")
+                             for prefix, token in WEBHOOK_PATH_FORMS)
+
+
+def mask_webhook_path_secrets(text, mask):
+    """``text`` with the token of every recognized webhook URL path (WEBHOOK_PATH_SECRETS) replaced by ``mask()``."""
+    for pattern in WEBHOOK_PATH_SECRETS:
+        text = pattern.sub(lambda match: match[1] + mask(), text)
+    return text
 
 # Authentication schemes of `Authorization:`/`Proxy-Authorization:` (IANA registry and common vendor schemes),
 # compared case-insensitively. Only these words before the credential are not values (review sanit-r3, 1): a PVE
@@ -665,6 +874,12 @@ _DIAGNOSTIC_WORDS = frozenset(("mismatch", "mismatches", "failure", "failures", 
 _SHADOW_LINE = re.compile(r"^[ \t]*[^\s:]+:[^:\s]*:\d*:\d*:\d*:\d*:\d*:\d*:[^:]*$")
 _USER_NAME = _rule(r"(?:for\s+user|invalid\s+user|user(?:name)?\s*[=:]|login\s+(?:failed|incorrect)\s+(?:for\s+)?)\s*")
 _VAULT_REFERENCE = _rule(r"(?:password|passwd|secret|key|token|credential)[-_]ref\"?\s*[:=]?\s*\"?")
+
+
+# The prefix of the value of a `set <attribute> [ENC] <value>` line (FortiOS, FortiADC; Junos display set
+# `set ... <attribute> <value>`): the attribute is the word right before the value.
+_SET_ATTRIBUTE_PREFIX = re.compile(r"""^[ \t]*set[ \t]+(?:(?:"(?:[^"\\]|\\.)*"|[^\s"]+)[ \t]+)*?"""
+                                   r"""(?P<name>[A-Za-z][A-Za-z0-9_.+()-]*)[ \t]+(?:ENC[ \t]+)?["']?$""")
 
 
 def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> Verdict:
@@ -837,6 +1052,18 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
     if re.search(r"(?i)communit(?:y|ies)\s*[:=]?\s*\"?$", prefix):
         return Verdict("secret", "snmp-community", "community-label") if snmp_near else \
             Verdict("suspect", "community-without-context")
+    attribute = _SET_ATTRIBUTE_PREFIX.match(start)
+    if attribute is not None and attribute.group("name").lower() in FORTINET_NAME_EXCEPTIONS and \
+            re.match(r"^[ \t]*set[ \t]+" + re.escape(attribute.group("name")) + r"[ \t]", start):
+        attribute = None   # the Fortinet form `set key <value>`: a header or column name (credential_attributes)
+    if attribute is not None and credential_name(attribute.group("name")) and (
+            aligned is None or not line_tail[len(value):].strip().strip("\"'")):
+        # The last value of a `set <attribute> <value>` line (class credential-attribute, 1.0.19).
+        exception = credential_value_exception(attribute.group("name"), words[0].strip("\"'") if words else "",
+                                               words[1:])
+        if exception:
+            return Verdict("not-secret", exception)
+        return Verdict("secret", "credential-attribute", "attribute-name")
     tail = " ".join(word for word in prefix.split()[-2:] if not _PLACEHOLDER.fullmatch(word))
     if _SECRET_WORD.search(tail):
         return Verdict("suspect", "secret-label-without-class")
@@ -871,6 +1098,69 @@ def token_at(text: str, position: int) -> tuple[int, int]:
             end = match.start()
             break
     return start, end
+
+
+def skip_separators(text: str, position: int) -> int:
+    """The first position at or after ``position`` that is no separator of token_at on its line (the start of the value
+    after a label); a line end stops it. Every step moves forward, so a separator form that could match empty never
+    stops the scan."""
+    while ((separator := _TOKEN_SEPARATOR.match(text, position)) is not None and separator.end() > position
+           and "\n" not in separator[0]):
+        position = separator.end()
+    return position
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Values after a label in any text (1.0.19, value rules secret-class-values-3): the JSON integration keys routing_key and
+# service_key (rule json-integration-key, plain or escaped JSON) and the FortiToken activation code (rule token-label),
+# also in free text (a comment, a device message). The redactors that mask them (the Helper value rules, the Admin
+# output projection, the gateway) take the labels, the words that select their candidate strings and the spans from
+# here, with the webhook path forms (WEBHOOK_PATH_SECRETS).
+# ----------------------------------------------------------------------------------------------------------
+
+SECRET_VALUE_LABELS = ("routing_key", "service_key", "activation-code")
+_SECRET_VALUE_LABEL = re.compile(r"(?i)(?<![\w-])(?:" + "|".join(map(re.escape, SECRET_VALUE_LABELS)) + r")(?![\w-])")
+# Every webhook path form names one of these words; a text without any of them holds no webhook path token.
+WEBHOOK_PATH_WORDS = ("webhook", "slack", "telegram")
+if not all(any(word in prefix.lower() for word in WEBHOOK_PATH_WORDS) for prefix, _ in WEBHOOK_PATH_FORMS):
+    raise RuntimeError("a webhook path form names none of WEBHOOK_PATH_WORDS")
+# The start of a value that is already a placeholder of a redaction or a vault reference (idempotence).
+PLACEHOLDER_STARTS = ("[REDACTED]", "<REDACTED", "<redacted", "<vault-", "ENC <redacted")
+
+
+# The CodeQL query py/clear-text-logging-sensitive-data takes the result of a call whose name contains secret for a
+# secret, unless the name matches its pattern of non-sensitive names, which includes redact. The result of this
+# function, of netops.redaction.redact_secret_class_values and of the Helper
+# _redact_labeled_values reaches every output of the redaction chain, so their names contain redact (1.0.19: result
+# set over 2 GiB otherwise).
+def labeled_redaction_spans(text: str) -> list[tuple[int, int]]:
+    """The (start, end) of every value after a label of SECRET_VALUE_LABELS that classify names a secret, in text
+    order and without overlap. An empty value, a value on the next line and a placeholder are none."""
+    spans: list[tuple[int, int]] = []
+    for label in _SECRET_VALUE_LABEL.finditer(text):
+        position = skip_separators(text, label.end())
+        if position >= len(text) or text[position] in "\r\n" or text.startswith(PLACEHOLDER_STARTS, position):
+            continue
+        start, end = token_at(text, position)
+        line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", end)
+        line = text[line_start:len(text) if line_end < 0 else line_end]
+        if (start < end and (not spans or spans[-1][1] <= start)
+                and classify(text[line_start:start], text[start:end], line=line).verdict == "secret"):
+            spans.append((start, end))
+    return spans
+
+
+def mask_labeled_secret_values(text: str, mask) -> str:
+    """``text`` with every span of labeled_redaction_spans replaced by ``mask()`` (called in text order)."""
+    spans = labeled_redaction_spans(text)
+    if not spans:
+        return text
+    pieces, position = [], 0
+    for start, end in spans:
+        pieces += [text[position:start], mask()]
+        position = end
+    return "".join(pieces) + text[position:]
 
 
 _PEM_BLOCK_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")

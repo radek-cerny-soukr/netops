@@ -253,19 +253,15 @@ def test_full_profile_does_not_show_a_changed_hidden_value(wire):
     assert diff['identical'] is True and 'FAKE' not in json.dumps(diff)
 
 
-def test_minimal_is_an_alias_of_full_for_the_same_scenario(wire):
-    # docs/security/redaction-versions.md, rule 3: redaction='minimal' keeps working and gives the full profile.
+def test_minimal_is_refused_and_the_stored_full_snapshot_is_unchanged(wire):
+    # Since 1.0.19 redaction='minimal' is refused on FortiOS (redaction_profile_removed).
     auth = _auth()
     base = _peers(1, first_secret='FAKE-A', last_secret=None)
     full = _read_full(wire, auth, base)
     _device(wire, {'get system status': [0, STATUS], 'show ' + IPSEC: [0, base]})
-    alias = engine.config_read(auth, 'fortios', IPSEC, redaction='minimal')
-    assert alias['ok'] is True and alias['redaction'] == 'full' and alias['redaction_version'] == 2
-    assert alias['redaction_profile'] == full['redaction_profile']
-    assert alias['untrusted_device_output'] == full['untrusted_device_output']
-    assert 'FAKE' not in json.dumps(alias) and 'edit peer-b' in alias['untrusted_device_output']
-    diff = engine.config_diff(auth, 'fortios', full['snapshot_id'], alias['snapshot_id'])
-    assert diff['identical'] is True and diff['untrusted_device_output'] == ''
+    with pytest.raises(ValueError, match='redaction_profile_removed'):
+        engine.config_read(auth, 'fortios', IPSEC, redaction='minimal')
+    assert full['redaction'] == 'full' and full['redaction_version'] == 2
 
 
 # verification: the input of a review finding (SYNTHETIC, made-up secret FAKE-*).  A psksecret added to

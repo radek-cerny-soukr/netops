@@ -1,12 +1,12 @@
 # Configuration management policy
 
-The management rules complement the original platform rules. FortiOS checks static address-group membership, cycles, visible address references and active MAC-based DHCP reservations. EXOS checks visible VLAN membership and optional operator constraints. The findings contain object identifiers, rule codes and counts, not configuration fragments, reservation addresses or MAC values.
+The management rules complement the original platform rules. FortiOS checks static address-group membership, cycles, visible address references and active MAC-based DHCP reservations. Extreme Switch Engine (EXOS) checks visible VLAN membership and optional operator constraints. The findings contain object identifiers, rule codes and counts, not configuration fragments, reservation addresses or MAC values.
 
 Unused addresses and VLANs without visible ports are informational. They can be legitimate staging objects. Missing descriptions are not findings. A missing native VLAN is a blocking policy finding only on explicitly managed ports; multiple native VLANs are reported as outside the supported single-native-VLAN model. An explicitly managed port whose `port_vlans` entry has an empty `untagged` list is a tagged-only trunk: `port-native` then expects no native VLAN and reports one. Such a declared trunk must carry at least one tagged VLAN: a port without any VLAN membership is reported (`trunk-without-tagged-vlan`), never accepted as a trunk. A member of a link aggregation (`enable sharing`) carries the VLANs that the configuration lists on its master port.
 
 Both `run` and `collect` accept `--policy /absolute/operator-policy.json`. The optional file is version 1, has a platform, and is validated with unknown and duplicate keys rejected. It must be a regular file of at most 256 KiB: one byte more is refused as `policy is larger than 262144 bytes`, and a pipe or a device such as `/dev/zero` as `policy is not a regular file`, without waiting for a writer - and a refused policy is named with its path and the reason, such as the line and column of a JSON error. The report includes `rule_coverage`: evaluated, not-evaluated or not-configured, and the per-rule `rule_status`. A rule named in `required_rules` must be evaluated, otherwise the run is refused; a management rule outside `required_rules` is advisory, and its `not-evaluated` state is reported without failing the run. A management rule that is not evaluated reports no findings. A FortiOS management rule over addresses is evaluated only when the snapshot contains `config firewall address` (`address-unused`, `address-policy` and `group-dangling`); otherwise its state is `not-evaluated` (`section-missing: firewall address`). `show` leaves out a table without entries, so a snapshot without `config firewall addrgrp` or `config system dhcp server` has no address groups or DHCP servers, and `group-empty`, `group-dangling`, `group-cycle`, `dhcp-conflict` and `dhcp-subnet` are evaluated without findings. The FortiOS example below therefore needs a snapshot with `config firewall address`; without it the run ends with `mandatory policy rules not evaluated: address-policy`. A changed policy changes the audit rules-version digest. Existing suppressions remain specific to rule and object; they do not authorize changes through Admin.
 
-Inside NetOps, import the policy with the stopped instance: `docker compose run -T --rm netops auditor import-policy --name example-policy --platform fortios < operator-policy.json`. The command validates the policy before creating `/var/lib/netops/auditor/inputs/example-policy.policy.json` with mode 0600 under the Auditor UID. Use that printed path with `--policy` for `run` or `collect`. Use `--platform exos` for EXOS. For FortiOS and EXOS the import accepts the same documents as `--policy`: a management policy, a policy combined with [`audit_intent`](#audit-intent), or a document with only `audit_intent`. A document with only `audit_intent` is also accepted for `--platform cisco-ios`, `cisco-nxos`, `arista-eos`, `juniper-junos` or `linux`. Use `--platform fortiadc` to import a certificate-expiry policy. An invalid intent is refused like an invalid policy. Existing names are refused; a changed policy needs a new name and retains the [separate-store requirement](#policy-history). See the [input import workflow](../../../docs/quickstart-1.0.md#private-snapshot-and-policy-files).
+Inside NetOps, import the policy with the stopped instance: `docker compose run -T --rm netops auditor import-policy --name example-policy --platform fortios < operator-policy.json`. The command validates the policy before creating `/var/lib/netops/auditor/inputs/example-policy.policy.json` with mode 0600 under the Auditor UID. Use that printed path with `--policy` for `run` or `collect`. Use `--platform exos` for Switch Engine. For FortiOS and Switch Engine the import accepts the same documents as `--policy`: a management policy, a policy combined with [`audit_intent`](#audit-intent), or a document with only `audit_intent`. A document with only `audit_intent` is also accepted for `--platform cisco-ios`, `cisco-nxos`, `arista-eos`, `juniper-junos` or `linux`. Use `--platform fortiadc` to import a certificate-expiry policy. An invalid intent is refused like an invalid policy. Existing names are refused; a changed policy needs a new name and retains the [separate-store requirement](#policy-history). See the [input import workflow](../../../docs/quickstart-1.0.md#private-snapshot-and-policy-files).
 
 FortiOS example:
 
@@ -21,7 +21,7 @@ FortiOS example:
 }
 ```
 
-EXOS example:
+Switch Engine example:
 
 ```json
 {
@@ -42,11 +42,11 @@ An allowlist constrains only its declared scope. Network constraints apply to ip
 
 The parsers evaluate supported configuration syntax. Unsupported membership forms are never interpreted as an empty membership: the rules that depend on them are `not-evaluated` (`unsupported-membership-form`), and a rule named in `required_rules` refuses the run. Configuration visibility and live forwarding are separate: a successful audit is not a traffic test. FortiOS VDOM scope, including a dump wrapped in a top-level `config global` block, remains unsupported in `run` and `collect`; only `schema-check --full-snapshot --catalog-vdoms` evaluates the catalogue per scope (see [`cis-mapping.md`](cis-mapping.md#measured-schema-rules)).
 
-The reserved EXOS VLANs `Default` and `Mgmt` are recognised in any letter case, as the switch prints `configure vlan default delete ports all` next to `configure vlan Default add ports`; `vlan-empty` leaves both out, and `vlan-policy` takes `Default` without a tag line as tag 1 and leaves `Mgmt` without a tag line out. Other VLAN names keep their exact spelling.
+The reserved Switch Engine VLANs `Default` and `Mgmt` are recognised in any letter case, as the switch prints `configure vlan default delete ports all` next to `configure vlan Default add ports`; `vlan-empty` leaves both out, and `vlan-policy` takes `Default` without a tag line as tag 1 and leaves `Mgmt` without a tag line out. Other VLAN names keep their exact spelling.
 
-The protection fields `protected_ports` and `management_vlans` must contain at least one valid selector when present. Omit either field if it has no entries. EXOS takes single port keys such as `12` and `2:4` and VLAN names such as `Mgmt`.
+The protection fields `protected_ports` and `management_vlans` must contain at least one valid selector when present. Omit either field if it has no entries. Switch Engine takes single port keys such as `12` and `2:4` and VLAN names such as `Mgmt`.
 
-EXOS coverage follows the content of the snapshot, not its module headers: the five EXOS rules are evaluated when the snapshot carries at least one active `create vlan`, `configure vlan` or `configure ports ... display-string` command, with or without a `# Module vlan configuration.` header, and a header without such a command is `not-evaluated` (`no-vlan-content`). The script body of a UPM profile, from `create upm profile` to the closing `.`, is not active configuration for any rule; an unterminated profile leaves the whole catalogue `not-evaluated`.
+Switch Engine coverage follows the content of the snapshot, not its module headers: the five Switch Engine rules are evaluated when the snapshot carries at least one active `create vlan`, `configure vlan` or `configure ports ... display-string` command, with or without a `# Module vlan configuration.` header, and a header without such a command is `not-evaluated` (`no-vlan-content`). The script body of a UPM profile, from `create upm profile` to the closing `.`, is not active configuration for any rule; an unterminated profile leaves the whole catalogue `not-evaluated`.
 
 Port lists are expanded as single ports, comma lists and ranges within one slot (`5-8`, `2:1-2:4`). `all` and a range across slots (`1:1-2:4`) need the port list of the switch, which the auditor takes from the snapshot: the union of the lists in `configure vr <name> add ports` and `configure vr <name> delete ports` - the same rendering Admin compares with the live port list. A list that itself uses `all` or a cross-slot range, as a stacked switch may print it, leaves the port list unknown; this has not been measured against a stack. A cross-slot range then covers the ports of that list between its two ends. The expansion is meant for the supported stack size of at most 8 slots; ranges across more slots do not occur in real operation and the product does not address them (decision of 31 October 2026, the code does not enforce a slot limit). Where the snapshot carries no such list, or one of the ends is not in it, `port-policy` and `port-native` (for VLAN membership) or `port-description` (for descriptions) are `not-evaluated` with the reason `unresolved-port-list`; the run never ends in a traceback. The VR lists of a switch whose ports are spread over several virtual routers make `all` cover every port of the switch, including ports of another router.
 
@@ -90,7 +90,7 @@ For FortiADC, only the required `factory-provenance-unproven` certificate gap is
 
 `auditor run` and `auditor collect` accept `audit_intent` inside the JSON supplied with
 `--policy`; in NetOps, `auditor import-policy` stores such a document after the same validation
-for the platforms of its `--platform` option (FortiOS, FortiADC, EXOS, Fabric Engine, Ruckus
+for the platforms of its `--platform` option (FortiOS, FortiADC, Switch Engine, Extreme Fabric Engine (VOSS), Ruckus
 ([Ruckus policy](ruckus.md#netops-policy-and-coverage)), and intent-only documents for IOS, NX-OS,
 EOS, Junos and Linux). FortiADC accepts standalone intent or intent combined with
 its certificate-expiry policy. The FortiADC catalogue has no checks that use these intent fields.
@@ -107,7 +107,7 @@ passes no longer count, so for a device audited without intent the counts of eva
 and the score can change. The Admin audit gate reads no intent and keeps
 these rules evaluated as before.
 
-On ExtremeXOS, `compare_saved`, `ports.<port>.poe_enabled` and `lag_members` enable the
+On Switch Engine, `compare_saved`, `ports.<port>.poe_enabled` and `lag_members` enable the
 [configuration and port intent checks](exos.md#configuration-and-port-intent).
 On Linux, `ssh_root_key_login_allowed`, `ssh_password_auth_allowed`, `account_baseline`,
 `sudo_nopasswd_accounts`, `ntp_servers`, `allowed_listeners` and `host_roles` are accepted only
@@ -132,6 +132,6 @@ with `--platform linux` ([Linux audit intent](linux.md#audit-intent)).
 
 Port roles are `edge`, `trunk` and `unused`. VLAN IDs are integers from 1 through 4094.
 Severity names are `emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `info`
-and `debug`. EXOS also accepts `account_lockout_required`, an explicit list of account names.
+and `debug`. Switch Engine also accepts `account_lockout_required`, an explicit list of account names.
 A rule whose intent is absent is optional. When an applicable rule lacks relevant evidence, its
 result is `not-evaluated` with the cause recorded in rule coverage.

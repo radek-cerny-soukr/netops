@@ -214,12 +214,13 @@ def test_after_an_own_port_bounce_the_next_preview_is_ready(monkeypatch, tmp_pat
     result = vlan_preview()
     assert result["result"] == "ready", result["reasons"]
     assert result["commands"] == ["create vlan test-vlan tag 3999"]
-    # The model of show switch completes firmware_support of the reply and the Core warning.
-    assert result["firmware_support"]["status"] == "untested"
+    # The model of show switch completes firmware_support of the reply and the Core comparison: 33.7.1.6-patch1-32 on
+    # the 4220-12P-4X has live evidence, so no firmware warning (1.0.19), and a VLAN change on it has live Admin
+    # evidence (4220-aaa-and-startup-save-1.0.18), so the profile reports it tested (live_admin_builds, 1.0.19).
+    assert result["firmware_support"]["status"] == "tested"
     assert result["firmware_support"]["model"] == MODELS["4220"]
-    [warning] = [item for item in result.get("warnings", ())
-                 if isinstance(item, dict) and item.get("code") == "firmware_untested"]
-    assert (warning["model"], warning["device_version"]) == (MODELS["4220"], BUILD)
+    assert not [item for item in result.get("warnings", ())
+                if isinstance(item, dict) and str(item.get("code", "")).startswith("firmware_")]
 
 
 @pytest.mark.parametrize("comparison", ["foreign-change", "unreadable", "refused", "two-selected-files", "uncounted",
