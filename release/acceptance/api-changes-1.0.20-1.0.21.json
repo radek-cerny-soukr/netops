@@ -1,0 +1,60 @@
+{
+ "from": "1.0.20",
+ "to": "1.0.21",
+ "source_registrations": {
+  "gateway": "The gateway adds ReadScopeMiddleware for the optional read token: a caller authenticated with the read token lists and calls only the registered Helper read tools and the Auditor read tools except audit_collect, and sees no resources or prompts; owner-token and Auditor delegate callers are served as in 1.0.20."
+ },
+ "admin_profiles": {
+  "exos/stpd-vlan-port": {
+   "key": "DOMAIN:VLAN:PORT",
+   "operations": {"create": {"mode": "dot1d"}, "delete": {}},
+   "tools": ["admin_preview", "admin_apply", "admin_undo_preview", "admin_undo"],
+   "save_mode": "running-configuration-only",
+   "reason_codes": ["exos_stpd_binding_scope"]
+  }
+ },
+ "changes": [
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Helper adds the FortiOS ssh_read queries dhcp_reservations and extender_firmware to the query catalog, and extender_modem_status takes the optional parameter modem (1 or 2), which the measured FortiOS 8.0.3 build0253 required after the serial number; its command template and description change, and so do the catalog total and hash.",
+   "added_keys": {
+    "/queries/fortinet/dhcp_reservations": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/extender_firmware": {
+     "sha256": "c76b56b45da02fca4a0f68948b36113ce54c4b6f96d94ea8eb3d506169f97af9"
+    },
+    "/query_metadata/fortinet/dhcp_reservations": {
+     "sha256": "d5ae93e6e3921f7d331f826901258f96535c41c1b60b256882080ef8b98e2435"
+    },
+    "/query_metadata/fortinet/extender_firmware": {
+     "sha256": "35b74e316515e88dbb715e017f3d5540da600165eaabcf309e797ae1c6d172a8"
+    },
+    "/query_metadata/fortinet/extender_modem_status/parameters/modem": {
+     "sha256": "010a64e7855e4c3e26a106342909e5882a17d65d0f201a1f2512f3e88c0fa9c2"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "aa6ed262faf1f07fc443e4c00f9617e9bd99f3fe213416ce5233816732984af9",
+     "value": "86d4f4018dee644194a08c7191c622a6ae2630b9c7cac8b646f52e034f1c5be4"
+    },
+    "/queries/fortinet/extender_modem_status": {
+     "sha256": "0866f1e01e896385b7f3f3d6e36559c7438427a287faec9991e155ae9423ba8b"
+    },
+    "/query_metadata/fortinet/extender_modem_status/command_template": {
+     "sha256": "2817358a1f6c288c0ff3b98f6d110e598a9e01496c644813399f971de0230cab",
+     "value": "get extender modem-status {serial} {modem}"
+    },
+    "/query_metadata/fortinet/extender_modem_status/description": {
+     "sha256": "8ddaf2ee7c0abbb79462f41cd3985905a6f9e9a3b97b11da3191df3acf29cd67"
+    },
+    "/total": {
+     "sha256": "0f2cb44170f42cc966535f392a10dcd4499426df69dc476f1bf36609f7fa8c1e",
+     "value": 1301
+    }
+   }
+  }
+ ]
+}

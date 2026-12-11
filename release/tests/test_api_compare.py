@@ -163,6 +163,22 @@ class ReleasedApi(unittest.TestCase):
         self.assertEqual({item["kind"] for item in disclosure}, {"definition"})
         self.assertEqual(len({item["added_keys"]["/inputSchema/properties/disclosure"]["sha256"] for item in disclosure}), 1)
 
+    @unittest.skipUnless(subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
+                                         "refs/tags/v1.0.20^{commit}"], capture_output=True).returncode == 0,
+                         "needs the release tag v1.0.20 (git fetch --tags)")
+    def test_source_changes_1020_to_head_equal_the_1021_declaration(self):
+        path = "release/acceptance/api-changes-1.0.20-1.0.21.json"
+        changes = api_compare.compare(api_compare.snapshot(Tree(ROOT, "v1.0.20")), api_compare.snapshot(Tree(ROOT, "HEAD")))
+        objects = {(c["object"], c["kind"]) for c in changes if not c["object"].startswith(api_compare.REASON_PREFIX)}
+        self.assertEqual(objects, {("mcp:registration:gateway", "definition")})  # G4 read token middleware
+        _, declared = api_compare.declaration(Tree(ROOT, "HEAD"), path, "1.0.20", "1.0.21")
+        rows = api_compare.check_declaration(changes, declared, path)
+        self.assertEqual([row for row in rows if row[0] == "FAIL"], [])
+        entries, problems, _ = load_api_changes(ROOT / path, {"FROM_VERSION": "1.0.20", "TO_VERSION": "1.0.21"})
+        self.assertEqual(problems, [])
+        _, captures = api_compare.declaration(Tree(ROOT, "HEAD"), path, "1.0.20", "1.0.21", source=False)
+        self.assertNotIn(("mcp:registration:gateway", "definition"), captures)
+
     def test_1016_source_registrations_are_compared_only_as_source(self):
         tree = Tree(ROOT)
         path = "release/acceptance/api-changes-1.0.15-1.0.16.json"

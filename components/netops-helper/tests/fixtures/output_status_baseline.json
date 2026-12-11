@@ -6665,6 +6665,39 @@
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/lease_list_reserved.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/show_before.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/show_refused_derived.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["fortinet"], "status": ["ok", "transport_error", "transport_error"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/show_reserved.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "real/fortinet/fortigate80f_8.0.2/system_interfaces.txt": {
     "profile": "fortinet",
     "rc": 0,

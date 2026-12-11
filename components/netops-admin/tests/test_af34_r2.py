@@ -497,8 +497,8 @@ def test_n4_a_second_create_of_the_same_key_gets_the_versions_of_its_updates(lab
     _preview, second = created(runtime)
     assert second["result"] == "confirmed", steps(second)
     assert first["change_id"] < second["change_id"]
-    preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"comments": "AF3 second gateway"}))
-    updated = execute.apply(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"comments": "AF3 second gateway"}),
+    preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"}))
+    updated = execute.apply(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"}),
                             expected_plan_sha256=preview["plan_sha256"])
     assert updated["result"] == "confirmed", steps(updated)
     versions = {record["change_id"]: [item["change_id"] for item in runtime.store.operation(

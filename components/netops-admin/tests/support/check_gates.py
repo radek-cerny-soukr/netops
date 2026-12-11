@@ -82,8 +82,8 @@ FILE_RULES = {
         "contextlib": frozenset(("contextmanager",)),
         "netops.files": frozenset(("MAX_MESSAGE", "UIDS", "read_private")),
     }),
-    # Operator-only FortiOS export. HTTPS and backup encryption stay in this module.
-    "backup.py": (EXECUTION_MODULES, {
+    # Operator-only FortiOS export and restore upload. HTTPS and backup encryption stay in this module.
+    "backup.py": (EXECUTION_MODULES | {"base64"}, {
         "contextlib": frozenset(("contextmanager",)),
         "hmac": frozenset(("compare_digest",)),
         "http.client": frozenset(("HTTPSConnection", "HTTPException")),
@@ -389,6 +389,17 @@ PATH_RULES = {
         **VALIDATION,
         "contextlib": frozenset(("ExitStack", "contextmanager")),
         "datetime": frozenset(("datetime", "timezone")),
+        "netops_core.session": frozenset(("SessionError",)),
+        "uuid": frozenset(("uuid4",)),
+    }),
+    # The FortiOS restore checks the console proof against UTC and uses the existing device access; HTTPS, the
+    # archive encryption and the upload stay in backup.py.
+    "src/netops_admin/fortios_restore.py": (PLANNING_MODULES | {"time"}, {
+        **VALIDATION,
+        "contextlib": frozenset(("ExitStack",)),
+        "datetime": frozenset(("datetime",)),
+        "hmac": frozenset(("compare_digest",)),
+        "netops_core": frozenset(("tested",)),
         "netops_core.session": frozenset(("SessionError",)),
         "uuid": frozenset(("uuid4",)),
     }),

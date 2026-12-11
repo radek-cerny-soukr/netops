@@ -1,0 +1,13 @@
+{
+  "files": {
+    "auditor-delegation.json": "{\"42e8ee32f974e720120d69658653dbeb91bac1f0db12306caff417d0bbd73404\": {\"caller\": \"observer\", \"profile\": \"collection\", \"collect\": false}, \"b5370785b93d0b5ba10a647404941c9fa66d6312e0fc4d25ab863ceadd7ec279\": {\"caller\": \"collector\", \"profile\": \"collection\", \"collect\": true}}",
+    "gateway/config.json": "{\"version\": 1, \"product_version\": \"1.0.20\", \"server_name\": \"localhost\", \"external_port\": 8443, \"admin_enabled\": true, \"audit\": {\"mode\": \"local\", \"budget_bytes\": 268435456, \"segment_bytes\": 16777216, \"retention_seconds\": 604800}}",
+    "gateway/token": "synthetic-owner-token-written-by-netops-1-0-20-for-read-scope-tests\n"
+  },
+  "provenance": "Written by NetOps 1.0.20 (commit 17a40f62665667971d15d32a2f5b860e424fe93d) in its product image: gateway/config.json and gateway/token by netops init --audit local --accept-local-audit (NETOPS_SERVER_NAME=localhost, NETOPS_PORT=8443, synthetic owner token value), and the delegate grants of operator._delegation_document published by auditor_delegation.publish, as netops configure auditor-delegation does. Synthetic token values.",
+  "tokens": {
+    "collector": "synthetic-collector-token-written-by-netops-1-0-20-for-read-scope",
+    "observer": "synthetic-observer-token-written-by-netops-1-0-20-for-read-scope",
+    "owner": "synthetic-owner-token-written-by-netops-1-0-20-for-read-scope-tests"
+  }
+}

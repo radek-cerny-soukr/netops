@@ -445,7 +445,7 @@ class RepositoryShards(unittest.TestCase):
             self.assertIn("weights name missing test modules: " + shards.modules()[0], strict.stderr)
             lenient = self.run_tool("--tests", str(tree), "--shards", str(count), "--check", "--ignore-stale-weights")
             self.assertEqual(lenient.returncode, 0, lenient.stdout + lenient.stderr)
-            self.assertIn("modules without a measured weight", lenient.stdout)
+            self.assertIn("modules without a weight", lenient.stdout)
             self.assertIn("test_only_in_the_tested_tree", lenient.stdout)
             self.assertEqual(self.run_tool("--tests", str(tree), "--list").stdout.split(), sorted(names))
             union = []

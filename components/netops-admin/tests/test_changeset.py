@@ -508,7 +508,8 @@ def test_batch_is_proved_returnable_against_the_fortios_prediction(lab, document
 
 def test_local_doctor_refuses_without_contact(lab, document):
     runtime, _, _, _ = lab
-    runtime.config = dataclasses.replace(runtime.config, notify=None)
+    for name in ("lab", "sw"):
+        runtime.store.block(name, None, "administrator table")
     runtime.access_factory = lambda device: pytest.fail("local readiness failure opened a session")
     answer = run.preview(runtime, document, issue=False)
     assert answer["result"] == "rejected"

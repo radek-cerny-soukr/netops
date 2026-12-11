@@ -102,7 +102,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
                     os.close(descriptor)
 
     def test_previous_release_changes_only_product_metadata_under_exclusive_lock(self):
-        previous, current = "1.0.19", "1.0.20"
+        previous, current = "1.0.20", "1.0.21"
         settings = dict(self.settings, product_version=previous)
         self.store(settings)
         write_private(self.root / "helper/pseudonym.key", b"k" * 32, os.geteuid())
@@ -146,7 +146,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_start_upgrades_each_supported_state_predecessor(self):
-        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"), ("1.0.19", "1.0.20")):
+        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"), ("1.0.19", "1.0.20"), ("1.0.20", "1.0.21")):
             with self.subTest(previous=previous, version=version):
                 settings = dict(self.settings, product_version=previous)
                 self.store(settings)
@@ -175,6 +175,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
             ("1.0.18", {"version": 1, "product_version": "1.0.16"}),
             ("1.0.19", {"version": 1, "product_version": "1.0.17"}),
             ("1.0.20", {"version": 1, "product_version": "1.0.18"}),
+            ("1.0.21", {"version": 1, "product_version": "1.0.19"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.11"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.4"}),
         ]

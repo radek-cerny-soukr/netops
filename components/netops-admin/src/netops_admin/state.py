@@ -40,7 +40,8 @@ OPERATION_NUMBERS = ("created_at_epoch", "finished_at_epoch", "budget_at_epoch",
 OPERATION_LISTS = ("differences", "postcheck_differences", "final_check_differences", "reason_details")
 SAFE_TEXT = re.compile(r"^[\x20-\x7e]{0,200}$")
 MAX_STATE_BYTES = 16 * 1024 * 1024
-PREVIEW_KINDS = ("undo", "unblock", "save", "fortiadc-enc", "poe-cycle", "fortios-maintenance", "fabric-engine-pair")
+PREVIEW_KINDS = ("undo", "unblock", "save", "fortiadc-enc", "poe-cycle", "fortios-maintenance", "fabric-engine-pair",
+                 "fortios-restore")
 PREVIEW_FIELDS = ("device", "kind", "subject", "sha256", "generation")
 APPLY_SUBMISSION_TOOLS = ("admin_apply", "admin_schema_apply", "admin_fabric_engine_pair_apply")
 SUBMISSION_FINGERPRINT_PREFIX = "hmac-sha256:"

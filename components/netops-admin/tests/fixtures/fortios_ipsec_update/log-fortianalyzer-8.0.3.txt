@@ -1,0 +1,8 @@
+config log fortianalyzer setting
+    set status enable
+    set server "203.0.113.253"
+    set serial "SSSSSSSS00000001" "SSS-SSSS00000002" "SSSSSSSS00000003"
+    set source-ip "203.0.113.252"
+    set upload-option realtime
+    set reliable enable
+end

@@ -76,6 +76,7 @@ REPRESENTATIVE_SLOT_VALUES = {
     "fortios_policy_type": "policy",
     "fortios_nat_pool": "pool-east",
     "fortios_extender_serial": "FX211E0000000000",
+    "fortios_extender_modem": "1",
     "vlan_name": "Users_10",
     "junos_vlan_name": "Users_10",
     "junos_filter_interface": "lo0.0",
@@ -381,7 +382,7 @@ class PolicyParityTests(unittest.TestCase):
         }
         expected_counts = {
             "linux": 17,
-            "fortinet": 158,
+            "fortinet": 160,
             "extreme_exos": 119,
             "fabric_engine": 97,
             "cisco_ios": 152,
@@ -564,7 +565,7 @@ class PolicyParityTests(unittest.TestCase):
                     )
                     exercised += 1
 
-        self.assertEqual(exercised, 459)
+        self.assertEqual(exercised, 460)
 
     def test_typed_query_rejections_have_proxy_render_parity(self) -> None:
         cases = (

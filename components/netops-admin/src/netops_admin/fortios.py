@@ -986,6 +986,20 @@ def ipsec_parent(snapshot, key, parent, protected):
     return phase1
 
 
+# The attributes of an existing selector that Admin keeps as the device shows them (a lab selector of FortiGate-80F
+# 8.0.3 build0253 held set comments, and show full-configuration of FortiGate-60F 7.6.9 build3752 lists the attribute
+# in every selector): part of the selector state, so the readback, the expiry check and the undo compare them, but no
+# request names them and no create, update, inverse or undo writes them.
+PHASE2_KEPT = ("comments",)
+
+
+def phase2_kept(changes) -> None:
+    named = sorted(set(changes) & set(PHASE2_KEPT))
+    if named:
+        raise ipsec_refused("the %s of a Phase 2 selector are kept as they are; a request does not name them"
+                            % ", ".join(named))
+
+
 def phase2_copy(snapshot, profile, changes, source):
     if not isinstance(source, str) or not PHASE2_NAME.fullmatch(source):
         raise ipsec_refused("copy-from must name one existing IPv4 Phase 2 selector")
@@ -995,6 +1009,9 @@ def phase2_copy(snapshot, profile, changes, source):
     attributes, unsupported = snapshot.entry_state(entry)
     if unsupported or attributes.keys() - profile.attributes.keys():
         raise ipsec_refused("the Phase 2 copy source has attributes outside the IPv4 selector profile")
+    for name in PHASE2_KEPT:
+        # the comments describe the source selector; the copy is created without them
+        attributes.pop(name, None)
     if changes.get("pfs") == "disable":
         attributes.pop("dhgrp", None)
     selectors = {name: ANY_IPV4 for name in PHASE2_SUBNETS}
@@ -1064,6 +1081,182 @@ def ipsec_recovery_commands(before):
     suffix = "%s %s" % (before["phase2"], before["phase1"])
     # The site-to-site form addresses the selector by both configured names.
     return ["diagnose vpn tunnel %s %s" % (verb, suffix) for verb in verbs]
+
+
+# Phase 2 update: only the proposals, PFS and DH groups of an existing IPv4 selector change; its Phase 1 and both
+# subnets stay. show full-configuration prints dhgrp right after "set pfs enable" (FortiGate-60F 7.6.9 build3752,
+# FortiGate-80F 8.0.3 build0253); the DH groups belong to PFS, so a selector with PFS disabled is predicted without them
+# and its DH groups are written only together with PFS enabled.
+PHASE2_UPDATE = ("proposal", "pfs", "dhgrp")
+PFS_DEFAULT = "enable"
+# the attributes the IPsec REST inverse writes as a space-separated option list (REST GET of vpn.ipsec phase1-interface
+# and phase2-interface on 7.6.9 build3752 and 8.0.3 build0253 returns proposal and dhgrp as one string)
+IPSEC_OPTION_LISTS = ("proposal", "dhgrp")
+IPSEC_UPDATE_TABLES = (PHASE1_TABLE, PHASE2_TABLE)
+
+
+def phase2_pfs(state) -> str:
+    return (state or {}).get("pfs", PFS_DEFAULT)
+
+
+def phase2_update_after(after: dict) -> dict:
+    """The predicted selector after an update: FortiOS shows no DH groups while PFS is disabled."""
+    if phase2_pfs(after) == "disable":
+        return {name: value for name, value in after.items() if name != "dhgrp"}
+    return after
+
+
+def phase2_update_checks(before, after, changes, undo) -> None:
+    """The effective PFS decides on the DH groups: they need PFS enabled after the change, and enabling PFS names them
+    (a selector with PFS disabled shows none). The undo returns the recorded state, which may hold no DH groups."""
+    if phase2_pfs(after) == "disable" and (changes.get("dhgrp") is not None or ("dhgrp" in changes and not undo)):
+        raise ipsec_refused("DH groups require PFS on the Phase 2 selector; PFS is disabled after this change")
+    if (not undo and phase2_pfs(before) == "disable" and phase2_pfs(after) == "enable"
+            and changes.get("dhgrp") is None):
+        raise ipsec_refused("enabling PFS on the Phase 2 selector needs its DH groups (dhgrp) in the same request")
+
+
+def phase2_update_lines(profile, key, source, target) -> list:
+    """The CLI lines that turn the selector from source into target: PFS first, because the DH groups exist only while
+    it is enabled, then the proposals and, while PFS ends enabled, the DH groups. Only changing attributes are named."""
+    body = []
+    if phase2_pfs(source) != phase2_pfs(target):
+        body.append("        set pfs " + phase2_pfs(target))
+    if source.get("proposal") != target.get("proposal"):
+        body.append("        set proposal " + _value(profile, "proposal", target["proposal"]))
+    shown = source.get("dhgrp") if phase2_pfs(source) == "enable" else None
+    if phase2_pfs(target) == "enable" and target.get("dhgrp") != shown:
+        body.append("        set dhgrp " + _value(profile, "dhgrp", target["dhgrp"]) if "dhgrp" in target
+                    else "        unset dhgrp")
+    prefix, local_key, suffix = _context(profile, key)
+    return prefix + ["    edit " + local_key, *body, "    next"] + suffix
+
+
+# The token of the webhook safeguard reaches the FortiOS event log when the automation action is created (log ID
+# 0100044547), and FortiOS 8.0.3 build0253 shows it in the automation action itself (show system automation-action,
+# REST cmdb/system/automation-action) to every account that reads the system configuration (measured on
+# 2026-12-10). Before an IPsec change installs that safeguard, the token must stay with the administrators who hold
+# every permission anyway: no export of the log is enabled, globally or in a VDOM, and every administrator and REST API
+# user other than a super_admin reads neither the log nor the configuration of the automation action. Otherwise
+# nothing is installed or written.
+LOG_EXPORTS = ("log syslogd setting", "log syslogd2 setting", "log syslogd3 setting", "log syslogd4 setting",
+               "log fortianalyzer setting", "log fortianalyzer2 setting", "log fortianalyzer3 setting",
+               "log fortianalyzer-cloud setting", "log fortiguard setting", "log webtrends setting")
+# the per-VDOM exports of the FortiOS CLI reference (config log <export> override-setting, status enable|disable);
+# a section of that form the list does not name counts the same way (LOG_OVERRIDE)
+LOG_OVERRIDES = ("log syslogd override-setting", "log syslogd2 override-setting", "log syslogd3 override-setting",
+                 "log syslogd4 override-setting", "log fortianalyzer override-setting",
+                 "log fortianalyzer2 override-setting", "log fortianalyzer3 override-setting",
+                 "log fortianalyzer-cloud override-setting", "log fortiguard override-setting")
+LOG_OVERRIDE = re.compile(r"log [a-z0-9-]+ override-setting")
+# config log setting of a VDOM: the switches that let the VDOM use its own override-setting
+LOG_OVERRIDE_SWITCHES = {"faz-override": "log fortianalyzer override-setting",
+                         "syslog-override": "log syslogd override-setting"}
+LOG_EXPOSED = "fortios_safeguard_log_exposed"
+LOG_GUARDED_TABLES = IPSEC_UPDATE_TABLES
+LOG_READER_PROFILE = "super_admin"
+# the accounts whose access profile is named in their entry
+LOG_ACCOUNT_TABLES = (("system admin", "administrator"), ("system api-user", "REST API user"),
+                      ("system sso-admin", "SSO administrator"),
+                      ("system sso-forticloud-admin", "FortiCloud SSO administrator"),
+                      ("system sso-fortigate-cloud-admin", "FortiGate Cloud SSO administrator"))
+# The access profile groups that may read system automation-action. The FortiOS 7.6 CLI reference and administration
+# guide do not name the group of the automation objects; a Fortinet technical tip ties the Automation page to the
+# System permission (sysgrp), and the GUI lists it under Security Fabric (secfabgrp). Both must be none; a custom
+# sysgrp passes only when every permission of its sysgrp-permission is none (unknown permission = refused).
+CONFIG_READER_GROUPS = ("sysgrp", "secfabgrp")
+# Administrative SAML SSO (config system saml, status enable) signs in administrators without an entry in system
+# sso-admin with its default-profile; the safeguard passes only when that profile is super_admin.
+SSO_SAML = "system saml"
+SYSGRP_EXECUTE = ("system-execute-ssh", "system-execute-telnet")
+
+
+def _profile_exposure(item) -> list:
+    """What an access profile (not super_admin) lets its accounts read of the token: the event log or the automation
+    action. Empty when it reads neither; an unknown or custom value that is not none counts as a reader."""
+    reads = []
+    loggrp = item.value("loggrp", "none")
+    if loggrp != "none":
+        reads.append("the event log (loggrp %s)" % loggrp)
+    for group in CONFIG_READER_GROUPS:
+        access = item.value(group, "none")
+        if group == "sysgrp" and access == "custom":
+            custom = item.section("sysgrp-permission")
+            granted = sorted("%s %s" % (name, attr.value()) for name, attr in
+                             ({} if custom is None else custom.attrs).items()
+                             if not attr.unset and attr.value() != "none"
+                             and not (name in SYSGRP_EXECUTE and attr.value() in ("enable", "disable")))
+            if custom is None or custom.sub or custom.entries or granted:
+                reads.append("the automation action (sysgrp custom: %s)" % (", ".join(granted) or "unreadable"))
+        elif access != "none":
+            reads.append("the automation action (%s %s)" % (group, access))
+    return reads
+
+
+def _export_exposure(snapshot) -> list:
+    reasons = []
+    sections = snapshot.root.sub
+    names = [*LOG_EXPORTS, *LOG_OVERRIDES,
+             *sorted(name for name in sections if LOG_OVERRIDE.fullmatch(name) and name not in LOG_OVERRIDES)]
+    for section in names:
+        node = sections.get(section)
+        status = "disable" if node is None else node.value("status", "disable")
+        if status != "disable":
+            reasons.append("%s sends the event log off the device (status %s)" % (section, status))
+    setting = sections.get("log setting")
+    for switch, section in LOG_OVERRIDE_SWITCHES.items():
+        if setting is not None and setting.value(switch, "disable") != "disable" and section not in sections:
+            reasons.append("log setting has %s %s but the configuration shows no %s"
+                           % (switch, setting.value(switch), section))
+    return reasons
+
+
+def safeguard_log_exposure(snapshot) -> list:
+    """What lets the safeguard token leave the authorised circle: an enabled log export (global or of a VDOM), an
+    administrator or REST API user (not super_admin) whose access profile reads the log or the automation action or
+    cannot be read, an enabled administrator SAML SSO whose default-profile is not super_admin (or is not shown), or
+    VDOM exports the snapshot cannot show. Empty when none does."""
+    if getattr(snapshot, "vdom", None) is not None:
+        return ["the device runs with multiple VDOMs; the log exports of the other VDOMs cannot be verified from the"
+                " configuration of VDOM %s" % snapshot.vdom]
+    reasons = _export_exposure(snapshot)
+    saml = snapshot.root.sub.get(SSO_SAML)
+    if saml is not None and saml.value("status", "disable") != "disable":
+        default = saml.value("default-profile")
+        if default != LOG_READER_PROFILE:
+            reasons.append("administrator SAML SSO (%s status %s) signs in new SSO administrators with default-profile"
+                           " %s, not %s" % (SSO_SAML, saml.value("status"), default or "- (not shown)",
+                                            LOG_READER_PROFILE))
+    profiles = snapshot.entries("system accprofile") or {}
+    for table, label in LOG_ACCOUNT_TABLES:
+        for name, entry in sorted((snapshot.entries(table) or {}).items()):
+            profile = entry.value("accprofile")
+            if entry.value("accprofile-override", "disable") != "disable":
+                reasons.append("%s %s takes its access profile from the remote server (accprofile-override)"
+                               % (label, name))
+                continue
+            if profile == LOG_READER_PROFILE:
+                continue
+            item = profiles.get(profile) if profile else None
+            reads = (["the event log and the automation action (access profile unreadable)"] if item is None
+                     else _profile_exposure(item))
+            if reads:
+                reasons.append("%s %s with access profile %s can read %s"
+                               % (label, name, profile or "-", "; ".join(reads)))
+    return reasons
+
+
+def safeguard_log_exposure_text(text: str) -> list:
+    """safeguard_log_exposure of a configuration text: a configuration with VDOMs enabled is refused before parsing,
+    because the exports of every VDOM would have to be verified and a profile snapshot holds at most one VDOM."""
+    first = text.lstrip("\ufeff").split("\n", 1)[0].strip()
+    match = HEADER.match(first)
+    lines = text.split("\n", 2)
+    if (match is not None and match["vdom"] != "0") or (
+            len(lines) > 1 and lines[1].startswith(fortios_write_scope.MARKER)):
+        return ["the device runs with multiple VDOMs; the log exports set in its VDOMs (log ... override-setting)"
+                " cannot be verified from the snapshot"]
+    return safeguard_log_exposure(Snapshot(text))
 
 
 SERVICE_TABLE = "firewall service custom"
@@ -2689,6 +2882,20 @@ def rest_inverse(profile, op: str, key: str, inverse: list, address: str) -> dic
     elif op == "move" and move is not None:
         method, uri, body = "put", "%s?action=move&%s=%s" % (item, *move), None
     elif op == "update":
+        unset = sorted(set(removed) & set(IPSEC_OPTION_LISTS)) if profile.table in IPSEC_UPDATE_TABLES else []
+        if unset:
+            # an unset returns the FortiOS default of the build, which the profile does not record; the REST request
+            # would need that value
+            raise Rejected(["the REST inverse cannot return %s of %s to its FortiOS default"
+                            % (", ".join(unset), profile.table)], reason_codes=[NO_REST_INVERSE])
+        if profile.table == PHASE1_TABLE:
+            from netops_admin import fortios_tab_vpn
+
+            outside = sorted((set(assign) | set(removed)) - fortios_tab_vpn.UPDATE_ATTRIBUTES)
+            if outside:
+                # the REST PUT of a gateway returns its proposals and DH groups only
+                raise Rejected(["the REST inverse of a Phase 1 update returns only proposal and dhgrp, not %s"
+                                % ", ".join(outside)], reason_codes=[NO_REST_INVERSE])
         for name in removed:
             attribute = profile.attributes.get(name)
             if attribute is not None and attribute.default is not None:

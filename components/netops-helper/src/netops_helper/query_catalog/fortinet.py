@@ -139,11 +139,24 @@ QUERIES: dict[str, Query] = {
         high_volume=True, pty=True, visibility="facts",
     ),
     "extender_modem_status": Query(
-        "get extender modem-status {serial}",
-        {"serial": Slot(LITERAL, "fortios_extender_serial")},
+        "get extender modem-status {serial} {modem}",
+        {"serial": Slot(LITERAL, "fortios_extender_serial"), "modem": Slot(LITERAL, "fortios_extender_modem")},
         "Read modem fields for one FortiExtender serial number (FX followed by 12 to 14 uppercase ASCII letters "
-        "or digits), including connection and signal status, subscriber identifiers and the USB WAN MAC.",
-        high_volume=False, visibility="opaque",
+        "or digits), including connection and signal status, subscriber identifiers and the USB WAN MAC. "
+        "The measured FortiOS 8.0.3 build0253 refused the serial number alone (-333). The live runs used modem ID 1 "
+        "with FortiExtender 101F 8.0.1 build058. "
+        "The modem ID (1 or 2) may be left out only for a firmware that accepts the serial number alone.",
+        high_volume=False, optional_slots=frozenset({"modem"}), visibility="opaque",
+    ),
+    "extender_firmware": Query(
+        "get extender sys-info {serial}",
+        {"serial": Slot(LITERAL, "fortios_extender_serial")},
+        "Read the firmware image, version and build, the hardware and modem firmware versions, MAC and address of "
+        "one FortiExtender serial number (FX followed by 12 to 14 uppercase ASCII letters or digits). The output "
+        "does not print the serial number: the FortiGate selects the unit by the serial number, and the result "
+        "checks only that the model code of the firmware image matches the serial number (model-matched), not "
+        "which unit answered. Measured on FortiOS 8.0.3 build0253 with FortiExtender 101F 8.0.1 build058.",
+        high_volume=False, visibility="facts",
     ),
     "route_cache": Query(
         "diagnose ip rtcache list",
@@ -645,6 +658,20 @@ QUERIES: dict[str, Query] = {
         "is held; a lease does not prove current client connectivity. Needs an account that may run execute.",
         high_volume=True,
         empty_allowed=True, visibility="facts",
+    ),
+    # DHCP server reservations of the session VDOM, separate from the leases and the ARP table. Measured with a
+    # read-only account on FortiGate-60F 7.6.9 build3752 (tests/fixtures/real/fortinet/
+    # fortigate60f_7.6.9_dhcp_reservations).
+    "dhcp_reservations": Query(
+        "show system dhcp server",
+        NO_SLOTS,
+        "List the DHCP servers of the VDOM (server ID, interface, status, netmask, gateway, IP and exclude ranges) "
+        "and their MAC reservations (IP, MAC, action, description) as JSON lines: one line per server, followed by "
+        "one line per reservation. The configuration text itself is not returned. A reservation does not prove a "
+        "lease or a connected client; read leases with dhcp_leases_all and addresses with arp_table. A reply that "
+        "is cut short or has an unrecognized reservation field is incomplete. The tested FortiOS 7.6.9 read-only "
+        "profile accepted this command.",
+        high_volume=True, visibility="facts",
     ),
     "ipsec_tunnel_statistics": Query(
         "diagnose vpn tunnel stat",

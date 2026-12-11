@@ -320,5 +320,171 @@ class SourceTrees(unittest.TestCase):
         self.assertGreater(len(current["profiles"]), 100)
 
 
+PREVIOUS_TAG = "v1.0.20"
+TRANSFER = "release/enrollment-transfer-1.0.20.json"
+TRANSFER_MODULE = enrollment_diff.ADMIN + "/enrollment_1_0_20.py"
+
+
+def has_tag(tag):
+    return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", "refs/tags/%s^{commit}" % tag],
+                          capture_output=True, env=GIT_ENV).returncode == 0
+
+
+def extract(ref, paths, target):
+    """git archive of the paths of one revision of this repository into target."""
+    archive = subprocess.run(["git", "-C", str(ROOT), "archive", ref, "--", *paths], check=True,
+                             capture_output=True, env=GIT_ENV).stdout
+    subprocess.run(["tar", "-xf", "-", "-C", str(target)], input=archive, check=True, capture_output=True)
+
+
+@unittest.skipUnless(has_tag(PREVIOUS_TAG), "needs the release tag %s (git fetch --tags)" % PREVIOUS_TAG)
+class Transfer1020(unittest.TestCase):
+    """The enrollment transfer of 1.0.21 (G7) on the real trees: the release tag v1.0.20 against HEAD."""
+
+    def test_the_real_upgrade_from_1020_is_transferred_without_re_enrollment(self):
+        old = enrollment_diff.snapshot(Tree(ROOT, PREVIOUS_TAG))
+        new = enrollment_diff.snapshot(Tree(ROOT, "HEAD"))
+        result = enrollment_diff.compare(old, new)
+        self.assertFalse(result["re_enroll"], result["reasons"])
+        self.assertEqual(result["reasons"], [])
+        transfer = result["transfer"]
+        self.assertTrue(transfer["applied"], transfer["problems"])
+        self.assertEqual((transfer["from"], transfer["declaration"], transfer["module"]),
+                         ("1.0.20", TRANSFER, "enrollment_1_0_20"))
+        self.assertEqual(transfer["covered"], [
+            "enrollment code changed: binding(), require()",
+            "Admin profile files (SHA-256 bound into every enrollment): 1 added, 1 changed"])
+        self.assertEqual(result["profiles"]["added"], ["exos-stpd-vlan-port.json"])
+        self.assertEqual(result["profiles"]["changed"], ["fortios-ipsec-phase2-interface.json"])
+        self.assertEqual(result["profiles"]["removed"], [])
+        # The product's declaration is what the tool accepted.
+        changes = new["transfers"]["1.0.20"]["profile_changes"]
+        self.assertEqual(sorted(changes), ["exos-stpd-vlan-port.json", "fortios-ipsec-phase2-interface.json"])
+        self.assertEqual({name: new["profiles"][name] for name in changes}, changes)
+        self.assertIn("enrollments of 1.0.20 stay valid", enrollment_diff.summary(result))
+
+    def test_docs_gate_needs_no_admin_enroll_instruction_for_the_transfer(self):
+        import docs_gate
+        diff = enrollment_diff.compare(enrollment_diff.snapshot(Tree(ROOT, PREVIOUS_TAG)),
+                                       enrollment_diff.snapshot(Tree(ROOT, "HEAD")))
+        rows = docs_gate.check_upgrade(Tree(ROOT, "HEAD"), "1.0.21", "1.0.20", diff)
+        failed = [row for row in rows if row[0] == "FAIL" and docs_gate.NOTES % "1.0.21" not in row[2]]
+        self.assertEqual(failed, [])
+        self.assertFalse(any("requires `admin enroll`" in row[2] for row in rows), rows)
+
+
+@unittest.skipUnless(has_tag(PREVIOUS_TAG), "needs the release tag %s (git fetch --tags)" % PREVIOUS_TAG)
+class Transfer1020Mutations(unittest.TestCase):
+    """A repository with the binding sources of v1.0.20 (tag) and of HEAD (working tree); every difference from the
+    declared transfer keeps re-enroll=yes."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        sources = [enrollment_diff.ENROLLMENT, enrollment_diff.CONFIG, enrollment_diff.PROFILES, "pyproject.toml"]
+        extract(PREVIOUS_TAG, sources, self.repo)
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "1.0.20")
+        git(self.repo, "tag", PREVIOUS_TAG)
+        shutil.rmtree(self.repo / enrollment_diff.PROFILES)
+        extract("HEAD", sources + [TRANSFER_MODULE, TRANSFER], self.repo)
+
+    def result(self):
+        return enrollment_diff.compare(enrollment_diff.snapshot(Tree(self.repo, PREVIOUS_TAG)),
+                                       enrollment_diff.snapshot(Tree(self.repo)))
+
+    def edit(self, path, old, new):
+        file = self.repo / path
+        text = file.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        file.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def assert_refused(self, problem):
+        result = self.result()
+        self.assertTrue(result["re_enroll"])
+        self.assertFalse(result["transfer"]["applied"])
+        self.assertTrue(any(problem in item for item in result["transfer"]["problems"]), result["transfer"])
+        self.assertIn("enrollment code changed: binding(), require()", result["reasons"])
+        self.assertTrue(any(reason.startswith("the declared enrollment transfer %s does not apply" % TRANSFER)
+                            for reason in result["reasons"]), result["reasons"])
+        return result
+
+    def test_the_head_sources_are_transferred(self):
+        result = self.result()
+        self.assertFalse(result["re_enroll"], result["reasons"])
+        self.assertTrue(result["transfer"]["applied"])
+
+    def test_without_the_declaration_the_upgrade_requires_re_enrollment(self):
+        (self.repo / TRANSFER).unlink()
+        result = self.result()
+        self.assertTrue(result["re_enroll"])
+        self.assertIsNone(result["transfer"])
+        self.assertEqual(len(result["reasons"]), 2, result["reasons"])
+
+    def test_an_undeclared_profile_change_requires_re_enrollment(self):
+        profile = self.repo / enrollment_diff.PROFILES / "fortios-firewall-address.json"
+        profile.write_bytes(profile.read_bytes() + b"\n")
+        self.assert_refused("profile files not declared in enrollment_1_0_20.PROFILE_CHANGES: "
+                            "fortios-firewall-address.json")
+
+    def test_a_changed_declared_profile_requires_re_enrollment(self):
+        profile = self.repo / enrollment_diff.PROFILES / "exos-stpd-vlan-port.json"
+        profile.write_bytes(profile.read_bytes() + b"\n")
+        self.assert_refused("exos-stpd-vlan-port.json")
+
+    def test_a_removed_profile_requires_re_enrollment(self):
+        (self.repo / enrollment_diff.PROFILES / "fortios-firewall-address.json").unlink()
+        self.assert_refused("profile files removed or declared but absent: fortios-firewall-address.json")
+
+    def test_a_frozen_manifest_other_than_the_release_requires_re_enrollment(self):
+        source = (self.repo / TRANSFER_MODULE).read_text(encoding="utf-8")
+        line = next(l for l in source.splitlines(keepends=True) if '"fortios-firewall-address.json":' in l)
+        self.edit(TRANSFER_MODULE, line, "")
+        self.assert_refused("enrollment_1_0_20.PROFILES is not the profile set of v1.0.20")
+
+    def test_require_code_other_than_the_declared_one_requires_re_enrollment(self):
+        self.edit(enrollment_diff.ENROLLMENT, "    certificate = runtime.store.enrollment(device.name)\n",
+                  "    certificate = runtime.store.enrollment(device.name) or {}\n")
+        self.assert_refused("require() is not the reviewed transfer code of %s" % TRANSFER)
+
+    def test_binding_code_other_than_the_declared_one_requires_re_enrollment(self):
+        self.edit(enrollment_diff.ENROLLMENT, '"export_status_file": config.export_status_file}',
+                  '"export_status_file": config.export_status_file, "limits": config.limits}')
+        self.assert_refused("binding() is not the reviewed transfer code of %s" % TRANSFER)
+
+    def test_a_changed_transfer_function_requires_re_enrollment(self):
+        self.edit(enrollment_diff.ENROLLMENT, "    if current == frozen or current != ",
+                  "    if current != ")
+        self.assert_refused("transfer functions differ from %s: transferable_profiles()" % TRANSFER)
+
+    def test_a_device_field_change_is_never_transferred(self):
+        self.edit(enrollment_diff.CONFIG, "    fortiadc_https_sha256: str | None = None\n",
+                  "    fortiadc_https_sha256: str | None = None\n    site: str | None = None\n")
+        result = self.result()
+        self.assertTrue(result["re_enroll"])
+        self.assertIn("Device fields added: site", result["reasons"])
+        self.assertFalse(result["transfer"]["applied"])
+
+    def test_a_malformed_declaration_is_refused(self):
+        declaration = self.repo / TRANSFER
+        document = json.loads(declaration.read_text(encoding="utf-8"))
+        for broken in (dict(document, module="enrollment_1_0_19"), dict(document, code={}),
+                       dict(document, transfer_code={}), dict(document, reason=" ")):
+            declaration.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                enrollment_diff.snapshot(Tree(self.repo))
+
+    def test_cli_reports_the_transfer(self):
+        output = self.repo / "upgrade.json"
+        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", PREVIOUS_TAG,
+                               "--output", str(output)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("re-enroll=no", proc.stdout)
+        self.assertIn("enrollment_diff: transferred: enrollment code changed: binding(), require()", proc.stdout)
+        self.assertTrue(json.loads(output.read_text())["transfer"]["applied"])
+
+
 if __name__ == "__main__":
     unittest.main()

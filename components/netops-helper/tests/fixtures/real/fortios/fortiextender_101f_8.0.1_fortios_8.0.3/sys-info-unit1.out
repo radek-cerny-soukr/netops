@@ -1,0 +1,10 @@
+cpu_usage:        100
+mem_usage:        25
+ip_address:       192.0.2.2
+netmask:          255.255.255.248
+ext_mac:          00:00:5e:00:53:01
+gateway:          0.0.0.0
+sw_version:       FXTE11F-v8.0.1-build058
+hw_version:       P26798-01
+mdmfw_version:    FEM_EM06E-22.2.2
+temperature:      0.000000

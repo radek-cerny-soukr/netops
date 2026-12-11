@@ -178,7 +178,8 @@ def accounts_check(access, device, snapshot_text) -> str:
         parts = [label + ": " + ", ".join(names) for label, names in
                  (("not configured", sorted(set(visible) - set(expected))),
                   ("not visible", sorted(set(expected) - set(visible)))) if names]
-        raise Rejected(["the write account sees other administrators than the configured ones: " + "; ".join(parts)])
+        raise Rejected(["the write account sees other administrators than the configured ones: " + "; ".join(parts)],
+                       reason_codes=["accounts_inventory_mismatch"])
     kept = {name: {field: value for field, value in fields.items() if field in fortiadc_plan.ADMIN_FIELDS}
             for name, fields in admins.items()}
     return hashlib.sha256(json.dumps(kept, sort_keys=True).encode("utf-8")).hexdigest()

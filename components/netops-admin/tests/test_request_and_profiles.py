@@ -161,7 +161,7 @@ def test_shipped_profiles_load():
                            ("exos", "syslog-target"), ("exos", "dns-server"), ("exos", "dns-suffix"),
                            ("exos", "system-name"),
                            ("exos", "port-link"), ("exos", "jumbo-frame-size"), ("exos", "sharing"),
-                           ("exos", "stpd"), ("exos", "stpd-port"), ("exos", "elrp"),
+                           ("exos", "stpd"), ("exos", "stpd-port"), ("exos", "stpd-vlan-port"), ("exos", "elrp"),
                            ("exos", "mlag-peer"), ("exos", "mlag-port"),
                            ("exos", "inline-power-port"), ("exos", "mirror"), ("exos", "port-flood-limit"),
                            ("exos", "vlan-tag"), ("exos", "virtual-router"), ("exos", "vr-vlan"),
@@ -397,7 +397,7 @@ def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     from importlib import resources
     directory = resources.files("netops_admin") / "profiles"
     names = sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".json"))
-    assert len([name for name in names if not name.startswith(("fabric-engine-", "linux-", "ruckus-zoneflex-"))]) == 421
+    assert len([name for name in names if not name.startswith(("fabric-engine-", "linux-", "ruckus-zoneflex-"))]) == 422
     account_firewall = {"linux-local-user.json", "linux-ssh-key.json", "linux-firewall-rule.json"}
     assert account_firewall <= set(names)
     names = sorted(set(names) - account_firewall)

@@ -5,7 +5,7 @@ import json
 
 import pytest
 from fake_fortios_af34 import PHASE1, FakeFortiOSAF34
-from test_af34_r3 import TargetReply, assert_no_value, recreate, update_comments, versions
+from test_af34_r3 import TargetReply, assert_no_value, recreate, update_dh_groups, versions
 from test_af34_secrets import GATEWAY, PHASE1_CHANGES, PSK, ask, created, lab, steps  # noqa: F401 (fixture)
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
@@ -30,7 +30,7 @@ def test_nested_gateway_and_interface_allow_create_update_and_remove(lab):
     runtime = lab(NestedGateway())
     _, original = created(runtime)
     assert original["result"] == "confirmed", (original["reason"], steps(original))
-    updated = update_comments(runtime)
+    updated = update_dh_groups(runtime)
     preview = execute.preview_undo(runtime, original["change_id"], "remove", issue=True)
     assert preview["result"] == "ready"
     result = execute.undo(runtime, original["change_id"], "remove", preview["plan_sha256"])
@@ -109,7 +109,7 @@ class WriteAccountEditReply(TargetReply):
 def test_edit_refuses_the_second_target_read_by_the_write_account(lab, fault, code, reason):
     runtime = lab(WriteAccountEditReply())
     created(runtime)
-    request = ask(PHASE1, GATEWAY, "update", {"comments": "planned edit"})
+    request = ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"})
     preview = execute.preview(runtime, "lab", request)
     assert preview["result"] == "ready"
     device = runtime.lab.device
@@ -130,7 +130,7 @@ def test_edit_refuses_the_second_target_read_by_the_write_account(lab, fault, co
 def test_edit_refuses_when_confirmed_creates_cannot_be_ordered(lab, timestamps):
     runtime = lab()
     first, second = recreate(runtime)
-    request = ask(PHASE1, GATEWAY, "update", {"comments": "planned edit"})
+    request = ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"})
     ready = execute.preview(runtime, "lab", request)
     assert ready["result"] == "ready"
     for record in (first, second):
@@ -157,7 +157,11 @@ def test_edit_refuses_when_confirmed_creates_cannot_be_ordered(lab, timestamps):
 def test_literal_vault_value_in_public_comments_is_refused_and_audited(lab, tmp_path, op):
     runtime = lab()
     before = []
-    changes = PHASE1_CHANGES if op == "create" else {"comments": "planned edit"}
+    changes = PHASE1_CHANGES if op == "create" else {"dhgrp": "21"}
+    # 1.0.21: a gateway update never writes comments; the update carrying the value is refused for the attribute
+    # (fortios_ipsec_target_invalid) before any vault value is loaded, and the value stays out of every answer,
+    # record and audit event
+    code = "secret_ref_unusable" if op == "create" else "fortios_ipsec_target_invalid"
     if op == "update":
         _, record = created(runtime)
         before.append(record["change_id"])
@@ -171,13 +175,15 @@ def test_literal_vault_value_in_public_comments_is_refused_and_audited(lab, tmp_
 
     assert_no_value(runtime, tmp_path, refused, exc.value)
     assert refused["result"] == "rejected"
-    assert refused["reason_codes"] == exc.value.reason_codes == ["secret_ref_unusable"]
-    assert "a vault value would be written outside its secret attribute" in refused["reasons"]
+    assert refused["reason_codes"] == exc.value.reason_codes == [code]
+    assert ("a vault value would be written outside its secret attribute" in refused["reasons"] if op == "create"
+            else "refused: comments" in " ".join(refused["reasons"]))
     events = [json.loads(line) for line in runtime.audit.path.read_text().splitlines()]
     rejections = [{name: value for name, value in event.items() if name != "at"}
                   for event in events if event["event"] == "preview-rejected"]
-    assert rejections == [{"event": "preview-rejected", "device": "lab", "platform": "fortios",
-                           "table": PHASE1, "op": op, "reason_code": "secret_ref_unusable"}]
+    # an attribute refusal of the update is not a secret refusal and is not audited as one
+    assert rejections == ([{"event": "preview-rejected", "device": "lab", "platform": "fortios",
+                            "table": PHASE1, "op": op, "reason_code": code}] if op == "create" else [])
     assert [record["change_id"] for record in runtime.store.records()] == before
     assert len(runtime.lab.device.applied_blocks) == len(before)
 

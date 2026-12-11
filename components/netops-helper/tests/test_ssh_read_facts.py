@@ -45,9 +45,9 @@ FACTS = {
         performance ha_status session_stats cpu_cores physical_interfaces system_interfaces interface_details
         routing_table ipv6_routing_table routing_table_database ipv6_routing_table_database bgp_neighbor_detail
         interface_list local_stp_ports route_lookup ipv6_route_lookup policy_routes_ipv4 arp_table lldp_summary
-        bridge_mac_table sdwan_health ipsec_summary dhcp_leases dhcp_leases_all bgp_received_ipv4 bgp_received_ipv6
+        bridge_mac_table sdwan_health ipsec_summary dhcp_leases dhcp_leases_all dhcp_reservations bgp_received_ipv4 bgp_received_ipv6
         bgp_summary ipv6_bgp_summary ospf_neighbors ntp_status wifi_vap_status wifi_neighbors
-        wifi_rf_analysis wifi_client_signal""",
+        wifi_rf_analysis wifi_client_signal extender_firmware""",
     "fortiadc": """system_status system_performance interface_list interface_state_all nic_detail_all
         interface_counters ipv6_neighbors slb_load slb_vs_stat slb_sessions persistence_sessions ha_standby_status
         ha_status""",
@@ -100,6 +100,7 @@ UNLEASHED = (
 # Captures kept as files of their own: the privacy gate reads the dotted counter names of a JSON sample as domains.
 FILE_SAMPLES = (
     ("fortinet", "lldp_details", "real/fortinet/fortios_7.6.8_operational/lldp.txt"),
+    ("fortinet", "dhcp_reservations", "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/show_reserved.txt"),
 )
 IDENTITY = {
     "fortinet": FORTIOS_STATUS,

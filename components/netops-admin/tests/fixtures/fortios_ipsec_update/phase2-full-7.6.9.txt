@@ -1,0 +1,50 @@
+config vpn ipsec phase2-interface
+    edit "host01"
+        set phase1name "host01"
+        set proposal aes256-sha256
+        set pfs enable
+        set dhgrp 14
+        set replay enable
+        set auto-negotiate enable
+        set inbound-dscp-copy phase1
+        set auto-discovery-sender phase1
+        set auto-discovery-forwarder phase1
+        set keylife-type seconds
+        set encapsulation tunnel-mode
+        set comments ''
+        set initiator-ts-narrow disable
+        set diffserv disable
+        set protocol 0
+        set src-addr-type subnet
+        set src-port 0
+        set dst-addr-type subnet
+        set dst-port 0
+        set keylifeseconds 43200
+        set src-subnet 198.51.100.1 255.255.255.255
+        set dst-subnet 203.0.113.1 255.255.255.255
+    next
+    edit "host02"
+        set phase1name "host02"
+        set proposal aes256-sha256
+        set pfs enable
+        set dhgrp 14
+        set replay enable
+        set auto-negotiate enable
+        set inbound-dscp-copy phase1
+        set auto-discovery-sender phase1
+        set auto-discovery-forwarder phase1
+        set keylife-type seconds
+        set encapsulation tunnel-mode
+        set comments ''
+        set initiator-ts-narrow disable
+        set diffserv disable
+        set protocol 0
+        set src-addr-type subnet
+        set src-port 0
+        set dst-addr-type subnet
+        set dst-port 0
+        set keylifeseconds 43200
+        set src-subnet 198.51.100.1 255.255.255.255
+        set dst-subnet 203.0.113.254 255.255.255.255
+    next
+end

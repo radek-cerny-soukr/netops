@@ -1,0 +1,26 @@
+{
+  "platform": "exos",
+  "table": "stpd-vlan-port",
+  "versions": ["33.7.1.6"],
+  "ops": ["create", "delete"],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}:[A-Za-z][A-Za-z0-9_-]{0,31}:[1-9][0-9]*(?::[1-9][0-9]*)?$",
+  "protected_keys": [],
+  "attributes": {
+    "mode": {
+      "type": "text",
+      "pattern": "^dot1d$",
+      "max_length": 5,
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "UPM restores the explicit dot1d binding of one existing VLAN port in its existing STPD.",
+  "measured": false
+}

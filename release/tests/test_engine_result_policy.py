@@ -177,6 +177,12 @@ class ParallelPytest(unittest.TestCase):
             ENGINE.pytest_partition(tests, {"tests/test_a.py": 5, tests[1]: 2})
         self.assertEqual(stderr.getvalue(), "")
 
+    def test_parameter_ids_with_an_at_sign_are_test_ids_not_module_parts(self):
+        tests = ["tests/test_a.py::test_case[nonexistent@00:00:5e:00:53:01-create]",
+                 "tests/test_a.py::test_case[x@1of2]", "tests/test_b.py::test_two"]
+        lanes = ENGINE.pytest_partition(tests, {})
+        self.assertCountEqual([name for lane in lanes for name in lane], tests)
+
     def test_duplicate_collected_test_ids_are_refused(self):
         with self.assertRaisesRegex(ENGINE.ShardError, "is in shards"):
             ENGINE.pytest_partition(["tests/test_a.py::test_case"] * 2, {})

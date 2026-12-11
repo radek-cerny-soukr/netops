@@ -1,0 +1,34 @@
+{
+  "http_method": "GET",
+  "status": "success",
+  "http_status": 200,
+  "path": "vpn.ipsec",
+  "name": "phase1-interface",
+  "vdom": "root",
+  "version": "v7.6.9",
+  "build": 3752,
+  "results": [
+    {
+      "name": "host01",
+      "interface": "PVE-MGMT",
+      "ike-version": "2",
+      "proposal": "aes256-sha256",
+      "dhgrp": "14",
+      "transport": "auto",
+      "authmethod": "psk",
+      "peertype": "any",
+      "net-device": "disable"
+    },
+    {
+      "name": "host02",
+      "interface": "PVE-MGMT",
+      "ike-version": "2",
+      "proposal": "aes256-sha256",
+      "dhgrp": "14",
+      "transport": "auto",
+      "authmethod": "psk",
+      "peertype": "any",
+      "net-device": "disable"
+    }
+  ]
+}

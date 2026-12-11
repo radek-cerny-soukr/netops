@@ -35,9 +35,10 @@ def digest(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def grants():
+def grants(state=None):
     try:
-        raw = read_private(STATE / CONFIG_NAME, owner=UIDS["gateway"], reader_group=UIDS["auditor"])
+        raw = read_private((STATE if state is None else state) / CONFIG_NAME, owner=UIDS["gateway"],
+                           reader_group=UIDS["auditor"])
     except FileNotFoundError:
         return ()
     document = json.loads(raw)

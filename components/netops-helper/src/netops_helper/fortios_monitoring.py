@@ -623,10 +623,180 @@ def syntax_unavailable(command, body, identity):
     return builds is not None and tuple(identity[1:3]) in builds
 
 
+# DHCP server reservations: `show system dhcp server` of the session VDOM (measured on FortiGate-60F 7.6.9
+# build3752 with a read-only profile, tests/fixtures/real/fortinet/fortigate60f_7.6.9_dhcp_reservations). The
+# reply is configuration text; only the server ID, interface, status, netmask, gateway, IP and exclude ranges and
+# the MAC reservations are projected, one JSON line per server followed by one per reservation, so a page holds
+# whole records. `show` omits default values (FortiOS 7.6.9 CLI Reference, config system dhcp server): a server
+# without `set status` is enabled, a reservation without `set action` has the action `reserved`. A reply that
+# does not end with the closing `end`, a reservation key outside the reviewed ones or a malformed value makes the
+# result incomplete; such an entry is not returned.
+DHCP_RESERVATIONS_QUERY = 'dhcp_reservations'
+_DHCP_HEADER = 'config system dhcp server'
+_DHCP_EDIT = re.compile(r'edit ([0-9]{1,10})')
+_DHCP_SET = re.compile(r'set ([a-z][a-z0-9-]{0,63})(?: (.*))?')
+_DHCP_CONFIG = re.compile(r'config ([a-z][a-z0-9-]{0,63})')
+_DHCP_QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_DHCP_TABLES = {'ip-range': 'ip_ranges', 'exclude-range': 'exclude_ranges', 'reserved-address': 'reservations'}
+_DHCP_RESERVATION_KEYS = frozenset({'ip', 'mac', 'description', 'action', 'type'})
+_DHCP_ACTIONS = frozenset({'assign', 'block', 'reserved'})
+_DHCP_MAC = re.compile(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}')
+
+
+def _dhcp_ipv4(value):
+    try:
+        address = ip_address(value)
+    except ValueError:
+        return None
+    return str(address) if address.version == 4 and str(address) == value else None
+
+
+def _dhcp_string(value):
+    match = _DHCP_QUOTED.fullmatch(value or '')
+    return None if match is None else re.sub(r'\\(.)', r'\1', match[1])
+
+
+def _dhcp_value(table, key, value):
+    """The projected (field, value) of one `set` line; (None, None) for a key that is not projected, False when the
+    value of a projected key is malformed."""
+    if table is None:
+        if key == 'interface':
+            return 'interface', _dhcp_string(value) or False
+        if key == 'status':
+            return 'status', value if value in ('enable', 'disable') else False
+        if key in ('netmask', 'default-gateway'):
+            return key.replace('-', '_'), _dhcp_ipv4(value) or False
+        return None, None
+    if table != 'reserved-address':
+        if key in ('start-ip', 'end-ip'):
+            return key.replace('-', '_'), _dhcp_ipv4(value) or False
+        return None, None
+    if key not in _DHCP_RESERVATION_KEYS:
+        return key, False
+    if key == 'ip':
+        return 'ip', _dhcp_ipv4(value) or False
+    if key == 'mac':
+        return 'mac', value.lower() if _DHCP_MAC.fullmatch(value or '') else False
+    if key == 'description':
+        text = _dhcp_string(value)
+        return 'description', False if text is None else text
+    if key == 'action':
+        return 'action', value if value in _DHCP_ACTIONS else False
+    return 'type', value if value == 'mac' else False
+
+
+def _dhcp_reservations(lines, unparsed):
+    """Servers and reservations of `show system dhcp server`; the structure is config / edit / next / end."""
+    records, unknown = [], 0
+    if not lines or lines[0] != _DHCP_HEADER:
+        return [], 1
+    server = table = entry = None
+    skip = 0
+    closed = False
+
+    def reject(index):
+        nonlocal unknown
+        unknown += 1
+        unparsed.append(index)
+
+    for index, line in enumerate(lines[1:], 1):
+        if closed:
+            reject(index)
+            continue
+        if skip:
+            # A nested block that is not projected (options, VCI strings, ...): only its structure is followed.
+            if _DHCP_CONFIG.fullmatch(line):
+                skip += 1
+            elif line == 'end':
+                skip -= 1
+            continue
+        if entry is not None:
+            if line == 'next':
+                fields = entry['fields']
+                if entry['bad'] or (table == 'reserved-address' and not {'ip', 'mac'} <= fields.keys()) or (
+                        table != 'reserved-address' and not {'start_ip', 'end_ip'} <= fields.keys()):
+                    reject(entry['index'])
+                else:
+                    server[_DHCP_TABLES[table]].append({'id': entry['id'], **fields})
+                entry = None
+            elif _DHCP_CONFIG.fullmatch(line):
+                skip = 1
+            elif match := _DHCP_SET.fullmatch(line):
+                name, value = _dhcp_value(table, match[1], match[2])
+                if value is False or name in entry['fields']:
+                    entry['bad'] = True
+                    reject(index)
+                elif name is not None:
+                    entry['fields'][name] = value
+            else:
+                entry['bad'] = True
+                reject(index)
+            continue
+        if table is not None:
+            if line == 'end':
+                table = None
+            elif (match := _DHCP_EDIT.fullmatch(line)) and int(match[1]) not in server['ids'][table]:
+                server['ids'][table].add(int(match[1]))
+                entry = {'index': index, 'id': int(match[1]), 'fields': {}, 'bad': False}
+            else:
+                reject(index)
+                server['bad'] = True
+            continue
+        if server is not None:
+            if line == 'next':
+                if server['bad'] or server['fields'].get('interface') is None:
+                    reject(server['index'])
+                else:
+                    reservations = server['reservations']
+                    records.append({'record': 'server', 'server_id': server['id'],
+                                    'interface': server['fields']['interface'],
+                                    'status': server['fields'].get('status', 'enable'),
+                                    'netmask': server['fields'].get('netmask'),
+                                    'default_gateway': server['fields'].get('default_gateway'),
+                                    'ip_ranges': server['ip_ranges'], 'exclude_ranges': server['exclude_ranges'],
+                                    'reservations': len(reservations)})
+                    records.extend({'record': 'reservation', 'server_id': server['id'],
+                                    'interface': server['fields']['interface'], 'id': item['id'], 'ip': item['ip'],
+                                    'mac': item['mac'], 'action': item.get('action', 'reserved'),
+                                    'description': item.get('description')}
+                                   for item in reservations)
+                server = None
+            elif match := _DHCP_CONFIG.fullmatch(line):
+                if match[1] in _DHCP_TABLES and match[1] not in server['tables']:
+                    server['tables'].add(match[1])
+                    table = match[1]
+                else:
+                    skip = 1
+            elif match := _DHCP_SET.fullmatch(line):
+                name, value = _dhcp_value(None, match[1], match[2])
+                if value is False or name in server['fields']:
+                    server['bad'] = True
+                    reject(index)
+                elif name is not None:
+                    server['fields'][name] = value
+            else:
+                server['bad'] = True
+                reject(index)
+            continue
+        if line == 'end':
+            closed = True
+        elif (match := _DHCP_EDIT.fullmatch(line)) and int(match[1]) not in {
+                row['server_id'] for row in records if row['record'] == 'server'}:
+            server = {'index': index, 'id': int(match[1]), 'fields': {}, 'bad': False, 'tables': set(),
+                      'ids': {name: set() for name in _DHCP_TABLES}, 'ip_ranges': [], 'exclude_ranges': [],
+                      'reservations': []}
+        else:
+            reject(index)
+    if not closed:
+        # Cut short (no closing `end`): an open server is not returned.
+        unknown += 1
+    return records, unknown
+
+
 _PARSERS = {'certificate_inventory': _certificates,
             'dns_proxy_status': _dns_proxy, 'local_transceivers': _transceivers,
             'configuration_revisions': _revisions, 'fortiguard_service_expiries': _license_services,
-            'forticare_contract_expiries': _support_contracts}
+            'forticare_contract_expiries': _support_contracts, DHCP_RESERVATIONS_QUERY: _dhcp_reservations}
 QUERIES = frozenset((*_TABLES, *_PARSERS, *_LOG_QUERIES, *_SWITCH_QUERIES, *FIRMWARE_QUERIES,
                      'lldp_details', 'wifi_client_signal'))
 

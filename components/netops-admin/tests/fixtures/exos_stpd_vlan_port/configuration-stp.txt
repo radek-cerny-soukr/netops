@@ -1,0 +1,10 @@
+#
+# Module stp configuration.
+#
+create stpd host01
+configure stpd host01 default-encapsulation dot1d
+configure stpd host01 add vlan host02   ports 10 dot1d
+configure stpd host01 ports mode dot1d 10
+configure stpd host01 tag 3921
+enable stpd host01
+disable stpd s0

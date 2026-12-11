@@ -9,7 +9,7 @@ import secrets
 from dataclasses import asdict
 from importlib import resources
 
-from netops_admin import admin_accounts, audit, cisco_accounts, engine
+from netops_admin import admin_accounts, audit, cisco_accounts, engine, enrollment_1_0_20
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
@@ -64,7 +64,33 @@ def _recovered_eos_baseline(runtime, device, accounts):
     return document
 
 
-def binding(device, accounts, firmware, config, *, legacy_fortios=False):
+def profile_manifest():
+    """The file name and SHA-256 of every Admin profile file of this release."""
+    directory = resources.files("netops_admin") / "profiles"
+    return {entry.name: hashlib.sha256(entry.read_bytes()).hexdigest()
+            for entry in directory.iterdir() if entry.name.endswith(".json")}
+
+
+def _bound_profiles(manifest):
+    # Fabric Engine and ZoneFlex bind their profiles separately (fabric_engine_evidence, zoneflex_execution).
+    return {name: digest for name, digest in manifest.items()
+            if not name.startswith(("fabric-engine-", "ruckus-zoneflex-"))}
+
+
+def transferable_profiles():
+    """The 1.0.20 profile manifest when an enrollment it bound may be transferred, otherwise None.
+
+    The profile files bound by an enrollment must equal the 1.0.20 manifest with exactly the changes this release
+    declares (enrollment_1_0_20.PROFILE_CHANGES); any other difference keeps requiring a new enrollment."""
+    frozen = _bound_profiles(enrollment_1_0_20.PROFILES)
+    current = _bound_profiles(profile_manifest())
+    if current == frozen or current != _bound_profiles({**enrollment_1_0_20.PROFILES,
+                                                        **enrollment_1_0_20.PROFILE_CHANGES}):
+        return None
+    return dict(enrollment_1_0_20.PROFILES)
+
+
+def binding(device, accounts, firmware, config, *, legacy_fortios=False, profiles=None):
     fields = asdict(device)
     # The existing fingerprint already binds this public key.
     fields.pop("host_key", None)
@@ -82,13 +108,10 @@ def binding(device, accounts, firmware, config, *, legacy_fortios=False):
     fields.pop("junos_reboot_return_seconds", None)
     fields.pop("eos_boot_wait_seconds", None)
     fields.pop("fabric_engine_isolated", None)
-    profiles = resources.files("netops_admin") / "profiles"
-    # Fabric Engine and ZoneFlex bind their profiles separately (fabric_engine_evidence, zoneflex_execution).
-    profile_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                      for p in profiles.iterdir() if p.name.endswith(".json")
-                      and not p.name.startswith(("fabric-engine-", "ruckus-zoneflex-"))
-                      and ((device.platform == "fortios" and not legacy_fortios)
-                           or p.name != "fortios-admin-trusthost.json")}
+    manifest = profile_manifest() if profiles is None else profiles
+    profile_hashes = {name: digest for name, digest in _bound_profiles(manifest).items()
+                      if (device.platform == "fortios" and not legacy_fortios)
+                      or name != "fortios-admin-trusthost.json"}
     value = {"protocol": PROTOCOL, "device": fields, "accounts": admin_accounts.account_hash(accounts), "firmware": firmware,
              "profiles": profile_hashes, "notify": None if config.notify is None else asdict(config.notify),
              "export_status_file": config.export_status_file}
@@ -97,39 +120,95 @@ def binding(device, accounts, firmware, config, *, legacy_fortios=False):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _matched(runtime, device, accounts, firmware, certificate, profiles):
+    """The accounts an enrollment certificate binds with this profile manifest and whether the binding is the legacy
+    FortiOS one, or None when it binds another device, account set, build, configuration or profile manifest."""
+    if certificate.get("binding") == binding(device, accounts, firmware, runtime.config, profiles=profiles):
+        return accounts, False
+    if device.platform in ("ios", "iosxe", "nxos", "eos"):
+        baseline = runtime.store.baseline_document(device.name)
+        if baseline and (baseline["accounts"] == accounts
+                         or cisco_accounts.transition(runtime, device, baseline, accounts) is not None):
+            original = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
+            if certificate.get("binding") == binding(device, original, firmware, runtime.config, profiles=profiles):
+                return original, False
+    if isinstance(accounts, admin_accounts.Fingerprints) and "fp_version" not in certificate:
+        baseline = runtime.store.baseline_document(device.name)
+        if (baseline and admin_accounts.match(baseline, accounts)
+                and device.management_sources is None and device.rescue_admin is None
+                and certificate.get("binding") == binding(device, accounts.legacy, firmware, runtime.config,
+                                                           legacy_fortios=True, profiles=profiles)):
+            return accounts, True
+    return None
+
+
+def _transferred(runtime, device, certificate):
+    runtime.audit.event("administrative", device=device.name, action="enrollment_transferred",
+                        reason_characters=0, change_id=certificate.get("change_id"), once=True)
+
+
 def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof=None):
+    """Refuse unless a valid enrollment covers this device, its accounts, build and configuration.
+
+    An enrollment bound to the 1.0.20 profile manifest is valid when the profile files differ from it only by the
+    declared changes (transferable_profiles) and every other part of the binding is unchanged. A write (migrate)
+    under the device lock then rebinds it to the current profiles and keeps its change ID and completion time."""
     certificate = runtime.store.enrollment(device.name)
-    current = binding(device, accounts, firmware, runtime.config)
+    frozen = []
+
+    def transferable():
+        if not frozen:
+            frozen.append(transferable_profiles())
+        return frozen[0]
+
     if certificate and certificate.get("protocol") == PROTOCOL:
-        if certificate.get("binding") == current:
-            return
-        if device.platform in ("ios", "iosxe", "nxos", "eos"):
-            baseline = runtime.store.baseline_document(device.name)
-            if baseline and (baseline["accounts"] == accounts
-                             or cisco_accounts.transition(runtime, device, baseline, accounts) is not None):
-                original = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
-                if certificate.get("binding") == binding(device, original, firmware, runtime.config):
-                    return
-        if isinstance(accounts, admin_accounts.Fingerprints) and "fp_version" not in certificate:
-            baseline = runtime.store.baseline_document(device.name)
-            if (baseline and admin_accounts.match(baseline, accounts)
-                    and device.management_sources is None and device.rescue_admin is None
-                    and certificate.get("binding") == binding(device, accounts.legacy, firmware, runtime.config,
-                                                               legacy_fortios=True)):
-                if migrate:
+        matched = _matched(runtime, device, accounts, firmware, certificate, None)
+        transferred = matched is None and transferable() is not None
+        if transferred:
+            matched = _matched(runtime, device, accounts, firmware, certificate, transferable())
+        if matched is not None:
+            bound, legacy = matched
+            if migrate and (legacy or transferred):
+                if legacy:
                     runtime.audit.event("administrative", device=device.name, action="enrollment_migrated",
                                         reason_characters=0, change_id=certificate.get("change_id"), once=True)
-                    runtime.store.save_enrollment(device.name, {**certificate, "binding": current, "fp_version": 2})
-                return
+                if transferred:
+                    _transferred(runtime, device, certificate)
+                rebound = binding(device, accounts if legacy else bound, firmware, runtime.config)
+                runtime.store.save_enrollment(device.name, {**certificate, "binding": rebound,
+                                                           **({"fp_version": 2} if legacy else {})})
+            return
     if oneshot_proof is not None:
         scoped = runtime.store.enrollment(device.name, oneshot=True)
-        if scoped and scoped.get("protocol") == ONESHOT_PROTOCOL and scoped.get("binding") == oneshot_proof():
-            return
+        if scoped and scoped.get("protocol") == ONESHOT_PROTOCOL:
+            proof = oneshot_proof()
+            if scoped.get("binding") == proof():
+                return
+            # the whole scoped digest must match: identity, both logins, management paths and the inner binding
+            if transferable() is not None and scoped.get("binding") == proof(transferable()):
+                if migrate:
+                    _transferred(runtime, device, scoped)
+                    runtime.store.save_enrollment(device.name, {**scoped, "binding": proof()}, oneshot=True)
+                return
     raise Rejected(["a successful enroll self-test is required for this device, build and configuration"],
                    reason_codes=["enrollment_required"])
 
 
+class OneshotProof:
+    """The verified evidence of a scoped FortiSwitch enrollment; calling it returns the digest of that evidence with the
+    enrollment binding of a profile manifest (the current profile files by default)."""
+
+    def __init__(self, runtime, device, accounts, firmware, evidence):
+        self._binding = lambda profiles: binding(device, accounts, firmware, runtime.config, profiles=profiles)
+        self._evidence = evidence
+
+    def __call__(self, profiles=None):
+        payload = [ONESHOT_PROTOCOL, self._binding(profiles), *self._evidence]
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
 def verify_oneshot(runtime, device, access, text, accounts, firmware):
+    """Verify the scoped enrollment evidence live; returns the OneshotProof and the management paths."""
     from netops_admin import fortios, privileges
     from netops_admin.access import AccessError, fortios_version_record
 
@@ -169,9 +248,8 @@ def verify_oneshot(runtime, device, access, text, accounts, firmware):
         raise Rejected(["distinct pinned write and check logins must see the same FortiOS controller"],
                        reason_codes=["enrollment_identity_unverified"])
     privileges.fortios_oneshot_write(access)
-    payload = [ONESHOT_PROTOCOL, binding(device, accounts, firmware, runtime.config), accounts.trust,
-               access.credential.login, access.check_credential.login, write_identity, paths]
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(), paths
+    evidence = [accounts.trust, access.credential.login, access.check_credential.login, write_identity, paths]
+    return OneshotProof(runtime, device, accounts, firmware, evidence), paths
 
 
 def _run_oneshot(runtime, device):
@@ -182,22 +260,26 @@ def _run_oneshot(runtime, device):
         if not report["ready"]:
             return {**report, "enrollment": "refused"}
         identifier = secrets.token_hex(16)
-        notice = {"result": "enrollment-preflight", "device": device.name, "change_id": identifier,
-                  "reason": "FortiSwitch one-shot enrollment", "plan": {"op": "enroll", "table": ONESHOT_SCOPE,
-                                                                       "key": device.name}}
-        try:
-            delivered = runtime.notifier(notice) if runtime.notifier is not None else None
-        except Exception:
-            delivered = None
-        if delivered != "sent":
-            return {**report, "enrollment": "refused", "ready": False, "reason_codes": ["notification_unavailable"]}
+        notification = "not-required"
+        if runtime.notifier is not None:
+            # a configured notification channel must deliver the test notice; without one nothing is sent
+            notice = {"result": "enrollment-preflight", "device": device.name, "change_id": identifier,
+                      "reason": "FortiSwitch one-shot enrollment", "plan": {"op": "enroll", "table": ONESHOT_SCOPE,
+                                                                           "key": device.name}}
+            try:
+                notification = runtime.notifier(notice)
+            except Exception:
+                notification = None
+            if notification != "sent":
+                return {**report, "enrollment": "refused", "ready": False,
+                        "reason_codes": ["notification_unavailable"]}
         runtime.audit.event("administrative", device=device.name, action="oneshot_enrollment_verified",
                             reason_characters=0, change_id=identifier)
         runtime.store.save_enrollment(device.name, {
-            "protocol": ONESHOT_PROTOCOL, "binding": proof, "firmware": report["firmware"], "fp_version": 2,
+            "protocol": ONESHOT_PROTOCOL, "binding": proof(), "firmware": report["firmware"], "fp_version": 2,
             "change_id": identifier, "completed_at": audit.now_utc(),
         }, oneshot=True)
-        return {**report, "enrollment": "valid", "notification": "sent", "change_id": identifier}
+        return {**report, "enrollment": "valid", "notification": notification, "change_id": identifier}
 
 
 def fabric_engine_evidence(runtime, device, writer, checker, *, enrolled=True):
@@ -312,7 +394,8 @@ def complete(runtime, device, access, record):
     from netops_admin import execute
     if record.get("result") != "reverted" or record.get("reason") != "enrollment self-test":
         return record
-    if record.get("notification") != "sent":
+    # a configured notification channel must have delivered the result; without one none is owed
+    if record.get("notification") != ("sent" if runtime.notifier is not None else "not-required"):
         return record
     plan = record["plan"]
     from netops_admin import schema_runtime

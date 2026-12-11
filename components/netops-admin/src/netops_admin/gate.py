@@ -101,7 +101,7 @@ CLI_COMMANDS = {
     "backup-ios-status": NOT_GATED, "backup-exos": NOT_GATED, "backup-exos-unseal": NOT_GATED,
     "backup-fabric-engine": NOT_GATED, "backup-fabric-engine-inspect": NOT_GATED,
     "backup-fabric-engine-unseal": NOT_GATED, "backup-junos": NOT_GATED, "backup-junos-unseal": NOT_GATED,
-    "restore-junos": RESTORE, "exos-restore": RESTORE, "fabric-engine-restore": RESTORE,
+    "restore-junos": RESTORE, "exos-restore": RESTORE, "fabric-engine-restore": RESTORE, "fortios-restore": RESTORE,
 }
 CLASSIFICATION = {**PIPELINE, **{"mcp:" + name: value for name, value in MCP_TOOLS.items()},
                   **{"cli:" + name: PIPELINE.get(value, value) for name, value in CLI_COMMANDS.items()}}

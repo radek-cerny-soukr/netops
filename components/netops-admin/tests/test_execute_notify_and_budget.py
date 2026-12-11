@@ -157,10 +157,11 @@ def test_a_plan_is_refused_when_either_side_holds_more_commands_than_the_limit(t
 
 @pytest.mark.parametrize("notifier,pending,refused", [
     (lambda record: "sent", None, True),
-    (None, 0, True),
+    (None, None, True),
+    (None, 0, False),
     (lambda record: "sent", 1, False),
 ])
-def test_enrollment_needs_both_a_notifier_and_a_healthy_configured_export(tmp_path, notifier, pending, refused):
+def test_enrollment_needs_a_healthy_configured_export_but_no_notifier(tmp_path, notifier, pending, refused):
     runtime, target, name = ready(tmp_path)
     runtime.notifier = notifier
     if pending is None:
@@ -171,7 +172,7 @@ def test_enrollment_needs_both_a_notifier_and_a_healthy_configured_export(tmp_pa
     if refused:
         with pytest.raises(Rejected) as caught:
             enrollment.run(runtime, name, "192.0.2.254/32")
-        assert caught.value.reasons == ["enrollment requires notification and a healthy configured audit export"]
+        assert caught.value.reasons == ["enrollment requires a healthy configured audit export"]
         assert target.applied_blocks == []
     else:
         assert enrollment.run(runtime, name, "192.0.2.254/32")["enrollment"] == "valid"
@@ -395,10 +396,10 @@ def test_the_result_event_carries_the_whole_outcome_of_the_operation(tmp_path, m
         "event": "result", "at": event["at"], "change_id": record["change_id"], "request_id": "req-0001-example",
         "device": "lab", "status": "finished", "result": "unknown",
         "reason": "foreign change after the safeguard was removed", "differences": 1,
-        "notification": "not-configured", "audit_delivery": "not-configured",
+        "notification": "not-required", "audit_delivery": "not-configured",
         "safeguard": record["safeguard"]["fire_at"],
     }
-    assert record["notification"] == "not-configured" and record["differences"] == ["first"]
+    assert record["notification"] == "not-required" and record["differences"] == ["first"]
 
 
 def test_each_step_is_stamped_with_its_time(tmp_path):

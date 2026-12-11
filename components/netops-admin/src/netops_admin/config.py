@@ -234,7 +234,7 @@ def _fortios_maintenance(name, data):
     if "fortios_maintenance" not in data:
         return None
     settings = data["fortios_maintenance"]
-    switches = ("allow_failover", "allow_restart", "allow_firmware")
+    switches = ("allow_failover", "allow_restart", "allow_firmware", "allow_restore")
     _require(data["platform"] == "fortios" and isinstance(settings, dict)
              and settings.keys() <= {"backup", "console_evidence", "ha_peer", *switches}
              and all(type(settings.get(key, False)) is bool for key in switches),

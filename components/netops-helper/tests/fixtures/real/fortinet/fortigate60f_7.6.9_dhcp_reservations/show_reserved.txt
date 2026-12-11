@@ -1,0 +1,100 @@
+config system dhcp server
+    edit 1
+        set dns-service default
+        set default-gateway 192.0.2.99
+        set netmask 255.255.255.0
+        set interface "internal"
+        config ip-range
+            edit 1
+                set start-ip 192.0.2.110
+                set end-ip 192.0.2.210
+            next
+        end
+    next
+    edit 2
+        set dns-service local
+        set ntp-service local
+        set default-gateway 198.51.100.1
+        set netmask 255.255.255.0
+        set interface "fortilink"
+        config ip-range
+            edit 1
+                set start-ip 198.51.100.2
+                set end-ip 198.51.100.254
+            next
+        end
+        set vci-match enable
+        set vci-string "FortiSwitch" "FortiExtender"
+    next
+    edit 3
+        set dns-service default
+        set default-gateway 203.0.113.1
+        set netmask 255.255.255.0
+        set interface "quarantine"
+        config ip-range
+            edit 1
+                set start-ip 203.0.113.2
+                set end-ip 203.0.113.254
+            next
+        end
+        set timezone-option default
+    next
+    edit 4
+        set dns-service default
+        set default-gateway 203.0.113.253
+        set netmask 255.255.255.0
+        set interface "rspan"
+        config ip-range
+            edit 1
+                set start-ip 203.0.113.252
+                set end-ip 203.0.113.243
+            next
+            edit 2
+                set start-ip 203.0.113.242
+                set end-ip 203.0.113.251
+            next
+        end
+        set timezone-option default
+        config reserved-address
+            edit 1
+                set ip 203.0.113.241
+                set mac 00:00:5e:00:53:02
+                set description "netops temporary reservation"
+            next
+        end
+    next
+    edit 5
+        set lease-time 300
+        set dns-service default
+        set default-gateway 203.0.113.250
+        set netmask 255.255.255.0
+        set interface "nac_segment"
+        config ip-range
+            edit 1
+                set start-ip 203.0.113.249
+                set end-ip 203.0.113.248
+            next
+        end
+        set timezone-option default
+    next
+    edit 6
+        set dns-service default
+        set wifi-ac-service local
+        set default-gateway 203.0.113.247
+        set netmask 255.255.255.0
+        set interface "_default"
+        config ip-range
+            edit 1
+                set start-ip 203.0.113.246
+                set end-ip 203.0.113.245
+            next
+        end
+        config reserved-address
+            edit 1
+                set ip 203.0.113.244
+                set mac 00:00:5e:00:53:01
+                set description "port-desc-01"
+            next
+        end
+    next
+end

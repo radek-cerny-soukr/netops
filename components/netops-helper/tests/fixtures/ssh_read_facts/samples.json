@@ -346,6 +346,16 @@
    "source": "tests/test_fortios_operational_reads.py"
   },
   {
+   "command": "get extender sys-info FXE11FTQ00000001",
+   "output": "cpu_usage:        100\nmem_usage:        25\nip_address:       192.0.2.2\nnetmask:          255.255.255.248\next_mac:          00:00:5e:00:53:01\ngateway:          0.0.0.0\nsw_version:       FXTE11F-v8.0.1-build058\nhw_version:       P26798-01\nmdmfw_version:    FEM_EM06E-22.2.2\ntemperature:      0.000000\n",
+   "parameters": {
+    "serial": "FXE11FTQ00000001"
+   },
+   "profile": "fortinet",
+   "query": "extender_firmware",
+   "source": "tests/test_fortiextender_firmware.py"
+  },
+  {
    "command": "get extender modem-status FX211E0000000000",
    "output": "Modem 3:\nindex: 99\ndevice_fields: fixture value\nphysical_port: Internal\nimsi: <REDACTED>\nsignal_strength: 73\nRSSI: -68 dBm\nconnection_status: connected\nesn_imei: <REDACTED>\nband: B17\nsignal_rsrq: N/A\nsignal_rsrp: N/A\nlte_sinr: N/A\nlte_rssi: N/A\ncurrent_snr: N/A\nwireless_signal: 73\nusb_wan_mac: 00:00:5e:00:53:01\n",
    "parameters": {

@@ -146,8 +146,8 @@ def test_doctor_is_ready_when_the_device_closes_the_transport_after_each_channel
     runtime, name, _, transport = closing_wire(tmp_path, monkeypatch, node)
     report = readiness.doctor(runtime, name)
     statuses = {item["check"]: item["status"] for item in report["checks"]}
-    # the fixture configures no notification; every device check passes
-    assert statuses.pop("notification") == "missing" and set(statuses.values()) == {"ok"}, report
+    # the fixture configures no notification, which no check requires; every check passes
+    assert set(statuses.values()) == {"ok"}, report
     assert transport.late_channels == 0 and transport.multiplexed() == []
     new, channels, probes = transport.count()
     assert new == channels and probes == 0

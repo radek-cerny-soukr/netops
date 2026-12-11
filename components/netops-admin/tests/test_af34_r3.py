@@ -66,7 +66,7 @@ def test_b31_create_requires_proven_absence(lab, table, key, changes, target, fa
 def test_b31_edit_refuses_a_target_reply_with_a_failure_status(lab):
     runtime = lab(TargetReply())
     created(runtime)
-    request = ask(PHASE1, GATEWAY, "update", {"comments": "change after a failed targeted read"})
+    request = ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"})
     preview = execute.preview(runtime, "lab", request)
     assert preview["result"] == "ready"
     device = runtime.lab.device
@@ -139,8 +139,9 @@ def recreate(runtime):
     return first, second
 
 
-def update_comments(runtime):
-    request = ask(PHASE1, GATEWAY, "update", {"comments": "new public state"})
+def update_dh_groups(runtime):
+    # 1.0.21: a gateway update changes only proposal and dhgrp
+    request = ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"})
     preview = execute.preview(runtime, "lab", request)
     assert preview["result"] == "ready"
     result = execute.apply(runtime, "lab", request, expected_plan_sha256=preview["plan_sha256"])
@@ -167,7 +168,7 @@ def test_n4_update_finds_the_newest_create_without_distinct_creation_epochs(lab,
         else:
             record["created_at_epoch"] = first["created_at_epoch"]
         runtime.store.save(record)
-    updated = update_comments(runtime)
+    updated = update_dh_groups(runtime)
     assert versions(runtime, first) == [first["change_id"]]
     assert versions(runtime, second) == [second["change_id"], updated]
 
@@ -183,7 +184,7 @@ def test_n4_a_removed_newer_create_keeps_shadowing_an_older_create(lab):
     after.tables[PHASE1].objects[GATEWAY] = device.tables[PHASE1].objects[GATEWAY]
     after.derived[GATEWAY] = device.derived[GATEWAY]
     runtime.lab.store(after)
-    update_comments(runtime)
+    update_dh_groups(runtime)
     assert versions(runtime, first) == [first["change_id"]]
     assert versions(runtime, second) == [second["change_id"]]
 

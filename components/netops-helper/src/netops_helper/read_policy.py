@@ -411,6 +411,7 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "fortios_policy_type": re.compile(r"(?:policy|proxy)"),
     "fortios_nat_pool": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}"),
     "fortios_extender_serial": re.compile(r"FX[A-Z0-9]{12,14}"),
+    "fortios_extender_modem": re.compile(r"[12]"),
     # Same form as the triage_vpn tunnel argument (FortiOS phase-1 names have at most 35 characters).
     "fortios_ipsec_tunnel": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}"),
     "managed_switch_serial": re.compile(r"S[A-Z0-9]{11,15}"),
@@ -473,6 +474,7 @@ _KIND_INVENTORY = {
     "fortios_policy_type": "policy_types",
     "fortios_nat_pool": "nat_pools",
     "fortios_extender_serial": LITERAL,
+    "fortios_extender_modem": LITERAL,
     "fortios_sdwan_health_check": "sdwan_health_checks",
     "fortios_link_monitor": "link_monitors",
     "fortios_ipsec_tunnel": "ipsec_tunnels",
@@ -575,6 +577,8 @@ _LINUX_COMMANDS = frozenset({
 })
 _FORTINET_COMMANDS = frozenset({
     "get extender modem-status {serial}",
+    "get extender modem-status {serial} {modem}",
+    "get extender sys-info {serial}",
     'diagnose switch-controller switch-info port-stats {managed_switch} {port}',
     'diagnose switch-controller switch-info port-stats {managed_switch}',
     'show switch-controller managed-switch {managed_switch}',
@@ -676,6 +680,7 @@ _FORTINET_COMMANDS = frozenset({
     "diagnose vpn tunnel stat",
     "execute dhcp lease-list {interface}",
     "execute dhcp lease-list",
+    "show system dhcp server",
     "diagnose wireless-controller wlac -c sta",
     "diagnose wireless-controller wlac -d sta {mac}",
     "diagnose wireless-controller wlac -c wtp",

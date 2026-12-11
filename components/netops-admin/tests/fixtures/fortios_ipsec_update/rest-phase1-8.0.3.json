@@ -1,0 +1,45 @@
+{
+  "http_method": "GET",
+  "status": "success",
+  "http_status": 200,
+  "path": "vpn.ipsec",
+  "name": "phase1-interface",
+  "vdom": "root",
+  "version": "v8.0.3",
+  "build": 253,
+  "results": [
+    {
+      "name": "host04",
+      "interface": "wan1",
+      "ike-version": "2",
+      "proposal": "aes256gcm-prfsha384",
+      "dhgrp": "20",
+      "transport": "udp",
+      "authmethod": "psk",
+      "peertype": "any",
+      "net-device": "enable"
+    },
+    {
+      "name": "host06",
+      "interface": "LTE-OP1",
+      "ike-version": "2",
+      "proposal": "aes256gcm-prfsha384",
+      "dhgrp": "20",
+      "transport": "udp",
+      "authmethod": "psk",
+      "peertype": "any",
+      "net-device": "enable"
+    },
+    {
+      "name": "host02",
+      "interface": "LTE-OP2",
+      "ike-version": "2",
+      "proposal": "aes256gcm-prfsha384",
+      "dhgrp": "20",
+      "transport": "udp",
+      "authmethod": "psk",
+      "peertype": "any",
+      "net-device": "enable"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+ "schema": "netops-enrollment-transfer/1",
+ "from": "1.0.20",
+ "module": "enrollment_1_0_20",
+ "reason": "1.0.21 transfers a valid 1.0.20 enrollment, regular or scoped, without a new enrollment when the profile files differ from the frozen 1.0.20 manifest only by PROFILE_CHANGES and every other binding input is unchanged; the first write rebinds it to the current profiles (G7, docs/admin-configuration.md#upgrade-from-1020).",
+ "code": {
+  "binding": {
+   "from": "9211115f75d41a9e559b1f6ef8f5ea6067570a550115dca2de25a68056000e68",
+   "to": "bf4b36b42c3d0ca02629a543ee2423b92b05b461c731c6f7993765b4e87e95b3"
+  },
+  "require": {
+   "from": "f8adeff10215f0af39353ecc2a68350b3a80b6a71be0fe436c914664b2256352",
+   "to": "b625343df56420d027d7817206e37beae678f01d2db779862a48675ae0ced136"
+  }
+ },
+ "transfer_code": {
+  "_bound_profiles": "f5348fafdd67c1abf5e35151dc471b933dda1e4ff0f0de01e4f90657554b0c63",
+  "_matched": "49ab0d69e35469b2bbe10222c5d29c56bd0bfbdc8af1fd4bae6a5f3c32a001b0",
+  "_transferred": "5608e39d051b3620a02168c5fd447df41cdb6e1543297b157575f38288e91703",
+  "profile_manifest": "3a3293033be1be93f831844e4c6eb57b782e539a48321e868594b085e9724e03",
+  "transferable_profiles": "7b1500ee04bd780eb655a0e5c36319e9a9706ecd64a0feac4b35683c6b610640"
+ }
+}

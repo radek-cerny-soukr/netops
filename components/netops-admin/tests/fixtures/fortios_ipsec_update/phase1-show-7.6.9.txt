@@ -1,0 +1,26 @@
+config vpn ipsec phase1-interface
+    edit "host01"
+        set interface "PVE-MGMT"
+        set ike-version 2
+        set peertype any
+        set net-device disable
+        set proposal aes256-sha256
+        set comments "port-desc-01"
+        set dhgrp 14
+        set transport auto
+        set remote-gw 192.0.2.20
+        set psksecret ENC SYNTHETIC-MASKED
+    next
+    edit "host02"
+        set interface "PVE-MGMT"
+        set ike-version 2
+        set peertype any
+        set net-device disable
+        set proposal aes256-sha256
+        set comments "port-desc-02"
+        set dhgrp 14
+        set transport auto
+        set remote-gw 192.0.2.251
+        set psksecret ENC SYNTHETIC-MASKED
+    next
+end

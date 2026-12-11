@@ -276,7 +276,7 @@ def summary(record) -> dict[str, Any]:
         **({"operations": record["batch_results"]} if "batch_results" in record else {}),
         **({"operation": plan.get("op"), "plan_sha256": plan.get("plan_sha256"),
             "readback": record.get("readback"), "restart_sent": record.get("sent_at") is not None}
-           if record.get("kind") == fortios_maintenance.KIND else {}),
+           if record.get("kind") in (fortios_maintenance.KIND, "fortios-restore") else {}),
     }
 
 

@@ -563,7 +563,7 @@ PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "Switch Engine", "eos": "Arista 
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 
 
-def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, model=None) -> dict:
+def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, model=None, operation=None) -> dict:
     """tested/untested/unknown of the firmware against the tested versions of the profile (netops_core.tested) and
     the builds with live Admin evidence of its table (live_admin_builds; the profile files stay unchanged because
     they are part of the enrollment binding). model, the System Type of an ExtremeXOS device, selects the
@@ -571,9 +571,17 @@ def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, 
 
     It carries no message: an operation without a live measurement is untested with no tested versions,
     and docs/verified-support.md describes the measured scope. A profile with measured false counts only the builds
-    of its live Admin evidence; on any other build it stays untested with no tested versions."""
+    of its live Admin evidence; on any other build it stays untested with no tested versions. An unmeasured
+    operation that names itself (operation, such as "update") counts as tested only on the builds of its own live
+    Admin evidence (live_admin_builds.OPERATION_BUILDS); on any other build it stays untested with no tested
+    versions."""
     name = PLATFORM_NAMES[profile.platform]
     function = "the Admin profile %s %r" % (profile.platform, profile.table)
+    if unmeasured_operation and operation is not None and firmware:
+        live = live_admin_builds.operation_versions(profile.platform, profile.table, operation)
+        support = live_admin_builds.support(name, firmware, live, model=model, function=function) if live else None
+        if tested.is_tested(support):
+            return support
     if not profile.measured and not unmeasured_operation and firmware:
         live = live_admin_builds.versions(profile.platform, profile.table, ())
         support = live_admin_builds.support(name, firmware, live, model=model, function=function) if live else None

@@ -1,0 +1,6 @@
+{
+ "audit": "{\"action\":\"oneshot_enrollment_verified\",\"at\":\"2026-12-10T22:15:36Z\",\"change_id\":\"8ea27d8bda677cb3f93eb0232fa7ab09\",\"device\":\"lab\",\"event\":\"administrative\",\"reason_characters\":0}\n",
+ "state": {
+  "enrollments/.oneshot.lab.json": "{\n \"binding\": \"b877509e6470d4678863130603f4a5712ecc7d80c4f7e8dc5a63132913c4a734\",\n \"change_id\": \"8ea27d8bda677cb3f93eb0232fa7ab09\",\n \"completed_at\": \"2026-12-10T22:15:36Z\",\n \"firmware\": \"8.0.3 build0253\",\n \"fp_version\": 2,\n \"protocol\": \"netops-fortios-oneshot-enrollment/1\"\n}\n"
+ }
+}

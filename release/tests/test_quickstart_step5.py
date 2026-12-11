@@ -12,12 +12,12 @@ QUICKSTART = (ROOT / 'docs/quickstart-1.0.md').read_text()
 TEXT = QUICKSTART.split('## 5. ', 1)[1].split('## 6. ', 1)[0]
 HANDED = TEXT.split('**Files handed to you.**', 1)[1].split('**Installation subset', 1)[0]
 BLOCKS = re.findall(r'```sh\n(.*?)\n```', HANDED, re.S)
-KIT_TEXT = (ROOT / 'release/TESTING-KIT.md').read_text().replace('<VERSION>', '1.0.20')
+KIT_TEXT = (ROOT / 'release/TESTING-KIT.md').read_text().replace('<VERSION>', '1.0.21')
 KIT_STEP = KIT_TEXT.split('## Step 5 of the quickstart with the kit', 1)[1].split('\n## ', 1)[0]
 KIT_BLOCKS = re.findall(r'```sh\n(.*?)\n```', KIT_STEP, re.S)
-COMMON = ['compose.yaml', 'env.example', 'netops-1.0.20-manifest.json', 'netops-1.0.20-SHA256SUMS']
-RELEASE = COMMON + ['netops-1.0.20-SHA256SUMS.sigstore.json']
-KIT = COMMON + ['TESTING-KIT.md', 'netops-1.0.20-SHA256SUMS.test-sigstore.json', 'netops-test-signing.pub']
+COMMON = ['compose.yaml', 'env.example', 'netops-1.0.21-manifest.json', 'netops-1.0.21-SHA256SUMS']
+RELEASE = COMMON + ['netops-1.0.21-SHA256SUMS.sigstore.json']
+KIT = COMMON + ['TESTING-KIT.md', 'netops-1.0.21-SHA256SUMS.test-sigstore.json', 'netops-test-signing.pub']
 
 
 class HandedFilesTest(unittest.TestCase):
@@ -41,8 +41,8 @@ class HandedFilesTest(unittest.TestCase):
             (commands / 'cosign').write_text('''#!/bin/sh
 case "$*" in
   *--certificate-identity*--bundle*) exit 9 ;;
-  *--bundle*--certificate-identity*) test -f netops-1.0.20-SHA256SUMS.sigstore.json ;;
-  *--key*--bundle*) test -f netops-test-signing.pub && test -f netops-1.0.20-SHA256SUMS.test-sigstore.json ;;
+  *--bundle*--certificate-identity*) test -f netops-1.0.21-SHA256SUMS.sigstore.json ;;
+  *--key*--bundle*) test -f netops-test-signing.pub && test -f netops-1.0.21-SHA256SUMS.test-sigstore.json ;;
   *) exit 9 ;;
 esac
 ''')

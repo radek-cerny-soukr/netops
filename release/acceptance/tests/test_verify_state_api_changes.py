@@ -411,6 +411,34 @@ class ApiChanges(unittest.TestCase):
         self.assertEqual(tools, "FAIL")
         self.assertIn("triage_slb added", detail)
 
+    def test_admin_profiles_document_a_profile_and_excuse_no_served_change(self):
+        profiles = {"exos/stpd-vlan-port": {"key": "DOMAIN:VLAN:PORT", "tools": ["admin_preview"]}}
+        raw = json.dumps({"from": "1.0.5", "to": "1.0.6", "changes": [], "admin_profiles": profiles})
+        (tools, detail), (responses, _) = self.results(mcp(), mcp(), raw=raw)
+        self.assertEqual((tools, responses), ("OK", "OK"), detail)
+        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), raw=raw)
+        self.assertEqual(tools, "FAIL")
+        self.assertIn("triage_slb added", detail)
+        for broken in ([], {"exos/stpd-vlan-port": {}}, {"stpd-vlan-port": {"key": "x"}}, {"exos/x": ["key"]}):
+            with self.subTest(admin_profiles=broken):
+                raw = json.dumps({"from": "1.0.5", "to": "1.0.6", "changes": [], "admin_profiles": broken})
+                (tools, detail), (responses, _) = self.results(mcp(), mcp(), raw=raw)
+                self.assertEqual((tools, responses), ("FAIL", "FAIL"), detail)
+                self.assertIn("admin_profiles", detail)
+
+    def test_release_declaration_1021_is_valid(self):
+        spec = importlib.util.spec_from_file_location("verify_state_1021", VERIFY)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        path = VERIFY.parent / "api-changes-1.0.20-1.0.21.json"
+        entries, problems, info = module.load_api_changes(path, {"FROM_VERSION": "1.0.20", "TO_VERSION": "1.0.21"})
+        self.assertEqual(problems, [])
+        # The upgrade check captures of 1.0.20 and 1.0.21: the Helper query catalog gains the FortiOS queries.
+        self.assertEqual([(entry["tool"], entry["kind"]) for entry in entries], [("read_query_catalog", "response")])
+        document = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(document["source_registrations"]), {"gateway"})  # read token middleware
+        self.assertIn("exos/stpd-vlan-port", document["admin_profiles"])
+
     def connection_check(self, before, after, declared=None, changes=None, versions=("1.0.5", "1.0.6")):
         raw = None
         if declared is not None:

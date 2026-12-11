@@ -764,7 +764,7 @@ def check_query_authority_and_typed_pre_auth(
     }
     expected_counts = {
         "linux": 16,
-        "fortinet": 158,
+        "fortinet": 160,
         "extreme_exos": 119,
         "fabric_engine": 97,
         "cisco_ios": 152,
@@ -788,7 +788,7 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "3b20897363b0266782d1cd550bc786c72f63acef6c0f5601828006a30a491411"
+        "a75e49c373d744768c4f6c4803385ddef91aa94b9f38b162a5ad05820ddff94b"
     )
 
     expected_kind_inventory = {
@@ -823,6 +823,7 @@ def check_query_authority_and_typed_pre_auth(
         "wifi_mac_literal": "literal",
         "fortios_nat_pool": "nat_pools",
         "fortios_extender_serial": "literal",
+        "fortios_extender_modem": "literal",
         "address": "addresses",
         "ipv4_address": "addresses",
         "ipv6_address": "addresses",

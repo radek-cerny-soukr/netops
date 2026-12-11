@@ -1505,6 +1505,12 @@
       "baseline": "FortiOS 8.0.2",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.2/cli-reference"
     },
+    "F-CONFIG-SYSTEM-DHCP-SERVER-769": {
+      "vendor": "Fortinet",
+      "title": "FortiOS 7.6.9 CLI Reference: config system dhcp server",
+      "baseline": "FortiOS 7.6.9",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.9/cli-reference/121865377/config-system-dhcp-server"
+    },
     "F-CONFIG-SYSTEM-INTERFACE-80": {
       "vendor": "Fortinet",
       "title": "FortiOS 8.0.0 CLI Reference: config system interface",
@@ -1558,6 +1564,12 @@
       "title": "FortiOS 8.0.0 Administration Guide: Adding a FortiExtender",
       "baseline": "FortiOS 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/78353/adding-a-fortiextender"
+    },
+    "F-FEX-SYSINFO-723": {
+      "vendor": "Fortinet",
+      "title": "FortiOS 7.2.3 CLI Reference: extender sys-info",
+      "baseline": "FortiOS 7.2.3",
+      "url": "https://docs.fortinet.com/document/fortigate/7.2.3/cli-reference/673620"
     },
     "F-FORTICARE-CONTRACT": {
       "vendor": "Fortinet",
@@ -10162,6 +10174,14 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/dhcp_reservations": {
+      "profile": "fortinet",
+      "query": "dhcp_reservations",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CONFIG-SYSTEM-DHCP-SERVER-769"
+      ]
+    },
     "fortinet/disk_status": {
       "profile": "fortinet",
       "query": "disk_status",
@@ -10190,6 +10210,14 @@
       "source_ids": [
         "F-ADMIN-DNS-768",
         "F-CLI-768"
+      ]
+    },
+    "fortinet/extender_firmware": {
+      "profile": "fortinet",
+      "query": "extender_firmware",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-FEX-SYSINFO-723"
       ]
     },
     "fortinet/extender_modem_status": {

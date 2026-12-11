@@ -102,7 +102,9 @@ def main():
     ca = commands.add_parser("ca")
     ca.add_argument("action", choices=("export", "rotate"), default="export", nargs="?")
     token = commands.add_parser("token")
-    token.add_argument("action", choices=("show", "rotate"))
+    token.add_argument("action", choices=("show", "rotate", "revoke"))
+    token.add_argument("--scope", choices=("owner", "read"), default="owner",
+                       help="owner token (default) or the optional read token for Helper and Auditor reads")
     audit = commands.add_parser("audit")
     audit.add_argument("action", choices=("show", "tail", "export", "pending", "stats", "recover", "reassemble"), default="show", nargs="?")
     audit.add_argument("--lines", type=int, default=100)
@@ -128,6 +130,8 @@ def main():
     capture.add_argument("--lock-file", help="lock that keeps two runs of the same kind from overlapping "
                                              "(default: $XDG_RUNTIME_DIR or the temporary directory)")
     args = parser.parse_args()
+    if args.command == "token" and args.action == "revoke" and args.scope != "read":
+        parser.error("token revoke applies to --scope read only")
     if args.command == "capture" and args.kind == "config" and args.kinds:
         parser.error("--kinds applies to --kind state only")
     if args.command == "mode":
@@ -191,6 +195,21 @@ def main():
             if os.geteuid() != 0:
                 raise OperatorAccessError("Use the image default container user for token display or rotation; remove any --user override")
             require_initialized(STATE)
+            from . import access_tokens
+            if args.scope == "read":
+                if args.action == "show":
+                    sys.stdout.write(access_tokens.show_read(STATE))
+                    return 0
+                from .state import read_state_settings
+                read_state_settings(STATE)
+                if args.action == "rotate":
+                    access_tokens.rotate_read(STATE)
+                    print("Read token rotated; the previous read token is invalid.")
+                elif access_tokens.revoke_read(STATE):
+                    print("Read token revoked; it is no longer accepted.")
+                else:
+                    print("No read token was configured.")
+                return 0
             if args.action == "show":
                 sys.stdout.write(read_private(STATE / "gateway" / "token", owner=UIDS["gateway"]).decode())
             else:

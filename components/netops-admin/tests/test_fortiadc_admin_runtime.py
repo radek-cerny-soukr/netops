@@ -484,11 +484,14 @@ def test_enroll_creates_and_returns_a_disabled_probe_member(tmp_path):
     assert approved_apply(runtime, "adc", request())["result"] == "confirmed"
 
 
-def test_enroll_without_notification_is_refused(tmp_path):
+def test_enroll_without_notification_needs_no_channel(tmp_path):
+    """Without a notification channel the self-test sends nothing and records notification not-required."""
     device = FakeADC()
-    with pytest.raises(Rejected):
-        enrollment.run(make_runtime(tmp_path, device, certified=False), "adc", "pool-a:99:rs-new:8081")
-    assert device.applied_blocks == []
+    before = copy.deepcopy(device.pools)
+    record = enrollment.run(make_runtime(tmp_path, device, certified=False), "adc", "pool-a:99:rs-new:8081")
+    assert (record["result"], record.get("enrollment"), record["notification"]) == (
+        "reverted", "valid", "not-required"), steps(record)
+    assert device.pools == before
 
 
 @pytest.mark.parametrize("probe", ["pool-a:99:rs-new", "pool-a::rs-new:80", "192.0.2.0/30"])
@@ -560,3 +563,36 @@ def test_mcp_preview_and_apply_accept_fortiadc(tmp_path, monkeypatch):
     assert (doctor["disclosure"], doctor["strict_coverage"]) == ("strict", "allowlist")
     assert "strict_coverage_remediation" not in doctor
     assert "FortiADC" in mcp_server.INSTRUCTIONS
+
+
+def test_accounts_inventory_mismatch_refuses_enrollment_with_its_code_without_blocking(tmp_path):
+    # the same configuration error as on FortiOS (live): the inventory differs from the administrators the write
+    # account sees, the enrollment has read only, so it names the mismatch with its code and does not block the device
+    device = FakeADC()
+    before = copy.deepcopy(device.pools)
+    visible = sorted(device.admins)
+    runtime = make_runtime(tmp_path, device, certified=False, accounts=(visible[0], "netops-missing"))
+    with pytest.raises(Rejected) as caught:
+        enrollment.run(runtime, "adc", "pool-a:99:rs-new:8081")
+    assert caught.value.reason_codes == ["accounts_inventory_mismatch"]
+    assert caught.value.reasons == ["the write account sees other administrators than the configured ones: "
+                                    "not configured: %s; not visible: netops-missing" % ", ".join(visible[1:])]
+    assert runtime.store.blocked("adc") is None
+    assert device.applied_blocks == [] and device.pools == before
+    assert runtime.store.enrollment("adc") is None
+    # the corrected inventory enrolls at once, without admin unblock
+    corrected = runtime.config.devices["adc"]
+    from dataclasses import replace
+    runtime.config = replace(runtime.config, devices={"adc": replace(corrected, accounts=tuple(visible))})
+    record = enrollment.run(runtime, "adc", "pool-a:99:rs-new:8081")
+    assert record["result"] == "reverted" and record["enrollment"] == "valid"
+
+
+def test_accounts_inventory_mismatch_after_enrollment_still_blocks_a_fortiadc_change(tmp_path):
+    device = FakeADC()
+    runtime = make_runtime(tmp_path, device, accounts=tuple(sorted(device.admins)))
+    device.admins["intruder"] = {"is-system-admin": "yes"}
+    with pytest.raises(Rejected) as caught:
+        approved_apply(runtime, "adc", request())
+    assert caught.value.reason_codes == ["accounts_inventory_mismatch"]
+    assert runtime.store.blocked("adc") is not None and device.applied_blocks == []

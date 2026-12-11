@@ -87,6 +87,10 @@ def test_every_literal_kind_of_the_catalogue_is_named_in_the_exceptions():
         assert "literal.fortios_extender_serial" in catalogue
         assert "FortiExtender serial number" in catalogue
         kinds.remove("fortios_extender_serial")
+    if "fortios_extender_modem" in kinds:
+        assert "literal.fortios_extender_modem" in catalogue
+        assert "modem ID (1 or 2)" in catalogue
+        kinds.remove("fortios_extender_modem")
     assert kinds <= set(names), kinds
     for kind in kinds:
         assert names[kind] in exceptions, kind

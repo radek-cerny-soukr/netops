@@ -14,7 +14,8 @@ from netops_admin.request import ProfileBatch
 from netops_admin.state import CHANGE_NAME, OPERATION_STATUSES
 
 CODE = re.compile(r"[a-z][a-z0-9_]{0,79}")
-GOOD_NOTIFICATION = ("sent", "not-configured")
+# not-configured is the record of an earlier version without a notification channel
+GOOD_NOTIFICATION = ("sent", "not-required", "not-configured")
 NO_UNDO = "There are no verified changeset steps to return"
 STATE_ERROR = "The changeset state or audit could not be verified"
 PREVIEW_REQUIRED = "Preview this changeset before approving its hash"

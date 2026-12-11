@@ -1,0 +1,23 @@
+config vpn ipsec phase2-interface
+    edit "host01"
+        set phase1name "host02"
+        set proposal aes256gcm
+        set dhgrp 20
+        set addke1 ml-kem-768
+        set auto-negotiate enable
+    next
+    edit "host03"
+        set phase1name "host04"
+        set proposal aes256gcm
+        set dhgrp 20
+        set addke1 ml-kem-768
+        set auto-negotiate enable
+    next
+    edit "host05"
+        set phase1name "host06"
+        set proposal aes256gcm
+        set dhgrp 20
+        set addke1 ml-kem-768
+        set auto-negotiate enable
+    next
+end

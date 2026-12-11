@@ -805,10 +805,15 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         refusal = fortios.webhook_refusal(profile, snapshot.firmware, request.op)
         if refusal is not None:
             raise Rejected([refusal], reason_codes=[fortios.NO_REST_INVERSE])
-    unmeasured_operation = (bool(unmeasured_fields(platform, profile.table) & (request.changes or {}).keys())
-                            or unmeasured_key(platform, profile.table, request.key))
+    unmeasured_change = (bool(unmeasured_fields(platform, profile.table) & (request.changes or {}).keys())
+                         or unmeasured_key(platform, profile.table, request.key))
+    # an IPsec update counts as tested only on the builds of its own live Admin evidence (live_admin_builds)
+    ipsec_update = (platform == "fortios" and request.op == "update"
+                    and profile.table in fortios.IPSEC_UPDATE_TABLES)
+    unmeasured_operation = unmeasured_change or ipsec_update
     support = firmware_support(profile, snapshot.firmware, unmeasured_operation=unmeasured_operation,
-                               model=support_model)
+                               model=support_model,
+                               operation="update" if ipsec_update and not unmeasured_change else None)
     key, op = request.key, request.op
     policy = platform == "fortios" and profile.table == fortios.POLICY_TABLE
     if key.casefold().startswith("netops-enroll-") and not enrollment_probe:
@@ -847,6 +852,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         raise Rejected(["operation %s is not enabled in the profile" % op])
     if not profile.key_pattern.fullmatch(key):
         raise Rejected(["key %r does not match %s" % (key, profile.key_pattern.pattern)])
+    if (platform, profile.table) == ("exos", exos_g44.STP_BINDING):
+        exos_g44.binding_scope(snapshot, key)
     requested_changes = request.changes
     if platform == "fortiadc" and profile.table == fortiadc_plan.management.INTERFACE:
         if isinstance(requested_changes.get("allowaccess"), str):
@@ -901,7 +908,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if key.casefold() in guarded:
         raise Rejected(["object %r is protected" % key],
                        reason_codes=["port_protected"] if
-                       (profile.table in PORT_TABLES or nxos_physical or nxos_link or eos_action or eos_l2_state or ios_port_action
+                       (profile.table in (*PORT_TABLES, exos_g44.STP_BINDING)
+                        or nxos_physical or nxos_link or eos_action or eos_l2_state or ios_port_action
                         or (ios_acl_state and profile.table == ios.ios_acl.BINDING))
                        else ["ios_acl_in_use"] if ios_acl_state else None)
     if platform == "exos" and profile.table == "vlan" and op == "create":
@@ -944,6 +952,9 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         fortios.protect_switch_port(key, entry, protected, action=bool(action), snapshot=snapshot,
                                    check_tagged=not defer_fortios_tagged_check)
     phase2 = platform == "fortios" and profile.table == fortios.PHASE2_TABLE
+    if phase2:
+        # the comments of a selector are kept as the device shows them: no create, update or undo writes them
+        fortios.phase2_kept(requested_changes)
     if phase2 and "copy-from" in requested_changes:
         if op != "create":
             raise fortios.ipsec_refused("copy-from is available when creating a Phase 2 selector")
@@ -1160,6 +1171,9 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                     after[name] = value
             if (platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE):
                 fortios.interface_role_after(key, before, after, changes, undo)
+            if phase2:
+                after = fortios.phase2_update_after(after)
+                fortios.phase2_update_checks(before, after, changes, undo)
             if platform == "junos" and profile.table == "vlan-membership":
                 junos.membership_target(before, after, undo)
             if platform in ios.PLATFORMS and profile.table in ios.POE_TABLES:
@@ -1247,6 +1261,10 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                 if platform in ios.PLATFORMS and profile.table in ios.POE_TABLES:
                     # one "power inline" line replaces the earlier one; the inverse writes the earlier line
                     commands, inverse = ios.render_poe(key, after), ios.render_poe(key, before)
+                if phase2:
+                    # PFS before the DH groups, which exist only while it is enabled, in both directions
+                    commands = fortios.phase2_update_lines(profile, key, before, after)
+                    inverse = fortios.phase2_update_lines(profile, key, after, before)
         elif op == "move":
             after = dict(before)
         else:
@@ -1689,7 +1707,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         fortios.check_cli_inverse(inverse)
     elif policy:
         fortios.rest_inverse(profile, op, key, inverse, "")
-    elif registered is not None:
+    elif registered is not None or (profile.table == fortios.PHASE2_TABLE and op == "update"):
         # the safeguard of this plan and of its opposite operation must render on 8.0.1+
         fortios.registered_rest_check(profile, op, key, commands, inverse)
     # a FortiSwitch one-shot action binds only the sections it decides on (fortios.ONESHOT_SECTIONS, 1.0.20): a
@@ -1811,7 +1829,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                  or (platform == "fortios" and fortios.referenced_subnet_change(snapshot, profile, op, key, before,
                                                                                 after)))
                 and platform != "exos"):
-            raise Rejected(["endpoint_impact is not supported for this platform, table or object"])
+            raise Rejected(["endpoint_impact is not supported for this platform, table or object"],
+                           reason_codes=["action_unsupported"])
         document["endpoint_impact"] = key if fortios_dhcp or registered_impact else request.endpoint_impact
         if registered_impact:
             document["prechecks"].append("Explicit endpoint impact accepted for %s %s: the service or the traffic it"

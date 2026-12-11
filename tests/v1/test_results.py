@@ -175,7 +175,8 @@ class AdminUnifiedAuditPaths(unittest.TestCase):
     def test_operator_supplies_state_configuration_to_exos_restore_and_maintenance(self):
         # 1.0.18 live test X440-E: exos-restore needed --config by hand, unlike preview and apply
         from netops import operator
-        for command in ("exos-restore", "exos-maintenance"):
+        # 1.0.21: the FortiOS restore takes the state configuration like the EXOS restore
+        for command in ("exos-restore", "exos-maintenance", "fortios-restore"):
             with self.subTest(command=command), patch("netops.operator.os.geteuid", return_value=0), \
                  patch("netops.operator.acquire_state", return_value=99), patch("netops.operator.demote"), \
                  patch("netops.operator._admin_audit_preflight"), patch("netops.operator.role_environment"), \

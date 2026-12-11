@@ -36,7 +36,7 @@ class DoctorIntegrationTest(unittest.TestCase):
             local = readiness.doctor(runtime, 'lab', local=True)
             self.assertFalse(calls)
             self.assertEqual(local['scope'], 'local')
-            self.assertFalse(local['local_ready'])  # no notification configured
+            self.assertFalse(local['local_ready'])  # no audit export configured
             self.assertFalse(local['ready'])
             default = readiness.doctor(runtime, 'lab')
             self.assertEqual(len(calls), 1)

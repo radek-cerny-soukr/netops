@@ -6,24 +6,26 @@ import hashlib
 import ipaddress
 import re
 
-from netops_admin import membership
+from netops_admin import endpoint_neighbors, membership
 from netops_admin.errors import Rejected
 
 LINK = "port-link"
 LAG = "sharing"
 STPD = "stpd"
 STP_PORT = "stpd-port"
+STP_BINDING = "stpd-vlan-port"
 PEER = "mlag-peer"
 BINDING = "mlag-port"
 JUMBO = "jumbo-frame-size"
 ELRP = "elrp"
-MODULE = {LINK: "vlan", LAG: "vlan", STPD: "stp", STP_PORT: "stp",
+MODULE = {LINK: "vlan", LAG: "vlan", STPD: "stp", STP_PORT: "stp", STP_BINDING: "stp",
           PEER: "vsm", BINDING: "vsm", JUMBO: "vlan", ELRP: "elrp"}
 TABLES = frozenset(MODULE)
 JUMBO_DEFAULT = "9216"
 STP_LINK_DEFAULT = "auto"
 PRIORITY_DEFAULT = "32768"
 PORT = membership.PORT_NUMBER
+STP_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 
 LINK_LINE = re.compile(
     r"configure ports (\S+) auto (on|off)(?: speed ([0-9]+))?(?: duplex (half|full))?"
@@ -34,20 +36,151 @@ def refuse(message, code="exos_link_scope"):
     raise Rejected([message], reason_codes=[code])
 
 
+def binding_refuse(message):
+    raise Rejected([message], reason_codes=["exos_stpd_binding_scope"])
+
+
 def _put(entry, name, value, command):
     if name in entry.attributes:
         entry.unsupported.append("line %d: repeated %s" % (command.line, name))
     entry.attributes[name] = value
 
 
-def _port_set(value, snapshot):
+def _inventory_ports(value, inventory):
     try:
-        found = membership.ports(value, snapshot.inventory)
+        found = membership.ports(value, inventory)
     except ValueError:
         refuse("a configured port list cannot be evaluated", "port_usage_unreadable")
-    if not found or (snapshot.inventory is not None and found - snapshot.inventory):
+    if not found or (inventory is not None and found - inventory):
         refuse("a configured port list does not match the switch inventory", "port_usage_unreadable")
     return found
+
+
+def _port_set(value, snapshot):
+    return _inventory_ports(value, snapshot.inventory)
+
+
+def _binding_tokens(tokens):
+    """Split an STPD add/delete command into its VLAN selector, port selector and encapsulation."""
+    tail = tokens[4:]
+    if tail[:1] == ("vlan",):
+        tail = tail[1:]
+    if len(tail) not in (3, 4) or tail[1] != "ports":
+        binding_refuse("an STPD VLAN binding command is ambiguous")
+    return tail[0], tail[2], tail[3] if len(tail) == 4 else None
+
+
+def _binding_command(tokens):
+    return tokens[:2] == ("configure", "stpd") and tokens[3:4] in (("add",), ("delete",))
+
+
+def _explicit_binding(snapshot, tokens):
+    vlan, selector, mode = _binding_tokens(tokens)
+    if tokens[3] != "add" or not STP_NAME.fullmatch(vlan) or selector.casefold() == "all":
+        return vlan, set(), None
+    return vlan, _port_set(selector, snapshot), mode
+
+
+def _binding_projection(snapshot, key, commands):
+    """Keep the other ports even when EXOS combines several into one configuration line."""
+    domain, vlan, port = key.split(":", 2)
+    kept, bindings, modes, tags = [], [], [], []
+    owned = other_membership = False
+    for command in commands:
+        t = command.tokens
+        if not command.upm_profile and len(t) >= 4:
+            if t[1] == "stpd" and _same(domain, t[2]):
+                if t[:2] == ("enable", "stpd") and t[3] == "auto-bind":
+                    other_membership = True
+                if _binding_command(t) and t[3] == "add":
+                    name, ports, mode = _explicit_binding(snapshot, t)
+                    if _same(vlan, name) and ports and mode:
+                        bindings.extend((other, mode) for other in ports - {port})
+                        owned |= port in ports and mode == "dot1d"
+                        continue
+                    other_membership = True
+                if t[:2] == ("configure", "stpd") and t[3:6] == ("ports", "mode", "dot1d") and len(t) == 7:
+                    modes.extend(_port_set(t[6], snapshot))
+                    continue
+                if t[:2] == ("configure", "stpd") and t[3] == "tag":
+                    tags.append(command)
+            if t[:2] == ("configure", "vlan") and t[3:5] == ("add", "ports"):
+                other_membership |= any(token == "stpd" and _same(domain, value) for token, value in zip(t[6:], t[7:]))
+        kept.append(command)
+    # EXOS prints the dot1d port mode beside the explicit binding. A mode line on a
+    # port without that binding must still participate in the rest check.
+    remaining = [other for other in modes if not owned or other != port]
+    tag = None
+    if not other_membership and not bindings:
+        # With one carrier binding EXOS derives the STPD tag from the VLAN.
+        # Removing the last binding removes that tag, and adding the first restores it.
+        vlan_entry = next((entry for name, entry in snapshot.vlans.items() if _same(vlan, name)), None)
+        tag = vlan_entry.attributes.get("tag") if vlan_entry is not None else None
+        expected = [(tag,)] if owned else []
+        if tag is None or [command.tokens[4:] for command in tags] != expected:
+            binding_refuse("the STPD tag does not match the reversible carrier VLAN binding")
+        kept = [command for command in kept if command not in tags]
+    return kept, (sorted(bindings), sorted(remaining)), tag
+
+
+def binding_scope(snapshot, key):
+    """Refuse a target whose current configuration cannot be represented by one inverse."""
+    complete(snapshot, STP_BINDING)
+    domain, vlan, port = key.split(":", 2)
+    if _same(domain, "s0") or _same(vlan, membership.DEFAULT_VLAN):
+        binding_refuse("the default STPD or VLAN is outside the explicit binding profile")
+    domains = [cmd.tokens[2] for cmd in snapshot.commands
+               if not cmd.upm_profile and cmd.tokens[:2] == ("create", "stpd") and len(cmd.tokens) == 3
+               and _same(cmd.tokens[2], domain)]
+    vlans, members, _descriptions = membership.model(snapshot)
+    names = {name.casefold() for values in members.get(port, {}).values() for name in values}
+    if domains != [domain] or not any(_same(vlan, name) for name in vlans) or vlan.casefold() not in names:
+        binding_refuse("the named STPD and VLAN must exist and the port must already belong to the VLAN")
+
+    matches = mode_lines = 0
+    for command in snapshot.commands:
+        t = command.tokens
+        if command.upm_profile:
+            continue
+        if t[:2] in (("enable", "stpd"), ("disable", "stpd")) and t[3:4] == ("auto-bind",):
+            auto = {name.casefold() for value in t[5:] for name in value.split(",")}
+            if (vlan.casefold() in auto or (_same(domain, t[2]) and names & auto)
+                    or (_same(domain, t[2]) and (t[4:5] != ("vlan",)
+                        or not auto or any(not STP_NAME.fullmatch(name) for name in auto)))):
+                binding_refuse("the binding overlaps automatic STPD membership")
+        if (t[:2] == ("configure", "vlan") and t[3:5] == ("add", "ports")
+                and _same(vlan, t[2]) and "stpd" in t[6:] and port in _port_set(t[5], snapshot)):
+            binding_refuse("the VLAN configuration also specifies an STPD binding")
+        if _binding_command(t):
+            name, selector, mode = _binding_tokens(t)
+            same_domain, same_vlan = _same(domain, t[2]), _same(vlan, name)
+            if not (same_domain or same_vlan):
+                if mode == "dot1d" and ((selector.casefold() == "all" and name.casefold() in names)
+                        or (selector.casefold() != "all" and port in _port_set(selector, snapshot))):
+                    binding_refuse("another STPD uses dot1d on the selected port")
+                continue
+            if selector.casefold() == "all" and not same_vlan and name.casefold() not in names:
+                continue
+            if not STP_NAME.fullmatch(name) or selector.casefold() == "all":
+                binding_refuse("a binding in the selected STPD or VLAN uses a shared selector")
+            if port not in _port_set(selector, snapshot):
+                continue
+            if not (same_domain and same_vlan and t[3] == "add" and mode == "dot1d"):
+                binding_refuse("the port has an overlapping or unsupported STPD binding")
+            matches += 1
+        if (t[1:2] == ("stpd",) and t[3:4] == ("ports",) and _same(domain, t[2])):
+            if len(t) < 6:
+                binding_refuse("the STPD port settings are incomplete")
+            if t[-2:-1] == ("recovery-timeout",) and "bpdu-restrict" in t[4:-2]:
+                t = t[:-2]
+            selector = t[-2] if t[-1] == "bpdu-restrict" and t[4] == "edge-safeguard" else t[-1]
+            if port not in _port_set(selector, snapshot):
+                continue
+            if t[:2] != ("configure", "stpd") or t[4:6] != ("mode", "dot1d") or len(t) != 7:
+                binding_refuse("removing this binding could discard existing STPD port settings")
+            mode_lines += 1
+    if matches > 1 or mode_lines > matches:
+        binding_refuse("the explicit STPD port binding is ambiguous")
 
 
 def _record(snapshot, table, command):
@@ -106,6 +239,9 @@ def _record(snapshot, table, command):
             return [(t[2], {})]
         if t[:2] == ("configure", "stpd") and len(t) >= 5 and t[3] == "priority":
             return [(t[2], {"priority": t[4]} if t[5:] in ((), ("extended-system-id", "0")) else None)]
+    if table == STP_BINDING and _binding_command(t):
+        vlan, ports, mode = _explicit_binding(snapshot, t)
+        return [(f"{t[2]}:{vlan}:{port}", {"mode": mode} if mode else None) for port in ports]
     if table == STP_PORT and t[:2] == ("configure", "stpd") and t[3:4] == ("ports",) and len(t) >= 7:
         field, value, port_list = t[4:7]
         if field in ("link-type", "cost", "edge-safeguard", "bpdu-restrict"):
@@ -207,7 +343,10 @@ def lag_memberships(snapshot, scope, members, require_default):
 
 
 def rest_digest(snapshot, table, key, commands, scope=(), expected=None, require_default=True):
-    if table == LAG and scope:
+    if table == STP_BINDING:
+        kept, bindings, _tag = _binding_projection(snapshot, key, commands)
+        body = repr(([command.text for command in kept], bindings))
+    elif table == LAG and scope:
         physical = lag_members(expected) - {key}
         modes = lag_memberships(snapshot, scope, physical, require_default)
         # The master and free members must return to Default on detach. The engine
@@ -353,6 +492,12 @@ def render(table, key, before, after):
         return ["configure stpd %s priority %s" % (key, after.get("priority", PRIORITY_DEFAULT))]
     if table == STP_PORT:
         return _stp_port(key, before, after)
+    if table == STP_BINDING:
+        domain, vlan, port = key.split(":", 2)
+        prefix = f"configure stpd {domain}"
+        if after is None:
+            return [f"{prefix} delete vlan {vlan} ports {port}"]
+        return [f"{prefix} add vlan {vlan} ports {port} dot1d"]
     if table == BINDING:
         return ([f"disable mlag port {key}"] if before is not None else []) + (
             [_bind(key, after)] if after is not None else [])
@@ -374,6 +519,8 @@ def port_scope(snapshot, table, key, before, after, entry_class):
         scope = lag_members(before) | lag_members(after)
     elif table == STP_PORT:
         scope = {key.split(":", 1)[1]}
+    elif table == STP_BINDING:
+        scope = {key.split(":", 2)[2]}
     elif table == JUMBO:
         scope = set().union(*(_port_set(cmd.tokens[3], snapshot) for cmd in snapshot.commands
                               if not cmd.upm_profile and cmd.tokens[:3] == ("enable", "jumbo-frame", "ports")))
@@ -397,7 +544,7 @@ def port_scope(snapshot, table, key, before, after, entry_class):
             scope.update(port for port, modes in members.items()
                          if links.intersection(modes["tagged"] | modes["untagged"]))
     groups = membership.lag_groups(snapshot)
-    if table in (LINK, STP_PORT) and any(scope & group for group in groups):
+    if table in (LINK, STP_PORT, STP_BINDING) and any(scope & group for group in groups):
         refuse("the port is already a member of a LAG", "port_lag_member")
     if table == BINDING:
         if any(key in group and key not in entries(snapshot, LAG, entry_class) for group in groups):
@@ -456,6 +603,10 @@ def validate(snapshot, table, key, before, after, protected, entry_class):
     vlans = {name.casefold() for port in scope for names in members.get(port, {}).values() for name in names}
     if table == STPD:
         vlans = stpd_scope_vlans(snapshot, key, vlans)
+    if table == STP_BINDING:
+        domain, vlan, _port = key.casefold().split(":", 2)
+        if guarded.intersection((domain, vlan)):
+            refuse("the STPD or VLAN is protected", "port_protected")
     if guarded.intersection({key.casefold(), *scope, *vlans}) or "mgmt" in vlans:
         refuse("the change affects a protected port, VLAN or object", "port_protected")
 
@@ -531,9 +682,20 @@ def validate(snapshot, table, key, before, after, protected, entry_class):
 
 
 def prediction(snapshot, table, key, state, before):
-    kept = [command for command in snapshot.commands if not _owned(snapshot, table, key, command)]
+    kept = (snapshot.commands if table == STP_BINDING
+            else [command for command in snapshot.commands if not _owned(snapshot, table, key, command)])
     added = []
-    if table == LINK:
+    if table == STP_BINDING:
+        domain, vlan, port = key.split(":", 2)
+        kept, (bindings, modes), tag = _binding_projection(snapshot, key, snapshot.commands)
+        added = [f"configure stpd {domain} add vlan {vlan} ports {other} {mode}" for other, mode in bindings]
+        added.extend(f"configure stpd {domain} ports mode dot1d {other}" for other in modes)
+        if state is not None:
+            added.extend(render(table, key, None, state))
+            added.append(f"configure stpd {domain} ports mode dot1d {port}")
+            if tag is not None:
+                added.append(f"configure stpd {domain} tag {tag}")
+    elif table == LINK:
         jumbo = set()
         retained = []
         for command in kept:
@@ -764,7 +926,7 @@ def elrp_readback(text, key, inventory):
     return {"ports": " ".join(sorted(ports)), "interval": interval, "action": row[8]}
 
 
-def stpd_ports(text, key, snapshot):
+def stpd_ports(text, key, inventory):
     headline = rf"^Stpd:[ \t]+{re.escape(key)}[ \t]+Stp:[ \t]+\S+[ \t]+Number of Ports:[ \t]+(\d+)"
     count = re.findall(headline, text, re.M)
     values = re.findall(r"^Ports:[ \t]+(.*)$", text, re.M)
@@ -775,7 +937,56 @@ def stpd_ports(text, key, snapshot):
         return set()
     if not values:
         read_error("the STP domain output does not identify its ports")
-    ports = _port_set(values[0].strip(), snapshot)
+    ports = _inventory_ports(values[0].strip(), inventory)
     if len(ports) != total:
         read_error("the STP domain ports do not match their reported count")
     return ports
+
+
+_STP_PORT_HEADER = "Port Mode State Cost Flags Priority Port ID Designated Bridge".split()
+_STP_PORT_MODES = {"802.1D", "EMISTP", "PVST+", "PVST-PLUS"}
+
+
+def binding_port_mode(domain_text, ports_text, key, inventory):
+    domain, vlan, port = key.split(":", 2)
+    if endpoint_neighbors.PAGED.search(domain_text) or endpoint_neighbors.PAGED.search(ports_text):
+        read_error("the STPD port inventory is paginated")
+    ports = stpd_ports(domain_text, domain, inventory)
+    mode = re.findall(r"^Operational Mode:[ \t]+(\S+)[ \t]+Default Binding Mode:", domain_text, re.M)
+    auto = re.findall(r"^Auto-bind Vlans:[ \t]+([^\n]+)", domain_text, re.M)
+    if len(mode) != 1 or len(auto) != 1:
+        read_error("the STPD mode and automatic VLAN membership are incomplete")
+    if mode[0].casefold() not in ("802.1d", "802.1w"):
+        binding_refuse("this STPD mode can change membership in another STPD")
+    if vlan.casefold() in re.split(r"[,\s]+", auto[0].casefold()):
+        binding_refuse("the VLAN is automatically bound to this STPD")
+
+    lines = [line.split() for line in ports_text.splitlines() if line.strip()]
+    if not lines or lines[0] != _STP_PORT_HEADER:
+        read_error("the STPD port table header is missing")
+    # EXOS can return just the header for a domain with zero ports. The domain
+    # read must independently report zero before this proves absence.
+    if len(lines) == 1 and not ports:
+        return None
+    markers = [index for index, row in enumerate(lines) if row[:2] == ["Total", "Ports:"]]
+    if len(markers) != 1 or lines[markers[0]] != ["Total", "Ports:", str(len(ports))]:
+        read_error("the STPD port table total is incomplete or inconsistent")
+    rows = lines[1:markers[0]]
+    if (len(rows) != len(ports) or {row[0] for row in rows} != ports
+            or any(len(row) != 8 or row[1].upper() not in _STP_PORT_MODES for row in rows)):
+        read_error("the STPD port rows are ambiguous or differ from the domain inventory")
+    return next((row[1].upper() for row in rows if row[0] == port), None)
+
+
+def binding_readback(detail, key, mode):
+    domain, vlan, port = key.split(":", 2)
+    identity = re.findall(r"^Stpd:[ \t]+(\S+)[ \t]+Port:[ \t]+(\S+)[ \t]+", detail, re.M)
+    modes = re.findall(r"^Port Mode[ \t]+:[ \t]+(\S+)[ \t]+Port Role", detail, re.M)
+    vlans = re.findall(r"^Participating Vlans:[ \t]+([^\n]+)", detail, re.M)
+    if (endpoint_neighbors.PAGED.search(detail) or len(identity) != 1
+            or (identity[0][0].casefold(), identity[0][1]) != (domain.casefold(), port)
+            or len(modes) != 1 or len(vlans) != 1):
+        read_error("the STPD port encapsulation or participating VLANs could not be established")
+    if mode != "802.1D" or modes[0].upper() != mode or not _same(vlans[0].strip(), vlan):
+        binding_refuse("the operational port has an unexpected encapsulation or participating VLAN")
+    return {"mode": "dot1d"}

@@ -1,0 +1,3 @@
+fortilink
+  IP		MAC-Address		Hostname            VCI                 SSID                AP                  SERVER-ID           Expiry
+  198.51.100.2	00:00:5e:00:53:03	S000SSSS00000001    FortiSwitch-108E                                            2                   Tue Dec 15 12:44:57 2026

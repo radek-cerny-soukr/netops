@@ -543,7 +543,7 @@ def _prepare_delegated_profiles(directory, profiles):
     sync_directory(directory)
 
 
-def _delegation_document(settings, owner_token):
+def _delegation_document(settings, owner_token, read_token=None):
     from .auditor_delegation import Grant, NAME, TOKEN, digest
 
     if not isinstance(settings, dict) or set(settings) != {"profiles", "callers"}:
@@ -561,7 +561,7 @@ def _delegation_document(settings, owner_token):
         token = caller["token"]
         grant = Grant(name, caller["profile"], caller["collect"])
         if (grant.profile not in profiles or not isinstance(token, str)
-                or not TOKEN.fullmatch(token) or token == owner_token):
+                or not TOKEN.fullmatch(token) or token in (owner_token, read_token)):
             raise ValueError("Invalid caller profile or token")
         key = digest(token.encode("ascii"))
         if key in grants:
@@ -583,8 +583,9 @@ def configure_auditor_delegation():
             raise _configuration_message("size")
         role = STATE / "gateway"
         owner_token = read_private(role / "token", 256, UIDS["gateway"]).decode().strip()
+        from .access_tokens import read_token
         try:
-            profiles, grants = _delegation_document(_configuration_document(raw), owner_token)
+            profiles, grants = _delegation_document(_configuration_document(raw), owner_token, read_token(STATE))
         except ValueError:
             raise RoleConfigurationError("Invalid Auditor delegation profiles, grants or tokens") from None
         child = os.fork()
@@ -976,7 +977,8 @@ def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
         from netops_admin.cli import main
         state_commands = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",
                           "pool-member", "pool-member-add", "pool-member-remove", "certificate-import",
-                          "restore-lab-measurement-state", "exos-restore", "exos-maintenance", "port-bounce", "poe-cycle"}
+                          "restore-lab-measurement-state", "exos-restore", "exos-maintenance", "port-bounce", "poe-cycle",
+                          "fortios-restore"}
         if arguments and arguments[0] in state_commands:
             arguments = [arguments[0], "--config", str(STATE / role / "config.json"), *arguments[1:]]
         return main(arguments, require_export=False)

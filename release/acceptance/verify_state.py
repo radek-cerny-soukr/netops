@@ -37,6 +37,9 @@ PLACEHOLDER_REASON = re.compile(r"\bTODO\(")
 CONNECTION = "connection"
 # Metadata shared by successful tool replies, including tools outside the upgrade smoke sample.
 SUCCESSFUL_RESPONSES = "successful_responses"
+# Admin write profiles a release adds behind the existing Admin tools (documentation for the review: platform/profile
+# -> object); they change no served tool definition and excuse no difference of tools/list or of a response.
+ADMIN_PROFILES = "admin_profiles"
 # The CA lifetime lines that `netops connection` prints last (`ca_notice` of src/netops/certificates.py, the same
 # text in 1.0.13 and 1.0.14): only these lines carry the remaining days and are left out of the comparison.
 CA_ROTATE_HINT = "stop the instance, run `docker compose run --rm netops ca rotate`, export the new CA and update every client"
@@ -209,13 +212,19 @@ def load_api_changes(path, env):
     except ValueError as error:
         return [], ["declaration is not JSON: %s" % error], info
     if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {
-            "from", "to", "changes", CONNECTION, "source_registrations", SUCCESSFUL_RESPONSES} \
+            "from", "to", "changes", CONNECTION, "source_registrations", SUCCESSFUL_RESPONSES, ADMIN_PROFILES} \
             or not isinstance(doc["changes"], list):
         return [], ["declaration requires from, to, changes (list) and permits %s (list), "
-                    "source_registrations (object) and %s (object)" % (CONNECTION, SUCCESSFUL_RESPONSES)], info
+                    "source_registrations (object), %s (object) and %s (object)" % (
+                        CONNECTION, SUCCESSFUL_RESPONSES, ADMIN_PROFILES)], info
     problems = connection_declaration_problems(doc.get(CONNECTION, []))
     if not isinstance(doc.get("source_registrations", {}), dict):
         problems.append("source_registrations must be an object")
+    profiles = doc.get(ADMIN_PROFILES, {})
+    if not isinstance(profiles, dict) or not all(
+            isinstance(name, str) and re.fullmatch(r"[a-z0-9-]+/[a-z0-9-]+", name) and isinstance(entry, dict) and entry
+            for name, entry in profiles.items()):
+        problems.append("%s must map platform/profile to a non-empty object" % ADMIN_PROFILES)
     if (doc["from"], doc["to"]) != (env["FROM_VERSION"], env["TO_VERSION"]):
         problems.append("declaration is for %s -> %s, not %s -> %s" % (doc["from"], doc["to"], env["FROM_VERSION"], env["TO_VERSION"]))
     items, seen = [], set()

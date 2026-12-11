@@ -13,7 +13,8 @@ from .fhrp import (  # noqa: F401
     xe_redact_fhrp, xe_tracking,
 )
 from .fortiextender import (  # noqa: F401
-    EXTENDER_MODEM_QUERY, _MODEM_SIGNAL_FIELDS, fortiextender_modem_status,
+    EXTENDER_FIRMWARE_QUERY, EXTENDER_MODEM_QUERY, _MODEM_SIGNAL_FIELDS, fortiextender_firmware,
+    fortiextender_modem_status,
 )
 from .log_cisco import (  # noqa: F401
     EOS_SEVERITIES, _EOS_LOG_INTERFACE, _EOS_LOG_LINE, _EOS_LOG_LOCAL_FIELDS, _EOS_LOG_TAG, _HELPER_NOTE,

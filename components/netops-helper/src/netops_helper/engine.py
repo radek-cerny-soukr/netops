@@ -703,9 +703,11 @@ def _fortinet_needs_refusal_text(platform, command):
         return command in fortiadc_diagnostics.INTERFACE_EXEC_WORDS or command == "diagnose netlink neighbor6 list"
     # A managed switch without PSE ports answers its PoE summary with `switch:<serial> is not PoE capable`
     # before the refusal line (FortiOS 7.6.8); the overview reports that as not applicable.
+    # A FortiExtender read names its cause before the refusal line, for example a missing modem ID (8.0.3).
     return command.startswith(("diagnose wireless-controller ", "diagnose switch-controller switch-info mclag ",
                                "diagnose switch-controller switch-info poe summary ",
-                               "get router info bgp neighbors ", "get router info6 bgp neighbors "))
+                               "get router info bgp neighbors ", "get router info6 bgp neighbors ",
+                               "get extender modem-status ", "get extender sys-info "))
 
 
 def _fortinet_exec(auth, platform, command, stdout_consumer=None):
@@ -2636,6 +2638,8 @@ def _ssh_read_page(
     device_log = is_log_query(normalized, query)
     ruckus_settings = _label_preserving_ssh_read(normalized, query)
     extender_modem = normalized == "fortinet" and query == health_rules.EXTENDER_MODEM_QUERY
+    extender_firmware = normalized == "fortinet" and query == health_rules.EXTENDER_FIRMWARE_QUERY
+    extender = extender_modem or extender_firmware
     fortios_monitor = normalized == "fortinet" and query in fortios_monitoring.QUERIES
     empty_allowed = fortios_monitor or entry is not None and entry.empty_allowed
     nxos_overlay = normalized == "cisco_nxos" and query in NXOS_OVERLAY_QUERIES
@@ -2721,7 +2725,7 @@ def _ssh_read_page(
                     holder["exos_model"] = True
                 if xe_detail:
                     holder["xe_detail"] = True
-                if extender_modem or normalized == "fortinet" and query in FORTIOS_IPSEC_KEY_QUERIES:
+                if extender or normalized == "fortinet" and query in FORTIOS_IPSEC_KEY_QUERIES:
                     holder["fortios_firmware"] = True
                 if ios_security:
                     holder["ios_security_read"] = True
@@ -2764,12 +2768,15 @@ def _ssh_read_page(
                             "model": identity["model"], "tested_versions": [],
                             "message": "Cisco's published hardware QFP samples do not identify a tested IOS XE release.",
                         }))
-                    if extender_modem and (identity := holder.get("fortios_identity")) is not None:
+                    if extender and (identity := holder.get("fortios_identity")) is not None:
                         from netops_core import tested
 
                         model, version, build = identity
+                        # Measured live on a FortiGate-80F with FortiOS 8.0.3 build0253 and two FortiExtender 101F.
+                        measured = (("FortiGate-80F", "8.0.3 build0253"),)
                         labels.update(_firmware_fields(tested.support(
-                            "FortiOS", f"{version} build{build}", ("5.4 (Fortinet CLI fixture, build unspecified)",),
+                            "FortiOS", f"{version} build{build}",
+                            (("5.4 (Fortinet CLI fixture, build unspecified)",) if extender_modem else ()) + measured,
                             model=model, function=query)))
                     elif "fortios_identity" in holder:
                         from .fortios_diagnostics import fortios_support
@@ -2854,7 +2861,7 @@ def _ssh_read_page(
                 **({"complete": False} if adc_interface_read or xe_probe or xe_logs_or_details or nxos_operational or exos_log else {}),
                 **(labels if xe_probe or xe_logs_or_details else {}),
                 **({"status": status} if status else {}),
-                **({"status": "incomplete", "complete": False} if extender_modem else {}),
+                **({"status": "incomplete", "complete": False} if extender else {}),
             }
         if normalized == "fortinet" and query == "sdwan_health" and rc in (0, None) and not holder.get("unexpected_stderr"):
             from .triage_health import SDWAN_NOT_RUNNING
@@ -2888,21 +2895,35 @@ def _ssh_read_page(
                 count = wifi_parse.fortios_wtp_count(body, vdom)
                 if count is not None:
                     labels.update(status="ok" if count else "empty", access_point_count=count)
-        if extender_modem:
-            # The modem result carries the device fields in its structured response.
+        if extender:
+            # The extender results carry the device fields in their structured response.
+            from .fortiextender import refusal_hint
+
             body = strip_terminal_controls(output)
             refused = rc not in (0, None) or _cli_refused(normalized, body, command=command)
+            hint = refusal_hint(body) if refused else None
             safe = "" if refused else redact_log_secrets(body, _redaction_secret_forms(auth))
-            summary = health_rules.fortiextender_modem_status(safe)
-            return {
+            result = {
                 "ok": not refused, "target": auth.alias, "platform": normalized, "query": query,
                 "transport": transport, "rc": rc, "pagination_source": "fresh", **labels, **_page_text("", 0, max_bytes),
-                "status": summary["status"], "complete": summary["complete"],
-                "fortiextender_modem": {"modems": summary["modems"],
-                                       "identifiers_redacted": summary["identifiers_redacted"]},
-                **({"error_code": "device_cli_error", "error": "The FortiExtender modem query was refused"}
-                   if refused else {}),
             }
+            if extender_modem:
+                summary = health_rules.fortiextender_modem_status(safe)
+                result["fortiextender_modem"] = {"modems": summary["modems"],
+                                                 "identifiers_redacted": summary["identifiers_redacted"]}
+                label = "modem"
+            else:
+                summary = health_rules.fortiextender_firmware(safe, parameters["serial"])
+                result["fortiextender_firmware"] = {**summary["firmware"], "identity_check": summary["identity_check"]}
+                label = "firmware"
+                if not refused and summary["identity_check"] == "model-mismatch":
+                    result.update(ok=False, error_code="identity_mismatch",
+                                  error="The firmware image names another FortiExtender model than the serial number")
+            result.update(status=summary["status"], complete=summary["complete"])
+            if refused:
+                result.update(error_code="device_cli_error",
+                              error=f"The FortiExtender {label} query was refused" + (f": {hint}" if hint else ""))
+            return result
         if fortios_monitor:
             body = strip_terminal_controls(output)
             state = normalization.output_status(body, rc=rc, profile=normalized, command=command)

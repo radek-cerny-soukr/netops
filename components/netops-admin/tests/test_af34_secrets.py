@@ -155,7 +155,8 @@ def test_the_af34_tables_are_registered_with_the_expected_measurements(lab):
     for table, secret in expected.items():
         item = fortios_tables.hooks(table)
         assert item is not None and item.changeset_step is False and item.secret_attrs == secret
-        assert item.rest_verified == frozenset()  # 8.0.1+: safeguard_no_rest_inverse
+        # 8.0.1+: safeguard_no_rest_inverse, except the Phase 1 update (REST PUT, 1.0.21)
+        assert item.rest_verified == (frozenset({"update"}) if table == PHASE1 else frozenset())
         profile = loaded[("fortios", table)]
         assert profile.measured is (table != VAP)
         assert tuple(record.operations for record in profile.measured_evidence) == (
@@ -447,14 +448,15 @@ def test_on_8_0_2_every_operation_of_the_gateway_is_refused_before_any_write(lab
 
 # ---- Restore an omitted secret or a removed object ----
 
-def test_an_update_of_comments_and_its_undo_never_carry_the_secret_and_renew_the_identity(lab, tmp_path):
+def test_an_update_of_the_dh_groups_and_its_undo_never_carry_the_secret_and_renew_the_identity(lab, tmp_path):
+    # 1.0.21: a gateway update changes only proposal and dhgrp (comments are refused, test_fortios_ipsec_update)
     runtime = lab()
     _preview, record = created(runtime)
     device = runtime.lab.device
     cipher = device.tables[PHASE1].objects[GATEWAY]["attrs"]["psksecret"]
-    preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"comments": "AF3 updated gateway"}))
+    preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"}))
     assert preview["result"] == "ready", preview
-    updated = execute.apply(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"comments": "AF3 updated gateway"}),
+    updated = execute.apply(runtime, "lab", ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"}),
                             expected_plan_sha256=preview["plan_sha256"])
     assert updated["result"] == "confirmed", steps(updated)
     plan = updated["plan"]
@@ -463,10 +465,10 @@ def test_an_update_of_comments_and_its_undo_never_carry_the_secret_and_renew_the
     assert runtime.lab.device.tables[PHASE1].objects[GATEWAY]["attrs"]["psksecret"] == cipher
     versions = runtime.store.operation(record["change_id"])["identity"]["versions"]
     assert [item["change_id"] for item in versions] == [record["change_id"], updated["change_id"]]
-    assert versions[-1]["state"]["comments"] == "AF3 updated gateway"
-    back = execute.preview_undo(runtime, updated["change_id"], "return the comment", issue=True)
+    assert versions[-1]["state"]["dhgrp"] == "21"
+    back = execute.preview_undo(runtime, updated["change_id"], "return the DH groups", issue=True)
     assert back["result"] == "ready", back
-    returned = execute.undo(runtime, updated["change_id"], "return the comment", back["plan_sha256"])
+    returned = execute.undo(runtime, updated["change_id"], "return the DH groups", back["plan_sha256"])
     assert returned["result"] == "confirmed", steps(returned)
     for ordinary in (updated, returned):
         assert ordinary["plan"]["safeguard_id"] == ordinary["change_id"]

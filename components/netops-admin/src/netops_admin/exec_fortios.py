@@ -68,7 +68,8 @@ def accounts_check(access, device, snapshot_text, *, tag_key=None):
     elif visible != expected:
         parts = [label + ": " + ", ".join(names) for label, names in
                  (("not configured", sorted(visible - expected)), ("not visible", missing)) if names]
-        raise Rejected(["the write account sees other administrators than the configured ones: " + "; ".join(parts)])
+        raise Rejected(["the write account sees other administrators than the configured ones: " + "; ".join(parts)],
+                       reason_codes=["accounts_inventory_mismatch"])
     # The fingerprint covers the entire visible inventory, including accounts outside the write scope.
     return account_fingerprints(table, snapshot_text, tag_key=tag_key, raw_table=raw_table)
 
@@ -613,7 +614,20 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, preview_details=No
             _request(plan, device)
         except Rejected as exc:
             reasons.extend(exc.reasons)
+        if log_guarded(plan):
+            exposed = (fortios.safeguard_log_exposure_text(snapshot_text) if snapshot_text
+                       else ["the configuration that shows the log exports and the log readers was not read"])
+            if exposed:
+                raise Rejected(reasons + ["the webhook safeguard token would reach the FortiOS event log or the"
+                                          " automation action outside its owners: " + "; ".join(exposed)],
+                               reason_codes=[fortios.LOG_EXPOSED])
     return reasons
+
+
+def log_guarded(plan) -> bool:
+    """The webhook safeguard of this plan needs restricted access to the event log and its exports (the IPsec
+    tables): the check runs before the safeguard is installed, and the record names the check and the revocation."""
+    return _webhook(plan) and not plan.get("oneshot") and plan.get("table") in fortios.LOG_GUARDED_TABLES
 
 
 WRITE_BUDGET_SECONDS = 20

@@ -44,7 +44,8 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 | `switch_poe_unit_temperature` | `diagnose switch-controller switch-info poe summary {managed_switch}` | `managed_switches.managed_switch_serial` | normal | F-FORTILINK-POE-TEMPERATURE |
 | `syslog_delivery_stats` | `diagnose test application syslogd 4` | none | high-volume | F-LOGGING-SYSLOG-STATS |
 | `wifi_client_signal` | `diagnose wireless-controller wlac -d sta {mac}` | `wireless_clients.fortios_station_mac` | normal | F-WIFI-STA-SIGNAL, F-WIFI-WLAC-76 |
-| `extender_modem_status` | `get extender modem-status {serial}` | `literal.fortios_extender_serial` | normal | F-FEX-MODEM-80 |
+| `extender_modem_status` | `get extender modem-status {serial} {modem}` | `modem -> literal.fortios_extender_modem, serial -> literal.fortios_extender_serial` | normal | F-FEX-MODEM-80 |
+| `extender_firmware` | `get extender sys-info {serial}` | `literal.fortios_extender_serial` | normal | F-FEX-SYSINFO-723 |
 | `route_cache` | `diagnose ip rtcache list` | none | high-volume | F-CLI-768, F-CLI-802 |
 | `ospf_database_brief_ipv4` | `get router info ospf database brief` | none | high-volume | F-ADMIN-CHEAT-768, F-CHEAT-76, F-CHEAT-802 |
 | `ospf_database_ipv6` | `get router info6 ospf database` | none | high-volume | F-ADMIN-CHEAT-768, F-CHEAT-76, F-CHEAT-802 |
@@ -62,6 +63,7 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 | `config_error_log` | `diagnose debug config-error-log read` | none | normal | F-DEBUG-80 |
 | `dhcp_leases` | `execute dhcp lease-list {interface}` | `interfaces.fortios_interface` | high-volume | F-CLI-768, F-CLI-802 |
 | `dhcp_leases_all` | `execute dhcp lease-list` | none | high-volume | F-CLI-768, F-CLI-802 |
+| `dhcp_reservations` | `show system dhcp server` | none | high-volume | F-CONFIG-SYSTEM-DHCP-SERVER-769 |
 | `physical_interfaces` | `get system interface physical` | none | high-volume | F-CLI-76, F-CLI-80, F-CLI-802, F-CHEAT-76, F-CHEAT-80, F-CHEAT-802 |
 | `system_interfaces` | `get system interface` | none | high-volume | F-CLI-76, F-CLI-80, F-CLI-802 |
 | `interface_details` | `diagnose netlink interface list {interface}` | `interfaces.fortios_interface` | normal | F-DIAG-INDEX-76, F-CLI-76, F-CLI-80, F-CLI-802, F-NETLINK-INTERFACE-80, F-CONFIG-SYSTEM-INTERFACE-80, F-TEXT-STRINGS-80, F-INTERFACE-SETTINGS-80, F-NIC-ADMIN-76, F-NIC-ADMIN-80, F-IPSEC-ALIAS-80 |
@@ -156,6 +158,17 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 | `ips_anomaly_status` | `diagnose ips anomaly status` | none | normal | F-CLI-80, F-CLI-802 |
 | `av_outbreak_stats` | `diagnose antivirus outbreak-prevention statistics list` | none | normal | F-CLI-80, F-CLI-802 |
 
+### DHCP server reservations
+
+`dhcp_reservations` runs `show system dhcp server` in the VDOM of the session and returns only projected JSON
+records: one per server (ID, interface, status, netmask, gateway, IP and exclude ranges, number of reservations) and
+one per MAC reservation (ID, IP, MAC, action, description). The configuration text is not returned. Defaults that
+`show` does not print are taken from F-CONFIG-SYSTEM-DHCP-SERVER-769. A reservation of another type (option 82), an
+unknown reservation field or a reply without its closing `end` is reported as incomplete and the affected entry is
+left out. A read-only profile with `netgrp read` and `cli-show` ran the command on a FortiGate-60F with FortiOS 7.6.9
+build3752 (VDOM mode disabled); multi-VDOM use follows the shared VDOM context check and was not measured live. Leases
+(`dhcp_leases`, `dhcp_leases_all`) and the ARP table (`arp_table`) stay separate queries.
+
 ### FortiOS query grammar and permissions
 
 The FortiOS 8.0.0 catalogue entries ntp_status, system_top, autoupdate_status, autoupdate_versions, sslvpn_sessions, sslvpn_statistics, firewall_auth_users, ips_filter_status, ips_anomaly_status and av_outbreak_stats use the exact listed vendor CLI grammar. Configure only the permissions required by enabled reads and independently deny full configuration export and mutation. A chapter in another firmware reference does not establish compatibility with that build or account.
@@ -247,7 +260,8 @@ The [FortiOS 7.4.4 physical interface guide](https://docs.fortinet.com/document/
 | F-FSW-DEVICE-DETECTION-760 | FortiSwitch 7.6.0 FortiLink Guide: Enabling network-assisted device detection (lists detected devices with `diagnose user device list`; measured on FortiOS 8.0.2 build0251 with a read-only account, 2026-11-17) | `user_devices` | https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801195 |
 | F-SDWAN-80 | FortiOS 8.0.0 Administration Guide: Dynamic application steering with lowest cost and best quality strategies | `sdwan_health` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/80739/dynamic-application-steering-with-lowest-cost-and-best-quality-strategies |
 | F-HA-CHECKSUM-80 | FortiOS 8.0.0 Administration Guide: Check HA synchronization status | `ha_checksum`, `ha_status` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/63913/check-ha-synchronization-status |
-| F-FEX-MODEM-80 | FortiOS 8.0.0 Administration Guide: Adding a FortiExtender | `extender_modem_status` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/78353/adding-a-fortiextender |
+| F-FEX-MODEM-80 | FortiOS 8.0.0 Administration Guide: Adding a FortiExtender (the example passes the modem ID after the serial number) | `extender_modem_status` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/78353/adding-a-fortiextender |
+| F-FEX-SYSINFO-723 | FortiOS 7.2.3 CLI Reference: extender sys-info (`<sn>`, FortiExtender serial number; measured as `get extender sys-info <serial>` on FortiOS 8.0.3 build0253 with FortiExtender 101F 8.0.1 build058, 2026-12-10) | `extender_firmware` | https://docs.fortinet.com/document/fortigate/7.2.3/cli-reference/673620 |
 | F-HA-76 | FortiOS 7.6.4 Administration Guide: HA | `ha_status`, `ha_checksum`, `ha_history` | https://docs.fortinet.com/document/fortigate/7.6.4/administration-guide/587596/ha |
 | F-IPSEC-80 | FortiOS 8.0.0 `diagnose vpn ipsec` CLI reference | `ipsec_summary`, `ipsec_status`; detailed-list exclusion boundary | https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/147967969/diagnose-vpn-ipsec |
 | F-IPSEC-ALIAS-80 | FortiOS 8.0.0 New Features: Display interface and tunnel alias in various diagnose and get commands | `ipsec_summary`, `ike_gateway_detail`, `ipsec_tunnel_detail` (both `diagnose` commands with `name`); output-shape caution | https://docs.fortinet.com/document/fortigate/8.0.0/new-features/797408/display-interface-and-tunnel-alias-in-various-diagnose-and-get-commands |
@@ -256,6 +270,7 @@ The [FortiOS 7.4.4 physical interface guide](https://docs.fortinet.com/document/
 | F-BGP-76 | FortiOS 7.6.4 Administration Guide: Troubleshooting BGP | `bgp_summary`, `ipv6_bgp_summary` | https://docs.fortinet.com/document/fortigate/7.6.4/administration-guide/55339/troubleshooting-bgp |
 | F-BGP-80 | FortiOS 8.0.0 Administration Guide: Graceful BGP shutdown | `bgp_summary`, `ipv6_bgp_summary`; BGP feature context | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/86434 |
 | F-NETLINK-INTERFACE-80 | FortiOS 8.0.0 CLI Reference: `diagnose netlink interface` | `interface_details`; interface-name grammar evidence | https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/166619733/diagnose-netlink-interface |
+| F-CONFIG-SYSTEM-DHCP-SERVER-769 | FortiOS 7.6.9 CLI Reference: `config system dhcp server` | `dhcp_reservations`: server, IP range, exclude range and reserved-address fields and their defaults (`status enable`, reservation `type mac`, `action reserved`); read with `show`, the configuration command is not callable | https://docs.fortinet.com/document/fortigate/7.6.9/cli-reference/121865377/config-system-dhcp-server |
 | F-CONFIG-SYSTEM-INTERFACE-80 | FortiOS 8.0.0 CLI Reference: `config system interface` | documentation-only interface-name grammar evidence for `interface_details` and `interface_hardware`; the configuration command is not callable | https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/317104469/config-system-interface |
 | F-TEXT-STRINGS-80 | FortiOS 8.0.0 Administration Guide: Text strings | interface-name character constraints for `interface_details` and `interface_hardware` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/651640/text-strings |
 | F-INTERFACE-SETTINGS-80 | FortiOS 8.0.0 Administration Guide: Interface settings | interface types and naming context for `interface_details` and `interface_hardware` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/574723/interface-settings |

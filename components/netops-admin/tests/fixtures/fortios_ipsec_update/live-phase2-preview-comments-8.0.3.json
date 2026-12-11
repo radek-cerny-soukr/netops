@@ -1,0 +1,12 @@
+{
+  "device": "lab",
+  "reason_codes": [
+    "unspecified_refusal"
+  ],
+  "reason_details": [],
+  "reasons": [
+    "object 'host01' holds configuration outside the profile: comments"
+  ],
+  "result": "rejected",
+  "strict_layer": null
+}

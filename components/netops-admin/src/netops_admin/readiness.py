@@ -89,7 +89,7 @@ def _local(report, runtime, device):
     else:
         report.add("audit export", OK, state if why is None else "%s; %s" % (state, why))
     if config.notify is None:
-        report.add("notification", MISSING, "enroll and every change need a configured notification")
+        report.add("notification", OK, "not configured; enroll and changes send nothing (notification not-required)")
     else:
         report.add("notification", OK, "configured; doctor sends nothing")
     records = None

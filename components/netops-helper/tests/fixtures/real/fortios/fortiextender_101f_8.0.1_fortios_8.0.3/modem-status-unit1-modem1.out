@@ -1,0 +1,64 @@
+Modem 1:
+    physical_port:       1-2:1.3
+    manufacture:         Quectel
+    product:             Quectel
+    model:               EM06E
+    revision:            EM06ELAR04A03M4G
+    imsi:                000000000000006
+    pin_status:          disable
+    service:             
+    signal_strength:     64
+    RSSI:                -68 dBm
+    connection_status:   CONN_STATE_CONNECTED
+    NAI:                    
+    Profile:                 
+    home_addr:              
+    primary_ha:             
+    secondary_ha:           
+    aaa_spi:                
+    ha_spi:                 
+    imei:                   000000000000007
+    activation_status:      N/A [profile 1]
+    roaming_status:         
+    usim_status:            
+    oma_dm_version:         
+    plmn:                   
+    band:                   
+    RSRP (dBm):             -100
+    RSRQ (dB):              -16
+    SINR (dB):              11
+    lte_rssi:               -68
+    lte_rs_throughput:      
+    lte_ts_throughput:      
+    lte_physical_cellid:    
+    modem_type:             EM06E
+    drc_cdma_evdo:          
+    current_snr:            
+    wireless_operator:      Vodafone CZ
+    operating_mode:         
+    wireless_signal:        64
+    usb_wan_mac:            
+    plan_name:              
+    apn:                    
+    IP address:             
+    mtu:                    1500
+    sim1 status:            enable
+    sim1 carrier:           Vodafone CZ
+    sim1 data usage:        9276
+    sim1 iccid:             0000000000000000008
+    sim1 imsi:              000000000000009
+    sim1 is_active:         1
+    sim1 max data usage:    0
+    sim1 overage:           disable
+    sim1 phone #:           
+    sim1 next billing date: 0000-00-00
+    sim2 status:            disable
+    sim2 carrier:           
+    sim2 data usage:        0
+    sim2 iccid:             
+    sim2 imsi:              N/A
+    sim2 is_active:         0
+    sim2 max data usage:    0
+    sim2 overage:           disable
+    sim2 phone #:           
+    sim2 next billing date: 0000-00-00

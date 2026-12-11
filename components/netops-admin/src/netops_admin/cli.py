@@ -392,6 +392,9 @@ def _main(argv=None, *, require_export=True) -> int:
     export.add_argument("--directory", required=True, type=Path, help="private directory on the backup host")
     export.add_argument("--keep", type=int, default=7, help="number of encrypted backups to keep per target")
     export.add_argument("--confirm", help="plan_sha256 from the preview; reads NETOPS_BACKUP_KEY and the credential from the environment")
+    export.add_argument("--config", type=Path, help="Admin configuration with --device: when REST status does not report "
+                        "the serial number, it is read over SSH from that FortiGate (same model, version and build)")
+    export.add_argument("--device", help="inventory FortiGate of --config whose SSH identity proves the serial number")
     export_eos = commands.add_parser("backup-eos", help="preview or export an encrypted Arista EOS running configuration")
     export_eos.add_argument("--host", required=True)
     export_eos.add_argument("--port", type=int, default=22)
@@ -523,6 +526,30 @@ def _main(argv=None, *, require_export=True) -> int:
     fortios_ops.add_argument("--execute", action="store_true", help="run the approved action")
     fortios_ops.add_argument("--confirm", help="approved plan_sha256 for --execute or verify")
     fortios_ops.add_argument("--change-id", help="recorded maintenance change for verify")
+    restore_fortios = commands.add_parser(
+        "fortios-restore", help="preview, run, verify or undo the restore of a protected FortiOS archive on a "
+                                "standalone FortiGate of the same model and build (FortiOS restarts)")
+    restore_fortios.add_argument("--config", type=Path, required=True)
+    restore_fortios.add_argument("--device", required=True)
+    restore_source = restore_fortios.add_mutually_exclusive_group()
+    restore_source.add_argument("--input", type=Path, help="sealed archive of admin backup; reads NETOPS_BACKUP_KEY")
+    restore_source.add_argument("--undo", help="change ID of a confirmed fortios-restore whose pre-image returns")
+    restore_source.add_argument("--verify", help="change ID of a sent restore to verify after the restart")
+    restore_fortios.add_argument("--expected-serial", help="serial number of the source FortiGate; required for an "
+                                 "archive without serial binding (NetOps 1.0.20)")
+    restore_fortios.add_argument("--https-host", help="HTTPS address of the FortiGate (default: its inventory address)")
+    restore_fortios.add_argument("--https-port", type=int, default=443)
+    restore_fortios.add_argument("--tls-sha256", help="SHA-256 of the FortiOS leaf certificate, in hexadecimal")
+    restore_fortios.add_argument("--login", help="FortiOS administrator for HTTPS; omit to use NETOPS_BACKUP_TOKEN, "
+                                 "else NETOPS_BACKUP_PASSWORD holds its password")
+    restore_fortios.add_argument("--directory", type=Path, help="private directory for the sealed pre-image")
+    restore_fortios.add_argument("--console-verified-at", help="UTC time YYYY-MM-DDTHH:MM:SSZ when a separate console "
+                                 "of the FortiGate was last proven to answer (at most 15 minutes before)")
+    restore_fortios.add_argument("--endpoint-impact", help="the device name again: the whole FortiGate restarts")
+    restore_fortios.add_argument("--request-id")
+    restore_fortios.add_argument("--reason")
+    restore_fortios.add_argument("--user-request", help="the request of the person, as written")
+    restore_fortios.add_argument("--confirm", help="approved plan_sha256 (apply, or the plan of --verify)")
     enroll = commands.add_parser("enroll", help="operator: test actual on-device rollback before enabling writes")
     enroll.add_argument("--config", required=True, type=Path)
     enroll.add_argument("--device", required=True)
@@ -695,7 +722,27 @@ def _main(argv=None, *, require_export=True) -> int:
             return {"unknown": EXIT_UNKNOWN, "refused": EXIT_REJECTED}.get(result["result"], 0)
         if args.command == "backup":
             from netops_admin import backup
-            _emit(backup.run(args.host, args.port, args.login, args.tls_sha256, args.directory, args.keep, args.confirm))
+            ssh_identity = device_address = None
+            if (args.config is None) != (args.device is None):
+                raise Rejected(["--config and --device name the inventory FortiGate together"],
+                               reason_codes=["backup_request_invalid"])
+            if args.device is not None:
+                from netops_admin import fortios_restore
+                from netops_admin.config import load_config
+
+                config = load_config(args.config)
+                device = config.devices.get(args.device)
+                if device is None or device.platform != "fortios":
+                    raise Rejected(["Name a FortiOS device from the Admin inventory"],
+                                   reason_codes=["backup_request_invalid"])
+                device_address = device.address
+                if args.confirm:
+                    runtime = build_runtime(config, require_export=require_export)
+
+                    def ssh_identity():
+                        return fortios_restore.source_identity(runtime, args.device)
+            _emit(backup.run(args.host, args.port, args.login, args.tls_sha256, args.directory, args.keep, args.confirm,
+                             device=args.device, device_address=device_address, ssh_identity=ssh_identity))
             return 0
         if args.command == "backup-eos":
             from netops_admin import backup_eos
@@ -777,6 +824,32 @@ def _main(argv=None, *, require_export=True) -> int:
                                              request, expected_plan_sha256=args.confirm, change_id=args.change_id)
             _emit(result)
             return 0 if result["result"] in ("ready", "confirmed", "restarting", "switching") else EXIT_UNKNOWN
+        if args.command == "fortios-restore":
+            from netops_admin import fortios_restore
+            from netops_admin.config import load_config
+
+            config = load_config(args.config)
+            runtime = build_runtime(config, require_export=require_export)
+            if args.verify is not None:
+                result = fortios_restore.run(runtime, args.device, expected_plan_sha256=args.confirm,
+                                             verify=args.verify)
+            else:
+                device = config.devices.get(args.device)
+                request = {
+                    "archive": str(args.input.absolute()) if args.input else None, "undo": args.undo,
+                    "expected_serial": args.expected_serial,
+                    "https": {"host": args.https_host or (device.address if device else None),
+                              "port": args.https_port, "tls_sha256": args.tls_sha256, "login": args.login},
+                    "directory": str(args.directory.absolute()) if args.directory else None,
+                    "console_verified_at": args.console_verified_at, "endpoint_impact": args.endpoint_impact,
+                    "request_id": args.request_id, "reason": args.reason, "user_request": args.user_request}
+                if args.confirm:
+                    runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
+                result = fortios_restore.run(runtime, args.device, request, expected_plan_sha256=args.confirm)
+            _emit(result)
+            # restarting is a sent restore that verify has not confirmed yet; only ready and confirmed exit 0
+            return {"ready": 0, "confirmed": 0, "restarting": EXIT_NOT_CONFIRMED, "unknown": EXIT_UNKNOWN,
+                    "rejected": EXIT_REJECTED}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == "ruckus-maintenance":
             from netops_admin import ruckus_maintenance
             from netops_admin.access import DeviceAccess

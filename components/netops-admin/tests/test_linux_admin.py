@@ -178,7 +178,7 @@ def test_guard_timer_has_only_on_active_sec():
     guard_id = "0" * 32
     timer = exec_linux.timer_unit(guard_id, 180).decode()
     assert "OnActiveSec=180\n" in timer and "WantedBy=timers.target" in timer
-    # systemd 255 fires a passed OnBootSec point at once when a fresh timer starts (PROVENANCE.md)
+    # systemd 255 fires a passed OnBootSec point at once when a fresh timer starts (exec_linux.py docstring)
     assert "OnBootSec" not in timer
     assert "ExecStart=/bin/sh /var/lib/netops-admin/%s/restore" % guard_id in exec_linux.service_unit(guard_id).decode()
     with pytest.raises(ValueError):

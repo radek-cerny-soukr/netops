@@ -2,6 +2,10 @@
 
 These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope. Redaction statements in these sections describe the release they belong to. Since 1.0.18 NetOps masks only the values of the [secret classes](security/secret-classes.md) and returns network information; this replaces the earlier promise that everything the 1.0.8 redaction hid stays hidden.
 
+## What's new in 1.0.20
+
+NetOps 1.0.20 made strict disclosure the default for Helper and Auditor reads. For Admin port bounce and PoE cycle, FortiSwitch plan hashes bind only the configuration relevant to the action, and Switch Engine allows the actions on ordinary ports of an MLAG switch when the port checks pass. [Release notes](../release/notes-1.0.20.md) · [Changelog](../CHANGELOG.md#1020---2026-12-10)
+
 ## What's new in 1.0.19
 
 NetOps 1.0.19 added Admin security modes and management-path checks for port actions, pseudonymized unknown login names in Helper log reads and extended credential masking. [Release notes](../release/notes-1.0.19.md) · [Changelog](../CHANGELOG.md#1019---2026-12-10)

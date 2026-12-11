@@ -12,7 +12,7 @@ from netops_admin.exec_fortios import PromptSpec
 
 TIMER_TOLERANCE_SECONDS = 10
 UNSAVED_MARKER = b"*"
-SEPARATE_SAVE = frozenset((exos_g44.JUMBO, exos_g44.PEER))
+SEPARATE_SAVE = frozenset((exos_g44.JUMBO, exos_g44.PEER, exos_g44.STP_BINDING))
 RUNNING_ONLY = SEPARATE_SAVE.union(exos.SCOPED_TABLES)
 # Maintenance runs only through its own commands (admin exos-restore, admin exos-maintenance) with a console proof for
 # a restart; no profile plan, undo or safeguard may carry a boot choice, an image, a restart or a file removal.
@@ -1308,12 +1308,21 @@ def _link_prechecks(access, device, plan, snapshot_text, *, undo=False):
         if vlan_names.intersection(name.casefold() for name in policy.get("management_vlans", ())):
             exos_g44.refuse("an affected port is a member of a management VLAN in the audit policy", "port_management_vlan")
         if table == exos_g44.STPD:
-            reported = exos_g44.stpd_ports(access.check_query(f"show stpd {key}"), key, snapshot)
+            reported = exos_g44.stpd_ports(access.check_query(f"show stpd {key}"), key, snapshot.inventory)
             if not reported <= scope:
                 exos_g44.read_error("the operational STP domain includes ports absent from the configured scope")
         elif not exos_g44.without_mlag(snapshot):
             # a platform without MLAG (X435) has no MLAG inventory to compare: no show mlag read
             _link_mlag_prechecks(access, snapshot, table, key, scope, vlan_names, undo and after is None)
+        if table == exos_g44.STP_BINDING:
+            vlan = key.split(":", 2)[1]
+            _management_path(access, snapshot, scope, {vlan.casefold()}, whole_vlan=True)
+            try:
+                root_ports = exos.stpd_root_ports(_link_readback(access, exos.QUERY_STPD))
+            except ValueError:
+                exos_g44.read_error("the STPD root ports could not be established")
+            if scope & root_ports:
+                exos_g44.refuse("the affected port is an STPD root port", port_guard.SPANNING_TREE_ROOT)
         if table == exos_g44.ELRP:
             state = re.findall(r"^ELRP Standalone Client:[ \t]+(Enabled|Disabled)[ \t]*$",
                                access.check_query("show elrp"), re.M)
@@ -1342,7 +1351,9 @@ def _link_prechecks(access, device, plan, snapshot_text, *, undo=False):
                 if table == exos_g44.LINK and port == key:
                     exos_g44.media_check(text, key, before, after)
         plan["prechecks"].append("affected ports and management path checked against the live switch")
-    except AccessError:
+    except (AccessError, TimeoutError) as exc:
+        if isinstance(exc, TimeoutError) and table != exos_g44.STP_BINDING:
+            raise
         exos_g44.read_error("the Switch Engine link scope could not be read")
 
 
@@ -1412,11 +1423,24 @@ def _observe_link(access, plan):
             command = f"show stpd {domain} ports {port}"
             return exos_g44.stp_port_readback(access.check_query(command), access.check_query(command + " detail"),
                                              key, _configured_link(access, plan) or {})
+        if table == exos_g44.STP_BINDING:
+            domain, _vlan, port = key.split(":", 2)
+            command = f"show stpd {domain}"
+            # Use the same switch-wide port source as the precheck snapshot.
+            inventory = frozenset(ports(access, table))
+            mode = exos_g44.binding_port_mode(_link_readback(access, command),
+                                             _link_readback(access, command + " ports"), key, inventory)
+            if mode is None:
+                return None
+            detail = _link_readback(access, f"{command} ports {port} detail")
+            return exos_g44.binding_readback(detail, key, mode)
         if table == exos_g44.BINDING:
             return exos_g44.bindings_readback(_link_readback(access, "show mlag ports")).get(key)
         peers = exos_g44.peers_readback(_link_readback(access, "show mlag peer"))
         return peers[key][0] if key in peers else None
-    except AccessError:
+    except (AccessError, TimeoutError) as exc:
+        if isinstance(exc, TimeoutError) and table != exos_g44.STP_BINDING:
+            raise
         exos_g44.read_error("the Switch Engine link state could not be read")
 
 

@@ -217,6 +217,52 @@ def test_every_build_with_live_admin_evidence_is_tested_for_its_profile(platform
         assert other["status"] == tested.UNTESTED and other["tested_versions"] == []
 
 
+@pytest.mark.parametrize(("key", "builds"), sorted(live_admin_builds.OPERATION_BUILDS.items()), ids=str)
+def test_an_unmeasured_operation_is_tested_on_the_builds_of_its_own_evidence_only(key, builds):
+    """The IPsec update measured live on FortiGate-60F 7.6.9 build3752 and FortiGate-VM 8.0.3 build0253 (Phase 2 and
+    Phase 1): only that operation is tested on those builds; the table, another operation and any other build stay as
+    before."""
+    platform, table, operation = key
+    profile = load_profiles()[(platform, table)]          # a table name without a profile fails here
+    for build in builds:
+        support = firmware_support(profile, build, unmeasured_operation=True, operation=operation)
+        assert support["status"] == tested.TESTED and support["tested_versions"] == list(builds), support
+        assert support["model"] is None
+        assert firmware_support(profile, build, unmeasured_operation=True)["status"] == tested.UNTESTED
+        assert firmware_support(profile, build, unmeasured_operation=True, operation="create")["status"] == \
+            tested.UNTESTED
+        # the other operations of the table keep the tested versions of the profile (create: 7.6.8 build3744)
+        assert firmware_support(profile, build)["status"] == tested.UNTESTED
+    for other in ("8.0.2 build0251", "8.0.3 build0252", "7.6.8 build3744", "7.6.9 build3753"):
+        support = firmware_support(profile, other, unmeasured_operation=True, operation=operation)
+        assert support["status"] == tested.UNTESTED and support["tested_versions"] == [], support
+    assert firmware_support(profile, None, unmeasured_operation=True, operation=operation)["status"] == tested.UNKNOWN
+
+
+def test_the_ipsec_update_is_tested_on_the_live_8_0_3_build():
+    """G2.5 live on FortiGate-VM FortiOS 8.0.3 build0253 (2026-12-11): Phase 2 and Phase 1 update confirmed,
+    undone and returned at expiry through the webhook safeguard."""
+    for table in ("vpn ipsec phase2-interface", "vpn ipsec phase1-interface"):
+        assert "8.0.3 build0253" in live_admin_builds.OPERATION_BUILDS[("fortios", table, "update")]
+        profile = load_profiles()[("fortios", table)]
+        support = firmware_support(profile, "8.0.3 build0253", unmeasured_operation=True, operation="update")
+        assert support["status"] == tested.TESTED, support
+
+
+def test_the_stpd_binding_is_tested_on_the_live_x440_build():
+    """Live on X440G2-12p-10G4 with 33.7.1.6-patch1-11 (2026-12-10): removal, addition, both undo directions and
+    an unconfirmed addition returned by UPM. The profile keeps measured false (enrollment binding): only this build
+    counts as tested; the release alone and any other build stay untested with no tested versions."""
+    assert live_admin_builds.BUILDS[("exos", "stpd-vlan-port")] == (X4XX,)
+    profile = load_profiles()[("exos", "stpd-vlan-port")]
+    assert profile.measured is False
+    support = firmware_support(profile, X4XX)
+    assert support["status"] == tested.TESTED and support["tested_versions"] == [X4XX], support
+    for other in ("33.7.1.6", "33.7.1.6-patch1-12", SWITCH_ENGINE):
+        support = firmware_support(profile, other)
+        assert support["status"] == tested.UNTESTED and support["tested_versions"] == [], support
+
+
 def test_port_admin_state_and_ip_routing_take_the_builds_of_their_evidence():
     assert exos.port_action_support(X4XX, "port-bounce")["status"] == tested.TESTED
     assert exos.port_action_support(X4XX, "ports")["status"] == tested.TESTED

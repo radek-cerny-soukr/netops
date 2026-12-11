@@ -1,10 +1,12 @@
 """FortiOS global backup for the local Admin operator."""
+import base64
 from contextlib import contextmanager
 import fcntl
 import hashlib
 from hmac import compare_digest
 from http.client import HTTPException, HTTPSConnection
 from http.cookies import CookieError, SimpleCookie
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -23,9 +25,19 @@ from netops_core import tested
 
 MAX_BYTES = 64 * 1024 * 1024
 MAGIC = b"NETOPS-FORTIOS-BACKUP\x00\x01"
+# Format 2 binds the device identity: MAGIC_V2, a two-byte length and a JSON binding (serial, model, version,
+# build) that AES-GCM authenticates as associated data together with the magic. Format 1 (1.0.20) has no binding.
+MAGIC_V2 = b"NETOPS-FORTIOS-BACKUP\x00\x02"
+BINDING_MAX = 512
 NONCE_BYTES = 12
 AUTH = "/api/v2/authentication"
 EXPORT = "/api/v2/monitor/system/config/backup?scope=global"
+STATUS = "/api/v2/monitor/system/status"
+RESTORE = "/api/v2/monitor/system/config/restore"
+UPLOAD_SECONDS = 120
+# the status values of the FortiOS monitor API answer kept in the journal (no free text)
+RESTORE_STATUSES = frozenset(("success", "error"))
+SERIAL = re.compile(r"[A-Z0-9]{10,20}")
 HEADER = re.compile(rb"#config-version=(F[A-Z0-9_-]+)-([0-9]+\.[0-9]+\.[0-9]+)-FW-build([0-9]+)-[0-9]+:[^\r\n]+")
 QUOTING = re.compile(rb'\\.|"')
 MASKED_VALUE = re.compile(rb'set [a-z0-9_-]+ (?:FortinetPasswordMask|"FortinetPasswordMask")')
@@ -60,13 +72,16 @@ def _backup_destination(directory):
     return resolved
 
 
-def _plan(host, port, login, pin, directory, keep):
+def _plan(host, port, login, pin, directory, keep, device=None):
     if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.:-]{0,252}", host) or
             not 1 <= port <= 65535 or not re.fullmatch(r"[a-f0-9]{64}", pin) or
             (login and not re.fullmatch(r"[a-zA-Z0-9_.@-]{1,128}", login)) or not 1 <= keep <= 365):
         raise _reject("backup_request_invalid", "Invalid FortiOS backup target, TLS pin or retention")
     directory = _backup_destination(directory)
     plan = dict(host=host, port=port, login=login, tls_sha256=pin, directory=str(directory), keep=keep)
+    if device is not None:
+        # the inventory FortiGate whose SSH identity proves the serial number when REST status does not report it
+        plan["device"] = device
     digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     return plan, digest
 
@@ -103,15 +118,34 @@ def _request(host, port, pin, method, path, *, headers=None, body=None, maximum=
         connection.close()
 
 
-@contextmanager
-def _authorization(host, port, pin, login):
+class Session(dict):
+    """The request headers of an authorized FortiOS REST session.  A login session ends with
+    DELETE /api/v2/authentication when its block ends, unless ``keep()`` was called: FortiOS processes an accepted
+    configuration restore after its answer, in the same session, and refuses it once that session is logged out
+    (FortiGate-60F 7.6.9 build3752: "CMDB denied request from unauthenticated admin session", no restart)."""
+    logout = True
+
+    def keep(self):
+        """Leave the login session open when the block ends (FortiOS ends it with the restart or when it expires)."""
+        self.logout = False
+
+
+def _credential(login):
+    """The FortiOS backup credential of the operator environment (password for a login, else the API token);
+    refuses a missing or malformed one without contacting the FortiGate."""
     secret = os.environ.get("NETOPS_BACKUP_PASSWORD" if login else "NETOPS_BACKUP_TOKEN", "")
     if not secret:
         raise _reject("backup_credentials_unavailable", "Set the FortiOS backup credential in the operator environment")
+    if login is None and not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", secret):
+        raise _reject("backup_credentials_unavailable", "Invalid FortiOS API token syntax")
+    return secret
+
+
+@contextmanager
+def _authorization(host, port, pin, login):
+    secret = _credential(login)
     if login is None:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", secret):
-            raise _reject("backup_credentials_unavailable", "Invalid FortiOS API token syntax")
-        yield {"Authorization": "Bearer " + secret}
+        yield Session({"Authorization": "Bearer " + secret})
         return
 
     status, headers, data = _request(host, port, pin, "POST", AUTH,
@@ -129,15 +163,16 @@ def _authorization(host, port, pin, login):
     except (ValueError, TypeError, KeyError, StopIteration, CookieError):
         raise _reject("backup_refused", "FortiOS refused the backup login") from None
 
-    headers = {"Cookie": f"{session.key}={session.coded_value}", "X-CSRFTOKEN": csrf}
+    headers = Session({"Cookie": f"{session.key}={session.coded_value}", "X-CSRFTOKEN": csrf})
     try:
         yield headers
     finally:
-        try:
-            _request(host, port, pin, "DELETE", AUTH, headers=headers)
-        except Rejected:
-            # FortiOS expires the session. Preserve the export result or its original failure.
-            pass
+        if headers.logout:
+            try:
+                _request(host, port, pin, "DELETE", AUTH, headers=dict(headers))
+            except Rejected:
+                # FortiOS expires the session. Preserve the export result or its original failure.
+                pass
 
 
 def _sections(data):
@@ -198,40 +233,189 @@ def _require_sections(has_required_sections):
         raise _reject("backup_incomplete", "FortiOS backup is missing required global configuration sections")
 
 
+def export_global(host, port, pin, credentials):
+    """The global configuration of an authorized FortiOS REST session (POST, GET after a 405 answer)."""
+    status, _, body = _request(host, port, pin, "POST", EXPORT, maximum=MAX_BYTES,
+                                headers={**credentials, "Content-Type": "application/json"}, body=b"{}")
+    if status == 405:
+        status, _, body = _request(host, port, pin, "GET", EXPORT, maximum=MAX_BYTES, headers=credentials)
+    if status != 200:
+        raise _reject("backup_refused", "FortiOS refused the global backup")
+    return body
+
+
+def _restore_answer(status, reply):
+    """The fields of a restore answer that carry no configuration or secret: the HTTP status and, from a JSON
+    object, ``status`` when it is one of RESTORE_STATUSES and ``error`` when it is an integer.  Free text
+    (``message``, any other string) is never kept, whatever its length: it could quote the configuration."""
+    answer = {"http_status": status}
+    try:
+        document = json.loads(reply)
+    except ValueError:
+        return answer
+    if not isinstance(document, dict):
+        return answer
+    if isinstance(document.get("status"), str) and document["status"] in RESTORE_STATUSES:
+        answer["status"] = document["status"]
+    if type(document.get("error")) is int:
+        answer["error"] = document["error"]
+    return answer
+
+
+def upload_restore(host, port, pin, credentials, data, sent):
+    """Send one global restore of data over a pinned connection (FortiOS REST monitor system/config/restore:
+    source upload, scope global, base64 file_content). ``sent`` runs after the certificate check and before the
+    request. Returns the outcome and the answer (``_restore_answer``, None without an answer). The outcome:
+    'accepted', 'dropped' (no answer after the request) or 'refused-<HTTP status>'. Never retried."""
+    body = json.dumps({"source": "upload", "scope": "global",
+                       "file_content": base64.b64encode(data).decode("ascii")}).encode("ascii")
+    context = SSLContext(PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = CERT_NONE
+    connection = HTTPSConnection(host, port, timeout=UPLOAD_SECONDS, context=context)
+    try:
+        try:
+            connection.connect()
+            actual = hashlib.sha256(connection.sock.getpeercert(binary_form=True)).hexdigest()
+        except (OSError, HTTPException, ValueError):
+            raise _reject("backup_transport_failed", "FortiOS TLS connection failed before the restore was sent") from None
+        if not compare_digest(actual, pin):
+            raise _reject("backup_identity_mismatch", "FortiOS TLS certificate fingerprint did not match")
+        sent()
+        try:
+            connection.request("POST", RESTORE, body=body, headers={**credentials, "Content-Type": "application/json"})
+            with connection.getresponse() as response:
+                status, reply = response.status, response.read(65537)
+        except (OSError, HTTPException, ValueError):
+            return "dropped", None
+    finally:
+        connection.close()
+    answer = _restore_answer(status, reply)
+    if status == 200 and answer.get("status") == "success":
+        return "accepted", answer
+    return "refused-%d" % status, answer
+
+
+def seal_new(directory, name, data, key, binding):
+    """Write data sealed in format 2 as a new private file and require an authenticated readback of the same bytes
+    and binding; returns the SHA-256 of the sealed file."""
+    sealed = _seal(data, key, MAGIC, binding)
+    path = Path(directory) / name
+    try:
+        write_private(path, sealed)
+        readback = read_archive(path, key)
+    except (OSError, RuntimeError):
+        raise _reject("backup_storage_failed", "Could not publish the encrypted FortiOS archive") from None
+    if readback != (data, binding):
+        raise _reject("backup_storage_failed", "Encrypted archive readback did not match")
+    return hashlib.sha256(sealed).hexdigest()
+
+
+def rest_status(host, port, pin, credentials):
+    """Serial number, version and build of the response envelope of GET /api/v2/monitor/system/status in an
+    authorized session (version without its leading 'v'), or None when FortiOS does not report all three."""
+    try:
+        status, _, reply = _request(host, port, pin, "GET", STATUS, headers=credentials)
+        document = json.loads(reply) if status == 200 else None
+    except (Rejected, ValueError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    serial, version, build = document.get("serial"), document.get("version"), document.get("build")
+    if (isinstance(serial, str) and SERIAL.fullmatch(serial) and isinstance(version, str)
+            and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) and type(build) is int):
+        return {"serial": serial, "version": version[1:], "build": build}
+    return None
+
+
+def _rest_serial(host, port, pin, credentials, data):
+    """The serial number of the REST status when its version and build equal the configuration header of the
+    export, otherwise None."""
+    status = rest_status(host, port, pin, credentials)
+    header = HEADER.fullmatch(data.split(b"\n", 1)[0].rstrip(b"\r"))
+    if status is None or header is None:
+        return None
+    if status["version"] == header[2].decode("ascii") and status["build"] == int(header[3]):
+        return status["serial"]
+    return None
+
+
 def _export(host, port, login, pin):
     with _authorization(host, port, pin, login) as credentials:
-        status, _, body = _request(host, port, pin, "POST", EXPORT, maximum=MAX_BYTES,
-                                    headers={**credentials, "Content-Type": "application/json"}, body=b"{}")
-        if status == 405:
-            status, _, body = _request(host, port, pin, "GET", EXPORT, maximum=MAX_BYTES, headers=credentials)
-        if status != 200:
-            raise _reject("backup_refused", "FortiOS refused the global backup")
-    return body
+        body = export_global(host, port, pin, credentials)
+        serial = _rest_serial(host, port, pin, credentials, body)
+    return body, serial
+
+
+def header_identity(data):
+    """Model, version and build of the configuration header of a FortiOS export."""
+    header = HEADER.fullmatch(data.split(b"\n", 1)[0].rstrip(b"\r"))
+    if header is None:
+        raise _reject("backup_incomplete", "FortiOS returned an incomplete backup")
+    model, version, build = (value.decode("ascii") for value in header.groups())
+    return {"model": model, "version": version, "build": int(build)}
+
+
+def _binding_bytes(binding):
+    if (not isinstance(binding, dict) or set(binding) != {"serial", "model", "version", "build"}
+            or not isinstance(binding["serial"], str) or not SERIAL.fullmatch(binding["serial"])
+            or not isinstance(binding["model"], str) or not re.fullmatch(r"F[A-Z0-9_-]{1,40}", binding["model"])
+            or not isinstance(binding["version"], str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", binding["version"])
+            or type(binding["build"]) is not int or not 0 <= binding["build"] <= 99999):
+        raise ValueError("invalid FortiOS archive binding")
+    return json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
 def _metrics(data):
     return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
 
-def _seal(data, key, magic):
+def _seal(data, key, magic, binding=None):
     nonce = os.urandom(NONCE_BYTES)
-    return magic + nonce + AESGCM(key).encrypt(nonce, data, magic)
+    if binding is None:
+        prefix = magic
+    else:
+        header = _binding_bytes(binding)
+        prefix = MAGIC_V2 + len(header).to_bytes(2, "big") + header
+    return prefix + nonce + AESGCM(key).encrypt(nonce, data, prefix)
 
 
-def _read_backup(source, key, *, magic=MAGIC, maximum=MAX_BYTES):
-    try:
-        sealed = read_private(source, maximum + len(magic) + NONCE_BYTES + 16, owner=os.getuid())
-        if not sealed.startswith(magic) or len(sealed) < len(magic) + NONCE_BYTES + 16:
+def _open(sealed, key, magic):
+    binding = None
+    if magic == MAGIC and sealed.startswith(MAGIC_V2):
+        start = len(MAGIC_V2)
+        length = int.from_bytes(sealed[start:start + 2], "big")
+        end = start + 2 + length
+        if not 0 < length <= BINDING_MAX or len(sealed) < end + NONCE_BYTES + 16:
             raise ValueError()
-        start = len(magic)
-        nonce = sealed[start:start + NONCE_BYTES]
-        return AESGCM(key).decrypt(nonce, sealed[start + NONCE_BYTES:], magic)
+        header = sealed[start + 2:end]
+        binding = json.loads(header)
+        if _binding_bytes(binding) != header:
+            raise ValueError()
+    elif sealed.startswith(magic) and len(sealed) >= len(magic) + NONCE_BYTES + 16:
+        end = len(magic)
+    else:
+        raise ValueError()
+    nonce = sealed[end:end + NONCE_BYTES]
+    return AESGCM(key).decrypt(nonce, sealed[end + NONCE_BYTES:], sealed[:end]), binding
+
+
+def read_archive(source, key, *, magic=MAGIC, maximum=MAX_BYTES):
+    """The authenticated content of an archive and its identity binding (None for format 1 and other platforms)."""
+    try:
+        sealed = read_private(source, maximum + len(MAGIC_V2) + 2 + BINDING_MAX + NONCE_BYTES + 16,
+                              owner=os.getuid())
+        return _open(sealed, key, magic)
     except (OSError, RuntimeError, ValueError, InvalidTag):
         kind = "FortiOS" if magic == MAGIC else "configuration"
         raise _reject("backup_invalid", f"Could not authenticate the encrypted {kind} backup") from None
 
 
-def _save(directory, prefix, data, keep, key, *, magic=MAGIC, verify_readback=False, read_previous=None):
+def _read_backup(source, key, *, magic=MAGIC, maximum=MAX_BYTES):
+    return read_archive(source, key, magic=magic, maximum=maximum)[0]
+
+
+def _save(directory, prefix, data, keep, key, *, magic=MAGIC, verify_readback=False, read_previous=None, binding=None):
     if magic == MAGIC:
         sections, has_required_sections = _sections(data)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -293,7 +477,7 @@ def _save(directory, prefix, data, keep, key, *, magic=MAGIC, verify_readback=Fa
                     # A changed key must not silently prune backups encrypted with the previous key.
                     _read_backup(previous[0][1], key, magic=magic)
                 retained_candidates = [path for _, path in previous]
-            sealed = _seal(data, key, magic)
+            sealed = _seal(data, key, magic, binding)
             published = directory / name
             write_private(published, sealed)
             if verify_readback:
@@ -319,25 +503,74 @@ def _save(directory, prefix, data, keep, key, *, magic=MAGIC, verify_readback=Fa
     return name, retention_ok, comparison_skipped, sealed
 
 
-def run(host, port, login, pin, directory, keep, confirmation):
-    plan, digest = _plan(host, port, login, pin, directory, keep)
+def same_target(host, address):
+    """Whether the HTTPS host of the export and the inventory address of the SSH FortiGate name the same target:
+    IP addresses compare as addresses (IPv6 in any notation, brackets ignored), host names case-insensitively
+    without a trailing dot.  Another notation of a name that resolves to the same device is not proof."""
+    def normal(value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if value.startswith("[") and value.endswith("]"):
+            value = value[1:-1]
+        try:
+            return ipaddress.ip_address(value).compressed
+        except ValueError:
+            value = value.lower().rstrip(".")
+            return value or None
+    first, second = normal(host), normal(address)
+    return first is not None and first == second
+
+
+def _serial_binding(identity, serial, ssh_identity, host=None, device_address=None):
+    """The binding of a new archive (format 2).  The serial number comes from REST status of the export session; when
+    FortiOS does not report it there, from the SSH identity of the named inventory FortiGate whose model, version and
+    build equal the header of the export.  Without either, no archive is written: from 1.0.21 every new FortiOS
+    archive binds its device.  When restoring with admin fortios-restore --input, format 1 (archives of NetOps
+    1.0.20) requires --expected-serial.  With format 2, the
+    flag is optional and its value, if supplied, must match the serial bound to the archive."""
+    if serial:
+        return dict(identity, serial=serial), "rest"
+    if ssh_identity is None:
+        raise _reject("backup_serial_unproven", "FortiOS REST status did not report the serial number of the export;"
+                      " name the inventory FortiGate (--config, --device) whose SSH identity proves it")
+    if not same_target(host, device_address):
+        # only the FortiGate behind --host may lend its SSH identity: another one of the same firmware would bind
+        # its serial number to this export
+        raise _reject("backup_serial_unproven", "The inventory address of the named FortiGate is not the --host of"
+                      " the export; no archive was written")
+    observed = ssh_identity()
+    if ({key: observed.get(key) for key in ("model", "version", "build")} != identity
+            or not isinstance(observed.get("serial"), str) or not SERIAL.fullmatch(observed["serial"])):
+        raise _reject("backup_serial_unproven", "The SSH identity of the named FortiGate does not match the model,"
+                      " version and build of the export; no archive was written")
+    return dict(identity, serial=observed["serial"]), "ssh"
+
+
+def run(host, port, login, pin, directory, keep, confirmation, *, device=None, device_address=None,
+        ssh_identity=None):
+    """Preview or export.  ``ssh_identity`` (with ``device``, the inventory name in the plan) returns the model of the
+    configuration header, version, build and serial number that SSH reads from that FortiGate; it binds the archive
+    only when ``device_address`` (its inventory address) is ``host``."""
+    plan, digest = _plan(host, port, login, pin, directory, keep, device)
     if confirmation is None:
         return {"result": "ready", "plan_sha256": digest, "plan": plan}
     if not compare_digest(confirmation.encode(), digest.encode()):
         raise _reject("plan_changed", "The backup confirmation does not match the current plan")
     key = _key()
-    data = _export(host, port, login, pin)
+    data, serial = _export(host, port, login, pin)
     prefix = hashlib.sha256(f"{host.lower()}:{port}".encode()).hexdigest()[:32]
     destination = _backup_destination(directory)
     if destination != Path(plan["directory"]):
         raise _reject("backup_destination_unsafe", "The backup destination changed after confirmation")
-    name, retention_ok, comparison_skipped, sealed = _save(destination, prefix, data, keep, key)
-    header = HEADER.fullmatch(data.split(b"\n", 1)[0].rstrip(b"\r"))
-    model, version, build = (value.decode("ascii") for value in header.groups())
+    identity = header_identity(data)
+    binding, serial_source = _serial_binding(identity, serial, ssh_identity, host, device_address)
+    name, retention_ok, comparison_skipped, sealed = _save(destination, prefix, data, keep, key, binding=binding)
+    model, version, build = identity["model"], identity["version"], str(identity["build"])
     support = tested.support("FortiOS", version + " build" + build, [("FGT60F", "7.6.8 build3744")],
                              model=model, function="configuration backup")
     result = {"result": "confirmed", "artifact": name, "retention_ok": retention_ok,
-              "firmware_support": support, **_metrics(sealed)}
+              "firmware_support": support, "serial_bound": True, "serial_source": serial_source, **_metrics(sealed)}
     warnings = []
     if comparison_skipped:
         warnings.append("FortiOS backup section comparison skipped: no previous archive could be authenticated"

@@ -1,8 +1,8 @@
 {
   "components": {
     "netops-admin": {
-      "branches": 247,
-      "covered": 193,
+      "branches": 249,
+      "covered": 195,
       "min_percent": 78,
       "modules": {
         "netops_admin/audit.py": {
@@ -12,9 +12,9 @@
           "min_percent": 87
         },
         "netops_admin/execute.py": {
-          "branches": 206,
-          "branches_in_source": 206,
-          "covered": 157,
+          "branches": 208,
+          "branches_in_source": 208,
+          "covered": 159,
           "min_percent": 76
         },
         "netops_admin/notify.py": {

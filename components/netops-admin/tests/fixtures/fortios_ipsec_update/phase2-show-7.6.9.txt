@@ -1,0 +1,18 @@
+config vpn ipsec phase2-interface
+    edit "host01"
+        set phase1name "host01"
+        set proposal aes256-sha256
+        set dhgrp 14
+        set auto-negotiate enable
+        set src-subnet 198.51.100.1 255.255.255.255
+        set dst-subnet 203.0.113.1 255.255.255.255
+    next
+    edit "host02"
+        set phase1name "host02"
+        set proposal aes256-sha256
+        set dhgrp 14
+        set auto-negotiate enable
+        set src-subnet 198.51.100.1 255.255.255.255
+        set dst-subnet 203.0.113.254 255.255.255.255
+    next
+end

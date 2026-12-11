@@ -5,7 +5,7 @@ with ``python -m unittest discover``.  This tool lists the same test modules
 (top-level ``test*.py``, the default discovery pattern) and assigns each
 module to exactly one shard: modules are placed longest first on the least
 loaded process slot of all shards (PARALLEL slots per shard; ties: lower
-slot, then lower shard) using the measured WEIGHTS, so the same tree always
+slot, then lower shard) using the estimated WEIGHTS, so the same tree always
 gives the same shards.
 
 Every CI run (push, pull request, candidate and a manual run) splits the
@@ -62,18 +62,12 @@ ROOT = Path(globals().get("__file__", "unit_shards.py")).resolve().parents[1]
 TESTS = ROOT / "tests" / "v1"
 
 # Seconds per module in the step "Run the installed product unit tests" of a CI unit job (4 vCPU
-# runner, PARALLEL processes). Measured on 2026-12-10 on a reference workstation (i7-9700F, product
-# image of this tree, Python 3.15.2): one module per container with --cpus 1, six containers in
-# parallel, whole seconds (at least 1), times 1.39, the CI/workstation ratio of the module durations
-# in the amd64 CI runs 48558188419 and 48628930418 (four test containers on a 4 vCPU runner; the
-# arm64 runner of the candidate took 0.82 times the workstation duration).
-# The two split modules keep the CI durations of the whole module (a tree without parts): the eight floor
-# corpus partitions of the amd64 CI runs 48558188419 and 48628930418 took 3497 s and 3508 s together
-# (mostly beside idle slots), the window boundaries 282 s and 355 s. Their parts (SPLIT_MODULES) run
-# beside three other containers like every module and were measured on the workstation: a 32nd of the
-# floor corpus took 110 s plus 4.3 s of container start, module import and corpus generation (part 0
-# 22.4 s more for the tests that are not split); the window boundaries took 340 s, 13.1 s of them in
-# the tests that only part 0 runs.
+# runner, PARALLEL processes): an internal estimate for the scheduler, derived from development timings
+# of single modules on a workstation scaled to the amd64 CI runs 48558188419 and 48628930418; the timing
+# output is not archived, so the weights are planning values, not measurements.
+# The two split modules keep an estimate of the CI duration of the whole module (a tree without parts).
+# Their parts (SPLIT_MODULES) are scheduled in the parallel phase, which runs up to four test containers per shard
+# on the CI runner.
 # The --check estimates cover the test step. Checkout, image preparation, selftest and upload
 # take additional job time.
 # A module without a weight gets DEFAULT_WEIGHT; --check refuses weights of modules that no longer exist.
@@ -217,7 +211,7 @@ WEIGHTS = {
 DEFAULT_WEIGHT = 10.0
 # Modules that CI (also a manual run) splits into disjoint parts: module -> (number of parts, seconds of all parts
 # together without SPLIT_OVERHEAD, seconds that only part 0 adds: the tests that are not split run
-# there), workstation times 1.39 like WEIGHTS. 48 parts of the floor corpus
+# there), planning estimates like WEIGHTS. 48 parts of the floor corpus
 # (six per shard of eight) fill the process slots evenly (estimates 237-251 s; 32 parts leave 264-315 s);
 # the window boundaries are split by label and known-secret shift. The module reads its part
 # from PART_ENV and the number of parts from PARTS_ENV; without both it runs whole.
@@ -355,14 +349,15 @@ def parts(members, serial=None):
 
 def ordered_partitions(names, shards, weights):
     """Balance collected tests by weight, retaining collection order within each shard."""
-    errors, partitions, _ = check(names, shards, weights, parallel=1, serial=())
+    # The names are collected test ids, not units: an "@" in a parameter id does not name a module part.
+    errors, partitions, _ = check(names, shards, weights, parallel=1, serial=(), units=False)
     if errors:
         raise ShardError("; ".join(errors))
     order = {name: index for index, name in enumerate(names)}
     return [sorted(partition, key=order.__getitem__) for partition in partitions]
 
 
-def check(names, shards, weights=None, ignore_stale=False, serial=None, parallel=None):
+def check(names, shards, weights=None, ignore_stale=False, serial=None, parallel=None, units=True):
     weights = WEIGHTS if weights is None else weights
     serial = SERIAL_MODULES if serial is None else tuple(serial)
     errors = []
@@ -385,7 +380,7 @@ def check(names, shards, weights=None, ignore_stale=False, serial=None, parallel
                 errors.append("%s is in shards %d and %d" % (name, seen[name], number))
             seen[name] = number
     split = {}
-    for name in names:
+    for name in names if units else ():
         module, part, count = split_unit(name)
         if part is not None:
             split.setdefault(module, []).append((part, count))
@@ -441,10 +436,10 @@ def main(argv=None):
             for module, (count, _, _) in sorted(split.items()):
                 print("CI: %s split into %d parts" % (module, count))
             if unweighted:
-                print("modules without a measured weight (%.0f s assumed): %s" % (DEFAULT_WEIGHT, ", ".join(unweighted)))
+                print("modules without a weight (%.0f s assumed): %s" % (DEFAULT_WEIGHT, ", ".join(unweighted)))
             for number, (members, load) in enumerate(zip(plan, loads), 1):
                 alone = parts(members)[1]
-                print("shard %d/%d: %d units (%d run alone afterwards%s), estimated %.0f s at the measured speed with %d processes"
+                print("shard %d/%d: %d units (%d run alone afterwards%s), estimated %.0f s from the planning weights with %d processes"
                       % (number, args.shards, len(members), len(alone), (": " + ", ".join(alone)) if alone else "",
                          load, PARALLEL))
             print("%d test units of %d test modules in %d shards"

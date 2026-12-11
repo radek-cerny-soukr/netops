@@ -5,7 +5,7 @@ Configuration bodies and simulated writes come from FakeFortiOS and FakeADC
 test inputs. The client never connects to a socket.
 
 The FortiOS prompt follows the measured dialog (FortiGate-60F 7.6.8, FortiGate-80F 8.0.2,
-task-evidence of the live runs): inside `config <table>` the prompt names the last word of the
+the live run evidence): inside `config <table>` the prompt names the last word of the
 table, after `edit <name>` it names the object (`FortiGate-60F (netops sa1 a) $`), `next` returns
 to the table and `end` to the level above. On FortiOS 8.0.x `next` of an API user and `delete` in
 `config system api-user` ask "Please enter current administrator password: " and, once answered,

@@ -22,7 +22,7 @@ from pydantic import TypeAdapter
 from starlette.responses import JSONResponse
 import uvicorn
 from . import __version__
-from . import auditor_delegation
+from . import access_tokens, auditor_delegation
 from .audit import Audit, AuditUnavailable, strict_pairs, invalid_constant, SMALL_AUDIT_MESSAGE, oldest_queued_age, queued_bytes, queue_names, live_incomplete_tail
 from .files import MAX_MESSAGE, PENDING_UPGRADE, STATE, UIDS, read_private, sync_directory
 from .ipc import RoleUnavailable, rpc
@@ -46,6 +46,8 @@ CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology"
 MAX_PROGRESS_EVENTS = 64
 PROGRESS_SINK = contextvars.ContextVar("netops_progress_sink", default=None)
 AUDITOR_GRANT = contextvars.ContextVar("netops_auditor_grant", default=None)
+# True while the caller authenticated with the optional read token.
+READ_CALLER = contextvars.ContextVar("netops_read_caller", default=False)
 AUDITOR_DISCLOSURE = contextvars.ContextVar("netops_auditor_disclosure", default=None)
 RESPONSE_DISCLOSURE = contextvars.ContextVar("netops_response_disclosure", default=None)
 STRICT = security_modes.AXES["disclosure"][0]
@@ -466,6 +468,64 @@ class AuditorDelegationMiddleware(Middleware):
         return await call_next(context)
 
 
+@cache
+def read_scope_tools():
+    """The registered tools a read token may list and call, per role: every registered Helper read tool and the
+    Auditor read tools the owner token sees. Admin, audit_collect and any other registration stay unavailable."""
+    from netops_auditor.mcp_server import TOOL_NAMES
+    from netops_helper.proxy import TOOL_ARGUMENT_SCHEMAS
+    return {"helper": frozenset(TOOL_ARGUMENT_SCHEMAS),
+            "auditor": frozenset(TOOL_NAMES) - {auditor_delegation.COLLECT_TOOL}}
+
+
+def read_scope_refusal(tool):
+    """The one read token policy of tools/list and tools/call: None for an allowed tool, else the reason."""
+    if isinstance(tool, RemoteTool) and tool.name in read_scope_tools().get(tool.role, ()):
+        return None
+    return access_tokens.READ_SCOPE_DENIED
+
+
+class ReadScopeMiddleware(Middleware):
+    def __init__(self, gateway):
+        self.gateway = gateway
+
+    async def on_list_tools(self, context, call_next):
+        tools = await call_next(context)
+        if not READ_CALLER.get():
+            return tools
+        return [tool for tool in tools if read_scope_refusal(tool) is None]
+
+    async def on_call_tool(self, context, call_next):
+        if READ_CALLER.get():
+            try:
+                tool = await self.gateway.get_tool(context.message.name)
+            except NotFoundError:
+                tool = None
+            reason = read_scope_refusal(tool)
+            if reason is not None:
+                return _delegated_tool_denied(reason)
+        return await call_next(context)
+
+    async def on_list_resources(self, context, call_next):
+        return [] if READ_CALLER.get() else await call_next(context)
+
+    async def on_list_resource_templates(self, context, call_next):
+        return [] if READ_CALLER.get() else await call_next(context)
+
+    async def on_read_resource(self, context, call_next):
+        if READ_CALLER.get():
+            raise MCPError(code=-32602, message=access_tokens.READ_SCOPE_DENIED)
+        return await call_next(context)
+
+    async def on_list_prompts(self, context, call_next):
+        return [] if READ_CALLER.get() else await call_next(context)
+
+    async def on_get_prompt(self, context, call_next):
+        if READ_CALLER.get():
+            raise MCPError(code=-32602, message="Prompt is unavailable to read token callers")
+        return await call_next(context)
+
+
 def large_request(scope):
     headers = scope.get("headers", [])
     if any(name.lower() == b"transfer-encoding" for name, value in headers):
@@ -641,7 +701,21 @@ class AuditBoundary:
             return None
         return None if grant is None else (key, grant)
 
+    def read_token(self):
+        """The read token, or None. An unreadable optional token-read file disables only the read token (fail closed
+        for the read scope); the owner token and the Auditor delegations keep their 1.0.20 access."""
+        try:
+            return access_tokens.read_token(STATE)
+        except (OSError, ValueError, TypeError, UnicodeError) as error:
+            detail = getattr(error, "operation_diagnostic", None) or type(error).__name__
+            LOGGER.error("Read token file gateway/%s is unreadable (%s); the read token is not accepted until the "
+                         "file is fixed or the read token is rotated", access_tokens.READ_FILE, detail)
+            return None
+
     def still_authorized(self, token):
+        if READ_CALLER.get():
+            current = self.read_token()
+            return current is not None and hmac.compare_digest(token.encode("ascii"), current.encode("ascii"))
         grant = AUDITOR_GRANT.get()
         if grant is None:
             return hmac.compare_digest(token, self.token())
@@ -654,15 +728,20 @@ class AuditBoundary:
         header_pairs = scope.get("headers", [])
         supplied = [value for name, value in header_pairs if name.lower() == b"authorization"]
         grant = None
+        read = False
         try:
             original_token = self.token()
             authenticated = len(supplied) == 1 and len(original_token) >= 32 and hmac.compare_digest(supplied[0], ("Bearer " + original_token).encode())
             if (not authenticated and len(supplied) == 1 and supplied[0].startswith(b"Bearer ")
                     and scope.get("path") == "/mcp" and supplied[0].isascii()):
                 candidate = supplied[0][7:].decode("ascii")
-                grant = self.auditor_grant(candidate)
-                if grant is not None:
-                    original_token, authenticated = candidate, True
+                read_token = self.read_token()
+                if read_token is not None and hmac.compare_digest(supplied[0], ("Bearer " + read_token).encode("ascii")):
+                    original_token, authenticated, read = read_token, True, True
+                else:
+                    grant = self.auditor_grant(candidate)
+                    if grant is not None:
+                        original_token, authenticated = candidate, True
         except (OSError, ValueError, TypeError, UnicodeError):
             await JSONResponse({"error": "audit_unavailable", "automatic_retry": False, "operation_may_have_completed": False}, 503, headers={"Connection": "close"})(scope, receive, send)
             return
@@ -682,6 +761,7 @@ class AuditBoundary:
         large = large_request(scope)
         await self._admit(scope, large)
         caller_context = AUDITOR_GRANT.set(grant)
+        read_context = READ_CALLER.set(read)
         disclosure_context = AUDITOR_DISCLOSURE.set(None)
         response_disclosure_context = RESPONSE_DISCLOSURE.set(None)
         try:
@@ -699,6 +779,7 @@ class AuditBoundary:
         finally:
             RESPONSE_DISCLOSURE.reset(response_disclosure_context)
             AUDITOR_DISCLOSURE.reset(disclosure_context)
+            READ_CALLER.reset(read_context)
             AUDITOR_GRANT.reset(caller_context)
             self.slots.release()
             if large:
@@ -851,6 +932,8 @@ class AuditBoundary:
             if authorization is not None:
                 _, grant = authorization
                 caller = {"auditor_caller": grant.caller, "auditor_profile": grant.profile}
+            if READ_CALLER.get():
+                caller = {"caller_kind": access_tokens.READ_SCOPE}
             invalid_json = await self.audit.record("request", body, correlation, secret_values=(original_token,), decode="request", method=scope["method"], path=scope["path"], authenticated=True, request_headers=audit_headers, url_query="[REDACTED]" if scope.get("query_string") else None, **caller)
             if invalid_json:
                 response = {"error": "invalid_json"}
@@ -1019,7 +1102,7 @@ class AuditBoundary:
                     response_headers.setdefault(name.decode("latin-1").lower(), []).append(value.decode("latin-1"))
             await self.audit.record("response", raw_response, correlation, secret_values=(original_token,), decode="response", status=status, response_headers=response_headers)
             await self.audit.record("connection_end", {"delivery": "committed-before-send"}, correlation, secret_values=(original_token,), heavy=False)
-            if authorization is not None and not self.still_authorized(original_token):
+            if (authorization is not None or READ_CALLER.get()) and not self.still_authorized(original_token):
                 await refuse_rotated()
                 return
             async with asyncio.timeout(RESPONSE_SEND_SECONDS):
@@ -1075,6 +1158,7 @@ async def application(settings, roles, children, *, upgraded_from=None, upgrade_
         "through audit_collect and store the results in their profile."
     ))
     gateway.add_middleware(AuditorDelegationMiddleware(gateway))
+    gateway.add_middleware(ReadScopeMiddleware(gateway))
     if "helper" in roles:
         from .prompts import register
         register(gateway)

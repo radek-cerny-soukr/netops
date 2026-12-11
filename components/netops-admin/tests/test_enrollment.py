@@ -10,7 +10,7 @@ from test_execute import make_runtime, request
 from test_execute_exos import make_runtime as make_exos_runtime
 from netops_admin import enrollment, execute
 from netops_admin.errors import Rejected
-from approved_apply import approved_apply
+from approved_apply import approved_apply, plan_hash
 
 
 def ready(tmp_path, platform="fortios"):
@@ -262,3 +262,37 @@ def test_secret_tag_migration_detects_scoped_enrollment(tmp_path, legacy, alias)
     if alias == "lab":
         assert store.enrollment("lab.oneshot") == {"binding": "regular-proof"}
     assert len(store.secret_tag_key()) == 32
+
+
+def test_accounts_inventory_mismatch_refuses_enrollment_with_its_code_without_blocking(tmp_path):
+    # live, FortiGate-60F 7.6.9 build3752: the mismatch was read before any write, yet it
+    # came back as unspecified_refusal and blocked the device, so the next enrollment answered device_blocked
+    runtime, target, name = ready(tmp_path)
+    target.admins = ["netops-rw", "netops-check", "netops-ro"]
+    device = runtime.config.devices[name]
+    runtime.config = replace(runtime.config, devices={name: replace(device, accounts=("netops-rw", "netops-test-ro-sa"))})
+    before = target.snapshot()
+    with pytest.raises(Rejected) as caught:
+        enrollment.run(runtime, name, "192.0.2.254/32")
+    assert caught.value.reason_codes == ["accounts_inventory_mismatch"]
+    assert caught.value.reasons == ["the write account sees other administrators than the configured ones: "
+                                    "not configured: netops-check, netops-ro; not visible: netops-test-ro-sa"]
+    assert runtime.store.blocked(name) is None
+    assert target.applied_blocks == [] and target.snapshot() == before
+    assert runtime.store.enrollment(name) is None
+    # the corrected inventory enrolls at once, without admin unblock
+    runtime.config = replace(runtime.config, devices={name: replace(device, accounts=("netops-check", "netops-ro", "netops-rw"))})
+    record = enrollment.run(runtime, name, "192.0.2.254/32")
+    assert record["result"] == "reverted" and record["enrollment"] == "valid"
+
+
+def test_accounts_inventory_mismatch_after_enrollment_still_blocks_a_change(tmp_path):
+    runtime, target, name = ready(tmp_path)
+    enrollment.run(runtime, name, "192.0.2.254/32")
+    change = request()
+    approved, _ = plan_hash(runtime, name, change)
+    target.admins = ["netops-rw", "intruder"]
+    with pytest.raises(Rejected) as caught:
+        execute.apply(runtime, name, change, expected_plan_sha256=approved)
+    assert caught.value.reason_codes == ["accounts_inventory_mismatch"]
+    assert runtime.store.blocked(name)["reason"] == "administrator table"

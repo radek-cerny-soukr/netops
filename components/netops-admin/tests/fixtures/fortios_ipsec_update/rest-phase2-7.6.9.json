@@ -1,0 +1,38 @@
+{
+  "http_method": "GET",
+  "status": "success",
+  "http_status": 200,
+  "path": "vpn.ipsec",
+  "name": "phase2-interface",
+  "vdom": "root",
+  "version": "v7.6.9",
+  "build": 3752,
+  "results": [
+    {
+      "name": "host01",
+      "phase1name": "host01",
+      "proposal": "aes256-sha256",
+      "pfs": "enable",
+      "dhgrp": "14",
+      "src-addr-type": "subnet",
+      "dst-addr-type": "subnet",
+      "src-subnet": "198.51.100.1 255.255.255.255",
+      "dst-subnet": "203.0.113.1 255.255.255.255",
+      "keylifeseconds": 43200,
+      "auto-negotiate": "enable"
+    },
+    {
+      "name": "host02",
+      "phase1name": "host02",
+      "proposal": "aes256-sha256",
+      "pfs": "enable",
+      "dhgrp": "14",
+      "src-addr-type": "subnet",
+      "dst-addr-type": "subnet",
+      "src-subnet": "198.51.100.1 255.255.255.255",
+      "dst-subnet": "203.0.113.254 255.255.255.255",
+      "keylifeseconds": 43200,
+      "auto-negotiate": "enable"
+    }
+  ]
+}

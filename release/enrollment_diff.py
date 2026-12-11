@@ -10,14 +10,27 @@ working tree or another revision), without importing the product:
 - the declared fields of the ``Device`` and ``Notify`` dataclasses (``asdict`` puts every field into the binding);
 - the SHA-256 of every Admin profile file (``profiles/*.json``).
 
-Any difference means every Admin device needs ``admin enroll`` after the upgrade. Values that come from the
-operator configuration, account rights or detected firmware are not compared here; the upgrade check proves them.
+Any difference means every Admin device needs ``admin enroll`` after the upgrade, with one exception: a release
+that transfers the enrollments of the previous release X.Y.Z declares it in release/enrollment-transfer-X.Y.Z.json.
+The transfer is accepted (re-enroll=no) only when all of these hold in the compared trees:
+
+- the protocol and the ``Device``/``Notify`` fields are unchanged;
+- the product module named by the declaration (netops_admin/enrollment_X_Y_Z.py) carries ``RELEASE`` = X.Y.Z, a
+  frozen manifest ``PROFILES`` equal to the profile files of the previous release and ``PROFILE_CHANGES``, and
+  the profile files of the new tree are exactly ``PROFILES`` with ``PROFILE_CHANGES`` applied (no removed and no
+  undeclared profile);
+- the code of ``binding()`` and ``require()`` of both trees is the reviewed one of the declaration (``from`` and
+  ``to``), the declared transfer functions of enrollment.py are unchanged and enrollment.py imports the module.
+
+Any other difference keeps re-enroll=yes. Values that come from the operator configuration, account rights or
+detected firmware are not compared here; the upgrade check proves them.
 rc 0 = compared (the verdict is in the output), 2 = unreadable input.
 """
 import argparse
 import ast
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +45,11 @@ SNAPSHOT_SCHEMA = "netops-enrollment-binding/1"
 RESULT_SCHEMA = "netops-enrollment-diff/1"
 BINDING_CODE = ("binding", "require")
 DATACLASSES = ("Device", "Notify")
+TRANSFER_DIR = "release"
+TRANSFER_SCHEMA = "netops-enrollment-transfer/1"
+TRANSFER_NAME = re.compile(r"^enrollment-transfer-(\d+\.\d+\.\d+)\.json$")
+TRANSFER_MODULE = re.compile(r"^enrollment_\d+_\d+_\d+$")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
 NOT_COMPARED = ("operator configuration values, account rights and detected firmware; "
                 "the upgrade check with a real Admin enrollment proves them")
 
@@ -99,19 +117,91 @@ def _without_docstring(node):
     return _canonical_ast(ast.Module(body=body, type_ignores=[]))
 
 
+def _code_hashes(module):
+    return {node.name: hashlib.sha256(_without_docstring(node).encode()).hexdigest()
+            for node in module.body if isinstance(node, ast.FunctionDef)}
+
+
+def _imported(module):
+    names = set()
+    for node in module.body:
+        if isinstance(node, ast.ImportFrom):
+            names.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            names.update(alias.asname or alias.name.rsplit(".", 1)[-1] for alias in node.names)
+    return names
+
+
+def _manifest(value):
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) and SHA256.match(v)
+                                           for k, v in value.items())
+
+
+def _module_constants(source, label):
+    """RELEASE, PROFILES and PROFILE_CHANGES of a transfer module (None for a missing module or constant)."""
+    found = {"RELEASE": None, "PROFILES": None, "PROFILE_CHANGES": None}
+    if source is None:
+        return found
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in found:
+                    try:
+                        found[target.id] = ast.literal_eval(node.value)
+                    except ValueError:
+                        raise ValueError("%s: %s is not a literal" % (label, target.id))
+    return found
+
+
+def _transfers(tree, functions, imported):
+    """The enrollment transfer declarations of a tree, keyed by the previous release they transfer from."""
+    found = {}
+    for name, data in sorted(tree.files(TRANSFER_DIR).items()):
+        match = TRANSFER_NAME.match(name)
+        if not match:
+            continue
+        path = "%s/%s" % (TRANSFER_DIR, name)
+        try:
+            document = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ValueError("%s: %s is not JSON" % (tree.label, path))
+        release = match.group(1)
+        code = document.get("code") if isinstance(document, dict) else None
+        helpers = document.get("transfer_code") if isinstance(document, dict) else None
+        if not isinstance(document, dict) or document.get("schema") != TRANSFER_SCHEMA \
+                or document.get("from") != release \
+                or document.get("module") != "enrollment_" + release.replace(".", "_") \
+                or not TRANSFER_MODULE.match(document["module"]) \
+                or not isinstance(document.get("reason"), str) or not document["reason"].strip() \
+                or not isinstance(code, dict) or set(code) != set(BINDING_CODE) \
+                or any(not isinstance(item, dict) or set(item) != {"from", "to"}
+                       or not all(isinstance(v, str) and SHA256.match(v) for v in item.values())
+                       for item in code.values()) \
+                or not _manifest(helpers) or not helpers or set(helpers) & set(BINDING_CODE):
+            raise ValueError("%s: %s is not a valid %s declaration" % (tree.label, path, TRANSFER_SCHEMA))
+        module = document["module"]
+        constants = _module_constants(tree.text("%s/%s.py" % (ADMIN, module)), "%s %s" % (tree.label, module))
+        found[release] = {"declaration": path, "reason": document["reason"], "module": module,
+                          "imported": module in imported, "release": constants["RELEASE"],
+                          "frozen_profiles": constants["PROFILES"], "profile_changes": constants["PROFILE_CHANGES"],
+                          "declared_code": code, "declared_transfer_code": dict(sorted(helpers.items())),
+                          "transfer_code": {n: functions.get(n) for n in sorted(helpers)}}
+    return found
+
+
 def snapshot(tree):
-    """Release-dependent inputs of the enrollment binding of one tree."""
+    """Release-dependent inputs of the enrollment binding of one tree and its enrollment transfer declarations."""
     source = tree.text(ENROLLMENT)
     config = tree.text(CONFIG)
     if source is None or config is None:
         raise ValueError("%s: %s or %s is missing" % (tree.label, ENROLLMENT, CONFIG))
     module = ast.parse(source)
-    protocol, code = None, {}
+    protocol = None
     for node in module.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTOCOL" for t in node.targets):
             protocol = ast.literal_eval(node.value)
-        elif isinstance(node, ast.FunctionDef) and node.name in BINDING_CODE:
-            code[node.name] = hashlib.sha256(_without_docstring(node).encode()).hexdigest()
+    functions = _code_hashes(module)
+    code = {name: functions[name] for name in BINDING_CODE if name in functions}
     if not isinstance(protocol, str) or set(code) != set(BINDING_CODE):
         raise ValueError("%s: %s has no PROTOCOL string or no binding()/require()" % (tree.label, ENROLLMENT))
     fields = {}
@@ -128,7 +218,8 @@ def snapshot(tree):
     if not profiles:
         raise ValueError("%s: no Admin profile files in %s" % (tree.label, PROFILES))
     return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
-            "protocol": protocol, "code": code, "fields": fields, "profiles": dict(sorted(profiles.items()))}
+            "protocol": protocol, "code": code, "fields": fields, "profiles": dict(sorted(profiles.items())),
+            "transfers": _transfers(tree, functions, _imported(module))}
 
 
 def load_snapshot(path):
@@ -138,6 +229,8 @@ def load_snapshot(path):
     for key, kind in (("protocol", str), ("code", dict), ("fields", dict), ("profiles", dict)):
         if not isinstance(value.get(key), kind):
             raise ValueError("%s: field %s is missing or malformed" % (path, key))
+    if not isinstance(value.get("transfers", {}), dict):
+        raise ValueError("%s: field transfers is malformed" % path)
     return value
 
 
@@ -149,13 +242,48 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _transfer_problems(old, new, transfer):
+    """Why a declared enrollment transfer does not cover the upgrade old -> new; empty when it does."""
+    problems = []
+    if transfer["release"] != old.get("version"):
+        problems.append("%s names RELEASE %s, not %s" % (transfer["module"], transfer["release"], old.get("version")))
+    frozen, changes = transfer["frozen_profiles"], transfer["profile_changes"]
+    if not _manifest(frozen) or not _manifest(changes):
+        problems.append("%s has no PROFILES and PROFILE_CHANGES manifests" % transfer["module"])
+    else:
+        if frozen != old["profiles"]:
+            differ = sorted(n for n in set(frozen) | set(old["profiles"]) if frozen.get(n) != old["profiles"].get(n))
+            problems.append("%s.PROFILES is not the profile set of %s (%d files differ, first %s)" % (
+                transfer["module"], old.get("ref"), len(differ), differ[0]))
+        expected, current = {**frozen, **changes}, new["profiles"]
+        undeclared = sorted(n for n in current if current[n] != expected.get(n))
+        removed = sorted(set(expected) - set(current))
+        if undeclared:
+            problems.append("profile files not declared in %s.PROFILE_CHANGES: %s" % (
+                transfer["module"], ", ".join(undeclared)))
+        if removed:
+            problems.append("profile files removed or declared but absent: %s" % ", ".join(removed))
+    for name in BINDING_CODE:
+        declared = transfer["declared_code"][name]
+        if declared["from"] != old["code"].get(name) or declared["to"] != new["code"].get(name):
+            problems.append("%s() is not the reviewed transfer code of %s" % (name, transfer["declaration"]))
+    changed = sorted(n for n, digest in transfer["declared_transfer_code"].items()
+                     if transfer["transfer_code"].get(n) != digest)
+    if changed:
+        problems.append("transfer functions differ from %s: %s" % (
+            transfer["declaration"], ", ".join(n + "()" for n in changed)))
+    if not transfer["imported"]:
+        problems.append("%s does not import %s" % (ENROLLMENT, transfer["module"]))
+    return problems
+
+
 def compare(old, new):
-    reasons = []
+    reasons, transferable = [], []
     if old["protocol"] != new["protocol"]:
         reasons.append("enrollment protocol changed: %s -> %s" % (old["protocol"], new["protocol"]))
     changed_code = sorted(name for name in BINDING_CODE if old["code"].get(name) != new["code"].get(name))
     if changed_code:
-        reasons.append("enrollment code changed: %s" % ", ".join(name + "()" for name in changed_code))
+        transferable.append("enrollment code changed: %s" % ", ".join(name + "()" for name in changed_code))
     for cls in DATACLASSES:
         before = {f[0]: f[1:] for f in old["fields"].get(cls, [])}
         after = {f[0]: f[1:] for f in new["fields"].get(cls, [])}
@@ -169,12 +297,25 @@ def compare(old, new):
                 "changed": sorted(name for name in set(a) & set(b) if a[name] != b[name])}
     counts = ["%d %s" % (len(profiles[k]), k) for k in ("added", "removed", "changed") if profiles[k]]
     if counts:
-        reasons.append("Admin profile files (SHA-256 bound into every enrollment): " + ", ".join(counts))
+        transferable.append("Admin profile files (SHA-256 bound into every enrollment): " + ", ".join(counts))
+    declared = (new.get("transfers") or {}).get(old.get("version"))
+    transfer = None
+    if declared is not None and transferable:
+        problems = ["the protocol and the Device/Notify fields must be unchanged"] if reasons else \
+            _transfer_problems(old, new, declared)
+        transfer = {"from": old.get("version"), "declaration": declared["declaration"], "module": declared["module"],
+                    "reason": declared["reason"], "applied": not problems, "problems": problems,
+                    "covered": [] if problems else transferable}
+        if problems:
+            transferable.append("the declared enrollment transfer %s does not apply: %s" % (
+                declared["declaration"], "; ".join(problems)))
+    if transfer is None or not transfer["applied"]:
+        reasons += transferable
     side = lambda s: {"ref": s.get("ref"), "commit": s.get("commit"), "version": s.get("version"),
                       "binding": fingerprint(s)}
     return {"schema": RESULT_SCHEMA, "from": side(old), "to": side(new), "re_enroll": bool(reasons),
             "reasons": reasons, "protocol": {"from": old["protocol"], "to": new["protocol"]},
-            "profiles": profiles, "not_compared": NOT_COMPARED}
+            "profiles": profiles, "transfer": transfer, "not_compared": NOT_COMPARED}
 
 
 def summary(result):
@@ -182,7 +323,12 @@ def summary(result):
                          result["to"].get("version") or result["to"].get("ref"))
     lines = ["enrollment_diff: upgrade %s re-enroll=%s" % (pair, "yes" if result["re_enroll"] else "no")]
     lines += ["enrollment_diff: reason: " + reason for reason in result["reasons"]]
-    if not result["re_enroll"]:
+    transfer = result.get("transfer")
+    if not result["re_enroll"] and transfer and transfer["applied"]:
+        lines += ["enrollment_diff: transferred: " + reason for reason in transfer["covered"]]
+        lines.append("enrollment_diff: enrollments of %s stay valid: %s transfers them for the declared profile "
+                     "changes (%s)" % (transfer["from"], transfer["module"], transfer["declaration"]))
+    elif not result["re_enroll"]:
         lines.append("enrollment_diff: the binding inputs are identical; enrollments of the previous release stay valid")
     return "\n".join(lines)
 

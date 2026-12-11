@@ -251,6 +251,22 @@ def _sessions(access):
     return parsed
 
 
+def _require_own_session_only(access, sessions):
+    """Refuse unless the only administrator session is the SSH session of the write account.
+
+    The refusal names every other session by user and type (ssh, https, console, ...), never by address."""
+    login = access.credential.login
+    own = [index for index, row in enumerate(sessions) if row[0] == login and row[1] == "ssh"]
+    others = [row for index, row in enumerate(sessions) if index not in own[:1]]
+    if not others and own:
+        return
+    named = [", ".join("%s (%s)" % (row[0], row[1]) for row in others)] if others else []
+    if not own:
+        named.append("no SSH session of the write account %s" % login)
+    _reject("fortios_admin_sessions",
+            "FortiOS reports another or an unidentified administrator session: " + "; ".join(named))
+
+
 def _guard_gate(access, state, *, firmware=False, image_size=None):
     command = "get system global | grep cfg-save"
     _require(_key_value(_read(access, command), "cfg-save", command) == "automatic",
@@ -259,9 +275,7 @@ def _guard_gate(access, state, *, firmware=False, image_size=None):
     revision_output = _read(access, command)
     # Diskless FortiOS devices can omit this informational setting.
     revision = _key_value(revision_output, "revision-backup-on-logout", command) if revision_output.strip() else None
-    sessions = _sessions(access)
-    _require(len(sessions) == 1 and sessions[0][1] == "ssh" and sessions[0][0] == access.credential.login,
-             "fortios_admin_sessions", "FortiOS reports another or an unidentified administrator session")
+    _require_own_session_only(access, _sessions(access))
     memory = _read(access, CONSERVE)
     _require(_key_value(memory, "memory conserve mode", CONSERVE) == "off", "fortios_conserve_mode",
              "FortiOS is in conserve mode")

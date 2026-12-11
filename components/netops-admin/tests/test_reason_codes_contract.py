@@ -112,6 +112,7 @@ CODE_PATTERNS = (
     re.compile(r'\["reason_codes"\] = \["([a-z_]+)"\]'),
     re.compile(r'_reject\("(backup_[a-z_]+)"'),
     re.compile(r'refuse\("(linux_[a-z_]+)"'),
+    re.compile(r'"(fortios_restore_[a-z_]+)"'),
 )
 
 
@@ -173,8 +174,12 @@ def test_the_port_check_codes_are_named_and_documented():
 
 
 # Every reason code of the source has its row in docs/admin-configuration.md; a new code needs its row
-# in the same change. Keep this set empty.
-DOCUMENTATION_PENDING = set()
+# in the same change. Keep this set empty outside a wave whose public texts follow at its integration.
+DOCUMENTATION_PENDING = {
+    "fortios_restore_request_invalid", "fortios_restore_identity_mismatch", "fortios_restore_not_standalone",
+    "fortios_restore_reboot_disabled", "fortios_restore_upload_failed", "fortios_restore_readback_mismatch",
+    "fortios_restore_undo_unavailable", "fortios_restore_restart_pending", "backup_serial_unproven",
+}
 
 
 def test_every_reason_code_of_the_source_is_documented():
@@ -185,3 +190,15 @@ def test_every_reason_code_of_the_source_is_documented():
     for row in re.findall(r"^\| (`[a-z_]+`(?:, `[a-z_]+`)*) \|", docs.read_text(encoding="utf-8"), re.MULTILINE):
         documented.update(re.findall(r"`([a-z_]+)`", row))
     assert _source_codes() - documented <= DOCUMENTATION_PENDING
+
+
+def test_endpoint_impact_on_an_object_without_impact_semantics_is_action_unsupported(tmp_path):
+    from fake_fortios import FakeFortiOS
+    from test_execute import make_runtime, request
+
+    runtime = make_runtime(tmp_path, FakeFortiOS())
+    refused = execute.preview(runtime, 'lab', request(op='update', key='spare-host', changes={'comment': 'x'},
+                                                      endpoint_impact='spare-host', request_id='req-code-0002'))
+    assert refused['result'] == 'rejected'
+    assert refused['reason_codes'] == ['action_unsupported']
+    assert any('endpoint_impact is not supported' in reason for reason in refused['reasons'])

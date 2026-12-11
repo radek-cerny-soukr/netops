@@ -79,6 +79,9 @@ BUILDS = {
     # Profiles with measured false whose live Admin evidence is on record (docs/verified-support.md, profiles
     # awaiting live verification): only these builds count as tested; any other build stays untested with no
     # tested versions, as before.
+    # extreme_exos.admin.stpd-vlan-port-x440-g2.1021 (X440G2-12p-10G4, 1.0.21: removal, addition, both undo
+    # directions and an unconfirmed addition returned by UPM)
+    ("exos", "stpd-vlan-port"): (X4XX,),
     # cisco_ios.admin.port-bounce-acceptance (IOSvL2, 1.0.14)
     ("ios", "port-bounce"): ("15.2(20200924:215240)",),
     # junos.admin.radius-target-create-undo (vJunos-switch, 1.0.16)
@@ -87,6 +90,25 @@ BUILDS = {
     **{("fortiadc", table): ("7.6.7 build0676",) for table in (
         "load-balance pool", "load-balance virtual-server/rollout", "log setting global_remote", "router static",
         "system dns", "system interface", "system snmp user", "system snmp user/lifecycle", "system time ntp")},
+}
+
+# (platform, table, operation): builds on which an operation that the profile does not count as measured
+# (engine.build_plan: unmeasured_operation, untested with no tested versions) has live Admin evidence. Only this
+# operation counts as tested on these builds (profiles.firmware_support with operation); the other operations of the
+# table keep the tested versions of the profile and BUILDS. An IPsec update on FortiGate-60F 7.6.9 build3752
+# (2026-12-10 and 2026-12-11, cli-script safeguard, independent readback by the check account): Phase 2 apply of
+# proposal and DH groups, of pfs disable, undo of both and an expiry return after the loss of the check account (the
+# selector returned; Admin blocked the device for a change outside the selector whose cause is not proven); Phase 1
+# apply of proposal and DH groups with the pre-shared key unchanged, its undo and an expiry return. On FortiGate-VM
+# with FortiOS 8.0.3 build0253 (2026-12-11, webhook safeguard with REST PUT, independent readback by a read-only
+# account): Phase 2 apply and undo of proposal and DH groups (42635133, bfd63179) and an expiry return after the loss
+# of the check account (772f6f7e, reverted without differences); Phase 1 apply and undo (4052827d, e2fed81f) and an
+# expiry return (44fd1693) with the pre-shared key kept (checksum of the table equal to the state before). Any other
+# build, other FortiOS 8.0.x included, stays untested.
+LIVE_8_0_3 = "8.0.3 build0253"
+OPERATION_BUILDS = {
+    ("fortios", "vpn ipsec phase2-interface", "update"): ("7.6.9 build3752", LIVE_8_0_3),
+    ("fortios", "vpn ipsec phase1-interface", "update"): ("7.6.9 build3752", LIVE_8_0_3),
 }
 
 # IP routing and VRRP (exos.l3_support: the IP attributes of a VLAN, iproute, vrrp): x440-g2-routing-1.0.18 (IPv4 and
@@ -100,6 +122,11 @@ def versions(platform: str, table: str | None, listed) -> tuple:
     listed = tuple(listed)
     extra = BUILDS.get((platform, table), ()) if table is not None else ()
     return listed + tuple(item for item in extra if item not in listed)
+
+
+def operation_versions(platform: str, table: str | None, operation: str | None) -> tuple:
+    """The builds with live Admin evidence of one operation that its profile does not count as measured."""
+    return tuple(OPERATION_BUILDS.get((platform, table, operation), ())) if table and operation else ()
 
 
 def support(platform_name: str, firmware, listed, *, model=None, function: str = "this function") -> dict:

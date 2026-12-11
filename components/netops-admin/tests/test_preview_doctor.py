@@ -98,7 +98,7 @@ def test_doctor_reports_every_check_without_touching_the_device(tmp_path):
                  "check account", "leftover safeguards", "device prechecks", "audit policy", "enrollment",
                  "journal and audit log writable", "device state", "budgets"):
         assert found[name] == readiness.OK, name
-    assert found["notification"] == readiness.MISSING
+    assert found["notification"] == readiness.OK
     assert found["audit export"] == readiness.MISSING
     assert report["ready"] is False
     assert report["operations"]["firewall address"] == "create update delete"

@@ -26,7 +26,8 @@ from fake_fortios import FakeFortiOS  # noqa: E402
 from test_eos import make_runtime as eos_runtime, request as eos_request  # noqa: E402
 from test_execute import make_runtime, request  # noqa: E402
 
-from netops_admin import changeset, cli, engine, enrollment, execute, gate, mcp_server, readiness  # noqa: E402
+from netops_admin import (changeset, cli, engine, enrollment, enrollment_1_0_20, execute, gate,  # noqa: E402
+                          mcp_server, readiness)
 from netops_admin.errors import Rejected  # noqa: E402
 from netops_admin.request import parse_request  # noqa: E402
 from netops_core import security_modes  # noqa: E402
@@ -38,6 +39,12 @@ UNTESTED = ("8.0.0", "0168")
 GOLDEN_PROFILES_1018 = "0adb871cd9308cd03cf95a9c691310f9c83dc641c1aa010e659e5590883497af"
 # enrollment.binding from the 1.0.19 tree (4de65eb8), using the FortiOS runtime below.
 GOLDEN_ENROLLMENT_1019 = "150c47ae99d8408c0509b68525419d7adf048c27e674a85268c06ecf11de3139"
+# The same two digests for 1.0.21, whose G2 (fortios-ipsec-phase2-interface.json) and G3 (exos-stpd-vlan-port.json)
+# change and add a profile (enrollment_1_0_20.PROFILE_CHANGES): the map digest from the profile files of the 1.0.21
+# tree, the binding from enrollment.binding of that tree with the FortiOS runtime below. The 1.0.18 to 1.0.20 values
+# above stay pinned through the frozen manifest of 1.0.20 (enrollment_1_0_20.PROFILES).
+GOLDEN_PROFILES_1021 = "c548c3f7ade3ced690934a8538e2c83044288d828abbf8d082327b196eebb312"
+GOLDEN_ENROLLMENT_1021 = "9f77ec820ecde7551fd5604c2d6cf58ac827953b94d80c38aacb5a3233a57894"
 
 
 def modes(admin_gate=None, devices=None, accept=None, header=None, disclosure=None):
@@ -560,23 +567,48 @@ def _profile_map(files):
             if name.endswith(".json") and not name.startswith(("fabric-engine-", "ruckus-zoneflex-"))}
 
 
+def _bound(manifest):
+    """The entries of a {file name: sha256} manifest that enrollment.binding hashes (as _profile_map)."""
+    return {name: digest for name, digest in manifest.items()
+            if name.endswith(".json") and not name.startswith(("fabric-engine-", "ruckus-zoneflex-"))}
+
+
 def _map_digest(mapping):
     return hashlib.sha256(json.dumps(mapping, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def test_golden_profile_digest_is_the_one_of_1018():
+    """The profiles of 1.0.18 to 1.0.20 (frozen manifest of 1.0.20) keep the digest of 1.0.18."""
+    assert _map_digest(_bound(enrollment_1_0_20.PROFILES)) == GOLDEN_PROFILES_1018
+
+
+def test_golden_profile_digest_is_the_one_of_1021():
+    """The current profile files are the ones of 1.0.20 with exactly the declared changes of 1.0.21."""
     profiles = resources.files("netops_admin") / "profiles"
     current = _profile_map((entry.name, entry.read_bytes()) for entry in profiles.iterdir())
-    assert _map_digest(current) == GOLDEN_PROFILES_1018
+    assert _map_digest(current) == GOLDEN_PROFILES_1021
+    declared = _bound({**enrollment_1_0_20.PROFILES, **enrollment_1_0_20.PROFILE_CHANGES})
+    assert declared == current
 
 
 @pytest.mark.parametrize("value", [ENFORCE, modes("warn", disclosure="standard"), accept("8.0.0 build0167", ["lab"])])
 def test_golden_enrollment_binding_is_the_one_of_1019(tmp_path, value):
+    """Over the frozen profiles of 1.0.20 the binding is still the one of 1.0.19 (what a 1.0.20 enrollment holds)."""
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
     target = runtime.config.devices["lab"]
     with gate.use(value):
-        assert enrollment.binding(target, ("a",), "8.0.0 build0167", runtime.config) == GOLDEN_ENROLLMENT_1019
+        assert enrollment.binding(target, ("a",), "8.0.0 build0167", runtime.config,
+                                  profiles=enrollment_1_0_20.PROFILES) == GOLDEN_ENROLLMENT_1019
+
+
+@pytest.mark.parametrize("value", [ENFORCE, modes("warn", disclosure="standard"), accept("8.0.0 build0167", ["lab"])])
+def test_golden_enrollment_binding_is_the_one_of_1021(tmp_path, value):
+    device = FakeFortiOS()
+    runtime = make_runtime(tmp_path, device)
+    target = runtime.config.devices["lab"]
+    with gate.use(value):
+        assert enrollment.binding(target, ("a",), "8.0.0 build0167", runtime.config) == GOLDEN_ENROLLMENT_1021
 
 
 # --- operator restores: no gate only for a backup of the same device and the same build --------------------------

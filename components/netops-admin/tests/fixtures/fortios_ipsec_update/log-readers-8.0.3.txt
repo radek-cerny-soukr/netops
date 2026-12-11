@@ -1,0 +1,59 @@
+config system accprofile
+    edit "prof_admin"
+        set loggrp read-write
+    next
+    edit "netops-ro"
+        set loggrp read
+    next
+    edit "netops-test-ro"
+        set loggrp read
+    next
+    edit "netops-test-rw"
+        set loggrp read
+    next
+    edit "netops-api-ro"
+        set loggrp read
+    next
+    edit "demo-delta-ban"
+        set loggrp read
+    next
+    edit "delta-purge"
+    next
+end
+config system admin
+    edit "admin"
+        set accprofile "super_admin"
+    next
+    edit "ai-login"
+        set accprofile "super_admin"
+    next
+    edit "netops-ro"
+        set accprofile "netops-ro"
+    next
+    edit "netops-test-ro"
+        set accprofile "netops-test-ro"
+    next
+    edit "netops-test-rw"
+        set accprofile "netops-test-rw"
+    next
+    edit "netops-test-sa"
+        set accprofile "super_admin"
+    next
+    edit "delta-purge"
+        set accprofile "delta-purge"
+    next
+    edit "user01"
+        set accprofile "super_admin"
+    next
+    edit "netops-test-ro-sa"
+        set accprofile "super_admin_readonly"
+    next
+end
+config system api-user
+    edit "netops-test-api-ro"
+        set accprofile "netops-api-ro"
+    next
+    edit "demo-delta-ban"
+        set accprofile "demo-delta-ban"
+    next
+end

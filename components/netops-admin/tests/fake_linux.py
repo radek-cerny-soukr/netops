@@ -709,8 +709,8 @@ def rsyslogd(root, account, argv):
 
 
 def rsyslog_full(root, conf):
-    """The consolidated configuration of one main file (format of rsyslogd 8.2312 -o, PROVENANCE.md): include files
-    follow their "##### BEGIN CONFIG" line only when the main file includes /etc/rsyslog.d/*.conf."""
+    """The consolidated configuration of one main file (format of rsyslogd 8.2312 -o, not stored as a fixture): include
+    files follow their "##### BEGIN CONFIG" line only when the main file includes /etc/rsyslog.d/*.conf."""
     main_text = conf.read_text()
     out = ["##### BEGIN CONFIG: %s (put on stack)" % device_path(root, conf), *main_text.splitlines()]
     if re.search(r"(?m)^\$IncludeConfig /etc/rsyslog\.d/\*\.conf$", main_text):
