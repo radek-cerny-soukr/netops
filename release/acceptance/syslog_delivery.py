@@ -79,6 +79,8 @@ def main():
     os.chmod(work, 0o755)
     env = dict(os.environ, COMPOSE_PROJECT_NAME=args.project)
     network = args.project + "_default"
+    bad_receiver = args.project + "-syslog-bad"
+    trusted_receiver = args.project + "-syslog-rx"
     shutil.copy(args.compose_file, os.path.join(work, "compose.yaml"))
     shutil.copy(os.path.join(HERE, "syslog_receiver.py"), os.path.join(work, "syslog_receiver.py"))
     os.chmod(os.path.join(work, "syslog_receiver.py"), 0o644)
@@ -113,7 +115,7 @@ def main():
         if configured.returncode != 0:
             raise RuntimeError("configure syslog rc %d: %s" % (configured.returncode, configured.stderr[-300:]))
         run(["docker", "network", "create", network])
-        receiver("netops-syslog-bad", "bad")
+        receiver(bad_receiver, "bad")
         compose("up", "-d", "--wait", timeout=240)
         ca = os.path.join(work, "ca.pem")
         with open(ca, "w") as stream:
@@ -148,8 +150,8 @@ def main():
             result.add("syslog-untrusted-receiver", "F20", "FAIL", "messages %d, TLS refusals %d, queue %d B" % (len(delivered), len(refused), pending))
         else:
             result.add("syslog-untrusted-receiver", "F20", "PASS", "TLS refused %d times, nothing delivered, queue holds %d B" % (len(refused), pending))
-        run(["docker", "rm", "-f", "netops-syslog-bad"])
-        receiver("netops-syslog-rx", "rx")
+        run(["docker", "rm", "-f", bad_receiver])
+        receiver(trusted_receiver, "rx")
         statuses = {label: call(label, size) for label, size in SIZES.items()}
         deadline = time.monotonic() + 90
         while queue_bytes() and time.monotonic() < deadline:
@@ -179,7 +181,7 @@ def main():
         result.add("syslog-delivery", "F18/F20", "FAIL", "%s: %s" % (type(error).__name__, error))
     finally:
         compose("down", "-v", "--remove-orphans")
-        for name in ("netops-syslog-bad", "netops-syslog-rx"):
+        for name in (bad_receiver, trusted_receiver):
             run(["docker", "rm", "-f", name])
         run(["docker", "network", "rm", network])
         shutil.rmtree(work, ignore_errors=True)

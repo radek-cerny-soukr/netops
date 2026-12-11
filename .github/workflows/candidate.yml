@@ -118,7 +118,6 @@ jobs:
           python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["config"]["digest"])' "out/manifest-$ARCH.json" > "out/config-$ARCH.txt"
           test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$(cat "out/config-$ARCH.txt")"
           test "sha256:$(sha256sum "out/manifest-$ARCH.json" | cut -d' ' -f1)" = "$(cat "out/digest-$ARCH.txt")"
-          docker save --output "out/netops-$ARCH.docker.tar" "$ref"
           {
             echo "digest_$ARCH=$(cat "out/digest-$ARCH.txt")"
             echo "config_$ARCH=$(cat "out/config-$ARCH.txt")"
@@ -161,9 +160,12 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-${{ matrix.arch }}
+          # Only the inputs read by candidate_manifest.py. The pushed image is available by digest.
           path: |
-            out/
-            !out/selftest-*.log
+            out/digest-${{ matrix.arch }}.txt
+            out/sbom-${{ matrix.arch }}.cdx.json
+            out/grype-${{ matrix.arch }}.json
+            out/gate-${{ matrix.arch }}.json
           if-no-files-found: error
           # the index job reads this name; a rerun of a failed build replaces the artifact of the earlier attempt
           overwrite: true
@@ -379,9 +381,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-candidate
-          path: |
-            out/
-            !out/*.docker.tar
+          path: out/
           if-no-files-found: error
           retention-days: 30
 
@@ -452,27 +452,52 @@ jobs:
           set -euo pipefail
           instance="$RUNNER_TEMP/instance"
           mkdir -p reports
+
+          run_check() {
+            local check=$1 status=0
+            shift
+            "$@" || status=$?
+            printf '[%s] exit=%s\n' "$check" "$status"
+            return "$status"
+          }
+
+          prepare_ssh() {
+            if [ ! -x /usr/sbin/sshd ] || [ ! -f /etc/ssh/ssh_host_ed25519_key.pub ]; then
+              sudo apt-get update -qq || return
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server > /dev/null || return
+            fi
+            systemctl is-active --quiet ssh.socket || systemctl is-active --quiet ssh || sudo systemctl start ssh
+          }
+
+          # These checks own separate Compose projects, ports and reports.
+          run_check failclosed python3 -B release/acceptance/failclosed.py --compose-file candidate/release/compose.yaml --image "$IMAGE@$INDEX_DIGEST" --port 8444 \
+            --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" --output "reports/acceptance-actions-$ARCH-failclosed.json" &
+          failclosed_pid=$!
+          run_check syslog python3 -B release/acceptance/syslog_delivery.py --compose-file candidate/release/compose.yaml --image "$IMAGE@$INDEX_DIGEST" \
+            --port 8445 --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" --output "reports/acceptance-actions-$ARCH-syslog.json" &
+          syslog_pid=$!
+
+          # Black-box needs the initial instance; device needs the token rotated by red-team.
           rc=0
-          python3 -B release/acceptance/blackbox.py --url https://localhost:8443/mcp --ca "$instance/netops-ca.pem" \
+          run_check blackbox python3 -B release/acceptance/blackbox.py --url https://localhost:8443/mcp --ca "$instance/netops-ca.pem" \
             --token-file "$instance/token.txt" --expect-name localhost --expect-tool helper_status --expect-tool read_query_catalog \
             --expect-tool list_rules --expect-tool audit_status --expect-tool admin_status --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" --wait-seconds 120 \
             --output "reports/acceptance-actions-$ARCH-blackbox.json" || rc=1
-          python3 -B release/acceptance/redteam.py --compose-dir "$instance" --project netops --url https://localhost:8443/mcp \
+          run_check redteam python3 -B release/acceptance/redteam.py --compose-dir "$instance" --project netops --url https://localhost:8443/mcp \
             --ca "$instance/netops-ca.pem" --token-out "$instance/token.txt" --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" \
             --process-profile-dir "$RUNNER_TEMP/process-profile-collector" \
             --output "reports/acceptance-actions-$ARCH-redteam.json" || rc=1
-          python3 -B release/acceptance/failclosed.py --compose-file candidate/release/compose.yaml --image "$IMAGE@$INDEX_DIGEST" --port 8444 \
-            --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" --output "reports/acceptance-actions-$ARCH-failclosed.json" || rc=1
-          python3 -B release/acceptance/syslog_delivery.py --compose-file candidate/release/compose.yaml --image "$IMAGE@$INDEX_DIGEST" \
-            --port 8445 --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" --output "reports/acceptance-actions-$ARCH-syslog.json" || rc=1
-          if [ ! -x /usr/sbin/sshd ] || [ ! -f /etc/ssh/ssh_host_ed25519_key.pub ]; then
-            sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server > /dev/null
+          if run_check ssh-fixture prepare_ssh; then
+            run_check device python3 -B release/acceptance/device_read.py --compose-dir "$instance" --project netops --url https://localhost:8443/mcp \
+              --ca "$instance/netops-ca.pem" --token-file "$instance/token.txt" --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" \
+              --output "reports/acceptance-actions-$ARCH-device.json" || rc=1
+          else
+            rc=1
           fi
-          systemctl is-active --quiet ssh.socket || systemctl is-active --quiet ssh || sudo systemctl start ssh
-          python3 -B release/acceptance/device_read.py --compose-dir "$instance" --project netops --url https://localhost:8443/mcp \
-            --ca "$instance/netops-ca.pem" --token-file "$instance/token.txt" --commit "$GITHUB_SHA" --image-digest "$INDEX_DIGEST" \
-            --output "reports/acceptance-actions-$ARCH-device.json" || rc=1
-          python3 -B release/report_gate.py reports || rc=1
+
+          wait "$failclosed_pid" || rc=1
+          wait "$syslog_pid" || rc=1
+          run_check report-gate python3 -B release/report_gate.py reports || rc=1
           exit "$rc"
 
       - name: Stop the instance
