@@ -455,15 +455,6 @@ def test_select_image_needs_the_console_and_reads_the_choice_back(bench):
     assert exos_maintenance.run(runtime, device, "status")["pending_restart"] == result["pending_restart"]
 
 
-def test_restart_alone_is_restarting_and_never_confirmed(bench):
-    runtime, device, switch = bench
-    preview = exos_maintenance.run(runtime, device, "restart", console_verified_at=CONSOLE)
-    assert preview["plan"]["command"] == "reboot"
-    result = exos_maintenance.run(runtime, device, "restart", console_verified_at=CONSOLE,
-                                  confirm=preview["plan_sha256"])
-    assert result["result"] == "restarting" and switch.rebooted
-
-
 # --- E20.3 registration --------------------------------------------------------------------------------------
 
 def test_profile_plans_never_carry_a_maintenance_command():
@@ -515,16 +506,6 @@ def test_the_cli_previews_and_applies_with_the_hash(bench, monkeypatch, capsys):
 
 
 # --- the interactive questions through the production transport ---------------------------------------------
-
-def test_the_reboot_question_is_matched_by_the_transport_before_y_is_written(bench):
-    runtime, device, switch = bench
-    preview = exos_maintenance.run(runtime, device, "restart", console_verified_at=CONSOLE)
-    result = exos_maintenance.run(runtime, device, "restart", console_verified_at=CONSOLE,
-                                  confirm=preview["plan_sha256"])
-    assert result["result"] == "restarting" and result["restart_sent"] is True
-    assert switch.terminal_lines == ["reboot", "y"] and switch.rebooted
-    assert audit(runtime) == [("restart", "started"), ("restart", "restarting")]
-
 
 @pytest.mark.parametrize("cut, lines", [("before-question", ["reboot"]), ("before-answer", ["reboot"])])
 def test_a_restart_whose_answer_y_was_not_written_is_never_restarting(bench, cut, lines):
@@ -692,10 +673,14 @@ def test_the_emulated_reboot_dialogue_is_the_measured_one():
 
 
 def test_a_restart_keeps_the_session_open_after_the_measured_answer(bench):
-    """Measured live: Admin closed the session right after writing y (0.6 s after the login) and the switch did not
+    """Restart alone is restarting, never confirmed, and the reboot question is matched by the transport before y
+    is written (merged test_restart_alone_is_restarting_and_never_confirmed and
+    test_the_reboot_question_is_matched_by_the_transport_before_y_is_written: the same scenario).
+    Measured live: Admin closed the session right after writing y (0.6 s after the login) and the switch did not
     restart, yet Admin reported restarting.  The restart now waits for the echo "Yes" and keeps the session open."""
     runtime, device, switch = bench
     preview = exos_maintenance.run(runtime, device, "restart", console_verified_at=CONSOLE)
+    assert preview["plan"]["command"] == "reboot"
     # the restart was measured live on this build (r4): tested, like status and restore
     assert preview["firmware_support"]["status"] == "tested"
     result = exos_maintenance.run(runtime, device, "restart", console_verified_at=CONSOLE,
@@ -704,6 +689,7 @@ def test_a_restart_keeps_the_session_open_after_the_measured_answer(bench):
     assert switch.writes[-1] == exos_maintenance.restart_steps()
     assert switch.writes[-1][-1] == ("linger", exos_maintenance.REBOOT_LINGER_SECONDS)
     assert switch.terminal_lines == ["reboot", "y"] and switch.rebooted and switch.boot_count == 54
+    assert audit(runtime) == [("restart", "started"), ("restart", "restarting")]
 
 
 def test_a_session_closed_right_after_the_answer_does_not_restart_the_emulated_switch(bench):

@@ -86,7 +86,8 @@ def test_firmware_observation_requires_the_software_read(fake, read_software):
             assert (warning["target"], warning["code"]) == ("switch-a", "firmware_version_unknown")
 
 
-def test_live_derived_replay_through_core_pty_to_config_parser(fake):
+def test_live_derived_replay_through_core_pty_to_config_parser(fake, monkeypatch):
+    monkeypatch.setattr(transport, "_QUIET", 0.05)  # settle time after each reply; the replay itself is unchanged
     query = "show running-config module port"
     projected = capture("running-port-excerpt")
     first, rest = projected.split(b"\n", 1)

@@ -150,6 +150,11 @@ def test_file_device_carries_its_whole_section(tmp_path):
     assert one.source == FILE_SOURCE
     assert one.required_sections == ("system interface", "firewall policy")
     assert one.tls_fingerprint is None
+    # The section is immutable.
+    with pytest.raises(AttributeError):
+        one.channel = "ssh"
+    with pytest.raises(AttributeError):
+        one.source = "/etc/passwd"
 
 
 def test_rest_device_carries_the_pinned_certificate(tmp_path):
@@ -167,14 +172,6 @@ def test_ssh_device_is_reached_by_the_common_address(tmp_path):
     assert entry.host_key_fingerprint == HOST_KEY
     assert section(entry).source is None
     assert section(entry).channel == "ssh"
-
-
-def test_the_section_is_immutable(tmp_path):
-    one = loaded_section(tmp_path, file_item())
-    with pytest.raises(AttributeError):
-        one.channel = "ssh"
-    with pytest.raises(AttributeError):
-        one.source = "/etc/passwd"
 
 
 def test_a_version_1_inventory_is_refused_naming_version_2(tmp_path):
@@ -216,7 +213,7 @@ def test_an_unknown_section_field_names_the_device_and_the_field(tmp_path, field
     refusal(tmp_path, entry, "device %s: auditor section: unknown fields: %s" % (NAME, field))
 
 
-@pytest.mark.parametrize("value", ("nonsense", 1, True, [], "", []))
+@pytest.mark.parametrize("value", ("nonsense", 1, True, [], ""))
 def test_a_section_that_is_not_an_object_is_refused(tmp_path, value):
     entry = file_item()
     entry["auditor"] = value

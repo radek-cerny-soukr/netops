@@ -10,13 +10,24 @@ import uvicorn
 
 from netops import gateway
 from netops.audit import Audit
-from test_admission_uvicorn import TOKEN, Probe, certificate
+from test_admission_uvicorn import TOKEN, Probe, capacity_available, certificate
 
 DEADLINE = 0.5
 
 
 def records(audit):
     return [json.loads(line) for path in audit._files() for line in path.read_bytes().splitlines()]
+
+
+class BodyProbe(Probe):
+    start_reading = None
+
+    async def handle(self, scope, receive, send, original_token):
+        # Admission has acquired the slot. Keep TLS setup of the other connections
+        # outside the body deadline, which starts in AuditBoundary.handle.
+        if self.start_reading is not None:
+            await self.start_reading.wait()
+        return await super().handle(scope, receive, send, original_token)
 
 
 class BodyReceiveDeadline(unittest.IsolatedAsyncioTestCase):
@@ -33,7 +44,7 @@ class BodyReceiveDeadline(unittest.IsolatedAsyncioTestCase):
             await send({"type": "http.response.body", "body": b"{}"})
         self.entered = []
         self.audit = Audit(Path(self.directory.name) / "audit", {"mode": "local"})
-        self.boundary = Probe(app, self.audit, self.entered)
+        self.boundary = BodyProbe(app, self.audit, self.entered)
         config = uvicorn.Config(self.boundary, host="127.0.0.1", port=0, ssl_certfile=str(cert_path),
                                 ssl_keyfile=str(key_path), log_level="critical", lifespan="off", http="h11")
         self.server = uvicorn.Server(config)
@@ -88,21 +99,32 @@ class BodyReceiveDeadline(unittest.IsolatedAsyncioTestCase):
         return [r for r in records(self.audit) if r["direction"] == "rejection"]
 
     async def test_sixteen_incomplete_small_bodies_release_their_slots_at_the_deadline(self):
-        holders = [await self.connect("holder-%d" % index, 100, 40) for index in range(16)]
-        self.assertTrue(await self.wait_for(lambda: len(self.entered) == 16), "the holders never took the general slots")
-        control, _, _ = await self.connect("control", 100, None)
-        status, _ = await self.answer(control, DEADLINE * 8)
-        self.assertEqual(status, 200, "a complete request stayed blocked behind incomplete bodies")
-        self.assertEqual(self.dispatched, ["control"], "an incomplete body reached the application")
+        self.boundary.start_reading = asyncio.Event()
+        try:
+            holders = [await self.connect("holder-%d" % index, 100, 40) for index in range(16)]
+            self.assertTrue(await self.wait_for(self.boundary.slots.locked), "the holders never took the general slots")
+            busy, _, _ = await self.connect("busy", 100, None)
+            status, raw = await self.answer(busy, DEADLINE)
+            self.assertEqual(status, 503, "a request over the slots waited instead of an immediate 503")
+            self.assertIn(b'"server_busy"', raw)
+        finally:
+            self.boundary.start_reading.set()
         for reader, _, _ in holders:
             status, raw = await self.answer(reader, 5)
             self.assertEqual(status, 408)
             self.assertIn(b"connection: close", raw.lower())
             self.assertIn(b'"request_body_timeout"', raw)
             self.assertTrue(await self.closed(reader, 5), "the connection stayed open after the 408 response")
-        self.assertTrue(await self.wait_for(lambda: self.boundary.slots._value == 16), "a slot was not returned")
-        rejected = self.rejections()
+        async with asyncio.timeout(5):
+            while not await capacity_available(self.boundary.slots, 16):
+                await asyncio.sleep(0.01)
+        control, _, _ = await self.connect("control", 100, None)
+        status, _ = await self.answer(control, DEADLINE * 8)
+        self.assertEqual(status, 200, "a complete request was refused after the incomplete bodies timed out")
+        self.assertEqual(self.dispatched, ["control"], "an incomplete body reached the application")
+        rejected = [record for record in self.rejections() if record["payload"]["reason"] == "body_timeout"]
         self.assertEqual(len(rejected), 16)
+        self.assertEqual([record["payload"]["reason"] for record in self.rejections()].count("server_busy"), 1)
         for record in rejected:
             self.assertEqual(record["payload"], {"reason": "body_timeout", "phase": "request_body", "complete_body": False,
                                                  "received_bytes": 40, "operation_executed": False})
@@ -120,7 +142,7 @@ class BodyReceiveDeadline(unittest.IsolatedAsyncioTestCase):
         status, _ = await self.answer(holder, 5)
         self.assertEqual(status, 408)
         self.assertTrue(await self.closed(holder, 5), "the connection stayed open after the 408 response")
-        self.assertTrue(await self.wait_for(lambda: self.boundary.large_requests._value == 1), "the large lane was not returned")
+        self.assertTrue(await self.wait_for(lambda: not self.boundary.large_requests.locked()), "the large lane was not returned")
         rejected = self.rejections()
         self.assertEqual(len(rejected), 1)
         self.assertFalse(rejected[0]["payload"]["complete_body"])

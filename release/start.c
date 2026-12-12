@@ -14,17 +14,18 @@ int main(int argc, char **argv) {
             return 127;
         }
     }
-    char **args = calloc((size_t)argc + 3, sizeof(*args));
+    char **args = calloc((size_t)argc + 4, sizeof(*args));
     if (args == NULL) {
         fputs("netops: Cannot start command\n", stderr);
         return 127;
     }
     args[0] = "/usr/local/bin/python";
-    args[1] = "/usr/local/bin/netops";
+    args[1] = "-IBu";
+    args[2] = "/usr/local/bin/netops";
     if (argc == 1) {
-        args[2] = "serve";
+        args[3] = "serve";
     } else {
-        for (int i = 1; i < argc; i++) args[i + 1] = argv[i];
+        for (int i = 1; i < argc; i++) args[i + 2] = argv[i];
     }
     execv(args[0], args);
     fputs("netops: Cannot execute command\n", stderr);

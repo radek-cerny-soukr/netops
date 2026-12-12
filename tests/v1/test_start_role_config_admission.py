@@ -8,9 +8,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from netops import files, worker
+from netops import files, state_key, state_seal, worker
 from netops.files import UIDS, write_private
+import state_key_support
 import test_upgrade_previous_release as previous
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 
 GUARDED_ROOTS = ("netops_auditor", "netops_admin", "netops_helper", "fastmcp")
@@ -171,8 +174,10 @@ class RoleConfigAdmission(unittest.TestCase):
                     self.put(self.auditor, None)
                     self.put(self.admin, admin)
                     if helper is not None:
-                        for item in ("inventory.json", "vault.json"):
-                            self.put(self.root / "helper" / item, helper)
+                        self.put(self.root / "helper/inventory.json", helper)
+                        # Keep the malformed payload in the same sealed format as the upgrade fixture.
+                        self.put(self.root / "helper/vault.json",
+                                 state_seal.seal(helper, state_key.key(), state_key.VAULT_PURPOSE))
                     self.admits("Disabled admin or lazy helper file " + name)
 
     def test_upgrade_leaves_role_values_and_admin_schema_to_the_worker(self):

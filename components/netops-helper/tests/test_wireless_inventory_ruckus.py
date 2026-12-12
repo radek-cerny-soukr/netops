@@ -6,6 +6,7 @@ the Unleashed login dialogue and then returns the captured output, so the real P
 refusal detection and the `wifi` payload are what is tested.
 """
 
+import copy
 import dataclasses
 import re
 from pathlib import Path
@@ -81,6 +82,23 @@ def unleashed(monkeypatch, outputs, sent):
 def target(*queries, inventory=None):
     auth = _target("ruckus_unleashed", queries[0], legacy_ssh="rsa-sha1")
     return dataclasses.replace(auth, enabled_queries=tuple(queries), read_inventory=inventory or {})
+
+
+@pytest.fixture(scope="module")
+def _scenario_cache():
+    return {}
+
+
+@pytest.fixture
+def header_only_radio_result(_scenario_cache, request):
+    """`radio_performance_5` read of performance_radio5_header_only.out through the engine and the scripted
+    Unleashed PTY, read once per module (under the first user's `wire` and monkeypatch) and copied."""
+    if "header_only_radio" not in _scenario_cache:
+        request.getfixturevalue("wire")
+        unleashed(request.getfixturevalue("monkeypatch"), [fixture("performance_radio5_header_only.out")], [])
+        _scenario_cache["header_only_radio"] = read(
+            target("radio_performance_5"), "radio_performance_5", {"ap_mac": AP_MAC})
+    return copy.deepcopy(_scenario_cache["header_only_radio"])
 
 
 def read(auth, query, parameters=None):
@@ -184,10 +202,8 @@ def test_header_only_radio_performance_is_incomplete_not_zero(query, name, radio
                                   "authorized_clients": None, "other_aps": None, "counters_reported": False}]
 
 
-def test_header_only_answer_through_the_engine_is_ok_but_marked_incomplete(wire, monkeypatch):
-    sent = []
-    unleashed(monkeypatch, [fixture("performance_radio5_header_only.out")], sent)
-    result = read(target("radio_performance_5"), "radio_performance_5", {"ap_mac": AP_MAC})
+def test_header_only_answer_through_the_engine_is_ok_but_marked_incomplete(header_only_radio_result):
+    result = header_only_radio_result
     assert result["ok"] is True, result
     assert result["wifi"]["incomplete"] is True and result["wifi"]["records"][0]["downlink"] is None
 
@@ -385,10 +401,8 @@ def test_paged_wlan_inventory_is_complete_on_every_page(wire, monkeypatch):
     assert not any(page["wifi"].get("incomplete") for page in pages)
 
 
-def test_header_only_radio_answer_is_not_complete(wire, monkeypatch):
-    sent = []
-    unleashed(monkeypatch, [fixture("performance_radio5_header_only.out")], sent)
-    result = read(target("radio_performance_5"), "radio_performance_5", {"ap_mac": AP_MAC})
+def test_header_only_radio_answer_is_not_complete(header_only_radio_result):
+    result = header_only_radio_result
     assert result["ok"] is True and result["complete"] is True and result["next_offset"] is None  # one text page
     assert result["wifi"]["incomplete"] is True and result["wifi"]["complete"] is False
 

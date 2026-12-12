@@ -20,6 +20,10 @@ SNMP_LOGIN_MAX_BYTES = 32
 LOGIN_KINDS = ("password", "ssh-key")
 DOCUMENT_FIELDS = ("version", "credentials")
 VAULT_MAX_BYTES = 1024 * 1024
+# An encrypted vault (NetOps state at rest): header, 12-byte nonce, AES-256-GCM ciphertext and 16-byte tag.
+SEALED_MAGIC = b"NETOPS-SEALED\x00\x01"
+SEALED_OVERHEAD = len(SEALED_MAGIC) + 12 + 16
+SEALED_PURPOSE = "vault"
 ENTRY_FIELDS = ("kind", "login", "value", "priv_value", "auth_protocol", "priv_protocol")
 REQUIRED_ENTRY_FIELDS = ("kind", "value")
 ALLOWED_MODES = (0o600, 0o400)
@@ -28,6 +32,13 @@ PRIVATE_KEY_HEADER = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\r?\
 PRIVATE_KEY_HEADER_TEXT = "-----BEGIN ... PRIVATE KEY-----"
 LOGIN_MARKS = ("@", ":", "/", " ", "\t", "\n", "\r")
 HIDDEN = "<hidden credential value>"
+_sealed_opener = None
+
+
+def use_sealed_opener(opener) -> None:
+    """Register opener(raw, purpose) -> plain bytes for encrypted vault files (set by the NetOps state key)."""
+    global _sealed_opener
+    _sealed_opener = opener
 
 
 class VaultError(ValidationError):
@@ -203,13 +214,26 @@ def _judge(path: Path):
     return judge
 
 
+def _opened(path: Path, raw: bytes) -> bytes:
+    if _sealed_opener is None:
+        raise VaultError("cannot read vault file %s: the file is encrypted and this process has no state key"
+                         % path, field='vault', code='read')
+    try:
+        return _sealed_opener(raw, SEALED_PURPOSE)
+    except ValueError as error:
+        raise VaultError("cannot read vault file %s: %s" % (path, error), field='vault', code='read') from None
+
+
 def _raw(path: Path) -> str:
     if "\x00" in str(path):
         raise VaultError("vault file path holds a NUL character", field='vault', code='read')
     try:
-        return read_regular(path, VAULT_MAX_BYTES, follow=False, judge=_judge(path)).decode(
-            "utf-8"
-        )
+        raw = read_regular(path, VAULT_MAX_BYTES + SEALED_OVERHEAD, follow=False, judge=_judge(path))
+        if raw.startswith(SEALED_MAGIC):
+            raw = _opened(path, raw)
+        if len(raw) > VAULT_MAX_BYTES:
+            raise VaultError("cannot read vault file %s: file is too large" % path, field='vault', code='read')
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
         raise VaultError("vault file %s is not valid UTF-8" % path, field='vault', code='utf8') from None
     except FileNotFoundError:

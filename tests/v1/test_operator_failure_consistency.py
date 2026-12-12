@@ -9,11 +9,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from netops import __version__, cli, operator
+from netops import access_tokens, __version__, cli, operator
 from netops.files import UIDS, write_private
 from netops.diagnostics import OPERATION_FAILURE, OPERATION_PERMISSION, REASONS, GENERAL_OPERATION_FAILURE, GENERAL_OPERATION_PERMISSION
 import test_configure_guidance_boundary as guide
 import test_diagnostic_precision as precision
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 CANARY = guide.CANARY
 SUFFIX = guide.SUFFIX
@@ -145,8 +148,8 @@ class OperatorFailureConsistency(unittest.TestCase):
 
     def test_operator_error_precedence_includes_token_ca_and_audit(self):
         from netops.state import StateCompatibilityError, OperatorAccessError, read_state_settings
-        cases = ((["token", "show"], cli, "read_private"),
-                 (["token", "rotate"], cli, "write_private"),
+        cases = ((["token", "show"], access_tokens, "read_private"),
+                 (["token", "rotate"], access_tokens, "write_private"),
                  (["ca", "export"], cli, "read_private"),
                  (["ca", "rotate"], operator, "acquire_state"),
                  (["audit", "recover"], operator, "acquire_state"))

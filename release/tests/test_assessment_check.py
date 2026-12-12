@@ -58,6 +58,58 @@ class AssessmentCheck(unittest.TestCase):
             gate = {"status": "needs-assessment", "assessment_required": [dict(REQ, **change)]}
             self.assertEqual(assessment_check.check(gate, [OK])[0], 1, change)
 
+    def test_scanner_fix_contradicts_historical_cookiejar_reasoning(self):
+        record = next(item for item in assessment_check.load_assessments()
+                      if item["id"] == "CVE-2026-124249" and item["version"] == "3.15.2")
+        # Derived from the 1.0.21 amd64 gate finding in the release audit.
+        finding = {field: record[field] for field in ("id", "package", "version", "type")}
+        finding.update(fix_state="fixed", fix_versions=["3.15.3"])
+        gate = {"status": "needs-assessment", "assessment_required": [finding]}
+        rc, message = assessment_check.check(gate, [record])
+        self.assertEqual(rc, 1)
+        self.assertIn("3.15.3", message)
+        finding["fix_versions"] = ["3.16.0a2"]
+        self.assertEqual(assessment_check.check(gate, [record])[0], 0)
+
+    def test_scanner_fix_contradicts_unavailable_package_fix(self):
+        finding = dict(REQ, fix_state="fixed", fix_versions=["1.1-r0"])
+        gate = {"status": "needs-assessment", "assessment_required": [finding]}
+        for wording in ("No fix is available.", "There is no patched version."):
+            with self.subTest(wording=wording):
+                assessment = dict(OK, reasoning=wording)
+                self.assertEqual(assessment_check.check(gate, [assessment])[0], 1)
+        self.assertEqual(assessment_check.check(gate, [OK])[0], 0)
+        finding.update(fix_state="not-fixed", fix_versions=[])
+        self.assertEqual(assessment_check.check(gate, [dict(OK, reasoning="No fix is available.")])[0], 0)
+
+    def test_unreleased_fix_must_match_scanner_versions(self):
+        gate = {"status": "needs-assessment",
+                "assessment_required": [dict(REQ, fix_state="fixed", fix_versions=["1.1-r0"])]}
+        assessment = dict(OK, fixed_version_not_released=True, fix_unavailable_versions=["1.2-r0"])
+        self.assertEqual(assessment_check.check(gate, [assessment])[0], 1)
+        assessment["fix_unavailable_versions"] = ["1.1-r0"]
+        self.assertEqual(assessment_check.check(gate, [assessment])[0], 0)
+
+    def test_unreleased_fix_matches_scanner_versions_in_any_order(self):
+        finding = dict(REQ, fix_state="fixed", fix_versions=["1.1-r0", "1.2-r0"])
+        gate = {"status": "needs-assessment", "assessment_required": [finding]}
+        assessment = dict(OK, fixed_version_not_released=True, fix_unavailable_versions=["1.2-r0", "1.1-r0"])
+        rc, message = assessment_check.check(gate, [assessment])
+        self.assertEqual(rc, 0, message)
+
+    def test_scanned_python_version_governs_unreleased_fix_claim(self):
+        for version, expected in (("3.15.2", 0), ("3.15.4", 1), ("3.15.10", 1)):
+            with self.subTest(version=version):
+                finding = dict(REQ, package="python", type="binary", version=version,
+                               fix_state="fixed", fix_versions=["3.15.3"])
+                record = dict(OK, package="python", type="binary", version=version,
+                              fixed_version_not_released=True, fix_unavailable_versions=["3.15.3"])
+                gate = {"status": "needs-assessment", "assessment_required": [finding]}
+                rc, message = assessment_check.check(gate, [record])
+                self.assertEqual(rc, expected, message)
+                if rc:
+                    self.assertIn("the scan found Python " + version, message)
+
     def test_fail_and_unknown_fail(self):
         for status in ("fail", "unknown", None):
             self.assertEqual(assessment_check.check({"status": status}, [OK])[0], 1)
@@ -92,6 +144,38 @@ class DigestBoundAssessment(unittest.TestCase):
     def test_same_digest_and_architecture_is_covered(self):
         rc, message = assessment_check.check(self.gate, [self.bound], self.image(self.probed))
         self.assertEqual(rc, 0, message)
+
+    def test_platform_assessments_with_the_same_key_cover_both_images(self):
+        arm_digest = "sha256:" + "2" * 64
+        arm = dict(self.record, image_bindings=[self.image(arm_digest, "arm64")])
+        for records in ([self.bound, arm], [arm, self.bound]):
+            for image in (self.image(self.probed), self.image(arm_digest, "arm64")):
+                with self.subTest(first=records[0]["image_bindings"][0]["architecture"], image=image):
+                    rc, message = assessment_check.check(self.gate, records, image)
+                    self.assertEqual(rc, 0, message)
+
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory, "assessment_check.py")
+            tool.write_bytes(Path(assessment_check.__file__).read_bytes())
+            Path(directory, "vulnerability-assessments.json").write_text(json.dumps([self.bound, arm]))
+            gate = Path(directory, "gate.json")
+            gate.write_text(json.dumps(dict(self.gate, image=self.image(self.probed))))
+            proc = subprocess.run([sys.executable, "-B", str(tool), str(gate)],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_fix_conflict_requires_all_matching_assessments_to_conflict(self):
+        image = self.image(self.probed)
+        matching = dict(OK, image_bindings=[image])
+        other = dict(OK, image_bindings=[self.image("sha256:" + "2" * 64, "arm64")])
+        conflict = dict(matching, reasoning="No fix is available.")
+        finding = dict(REQ, fix_state="fixed", fix_versions=["1.1-r0"])
+        gate = {"status": "needs-assessment", "assessment_required": [finding]}
+        rc, message = assessment_check.check(gate, [conflict, other], image)
+        self.assertEqual(rc, 1, message)
+        self.assertIn("assessment contradicts known fixes", message)
+        self.assertEqual(assessment_check.check(gate, [matching, conflict], image)[0], 0)
+        self.assertEqual(assessment_check.check(gate, [matching, dict(other, reasoning=conflict["reasoning"])], image)[0], 0)
 
     def test_other_architecture_fails_with_an_explanation(self):
         rc, message = assessment_check.check(self.gate, [self.bound], self.image(self.probed, "arm64"))
@@ -230,6 +314,19 @@ class LoadAssessments(unittest.TestCase):
         self.assertEqual(assessment_check.check(gate, records)[0], 1)
         gate = {"status": "needs-assessment", "assessment_required": [dict(REQ, version="0.9")]}
         self.assertEqual(assessment_check.check(gate, records)[0], 0)
+
+    def test_replacement_does_not_fall_back_to_an_earlier_approval(self):
+        digest = "sha256:" + "1" * 64
+        image = {"platform": "linux/amd64", "digest": digest}
+        scoped = dict(OK, image_digests={"linux/amd64": [digest]})
+        revoked = dict(OK, exploitable=True)
+        gate = {"status": "needs-assessment", "assessment_required": [REQ]}
+        for records in ([OK, revoked], [scoped, revoked],
+                        [OK, dict(OK, image_digests={"linux/arm64": [digest]})]):
+            with self.subTest(records=records):
+                self.repository.write_text(json.dumps(records))
+                loaded = assessment_check.load_assessments(image=image)
+                self.assertEqual(assessment_check.check(gate, loaded, image)[0], 1)
 
     def test_scoped_repository_record_supersedes_unscoped_release_record(self):
         digest = "sha256:" + "1" * 64

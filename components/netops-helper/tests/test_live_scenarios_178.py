@@ -399,7 +399,8 @@ def test_refused_identity_read_is_device_refused(env):
 @pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
 @pytest.mark.parametrize('rc', [254, 0])
 def test_exos_read_only_capture_refusal_is_device_refused(env, rc):
-    # Live run: the read-only account got this single line with exit status 254 (review: check rc too).
+    # The live run reported exit status 254. Its redacted refusal text is reconstructed here.
+    # Status 0 is an additional parser scenario with the same reconstructed line.
     env['wire'].config_rc = rc
     env['wire'].config = EXOS_REFUSAL
     assert _error(_read(env)) == DEVICE_REFUSED

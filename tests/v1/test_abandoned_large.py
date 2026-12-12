@@ -11,7 +11,7 @@ import uvicorn
 
 from netops.audit import Audit
 from netops.gateway import AuditBoundary
-from test_admission_uvicorn import TOKEN, Probe, certificate
+from test_admission_uvicorn import TOKEN, TOKEN_RECORD, Probe, certificate
 
 PRIVATE = "synthetic-private-receive-failure"
 
@@ -129,7 +129,7 @@ class OwnedDisconnectCheck(unittest.IsolatedAsyncioTestCase):
                 await send({"type": "http.response.start", "status": 200, "headers": []})
                 await send({"type": "http.response.body", "body": b"{}"})
             boundary = AuditBoundary(app, audit)
-            boundary.token = lambda: TOKEN
+            boundary.token = lambda: TOKEN_RECORD
             body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "x", "arguments": {"pad": "a" * 70000}}}).encode()
             scope = {"type": "http", "scheme": "https", "http_version": "1.1", "method": "POST", "path": "/mcp",
                      "headers": [(b"authorization", ("Bearer " + TOKEN).encode()), (b"content-length", str(len(body)).encode())]}

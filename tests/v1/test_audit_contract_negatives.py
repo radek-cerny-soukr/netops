@@ -12,8 +12,10 @@ from netops.audit import Audit
 from netops.gateway import AuditBoundary, RemoteTool
 from netops.redaction import redact
 from netops_core.disclosure_strict import strict_layer
+from state_key_support import gateway_record
 
 TOKEN = "synthetic-gateway-token-for-test-only-123456"
+TOKEN_RECORD = gateway_record(TOKEN)
 NO_FINDING = "No finding matches the requested fingerprint for this device"
 CANARY = "synthetic-fingerprint-canary-0001"
 
@@ -24,7 +26,7 @@ class AuditContractNegatives(unittest.IsolatedAsyncioTestCase):
 
     def boundary(self, app, audit):
         boundary = AuditBoundary(app, audit)
-        boundary.token = lambda: TOKEN
+        boundary.token = lambda: TOKEN_RECORD
         return boundary
 
     def scope(self):
@@ -224,7 +226,7 @@ class AuditContractNegatives(unittest.IsolatedAsyncioTestCase):
                 reads += 1
                 if reads > 1:
                     raise OSError("synthetic-private-token-read-failure")
-                return TOKEN
+                return TOKEN_RECORD
             boundary.token = read_token
             async def send(event):
                 sent.append(event)

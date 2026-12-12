@@ -18,9 +18,9 @@ Column layout, blank lines and every other word are unchanged.
 | `fg80f__route-details-bgp-recursive-tunnel.txt` | `get router info routing-table details <session peer>`: BGP, `* vrf default(0) <next hop> priority 1 (recursive via VPN-T1 tunnel <peer>)` |
 | `fg80f__route-details-fortilink.txt` | the same for an address of the FortiLink subnet: `* is directly connected, fortilink` |
 | `fg80f__route-details-static-tunnel.txt` | the same for the BGP next hop: static, `* via VPN-T1 tunnel <peer> vrf default(0), tun_id` |
-| `fg80f__show-vpn-ipsec-phase1-interface.txt` | `show vpn ipsec phase1-interface` (three tunnels; `VPN-T1` bound to `LTE-OP1`) |
-| `fg80f__route-details-remote-gateway.txt` | `get router info routing-table details <remote-gw of VPN-T1>`: the default route over `LTE-OP1` and `LTE-OP2` |
-| `fg80f__show-system-interface-lte-op1.txt` | `show system interface LTE-OP1` (a FortiExtender WAN, `type fext-wan`) |
+| `fg80f__show-vpn-ipsec-phase1-interface.txt` | `show vpn ipsec phase1-interface` (three tunnels; `VPN-T1` bound to `WAN-XX1`) |
+| `fg80f__route-details-remote-gateway.txt` | `get router info routing-table details <remote-gw of VPN-T1>`: the default route over `WAN-XX1` and `WAN-XX2` |
+| `fg80f__show-system-interface-wan-xx1.txt` | `show system interface WAN-XX1` (a FortiExtender WAN, `type fext-wan`) |
 
 Used by `test_fortios_port_guard.py` (section "management path over an IPsec tunnel"): the session row replaces the
 captured 7.6.9 session row of the simulated lab, the route answers answer the route reads.
@@ -30,7 +30,7 @@ captured 7.6.9 session row of the simulated lab, the route answers answer the ro
 The three files above were read in a second session of the same `super_admin` account on 2026-12-09 (16:03 UTC).
 Lines that hold a secret were filtered on the runner before the text left it; FortiOS 8.0.3 prints the pre-shared
 key of every tunnel as `set psksecret *` (checked in a third session), which the file keeps. Anonymized by hand with the mapping of the files
-above: the tunnels `HUB-O2`/`HUB-O1`/`HUB-O3` became `VPN-T1`/`VPN-T2`/`VPN-T3`, their `localid` values `SITE-O1..3`,
+above: the tunnel names and their `localid` values were replaced with neutral names,
 the remote gateways and the next hops of the default route addresses of 203.0.113.0/24, the FortiExtender serial
 numbers in the interface description `FXE11FTQ00000001/2`, and the free-text comments of the tunnels were shortened to
 neutral English text. The tunnel ID `203.0.113.253` that FortiOS prints after `tunnel` in a route is not the remote

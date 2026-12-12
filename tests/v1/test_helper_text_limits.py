@@ -55,8 +55,10 @@ class HelperTextLimits(unittest.TestCase):
             with self.subTest(prefix=repr(prefix)):
                 clean_prefix=prefix.replace("\r", "").replace("\v", "").replace("\f", "")
                 source=prefix+"username synthetic secret 9 synthetic-canary\r\n"
+                # Non-ASCII indentation reaches the common masking rule.
+                marker = "[REDACTED]" if not prefix.isascii() else "<REDACTED>"
                 self.assertEqual(redact(source),
-                                 clean_prefix+"username synthetic secret 9 <REDACTED>\n")
+                                 clean_prefix+"username synthetic secret 9 "+marker+"\n")
                 source=prefix+"enable secret 9 synthetic-canary\r\n"
                 # Proxy keeps its exact 1.0.6 rules and separators; the complete
                 # helper path cleans terminal controls only after all raw layers.

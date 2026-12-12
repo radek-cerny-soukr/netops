@@ -51,7 +51,8 @@ class AdminRunningEnrollment(unittest.TestCase):
                       patch.object(operator, "_running_instance_here", return_value=True) as identity,
                       patch.object(operator, "_admin_audit_preflight") as audit,
                       patch.object(operator, "_role_main", return_value=0) as run):
-                    for action in ("enroll", "status"):
+                    # approve and approval-mode: the human approval of an MCP apply is given while NetOps serves
+                    for action in ("enroll", "status", "approve", "approval-mode"):
                         arguments = [action, "--help"]
                         self.assertEqual(operator.role_cli("admin", arguments), 0)
                         audit.assert_called_with(arguments)
@@ -61,8 +62,15 @@ class AdminRunningEnrollment(unittest.TestCase):
                     identity.return_value = False
                     with self.assertRaisesRegex(operator.OperatorAccessError, "docker compose exec"):
                         operator.role_cli("admin", ["enroll"])
-                    self.assertEqual(audit.call_count, 2)
-                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(audit.call_count, 4)
+                    self.assertEqual(run.call_count, 4)
+
+    def test_the_approval_commands_have_their_own_operator_preflight_workflow(self):
+        for action in ("approve", "approval-mode"):
+            with patch.object(operator, "_operator_audit_preflight") as preflight:
+                operator._admin_audit_preflight([action, "0" * 32])
+            preflight.assert_called_once_with("admin", action)
+            self.assertIn(action, operator.PREFLIGHT_WORKFLOWS)
 
     @unittest.skipUnless(os.geteuid() == 0 and os.getpid() == 1 and
                          b"serve" in Path("/proc/self/cmdline").read_bytes().split(b"\0"),

@@ -12,6 +12,7 @@ import httpx
 from fastmcp import FastMCP
 from netops import __version__, gateway, worker
 from netops.audit import Audit
+from state_key_support import gateway_token
 from netops.files import write_private
 from netops_core import security_modes
 from netops_core.audit import Recorder
@@ -318,7 +319,7 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         directory = self.state / "gateway"
         directory.mkdir(mode=0o700)
         token = "synthetic-pagination-gateway-token-only-123456"
-        write_private(directory / "token", token.encode())
+        write_private(directory / "token", gateway_token(token))
         write_private(directory / "config.json", json.dumps({"version": 1, "product_version": __version__, "audit": {"mode": "local"}}, separators=(",", ":")).encode())
         audit = Audit(directory / "audit", {"mode": "local"})
         mcp = FastMCP("pagination-null-contract")
@@ -854,7 +855,7 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         directory = self.state / "gateway"
         directory.mkdir(mode=0o700)
         token = "synthetic-pagination-gateway-token-only-123456"
-        write_private(directory / "token", token.encode())
+        write_private(directory / "token", gateway_token(token))
         write_private(directory / "config.json", json.dumps({"version": 1, "product_version": __version__, "audit": {"mode": "local"}}, separators=(",", ":")).encode())
         audit = Audit(directory / "audit", {"mode": "local"})
         mcp = FastMCP("pagination-refusal-contract")

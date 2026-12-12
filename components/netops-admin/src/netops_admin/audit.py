@@ -50,6 +50,8 @@ EVENT_FIELDS = {
     "changeset-step": frozenset(("changeset_id", "phase", "run", "index", "device", "state", "change_id",
                                  "foreign_change_id", "notification", "reason_codes", "plan_sha256")),
     "changeset-result": frozenset(("changeset_id", "phase", "run", "result", "stopped_at", "unverified")),
+    # the human approval of an MCP apply (netops_admin.approval): approved, redeemed, refused, not-required, mode-set
+    "approval": frozenset(("action", "preview_id", "device", "tool", "plan_sha256", "mode", "reason_characters")),
 }
 
 

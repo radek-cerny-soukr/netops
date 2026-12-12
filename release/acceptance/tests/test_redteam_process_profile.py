@@ -25,10 +25,10 @@ SECRET = "SYNTHETIC_PRIVATE_STDERR_MUST_NOT_BE_REPORTED"
 def valid_trace(cycles=2):
     cgroup = "/docker/" + CID
     rows = []
-    for pid, uid, argv, parent in ((100, 51000, ["/usr/local/bin/python", "/usr/local/bin/netops", "serve"], [90, 900]),
-                                   (101, 51001, ["/usr/local/bin/python", "-m", "netops", "worker", "helper"], [100, 1000]),
-                                   (102, 51002, ["/usr/local/bin/python", "-m", "netops", "worker", "auditor"], [100, 1000]),
-                                   (103, 51003, ["/usr/local/bin/python", "-m", "netops", "worker", "admin"], [100, 1000])):
+    for pid, uid, argv, parent in ((100, 51000, ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"], [90, 900]),
+                                   (101, 51001, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper"], [100, 1000]),
+                                   (102, 51002, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "auditor"], [100, 1000]),
+                                   (103, 51003, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "admin"], [100, 1000])):
         binding = {"method": "procdir+pidfd", "key_before": [pid, 1000], "key_after": [pid, 1000],
                    "procdir_identity": [9, pid], "procdir_identity_after": [9, pid], "cgroup": cgroup, "bound_at": 100.0}
         rows.append({"key": [pid, 1000], "parent": parent, "argv": argv, "binding": binding,
@@ -50,7 +50,7 @@ def valid_trace(cycles=2):
                    "procdir_identity": [9, pid], "procdir_identity_after": [9, pid], "cgroup": cgroup,
                    "bound_at": samples[first]["time"]}
         health = {"key": [pid, birth], "parent": [90, 900],
-                  "argv": ["/usr/local/bin/python", "/usr/local/bin/netops", "health"],
+                  "argv": ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health"],
                   "binding": binding, "uids": [51000] * 4, "gids": [51000] * 4,
                   "groups": [], "nnp": 1, "caps": dict.fromkeys(("inh", "prm", "eff", "bnd", "amb"), 0)}
         for sample in samples[first:first + 3]:

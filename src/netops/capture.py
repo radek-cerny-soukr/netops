@@ -23,14 +23,14 @@ import fcntl
 import itertools
 import json
 import os
-import ssl
 import tempfile
 import time
-from urllib.parse import urlsplit
 
 import httpx
 
-from netops_core.inputs import InputError, read_regular
+from netops_core.inputs import InputError
+
+from .operator_client import client as _client
 
 PROTOCOL = "2025-06-18"
 EXIT_STATUS = {"complete": 0, "incomplete": 2, "failed": 1}
@@ -261,7 +261,14 @@ def capture_config(helper, args, sleep=time.sleep):
                 sleep(min(int(result.get("retry_after_seconds") or CONFIG_RETRY_SECONDS), MAX_RETRY_SECONDS))
                 continue
             break
-        units.append({**unit, "status": "ok" if result.get("status") == "ok" else "failed",
+        status = result.get("status")
+        if status in ("ok", "complete"):
+            outcome = "ok"
+        elif status == "incomplete" and result.get("ok") is True:
+            outcome = "incomplete"
+        else:
+            outcome = "failed"
+        units.append({**unit, "status": outcome,
                       **{name: result[name] for name in ("snapshot_id", "reason") if name in result}})
     return units
 
@@ -272,20 +279,7 @@ def summary(units):
     complete = [unit for unit in units if unit.get("status") in COMPLETE_UNITS]
     if len(complete) == len(units):
         return "complete"
-    return "incomplete" if complete else "failed"
-
-
-def _client(args, timeout):
-    parts = urlsplit(args.endpoint)
-    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-            or parts.path != "/mcp" or parts.query or parts.fragment):
-        raise ValueError("invalid NetOps endpoint")
-    token = read_regular(args.token_file, 256).decode("ascii").strip()
-    if len(token) < 32 or not token.isascii() or any(char.isspace() for char in token):
-        raise ValueError("invalid NetOps token")
-    return httpx.Client(verify=ssl.create_default_context(cafile=args.ca), trust_env=False, timeout=timeout, headers={
-        "Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream",
-    })
+    return "incomplete" if complete or any(unit.get("status") == "incomplete" for unit in units) else "failed"
 
 
 def _lock_path(args):

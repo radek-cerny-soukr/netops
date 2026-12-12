@@ -5,6 +5,9 @@ import os
 from unittest.mock import patch
 from netops import __version__
 from netops.results import tool_failed
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 class ToolFailures(unittest.TestCase):
     def result(self, **body):

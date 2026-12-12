@@ -1132,13 +1132,11 @@ def phase2_update_lines(profile, key, source, target) -> list:
     return prefix + ["    edit " + local_key, *body, "    next"] + suffix
 
 
-# The token of the webhook safeguard reaches the FortiOS event log when the automation action is created (log ID
-# 0100044547), and FortiOS 8.0.3 build0253 shows it in the automation action itself (show system automation-action,
-# REST cmdb/system/automation-action) to every account that reads the system configuration (measured on
-# 2026-12-10). Before an IPsec change installs that safeguard, the token must stay with the administrators who hold
-# every permission anyway: no export of the log is enabled, globally or in a VDOM, and every administrator and REST API
-# user other than a super_admin reads neither the log nor the configuration of the automation action. Otherwise
-# nothing is installed or written.
+# Creating the automation action puts the webhook token in the FortiOS event log (log ID 0100044547).
+# Conservatively assume FortiOS may also show it to any system configuration reader through
+# show system automation-action or REST cmdb/system/automation-action. Before installing the IPsec
+# safeguard, require log export to be disabled globally and in every VDOM. Only super_admin accounts
+# may read the log or the automation action configuration. Otherwise nothing is installed or written.
 LOG_EXPORTS = ("log syslogd setting", "log syslogd2 setting", "log syslogd3 setting", "log syslogd4 setting",
                "log fortianalyzer setting", "log fortianalyzer2 setting", "log fortianalyzer3 setting",
                "log fortianalyzer-cloud setting", "log fortiguard setting", "log webtrends setting")

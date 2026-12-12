@@ -12,7 +12,7 @@ import time
 
 from health_bootstrap_profile import assess_trace, HEALTH, SERVE, WORKER, runtime_exec_argv, InvalidProfile, verified_exit, observed_permissions, runtime_permissions
 
-PREDICATE_SHA = "59034ff29c1dfba476be0bf83765b9b657553592727153947b87f48954497761"
+PREDICATE_SHA = "df044aefdf42a641be47904b7a361b309ff888663db074b8756cc8c2fcc884e8"
 IDENTITY_MAP = [0, 0, 4294967295]
 REFERENCE = {}
 DOCKER_FORMAT = ('{"id":{{json .Id}},"image":{{json .Image}},'
@@ -554,7 +554,7 @@ def inspect(cid):
     require(info["id"] == cid and info["running"] is True and type(info["pid"]) is int and info["pid"] > 0,
             "container-not-running-or-identity-mismatch")
     health = info["health"]
-    require(health["Test"] == ["CMD", "netops", "health"] and health["Interval"] == 30000000000 and
+    require(health["Test"] == ["CMD", "/usr/local/bin/netops", "health"] and health["Interval"] == 30000000000 and
             health["Timeout"] == 10000000000, "unreviewed-health-configuration")
     return {key: info[key] for key in ("id", "image", "pid", "running", "restarts", "runtime")}
 

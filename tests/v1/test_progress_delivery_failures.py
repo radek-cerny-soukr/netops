@@ -8,8 +8,11 @@ from unittest.mock import patch
 
 from netops import gateway
 from netops.audit import Audit, AuditUnavailable
+from state_key_support import gateway_record
+from test_admission_uvicorn import capacity_available
 
 TOKEN = "synthetic-progress-delivery-token-123456789"
+TOKEN_RECORD = gateway_record(TOKEN)
 CALL = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
     "name": "triage_health", "arguments": {"target": "device-a"},
     "_meta": {"progressToken": "test"}}}
@@ -60,7 +63,7 @@ class ProgressDeliveryFailures(unittest.IsolatedAsyncioTestCase):
                     return {"type": "http.disconnect"}
                 await asyncio.Event().wait()
             boundary = gateway.AuditBoundary(app, audit)
-            boundary.token = lambda: TOKEN
+            boundary.token = lambda: TOKEN_RECORD
             scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp",
                      "headers": [(b"authorization", ("Bearer " + TOKEN).encode())]}
             error = None
@@ -76,7 +79,7 @@ class ProgressDeliveryFailures(unittest.IsolatedAsyncioTestCase):
                     error = exc
             self.assertTrue(timely, "SSE delivery held admission past its deadline")
             self.assertTrue(finished.is_set(), "application task was not reaped")
-            self.assertEqual(boundary.slots._value, gateway.MAX_CONCURRENT_REQUESTS)
+            self.assertTrue(await capacity_available(boundary.slots, gateway.MAX_CONCURRENT_REQUESTS))
             self.assertEqual([e["status"] for e in events if e["type"] == "http.response.start"], [200])
             return events, error
 

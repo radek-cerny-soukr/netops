@@ -18,7 +18,14 @@ from pathlib import Path
 
 from . import askpass as askpass_module, hostkey, legacy_ssh as legacy_module
 
-SSH_BINARY = "ssh"
+# The product wheel binds the image's OpenSSH client at build time. Source
+# installs keep using the OpenSSH client configured on the operator's PATH.
+try:
+    from ._image import SSH_BINARY
+except ModuleNotFoundError as error:
+    if error.name != f"{__package__}._image":
+        raise
+    SSH_BINARY = "ssh"
 CONFIG_FILE = "/dev/null"
 DEFAULT_TIMEOUT_SECONDS = 120.0
 CAPTURE_MAX_BYTES = 16 * 1024 * 1024

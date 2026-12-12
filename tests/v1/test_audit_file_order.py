@@ -254,7 +254,8 @@ class AuditEviction(unittest.IsolatedAsyncioTestCase):
             path = Path(directory)
             now = time.time()
             for name, age in segments:
-                write_private(path / name, b"x" * 7999999 + b"\n")
+                # Protected records have half of the 16 MiB budget: two segments exceed it by one.
+                write_private(path / name, b"x" * 3999999 + b"\n")
                 os.utime(path / name, ns=(int((now - age) * 1e9) // 10**9 * 10**9,) * 2)
             write_private(path / "current.jsonl", b"y" * 799999 + b"\n")
             audit = Audit(directory, {"mode": "local", "budget_bytes": 16777216, "segment_bytes": 4194304})

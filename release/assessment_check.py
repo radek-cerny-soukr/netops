@@ -3,11 +3,19 @@ import argparse
 import json
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PLATFORM = re.compile(r"[a-z0-9]+/[a-z0-9_]+")
 ARCHITECTURE = re.compile(r"[a-z0-9_]+")
+UNAVAILABLE_FIX = re.compile(
+    r"\b(?:no (?:fix|patch|(?:fixed|patched) version)\b"
+    r"|(?:fix|patch|(?:fixed|patched) version) (?:is |has )?not (?:yet )?(?:been )?(?:available|released)\b"
+    r"|no (?P<series>\d+\.\d+) release contains the fix\b)",
+    re.IGNORECASE,
+)
+PYTHON_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
 def unique_json_object(pairs):
@@ -38,7 +46,7 @@ def load_assessments(released_path=None, *, image=None):
     """Resolve record precedence by finding identity, then enforce applicability."""
     repository_path = Path(__file__).resolve().with_name("vulnerability-assessments.json")
     historical_path = repository_path.with_name("historical-vulnerability-assessments.json")
-    released, historical, repository = {}, {}, {}
+    released, historical, repository = defaultdict(list), defaultdict(list), defaultdict(list)
     sources = [(historical_path, historical), (repository_path, repository)]
     if released_path:
         sources.insert(0, (Path(released_path), released))
@@ -59,21 +67,23 @@ def load_assessments(released_path=None, *, image=None):
             raise ValueError("assessments must be a list of records with id, package, version and type: " + str(path))
         for item in records:
             identity = item["id"], item["package"], item["version"], item["type"]
-            if assessments is historical:
-                if "image_digests" not in item:
-                    raise ValueError("historical assessments require image_digests")
-                assessments.setdefault(identity, None)
-                if applies_to_image(item, image):
-                    assessments[identity] = item
-            else:
-                assessments[identity] = item if applies_to_image(item, image) else None
-    for identity, record in historical.items():
-        current = repository.get(identity)
-        if current is None or (record is not None and binding_problem(current, image)):
-            repository[identity] = record
+            if assessments is historical and "image_digests" not in item:
+                raise ValueError("historical assessments require image_digests")
+            candidates = assessments[identity]
+            # Only image-specific records coexist. A new general decision replaces
+            # the entire set, and narrowing its scope removes the general fallback.
+            scope = ("image_digests", "image_bindings")
+            if not any(k in item for k in scope) or (candidates and not any(k in candidates[0] for k in scope)):
+                candidates.clear()
+            if applies_to_image(item, image):
+                candidates.append(item)
+    for identity, records in historical.items():
+        current = repository.get(identity, [])
+        if not current or (records and all(binding_problem(item, image) for item in current)):
+            repository[identity] = records
     # A repository identity without a matching record still supersedes the release asset.
     released.update(repository)
-    return [item for item in released.values() if item is not None]
+    return [item for records in released.values() for item in records]
 
 
 def gate_image(gate, digest=None, architecture=None):
@@ -130,6 +140,46 @@ def binding_problem(item, image):
     return None
 
 
+def same_fix_versions(assessed, scanned):
+    """Compare the recorded and scanned version lists without regard to order."""
+    for versions in (assessed, scanned):
+        if not isinstance(versions, list) or not versions or not all(
+                isinstance(version, str) and version for version in versions):
+            return False
+    return sorted(assessed) == sorted(scanned)
+
+
+def fix_problem(item, finding):
+    """Check fix availability claims against the fix and package version in the scan."""
+    versions = finding.get("fix_versions")
+    if (finding.get("fix_state") != "fixed" or not isinstance(versions, list) or not versions
+            or not all(isinstance(version, str) and version for version in versions)):
+        return None
+
+    problem = "the assessment says the fix is unavailable, but the scan lists " + ", ".join(versions)
+    if item.get("fixed_version_not_released") is True:
+        scanned = finding.get("version")
+        if not same_fix_versions(item.get("fix_unavailable_versions"), versions) or scanned in versions:
+            return problem
+        if ((item.get("package"), item.get("type")) == ("python", "binary")
+                and isinstance(scanned, str) and PYTHON_VERSION.fullmatch(scanned)):
+            installed = tuple(map(int, scanned.split(".")))
+            for version in versions:
+                if PYTHON_VERSION.fullmatch(version):
+                    fixed = tuple(map(int, version.split(".")))
+                    if installed[:2] == fixed[:2] and installed >= fixed:
+                        return problem + "; the scan found Python " + scanned
+        # scan_gate validates the dated evidence for a recorded release exception.
+        return None
+
+    for field in ("reasoning", "evidence"):
+        for claim in UNAVAILABLE_FIX.finditer(item[field]):
+            series = claim["series"]
+            if series is None or any(version.startswith(series + ".") for version in versions):
+                return problem
+    return None
+
+
 def check(gate, assessments, image=None):
     status = gate.get("status")
     if status == "pass":
@@ -141,21 +191,35 @@ def check(gate, assessments, image=None):
     valid = [item for item in assessments if item.get("exploitable") is False
              and isinstance(item.get("reasoning"), str) and item["reasoning"].strip()
              and isinstance(item.get("evidence"), str) and item["evidence"].strip()]
-    covered, unbound = set(), {}
+    indexed = defaultdict(list)
     for item in valid:
-        problem = binding_problem(item, image)
-        if problem is None:
-            covered.add(key(item))
-        else:
-            unbound[key(item)] = problem
+        indexed[key(item)].append(item)
     label = lambda entry: "|".join(str(part) for part in key(entry))
-    required = gate.get("assessment_required", [])
-    missing = sorted({label(entry) for entry in required if key(entry) not in covered and key(entry) not in unbound})
-    mismatched = sorted({"%s (%s)" % (label(entry), unbound[key(entry)]) for entry in required
-                         if key(entry) not in covered and key(entry) in unbound})
-    if missing or mismatched:
-        parts = (["not covered by the merged assessments: " + ", ".join(missing)] if missing else []) + \
-                (["assessment does not apply to this image: " + "; ".join(mismatched)] if mismatched else [])
+    missing, mismatched, conflicting = set(), set(), set()
+    for entry in gate.get("assessment_required", []):
+        candidates = indexed.get(key(entry))
+        if not candidates:
+            missing.add(label(entry))
+            continue
+        binding_errors, fix_errors = set(), set()
+        for item in candidates:
+            if problem := binding_problem(item, image):
+                binding_errors.add("%s (%s)" % (label(entry), problem))
+            elif problem := fix_problem(item, entry):
+                fix_errors.add("%s (%s)" % (label(entry), problem))
+            else:
+                break
+        else:
+            if fix_errors:
+                conflicting.update(fix_errors)
+            else:
+                mismatched.update(binding_errors)
+    if missing or mismatched or conflicting:
+        parts = (["not covered by the merged assessments: " + ", ".join(sorted(missing))] if missing else [])
+        if mismatched:
+            parts.append("assessment does not apply to this image: " + "; ".join(sorted(mismatched)))
+        if conflicting:
+            parts.append("assessment contradicts known fixes: " + "; ".join(sorted(conflicting)))
         return 1, "; ".join(parts)
     return 0, "every finding is covered by the merged assessments"
 

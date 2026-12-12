@@ -27,6 +27,9 @@ _PUBLIC_FIELDS = {"start": ("op",), "change": (), "step": ("step",), "result": (
                   "changeset-step": ("changeset_id", "phase", "run", "state"),
                   "changeset-result": ("changeset_id", "phase", "run", "result")}
 _CHANGESET_WIDE = {"changeset-preview", "changeset-start", "changeset-result"}
+# Admin-only events: the human approval of an MCP apply (netops_admin.approval) is no device operation and stays out
+# of the projection; its line still counts in the size and the digest of the log.
+_PRIVATE_EVENTS = {"approval"}
 
 
 class _AdminDisabled(Exception):
@@ -85,6 +88,8 @@ def _project_event(line):
     kind = event["event"]
     if set(event) - EVENT_FIELDS[kind] - {"event", "at"}:
         raise ValueError("unknown audit fields")
+    if kind in _PRIVATE_EVENTS:
+        return None
     at, alias, change = (event.get(name) for name in ("at", "device", "change_id"))
     if (type(at) is not str or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) != at
             or (alias is not None if kind in _CHANGESET_WIDE else
@@ -132,6 +137,8 @@ def _project_log(directory, previous_size, owner, clock):
             size += len(line)
             digest.update(line)
             event = _project_event(line)
+            if event is None:
+                continue
             projected_size += len(json.dumps(event, separators=(",", ":")).encode()) + 1
             if projected_size > MAX_MESSAGE:
                 raise ValueError("audit projection limit exceeded")

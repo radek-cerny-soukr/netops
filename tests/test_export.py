@@ -1,0 +1,250 @@
+"""Privileged export integration tests. Run in the engine image as the default product user."""
+import base64
+import fcntl
+import hashlib
+from importlib.metadata import PackageNotFoundError, distribution
+import json
+import os
+from pathlib import Path
+import pty
+import secrets
+import subprocess
+import sys
+import tempfile
+import unittest
+
+# Other tooling tests add the source tree to sys.path, but our subprocesses need the installed product.
+try:
+    distribution("netops")
+except PackageNotFoundError:
+    raise unittest.SkipTest("requires the product engine") from None
+
+BUSY = ("Export refused: NetOps is running or another operator command holds the state. "
+        "Stop NetOps with docker compose stop, then run the export again. Nothing was written.")
+UNFINISHED = ("Export refused: an Admin change is not finished on {device} (operation {operation}). "
+              "Finish it or resolve it with the Admin recover command, then export again. Nothing was written.")
+ARMED = ("Export refused: a safeguard is armed on {device} (operation {operation}). Wait until the change "
+         "is confirmed or reverted, or resolve it with the Admin recover command, then export again. Nothing was written.")
+BLOCKED = ("Export refused: Admin device {device} is blocked ({reason}). Resolve it with the Admin recover or "
+           "unblock command, then export again. A block is not exported, so the new instance would not know about "
+           "it. Nothing was written.")
+LAUNCH = "from netops.launcher import main; raise SystemExit(main(container=True))"
+
+
+def fingerprint(*roots):
+    return [(p.relative_to(root.parent), s.st_mode, s.st_uid, s.st_gid, s.st_mtime_ns,
+             hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None)
+            for root in roots for p in [root, *sorted(root.rglob("*"))] for s in [p.lstat()]]
+
+
+@unittest.skipUnless(os.geteuid() == 0, "needs the privileged product environment")
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root.chmod(0o711)
+        self.state, self.runtime, self.keys = root / "state", root / "runtime", root / "keys"
+        for directory in (self.state, self.runtime, self.keys):
+            directory.mkdir()
+        self.env = dict(os.environ, NETOPS_STATE_DIR=str(self.state), NETOPS_RUNTIME_DIR=str(self.runtime),
+                        NETOPS_STATE_KEY_DIR=str(self.keys), NETOPS_SERVER_NAME="localhost",
+                        NETOPS_BIND_IP="127.0.0.1", NETOPS_PORT="8443")
+        self.env.pop("NETOPS_STATE_KEY_FILE", None)
+        flags = ["--disable-admin"] if self._testMethodName == "test_disabled" else []
+        self.command("init", "--audit", "local", "--accept-local-audit", *flags)
+
+    def command(self, *args, document=None):
+        result = subprocess.run([sys.executable, "-B", "-c", LAUNCH, *args], env=self.env,
+                                input=json.dumps(document).encode(), capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        return result.stdout.strip()
+
+    def export(self, *args, refusal=None, tty=False):
+        before = fingerprint(self.state, self.keys)
+        output = subprocess.PIPE
+        if tty:
+            master, output = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, output)
+        result = subprocess.run([sys.executable, "-B", "-c", LAUNCH, "export", *args], env=self.env,
+                                stdout=output, stderr=subprocess.PIPE, timeout=30)
+        self.assertTrue(before == fingerprint(self.state, self.keys), "source changed")
+        self.assertEqual(result.returncode, 2 if refusal else 0, result.stderr.decode())
+        if refusal or "--check" in args:
+            self.assertFalse(result.stdout)
+        if refusal:
+            self.assertEqual(result.stderr.decode(), refusal + "\n")
+        return result
+
+    def payload(self):
+        from netops.export_format import open_export
+        key = base64.b64decode((self.keys / "state.key").read_bytes())
+        return open_export(self.export().stdout, key)[1]
+
+    def test_disabled(self):
+        payload = self.payload()
+        self.assertEqual(payload["roles"], ["auditor", "gateway", "helper"])
+        self.assertNotIn("admin", payload)
+        self.assertIsNone(payload["gateway"]["tokens"]["read"])
+        self.assertIsNone(payload["auditor"]["inventory"])
+        self.assertIsNone(payload["auditor"]["vault"])
+
+    def test_initial_state_and_check(self):
+        self.assertIn(b"0 confirmed", self.export("--check").stderr)
+        payload = self.payload()
+        self.assertEqual(payload["admin"]["config"], {"version": 1, "devices": {}})
+        self.assertIsNone(payload["admin"]["notification"])
+        self.journal("""
+store.save(dict(status='finished', result='confirmed', change_id='a'*32, device='one', request_id='request-1'))
+store.save(dict(status='finished', result='rejected', change_id='b'*32, device='two', request_id='request-2'))
+""")
+        self.assertIn(b"1 confirmed", self.export("--check").stderr)
+        self.assertTrue(self.payload() == payload)
+
+    def test_payload_and_output(self):
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        from v1.test_config_block import HOST_KEY, HOST_KEY_PIN
+        from v1.test_state_at_rest import auditor_document, vault_document
+
+        helper = {"inventory": {"version": 2, "devices": []}, "vault": vault_document(secrets.token_hex())}
+        auditor = auditor_document()
+        auditor["inventory"]["devices"][0].update(host_key=HOST_KEY, host_key_fingerprint=HOST_KEY_PIN)
+        profile = {k: auditor[k] for k in ("inventory", "vault")}
+        delegate = secrets.token_urlsafe(48)
+        grant = {"profile": "example", "collect": False}
+        admin = {"config": {"version": 1, "notify": {"server": "https://notify.example.invalid"},
+                            "devices": {"example": {"platform": "fortios", "address": "192.0.2.1",
+                                "host_key_fingerprint": HOST_KEY_PIN, "credential": "example-credential",
+                                "check_credential": "reader"}}}, "vault": vault_document(secrets.token_hex()),
+                 "notification_topic": "synthetic_topic"}
+        admin["vault"]["credentials"]["reader"] = dict(kind="password", login="reader", value=secrets.token_hex())
+        for role, doc in (("helper", helper), ("admin", admin), ("auditor", auditor),
+                          ("auditor-delegation", {"profiles": {"example": profile},
+                                                  "callers": {"reader": dict(grant, token=delegate)}})):
+            self.command("configure", role, document=doc)
+        self.command("ca", "rotate")
+        self.command("token", "rotate", "--scope", "read")
+        owner = self.command("token", "show")
+        reader = self.command("token", "show", "--scope", "read")
+        for relative in ("admin/operations.jsonl", "admin/changes/enrollments/example.json",
+                         "helper/snapshots/history", "helper/baseline", "gateway/audit/old.jsonl"):
+            path = self.state / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"EXCLUDED")
+        backup_key = secrets.token_hex(16).encode()
+        key_file = self.state / "helper/fortiadc-backup.key"
+        key_file.write_bytes(backup_key)
+        self.env["NETOPS_FORTIADC_BACKUP_KEY_FILE"] = str(key_file)
+        payload = self.payload()
+        raw = json.dumps(payload).encode()
+        self.assertFalse(backup_key in raw)
+        self.assertFalse(b"EXCLUDED" in raw or delegate.encode() in raw or self.keys.joinpath("state.key").read_bytes().strip() in raw)
+        from test_export_format import example
+        schema = example()
+        self.assertEqual(set(payload), set(schema))
+        self.assertEqual(payload["schema"], schema["schema"])
+        self.assertEqual(payload["roles"], schema["roles"])
+        for role in payload["roles"]:
+            self.assertEqual(set(payload[role]), set(schema[role]))
+        self.assertTrue(payload["helper"] == dict(helper, files={}))
+        self.assertTrue(payload["admin"] == dict(config=admin["config"], vault=admin["vault"],
+                                                  notification="NTFY_TOPIC=synthetic_topic\n"))
+        self.assertTrue(payload["auditor"] == dict(auditor, suppressions=[],
+                                                   delegated={"example": dict(profile, suppressions=[])}))
+        gw = payload["gateway"]
+        settings = json.loads((self.state / "gateway/config.json").read_bytes())
+        self.assertEqual(gw["settings"], {k: settings[k] for k in ("server_name", "external_port", "admin_enabled", "audit")})
+        self.assertTrue(gw["tokens"] == {"owner": owner.decode(), "read": reader.decode()})
+        self.assertTrue(gw["auditor_delegation"] == {hashlib.sha256(delegate.encode()).hexdigest(): dict(grant, caller="reader")})
+        self.assertEqual(len(gw["retired_cas"]), 1)
+        for ca in [gw["ca"], *gw["retired_cas"].values()]:
+            self.assertEqual(set(ca), {"certificate_pem", "key_pem"})
+            cert = x509.load_pem_x509_certificate(ca["certificate_pem"].encode())
+            key = serialization.load_pem_private_key(ca["key_pem"].encode(), password=None)
+            self.assertEqual(cert.public_key(), key.public_key())
+        result = self.export()
+        self.assertIn(hashlib.sha256(result.stdout).hexdigest().encode(), result.stderr)
+        protected = [entry["value"].encode() for doc in (admin, auditor, helper)
+                     for entry in doc["vault"]["credentials"].values()] + [owner, reader]
+        self.assertFalse(any(value in result.stderr for value in protected))
+        self.assertFalse(any(value in result.stdout for value in protected))
+        self.assertTrue(self.payload() == payload)
+
+    def test_check_validates_payload(self):
+        inventory = self.state / "helper/inventory.json"
+        inventory.write_text(json.dumps({"version": 2, "devices": [], "history": []}))
+        for args in (("--check",), ()):
+            self.export(*args, refusal="Invalid NetOps export payload: check inventory against schema 1.")
+
+    def test_unreadable_suppressions_refuse_export(self):
+        from netops.files import UIDS, write_private
+
+        path = self.state / "auditor/waivers.json"
+        self.env["NETOPS_AUDITOR_SUPPRESSIONS"] = str(path)
+        refusal = "Export refused: cannot read the private auditor state. Nothing was written."
+        self.export(refusal=refusal)
+        write_private(path, b'{"version":"invalid-private-value"}', UIDS["auditor"])
+        self.export("--check", refusal=refusal)
+        self.export(refusal=refusal)
+
+    def journal(self, program):
+        subprocess.run([sys.executable, "-B", "-c",
+                        "from netops.files import STATE, UIDS\nfrom netops.bootstrap import demote\n"
+                        "from netops_admin.state import Store\ndemote(UIDS['admin'])\n"
+                        "store = Store(STATE / 'admin/changes')\n" + program],
+                       check=True, env=self.env, timeout=30)
+
+    def test_blocks(self):
+        for reason in ("unknown", "revert-failed", "foreign change"):
+            with self.subTest(reason=reason):
+                self.journal(f"store.block('removed', None, {reason!r})")
+                self.export(refusal=BLOCKED.format(device="removed", reason=reason))
+
+    def test_all_problems(self):
+        self.journal("""
+store.save(dict(status='running', change_id='a'*32, device='one', request_id='request-1'))
+store.save(dict(status='running', change_id='b'*32, device='two', request_id='request-2',
+                safeguard={'fire_at': 'pending'}, steps=[{'step': 'safeguard_verified'}]))
+store.block('other', None, 'administrator table')
+""")
+        expected = [UNFINISHED.format(device="one", operation="a"*32),
+                    UNFINISHED.format(device="two", operation="b"*32),
+                    ARMED.format(device="two", operation="b"*32),
+                    BLOCKED.format(device="other", reason="administrator table")]
+        for args in ((), ("--check",)):
+            self.export(*args, refusal="\n".join(expected))
+
+    def test_lock(self):
+        self.command("configure", "auditor", document={"tenant": "default", "catalog": "fortios"})
+        for name in ("gateway/instance.lock", "auditor/store.lock"):
+            with (self.state / name).open("rb") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                self.export(refusal=BUSY)
+
+    def test_previous_version(self):
+        from netops.state import __version__, STATE_PREDECESSORS
+        path = self.state / "gateway/config.json"
+        previous = STATE_PREDECESSORS[__version__]
+        path.write_text(json.dumps(dict(json.loads(path.read_bytes()), product_version=previous)))
+        self.export(refusal=f"Export refused: this state is NetOps {previous}; export needs the state of NetOps "
+                    f"{__version__}. Start NetOps {__version__} once with docker compose up -d --wait, "
+                    "stop it with docker compose stop, then export.")
+
+    def test_bad_keys(self):
+        from netops import state_key
+        path = self.keys / "state.key"
+        path.unlink()
+        for content, message in ((None, state_key.MISSING_ENCRYPTED), (b"x", state_key.INVALID),
+                                 (base64.b64encode(os.urandom(32)), state_key.MISMATCH)):
+            if content:
+                path.write_bytes(content)
+                path.chmod(0o600)
+            self.export(refusal=message.format(path=path))
+
+    def test_terminal(self):
+        self.export(tty=True, refusal="Export refused: the export is binary; redirect the output to a file, "
+                    "for example: docker compose run --rm -T netops export > netops.export")
+
+    def test_broken_vault_is_not_exported_or_echoed(self):
+        (self.state / "helper/vault.json").write_bytes(b"PRIVATE")
+        self.export(refusal="Export refused: cannot read the private helper state. Nothing was written.")

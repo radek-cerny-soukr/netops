@@ -9,6 +9,9 @@ from netops.audit import Audit, AuditUnavailable
 from netops.files import read_private, write_private
 from netops.gateway import AuditBoundary
 from netops.redaction import redact, terminal_safe
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 
 def run_on_virtual_clock(coroutine):
@@ -71,6 +74,31 @@ class PrivateFiles(unittest.TestCase):
         import importlib.util
         self.assertIsNone(importlib.util.find_spec("pip"))
         self.assertIsNone(importlib.util.find_spec("netops_helper.selftest"))
+
+    def test_runtime_omits_unused_packages_and_tools_but_keeps_what_it_runs(self):
+        import importlib.metadata
+        import importlib.util
+        import shutil
+        # never imported by the product: fastmcp OAuth proxy, uvicorn WebSockets (ws="none") and --reload, pip, IDLE/Tk
+        for name in ("authlib", "websockets", "watchfiles", "pip", "idlelib", "tkinter"):
+            with self.subTest(module=name):
+                self.assertIsNone(importlib.util.find_spec(name))
+        for name in ("authlib", "websockets", "watchfiles", "pip"):
+            with self.subTest(distribution=name), self.assertRaises(importlib.metadata.PackageNotFoundError):
+                importlib.metadata.distribution(name)
+        system = "/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+        for tool in ("pip", "pip3", "uvicorn", "fastmcp", "mcp", "httpx", "pygmentize", "idle3", "pydoc3"):
+            with self.subTest(tool=tool):
+                self.assertIsNone(shutil.which(tool, path=system))
+        # fastmcp logs exceptions as rich tracebacks (rich.traceback imports pygments)
+        for name in ("rich", "pygments", "rich.traceback", "ensurepip"):
+            with self.subTest(kept=name):
+                self.assertIsNotNone(importlib.util.find_spec(name))
+        # apk and ensurepip stay: the engine regression image is built FROM the product image (apk add, venv)
+        for tool in ("sh", "env", "ssh", "apk", "netops", "netops-askpass", "netops-start"):
+            with self.subTest(kept=tool):
+                self.assertIsNotNone(shutil.which(tool, path=system))
+        self.assertTrue(Path("/etc/ssl/cert.pem").resolve().samefile("/etc/ssl/certs/ca-certificates.crt"))
 
     def test_instance_certificate_has_strict_identifiers_and_does_not_rotate_key_on_renewal(self):
         from cryptography import x509
@@ -257,10 +285,15 @@ asyncio.run(main())
             virtual = run_on_virtual_clock(timed())[0]
         self.assertAlmostEqual(virtual, 5, places=3)  # the one shared deadline, not 3 s plus a fresh deadline
 
+GATE_TOKEN = "test-value-" * 6
+GATE_RECORD = state_key_support.gateway_record(GATE_TOKEN)
+SYNTHETIC_RECORD = state_key_support.gateway_record("synthetic-value-" * 4)
+
+
 class AuditGate(unittest.IsolatedAsyncioTestCase):
     async def invoke(self, app, audit):
         boundary = AuditBoundary(app, audit)
-        boundary.token = lambda: "test-value-" * 6
+        boundary.token = lambda: GATE_RECORD
         events = []
         received = False
         async def receive():
@@ -271,7 +304,7 @@ class AuditGate(unittest.IsolatedAsyncioTestCase):
             await asyncio.get_running_loop().create_future()
         async def send(event):
             events.append(event)
-        scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp", "headers": [(b"authorization", ("Bearer " + boundary.token()).encode())]}
+        scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp", "headers": [(b"authorization", ("Bearer " + GATE_TOKEN).encode())]}
         await boundary(scope, receive, send)
         return events
 
@@ -282,7 +315,7 @@ class AuditGate(unittest.IsolatedAsyncioTestCase):
             async def app(scope, receive, send):
                 calls.append(True)
             boundary = AuditBoundary(app, audit)
-            boundary.token = lambda: "test-value-" * 6
+            boundary.token = lambda: GATE_RECORD
             body = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"example","arguments":{"password":"secret"}}}'
             received = False
             async def receive():
@@ -294,7 +327,7 @@ class AuditGate(unittest.IsolatedAsyncioTestCase):
             events = []
             async def send(event):
                 events.append(event)
-            scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp", "headers": [(b"authorization", ("Bearer " + boundary.token()).encode())]}
+            scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp", "headers": [(b"authorization", ("Bearer " + GATE_TOKEN).encode())]}
             await boundary(scope, receive, send)
             self.assertEqual(calls, [])
             self.assertEqual(events, [])
@@ -317,7 +350,7 @@ class AuditGate(unittest.IsolatedAsyncioTestCase):
                     await send({"type": "http.response.start", "status": 200, "headers": []})
                     await send({"type": "http.response.body", "body": b'{"ok":true}'})
                 boundary = AuditBoundary(app, audit)
-                boundary.token = lambda: "synthetic-value-" * 4
+                boundary.token = lambda: SYNTHETIC_RECORD
                 async def receive():
                     self.fail("Unauthenticated body must never be read")
                 for index in range(1000):

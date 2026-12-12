@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 import json
+import ssl
 import sys
 
 import httpx
@@ -156,7 +157,7 @@ def test_one_run_through_cli_sends_once_on_mismatch(monkeypatch, tmp_path, capsy
 
     http_client = httpx.Client
     monkeypatch.setattr(cli_intent.httpx, "Client", lambda **options: http_client(transport=httpx.MockTransport(response), **options))
-    monkeypatch.setattr(cli_intent.ssl, "create_default_context", lambda *, cafile: None)
+    monkeypatch.setattr(ssl, "create_default_context", lambda *, cafile: None)
     payloads = []
     monkeypatch.setattr(notify, "_deliver", lambda data: payloads.append(data) or "sent")
     monkeypatch.setenv("NETOPS_DISCORD_WEBHOOK", "https://discord.com/api/webhooks/123/fixture-only")

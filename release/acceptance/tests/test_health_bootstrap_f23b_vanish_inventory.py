@@ -1111,7 +1111,7 @@ class SystematicCaptureInjection(unittest.TestCase):
     def sample(self, proc, *, final_has_target=False):
         rows = {}
         for key in (INIT, (101, 1000), (102, 1000), (103, 1000), KNOWN):
-            argv = (["/usr/local/bin/python", "/usr/local/bin/netops", "serve"] if key == INIT else
+            argv = (["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"] if key == INIT else
                     proc.argv if key == KNOWN else ["x"])
             row = base.process(key[0], key[1], 51000 if key != KNOWN else proc.uid, argv, [90, 900] if key in (INIT, KNOWN) else INIT)
             row["binding"] = {"procdir_identity": [9, key[0]], "key": list(key)}
@@ -1572,7 +1572,7 @@ class ExecTransitionPoints(unittest.TestCase):
         self.original(FileNotFoundError, argv=base.HEALTH, parent=gone, stats=[(KNOWN, 95), ((200, 10101), 95)])
         self.original(FileNotFoundError, argv=base.HEALTH, parent=gone, cgroups=[self.CGROUP + "x"])
         self.original(FileNotFoundError, argv=base.HEALTH, parent=gone, parent_pid=90)
-        self.original(FileNotFoundError, argv=["/usr/local/bin/python", "/usr/local/bin/netops", "serve"], parent=gone, uid=51000)
+        self.original(FileNotFoundError, argv=["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"], parent=gone, uid=51000)
         self.original(PermissionError, argv=base.HEALTH, parent=PermissionError(errno.EACCES, "x"))
 
     def test_parent_changed_to_shim_or_runtime_execed_into_product_is_transition(self):
@@ -1584,15 +1584,15 @@ class ExecTransitionPoints(unittest.TestCase):
         facts = self.transition("runtime-exec-transition-during-snapshot", argv=["runc", "init"], parent_pid=90,
                                 commands=[tuple(base.HEALTH)])
         self.assertEqual((facts.get("first_argv"), facts.get("second_argv")), (["runc", "init"], list(base.HEALTH)))
-        for after in (("/usr/local/bin/python", "/usr/local/bin/netops", "serve"),
-                      ("/usr/local/bin/python", "-m", "netops", "worker", "helper")):
+        for after in (("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"),
+                      ("/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper")):
             with self.subTest(after=after):
                 self.original("process-command-changed-during-snapshot", argv=["runc", "init"], parent_pid=90, commands=[after])
-        worker = ["/usr/local/bin/python", "-m", "netops", "worker", "helper"]
+        worker = ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper"]
         self.original("process-parent-changed-during-snapshot", argv=worker, uid=51001, stats=[(KNOWN, 95), (KNOWN, 90)])
         self.original("process-command-changed-during-snapshot", argv=["runc", "init"], parent_pid=90, commands=[("sh", "-c", "id")])
         self.original("process-command-changed-during-snapshot", argv=base.HEALTH, parent_pid=90,
-                      commands=[("/usr/local/bin/python", "/usr/local/bin/netops", "serve")])
+                      commands=[("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve")])
         self.original("process-key-changed-during-snapshot", argv=["runc", "init"], parent_pid=90, commands=[tuple(base.HEALTH)],
                       stats=[(KNOWN, 90), ((200, 10101), 90)])
 
@@ -1735,8 +1735,8 @@ class TransitionProfile(unittest.TestCase):
                 self.assertIs(self.assess(with_attempts(trace, attempts))["passed"], True, name)
 
     def test_undocumented_transitions_and_facts_are_rejected(self):
-        worker = ["/usr/local/bin/python", "-m", "netops", "worker", "helper"]
-        serve = ["/usr/local/bin/python", "/usr/local/bin/netops", "serve"]
+        worker = ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper"]
+        serve = ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"]
         cases = {
             "worker-to-worker": lambda t: attempt(t, reason="runtime-exec-transition-during-snapshot",
                                                   facts={"first_argv": worker, "second_argv": worker}),
@@ -1886,7 +1886,7 @@ class KnownExitFailureProfile(unittest.TestCase):
         self.assertIs(self.assess(failure_trace({}))["passed"], True)
 
     def test_generic_partial_without_attempts_is_verified(self):
-        worker = ["/usr/local/bin/python", "-m", "netops", "worker", "helper"]
+        worker = ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper"]
         cases = {
             "key": {"key": [200, 10101]},
             "second-key": {"second_key": [200, 10101]},
@@ -2727,7 +2727,7 @@ RUNC = ("runc", "init")
 RETRY_KEY = (200, 10100)
 RETRY_CGROUP = "/qa/docker-" + CID + ".scope"
 HEALTH_ARGV = tuple(base.HEALTH)
-SERVE_ARGV = ["/usr/local/bin/python", "/usr/local/bin/netops", "serve"]
+SERVE_ARGV = ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"]
 
 
 def repeating(values):

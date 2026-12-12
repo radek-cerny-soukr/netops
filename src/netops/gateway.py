@@ -1,13 +1,16 @@
 import asyncio
 import contextvars
-from functools import cache
+import errno
+from functools import cache, partial
 from contextlib import asynccontextmanager
 import hashlib
-import hmac
+import ipaddress
 import json
 import jsonschema
 import logging
 import os
+import socket
+import sys
 import threading
 import time
 import uuid
@@ -20,18 +23,44 @@ from netops_core import security_modes
 from mcp.types import ContentBlock, TextContent
 from pydantic import TypeAdapter
 from starlette.responses import JSONResponse
+import h11
 import uvicorn
+from uvicorn.protocols.http.h11_impl import H11Protocol
 from . import __version__
 from . import access_tokens, auditor_delegation
-from .audit import Audit, AuditUnavailable, strict_pairs, invalid_constant, SMALL_AUDIT_MESSAGE, oldest_queued_age, queued_bytes, queue_names, live_incomplete_tail
+from .audit import (Audit, AuditUnavailable, READ_CALLER, SMALL_AUDIT_MESSAGE, eviction_snapshot, invalid_constant,
+                    live_incomplete_tail, oldest_queued_age, queue_names, queued_bytes, strict_pairs)
 from .files import MAX_MESSAGE, PENDING_UPGRADE, STATE, UIDS, read_private, sync_directory
 from .ipc import RoleUnavailable, rpc
 from .results import tool_failed
 from .launcher import StartupStopped, handoff_stop, stop_requested
 
 MAX_CONCURRENT_REQUESTS = 16
+# The read token and the Auditor delegations together hold at most this many of the request slots; the rest stays
+# reserved for the owner token. A request that finds no free slot of its kind is refused at once with 503.
+DELEGATED_REQUESTS = 8
+BUSY_RETRY_SECONDS = 1
 SHUTDOWN_AUDIT_SECONDS = 20
 BODY_RECEIVE_SECONDS = 60
+# Longest pause between two parts of a request body (the first part included).
+BODY_IDLE_SECONDS = 10
+LARGE_REQUEST_WAIT_SECONDS = 10
+# Connections: TLS handshake and request head deadlines, open connections in total and from one client address
+# (counted from accept, before the TLS handshake).
+TLS_HANDSHAKE_SECONDS = 10
+REQUEST_HEAD_SECONDS = 10
+MAX_CONNECTIONS = 256
+MAX_CLIENT_CONNECTIONS = 64
+# Of MAX_CONNECTIONS, this many are reserved for NETOPS_TRUSTED_SOURCES, loopback and a non-wildcard NETOPS_BIND_IP, while
+# other addresses share the rest. Trusted addresses may also use the shared part.
+RESERVED_CONNECTIONS = 32
+CONNECTION_REPORT_SECONDS = 60
+# TLS 1.2 offers only AEAD ciphers with forward secrecy; TLS 1.3 suites are not affected by this list.
+TLS12_CIPHERS = "@SECLEVEL=2:ECDHE+AESGCM:ECDHE+CHACHA20:!aNULL:!eNULL"
+# The certificate and role monitor runs every MONITOR_SECONDS; a temporary failure of its check is reported at most
+# once per MONITOR_REPORT_SECONDS while it lasts.
+MONITOR_SECONDS = 60
+MONITOR_REPORT_SECONDS = 3600
 HEALTH_PENDING_SECONDS = 60
 RESPONSE_SEND_SECONDS = 60
 
@@ -44,10 +73,9 @@ PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "tr
 # Multi-target Helper reads (netops_helper.registry.MULTI_TARGET): a client disconnect cancels the whole call.
 CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
 MAX_PROGRESS_EVENTS = 64
+CATALOG_METHODS = ("tools/list", "prompts/list", "resources/list", "resources/templates/list")
 PROGRESS_SINK = contextvars.ContextVar("netops_progress_sink", default=None)
 AUDITOR_GRANT = contextvars.ContextVar("netops_auditor_grant", default=None)
-# True while the caller authenticated with the optional read token.
-READ_CALLER = contextvars.ContextVar("netops_read_caller", default=False)
 AUDITOR_DISCLOSURE = contextvars.ContextVar("netops_auditor_disclosure", default=None)
 RESPONSE_DISCLOSURE = contextvars.ContextVar("netops_response_disclosure", default=None)
 STRICT = security_modes.AXES["disclosure"][0]
@@ -58,16 +86,19 @@ PROJECTION_DEFAULTS = {"strict_layer": None, "strict_coverage": "none", "disclos
 ADMIN_SECURITY_MODES = contextvars.ContextVar("netops_admin_security_modes", default=None)
 LOGGER = logging.getLogger(__name__)
 
-def _tool_request(scope, body):
+def _mcp_request(scope, body):
     if scope.get("method") != "POST" or scope.get("path") != "/mcp":
         return None
     try:
         message = json.loads(body, object_pairs_hook=strict_pairs, parse_constant=invalid_constant)
     except (ValueError, RecursionError):
         return None
-    if isinstance(message, dict) and message.get("method") == "tools/call":
-        return message
-    return None
+    return message if isinstance(message, dict) else None
+
+
+def _tool_request(scope, body):
+    message = _mcp_request(scope, body)
+    return message if message is not None and message.get("method") == "tools/call" else None
 
 
 def tool_params(request):
@@ -183,6 +214,11 @@ def decorated_response(emitted, raw_response, modes):
     if not with_security_modes(message, modes):
         return emitted, raw_response
     body = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode()
+    return replaced_body(emitted, body), body
+
+
+def replaced_body(emitted, body):
+    """The buffered response events with a new complete body and its Content-Length."""
     events = []
     for event in emitted:
         if event["type"] == "http.response.start":
@@ -190,7 +226,31 @@ def decorated_response(emitted, raw_response, modes):
                        for name, value in event.get("headers", [])]
             events.append({**event, "headers": headers})
     events.append({"type": "http.response.body", "body": body, "more_body": False})
-    return events, body
+    return events
+
+
+# The MCP transport answers a message it cannot parse or validate (for example a JSON-RPC batch) with 400 and the
+# parser or validator text, which repeats part of the client input. The client gets, and the audit records, this
+# fixed text instead.
+TRANSPORT_ERRORS = {-32700: "Parse error", -32602: "Invalid JSON-RPC message: send one JSON-RPC request object; batches are not supported"}
+
+
+def generic_transport_error(emitted):
+    """The buffered response with a fixed message when it is a transport parse or validation error."""
+    if next((event["status"] for event in emitted if event["type"] == "http.response.start"), None) != 400:
+        return emitted
+    raw = b"".join(event.get("body", b"") for event in emitted if event["type"] == "http.response.body")
+    try:
+        message = json.loads(raw)
+    except (ValueError, RecursionError):
+        return emitted
+    error = message.get("error") if isinstance(message, dict) else None
+    if not isinstance(error, dict) or message.get("id") is not None or error.get("code") not in TRANSPORT_ERRORS:
+        return emitted
+    code = error["code"]
+    body = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": TRANSPORT_ERRORS[code]}},
+                      separators=(",", ":")).encode()
+    return replaced_body(emitted, body)
 
 
 def modes_refusal(body, problem, modes):
@@ -526,6 +586,17 @@ class ReadScopeMiddleware(Middleware):
         return await call_next(context)
 
 
+UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer", "Connection": "close"}
+
+
+def declared_length(scope):
+    """The single decimal Content-Length of the request, else None (framing is checked by h11 and large_request)."""
+    lengths = [value for name, value in scope.get("headers", []) if name.lower() == b"content-length"]
+    if len(lengths) == 1 and 0 < len(lengths[0]) <= 20 and lengths[0].isdigit():
+        return int(lengths[0])
+    return None
+
+
 def large_request(scope):
     headers = scope.get("headers", [])
     if any(name.lower() == b"transfer-encoding" for name, value in headers):
@@ -674,6 +745,167 @@ async def send_audited_response(events, receive, send, *, complete=True):
     if complete:
         await deliver({"type": "http.response.body", "body": b"", "more_body": False})
 
+class _ClientConnection(socket.socket):
+    """An accepted connection that returns its place in the connection limits when it is closed."""
+    netops_release = None
+
+    def close(self):
+        release, self.netops_release = self.netops_release, None
+        if release is not None:
+            release()
+        super().close()
+
+
+class GatewayListener(socket.socket):
+    """The listening socket of the gateway. It refuses a new connection right after accept, before its TLS handshake,
+    while MAX_CONNECTIONS connections are open or MAX_CLIENT_CONNECTIONS from the same client address. Addresses outside
+    the trusted networks together hold at most MAX_CONNECTIONS - RESERVED_CONNECTIONS, so a flood from other addresses
+    cannot take the reserved part. A connection counts until the server closes it. Refusals are reported at most once
+    per CONNECTION_REPORT_SECONDS."""
+
+    def __init__(self, family=socket.AF_INET, trusted=()):
+        super().__init__(family, socket.SOCK_STREAM)
+        self.trusted = tuple(trusted)
+        self.open_total = 0
+        self.open_untrusted = 0
+        self.open_by_client = {}
+        self.refused = 0
+        self.report_due = 0.0
+
+    def is_trusted(self, client):
+        if not self.trusted:
+            return False
+        try:
+            address = ipaddress.ip_address(client)
+        except ValueError:
+            return False
+        if address.version == 6 and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        return any(address in network for network in self.trusted)
+
+    def accept(self):
+        for _ in range(MAX_CONNECTIONS):
+            fd, address = self._accept()
+            client = address[0] if isinstance(address, tuple) else str(address)
+            held = self.open_by_client.get(client, 0)
+            trusted = self.is_trusted(client)
+            if self.open_total < MAX_CONNECTIONS and held < MAX_CLIENT_CONNECTIONS and (
+                    trusted or self.open_untrusted < MAX_CONNECTIONS - RESERVED_CONNECTIONS):
+                connection = _ClientConnection(self.family, self.type, self.proto, fileno=fd)
+                self.open_total += 1
+                if not trusted:
+                    self.open_untrusted += 1
+                self.open_by_client[client] = held + 1
+                connection.netops_release = partial(self._release, client, trusted)
+                return connection, address
+            os.close(fd)
+            self.refused += 1
+            now = time.monotonic()
+            if now >= self.report_due:
+                self.report_due = now + CONNECTION_REPORT_SECONDS
+                sys.stderr.write("netops: connection limit reached (%d open, %d from %s; limits %d and %d per client, "
+                                 "%d reserved for trusted sources); %d connection(s) refused since the last report\n"
+                                 % (self.open_total, held, client, MAX_CONNECTIONS, MAX_CLIENT_CONNECTIONS,
+                                    RESERVED_CONNECTIONS, self.refused))
+                self.refused = 0
+        # Many refusals in a row: let the event loop run; it reads the accept queue again.
+        raise BlockingIOError(errno.EAGAIN, "connection limit")
+
+    def _release(self, client, trusted):
+        self.open_total -= 1
+        if not trusted:
+            self.open_untrusted -= 1
+        held = self.open_by_client.get(client, 0) - 1
+        if held > 0:
+            self.open_by_client[client] = held
+        else:
+            self.open_by_client.pop(client, None)
+
+
+def gateway_listener(host="0.0.0.0", port=8443, trusted=()):
+    """trusted: networks (ipaddress) whose connections may use the reserved part of the connection limit."""
+    listener = GatewayListener(trusted=trusted)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, port))
+    except OSError:
+        listener.close()
+        raise
+    return listener
+
+
+class GatewayHTTPProtocol(H11Protocol):
+    """uvicorn's h11 protocol (the one the gateway uses) with a deadline for the request head: a connection that has
+    not sent a complete request head REQUEST_HEAD_SECONDS after its TLS handshake, or after the first byte of a
+    following request, is closed. uvicorn 0.54 has no such limit; its keep-alive limit covers only an idle connection."""
+    head_deadline = None
+
+    def connection_made(self, transport):
+        super().connection_made(transport)
+        self._arm_head_deadline()
+
+    def data_received(self, data):
+        super().data_received(data)
+        if self.conn.their_state is h11.IDLE:
+            if self.head_deadline is None:
+                self._arm_head_deadline()
+        else:
+            self._cancel_head_deadline()
+
+    def connection_lost(self, exc):
+        self._cancel_head_deadline()
+        super().connection_lost(exc)
+
+    def _arm_head_deadline(self):
+        self._cancel_head_deadline()
+        self.head_deadline = self.loop.call_later(REQUEST_HEAD_SECONDS, self._head_timeout)
+
+    def _cancel_head_deadline(self):
+        if self.head_deadline is not None:
+            self.head_deadline.cancel()
+            self.head_deadline = None
+
+    def _head_timeout(self):
+        self.head_deadline = None
+        if self.conn.their_state is h11.IDLE and not self.transport.is_closing():
+            self.transport.abort()
+
+
+class GatewayServer(uvicorn.Server):
+    """uvicorn server whose TLS handshake must finish within TLS_HANDSHAKE_SECONDS (asyncio default: 60 s);
+    uvicorn 0.54 does not pass this asyncio parameter itself."""
+
+    async def startup(self, sockets=None):
+        loop = asyncio.get_running_loop()
+        original = loop.create_server
+        overridden = "create_server" in vars(loop)
+        pending = set(sockets or ())
+
+        async def create_server(*args, **kwargs):
+            sock = kwargs.get("sock")
+            if sock in pending and kwargs.get("ssl") is not None:
+                # Leave other listeners (including those opened by lifespan) alone.
+                timeout = kwargs.get("ssl_handshake_timeout")
+                kwargs["ssl_handshake_timeout"] = (TLS_HANDSHAKE_SECONDS if timeout is None
+                                                   else min(timeout, TLS_HANDSHAKE_SECONDS))
+                pending.remove(sock)
+            return await original(*args, **kwargs)
+
+        loop.create_server = create_server
+        try:
+            await super().startup(sockets=sockets)
+        finally:
+            if overridden:
+                loop.create_server = original
+            else:
+                del loop.create_server
+        if self.started and (not sockets or pending):
+            # A change in uvicorn's startup must not silently restore asyncio's longer default.
+            for server in self.servers:
+                server.close()
+            raise RuntimeError("Gateway TLS handshake deadline was not installed")
+
+
 class AuditBoundary:
     def __init__(self, app, audit, roles=(), children=()):
         self.started = time.monotonic()
@@ -681,14 +913,18 @@ class AuditBoundary:
         self.app = app
         self.audit = audit
         self.slots = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+        self.delegated_slots = asyncio.Semaphore(DELEGATED_REQUESTS)
+        # One large body at a time is buffered for the owner and one for the delegated callers.
         self.large_requests = asyncio.Semaphore(1)
+        self.delegated_large_requests = asyncio.Semaphore(1)
         self.waiting = 0
         self.no_waiters = asyncio.Event()
         self.no_waiters.set()
         self.security_modes = security_modes.Store(STATE / "gateway", UIDS["gateway"])
 
     def token(self):
-        return read_private(STATE / "gateway" / "token", 256, UIDS["gateway"]).decode().strip()
+        """Verify presented tokens against this salted hash without decrypting the stored owner token."""
+        return access_tokens.owner_record(STATE)
 
     def auditor_grant(self, token):
         if not auditor_delegation.TOKEN.fullmatch(token):
@@ -702,10 +938,10 @@ class AuditBoundary:
         return None if grant is None else (key, grant)
 
     def read_token(self):
-        """The read token, or None. An unreadable optional token-read file disables only the read token (fail closed
-        for the read scope); the owner token and the Auditor delegations keep their 1.0.20 access."""
+        """The read token record, or None. An unreadable optional token-read file disables only the read token (fail
+        closed for the read scope); the owner token and the Auditor delegations keep their 1.0.20 access."""
         try:
-            return access_tokens.read_token(STATE)
+            return access_tokens.read_record(STATE)
         except (OSError, ValueError, TypeError, UnicodeError) as error:
             detail = getattr(error, "operation_diagnostic", None) or type(error).__name__
             LOGGER.error("Read token file gateway/%s is unreadable (%s); the read token is not accepted until the "
@@ -714,11 +950,10 @@ class AuditBoundary:
 
     def still_authorized(self, token):
         if READ_CALLER.get():
-            current = self.read_token()
-            return current is not None and hmac.compare_digest(token.encode("ascii"), current.encode("ascii"))
+            return access_tokens.matches(self.read_token(), token)
         grant = AUDITOR_GRANT.get()
         if grant is None:
-            return hmac.compare_digest(token, self.token())
+            return access_tokens.matches(self.token(), token)
         return self.auditor_grant(token) == grant
 
     async def __call__(self, scope, receive, send):
@@ -730,14 +965,14 @@ class AuditBoundary:
         grant = None
         read = False
         try:
-            original_token = self.token()
-            authenticated = len(supplied) == 1 and len(original_token) >= 32 and hmac.compare_digest(supplied[0], ("Bearer " + original_token).encode())
-            if (not authenticated and len(supplied) == 1 and supplied[0].startswith(b"Bearer ")
-                    and scope.get("path") == "/mcp" and supplied[0].isascii()):
-                candidate = supplied[0][7:].decode("ascii")
-                read_token = self.read_token()
-                if read_token is not None and hmac.compare_digest(supplied[0], ("Bearer " + read_token).encode("ascii")):
-                    original_token, authenticated, read = read_token, True, True
+            owner = self.token()
+            candidate = (supplied[0][7:].decode("ascii") if len(supplied) == 1 and supplied[0].startswith(b"Bearer ")
+                         and supplied[0].isascii() else None)
+            original_token = candidate
+            authenticated = candidate is not None and len(candidate) >= 32 and access_tokens.matches(owner, candidate)
+            if not authenticated and candidate is not None and scope.get("path") == "/mcp":
+                if access_tokens.matches(self.read_token(), candidate):
+                    authenticated, read = True, True
                 else:
                     grant = self.auditor_grant(candidate)
                     if grant is not None:
@@ -748,7 +983,7 @@ class AuditBoundary:
         if not authenticated or scope.get("scheme") != "https":
             reason = "authentication_required" if not authenticated else "https_required"
             await self.audit.reject(reason)
-            await JSONResponse({"error": "authentication_required"}, 401, headers={"Connection": "close"})(scope, receive, send)
+            await JSONResponse({"error": "authentication_required"}, 401, headers=UNAUTHORIZED_HEADERS)(scope, receive, send)
             return
         response_started = False
         downstream_send = send
@@ -759,9 +994,27 @@ class AuditBoundary:
             await downstream_send(event)
         send = tracked_send
         large = large_request(scope)
-        await self._admit(scope, large)
-        caller_context = AUDITOR_GRANT.set(grant)
+        delegated = read or grant is not None
+        # The read caller's caller_kind and separate audit budget come from READ_CALLER (audit.py), set for the whole
+        # request including an admission refusal and reset when the request is refused or ends.
+        caller = {} if grant is None else {"auditor_caller": grant[1].caller, "auditor_profile": grant[1].profile}
         read_context = READ_CALLER.set(read)
+        refusal = None
+        try:
+            declared = declared_length(scope)
+            if declared is not None and declared > MAX_MESSAGE:
+                refusal = "message_size"
+            elif not await self._admit(scope, large, delegated):
+                refusal = "server_busy"
+            if refusal is not None:
+                await self._refuse_admission(scope, receive, send, refusal, caller)
+        except BaseException:
+            READ_CALLER.reset(read_context)
+            raise
+        if refusal is not None:
+            READ_CALLER.reset(read_context)
+            return
+        caller_context = AUDITOR_GRANT.set(grant)
         disclosure_context = AUDITOR_DISCLOSURE.set(None)
         response_disclosure_context = RESPONSE_DISCLOSURE.set(None)
         try:
@@ -782,33 +1035,41 @@ class AuditBoundary:
             READ_CALLER.reset(read_context)
             AUDITOR_GRANT.reset(caller_context)
             self.slots.release()
+            if delegated:
+                self.delegated_slots.release()
             if large:
-                self.large_requests.release()
+                (self.delegated_large_requests if delegated else self.large_requests).release()
 
     def health_snapshot(self):
         audit = self.audit
         directory = audit.directory
         writable = not audit.write_failed and directory.is_dir() and os.access(directory, os.W_OK | os.X_OK)
-        pending, age, full = 0, 0.0, False
+        pending, age, full, evicted = 0, 0.0, False, 0
         try:
+            evicted, _ = eviction_snapshot(directory, os.geteuid())
             if audit.settings["mode"] == "syslog":
                 pending = len(queue_names(directory))
                 age = oldest_queued_age(directory)
                 full = queued_bytes(directory) >= audit.budget
             else:
-                if audit.current.exists():
-                    writable = writable and os.access(audit.current, os.W_OK) and not live_incomplete_tail(audit.current)
+                for current in (audit.current, audit.read_current):
+                    if current.exists():
+                        writable = writable and os.access(current, os.W_OK) and not live_incomplete_tail(current)
         except (OSError, ValueError):
             writable = False
-        roles = {role: ("running" if self.roles[role].poll() is None else "unavailable") if role in self.roles
-                 else "disabled" if role == "admin" else "unavailable"
-                 for role in ("helper", "auditor", "admin")}
+        roles = {"helper": "unavailable", "auditor": "unavailable", "admin": "disabled"}
+        for role in roles:
+            if role in self.roles:
+                try:
+                    roles[role] = "running" if self.roles[role].poll() is None else "unavailable"
+                except OSError:
+                    roles[role] = "unavailable"
         failed = not writable or full
         degraded = any(state == "unavailable" for state in roles.values()) or age > HEALTH_PENDING_SECONDS or audit.syslog_failing
         return {"status": "failed" if failed else "degraded" if degraded else "ok",
                 "version": __version__, "uptime_s": max(0, int(time.monotonic() - self.started)),
                 "audit": {"writable": bool(writable), "queue_pending": pending, "oldest_pending_s": age,
-                          "syslog_delivery_errors": audit.syslog_delivery_errors},
+                          "syslog_delivery_errors": audit.syslog_delivery_errors, "evicted_segments": evicted},
                 "roles": roles, "admin_devices": "not_available"}
 
     async def healthz(self, scope, receive, send, token):
@@ -826,9 +1087,9 @@ class AuditBoundary:
         except (OSError, ValueError, UnicodeError):
             await JSONResponse({"error": "audit_unavailable"}, 503, headers={"Connection": "close"})(scope, receive, send)
             return
-        if not hmac.compare_digest(token, current_token):
+        if not access_tokens.matches(current_token, token):
             await self.audit.reject("authentication_required")
-            await JSONResponse({"error": "authentication_required"}, 401, headers={"Connection": "close"})(scope, receive, send)
+            await JSONResponse({"error": "authentication_required"}, 401, headers=UNAUTHORIZED_HEADERS)(scope, receive, send)
             return
         if scope.get("query_string"):
             response = {"error": "query_parameters_are_not_supported"}
@@ -843,19 +1104,19 @@ class AuditBoundary:
         status = 503 if result["status"] == "failed" else 200
         await JSONResponse(result, status, headers={"Cache-Control": "no-store", "Connection": "close"})(scope, receive, send)
 
-    async def _admit(self, scope, large):
+    async def _admit(self, scope, large, delegated=False):
+        """Take a request slot before the body is read; False when no slot of the caller's kind is free. Only a
+        large body waits, for at most LARGE_REQUEST_WAIT_SECONDS for its lane. A slot is never waited for."""
+        lane = self.delegated_large_requests if delegated else self.large_requests
         self.waiting += 1
         self.no_waiters.clear()
         try:
             try:
                 if large:
-                    await self.large_requests.acquire()
-                try:
-                    await self.slots.acquire()
-                except BaseException:
-                    if large:
-                        self.large_requests.release()
-                    raise
+                    async with asyncio.timeout(LARGE_REQUEST_WAIT_SECONDS):
+                        await lane.acquire()
+            except TimeoutError:
+                return False
             except asyncio.CancelledError:
                 await self._admission_cancelled(scope)
                 raise
@@ -863,6 +1124,34 @@ class AuditBoundary:
             self.waiting -= 1
             if not self.waiting:
                 self.no_waiters.set()
+        if self.slots.locked() or (delegated and self.delegated_slots.locked()):
+            if large:
+                lane.release()
+            return False
+        # Neither semaphore is locked: both acquisitions complete without waiting.
+        await self.slots.acquire()
+        if delegated:
+            await self.delegated_slots.acquire()
+        return True
+
+    async def _refuse_admission(self, scope, receive, send, reason, caller):
+        """Refuse before reading the body or executing the operation. Return 503 on a large-request wait timeout
+        or lack of slots and 413 for an oversized declared body. Record the refusal if audit is available."""
+        correlation = uuid.uuid4().hex
+        try:
+            await self.audit.record("rejection", {"reason": reason, "phase": "admission", "body_read": False,
+                                                  "received_bytes": 0, "operation_executed": False},
+                                    correlation, heavy=False, method=scope.get("method"), path=scope.get("path"),
+                                    authenticated=True, **caller)
+        except (AuditUnavailable, OSError, ValueError):
+            # The refusal executes nothing; an audit that cannot be written is reported by healthz.
+            pass
+        if reason == "server_busy":
+            response, status = {"error": "server_busy", "automatic_retry": True, "operation_may_have_completed": False}, 503
+            headers = {"Retry-After": str(BUSY_RETRY_SECONDS), "Connection": "close"}
+        else:
+            response, status, headers = {"error": "message_size_limit"}, 413, {"Connection": "close"}
+        await JSONResponse(response, status, headers=headers)(scope, receive, send)
 
     async def _admission_cancelled(self, scope):
         correlation = uuid.uuid4().hex
@@ -888,10 +1177,11 @@ class AuditBoundary:
     async def handle(self, scope, receive, send, original_token):
         correlation = uuid.uuid4().hex
         body = bytearray()
-        deadline = asyncio.get_running_loop().time() + BODY_RECEIVE_SECONDS
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + BODY_RECEIVE_SECONDS
         while True:
             try:
-                async with asyncio.timeout_at(deadline):
+                async with asyncio.timeout_at(min(deadline, loop.time() + BODY_IDLE_SECONDS)):
                     event = await receive()
             except asyncio.CancelledError:
                 await self._body_cancelled(scope, correlation, len(body))
@@ -924,7 +1214,7 @@ class AuditBoundary:
             return
         if not authorized:
             await self.audit.reject("authentication_required")
-            await JSONResponse({"error": "authentication_required"}, 401, headers={"Connection": "close"})(scope, receive, send)
+            await JSONResponse({"error": "authentication_required"}, 401, headers=UNAUTHORIZED_HEADERS)(scope, receive, send)
             return
         try:
             authorization = AUDITOR_GRANT.get()
@@ -932,8 +1222,6 @@ class AuditBoundary:
             if authorization is not None:
                 _, grant = authorization
                 caller = {"auditor_caller": grant.caller, "auditor_profile": grant.profile}
-            if READ_CALLER.get():
-                caller = {"caller_kind": access_tokens.READ_SCOPE}
             invalid_json = await self.audit.record("request", body, correlation, secret_values=(original_token,), decode="request", method=scope["method"], path=scope["path"], authenticated=True, request_headers=audit_headers, url_query="[REDACTED]" if scope.get("query_string") else None, **caller)
             if invalid_json:
                 response = {"error": "invalid_json"}
@@ -950,7 +1238,9 @@ class AuditBoundary:
                 await self.audit.record("response", response, correlation, secret_values=(original_token,), status=200, heavy=False)
                 await JSONResponse(response)(scope, receive, send)
                 return
-            request = _tool_request(scope, body)
+            message = _mcp_request(scope, body)
+            method = message.get("method") if message is not None else None
+            request = message if method == "tools/call" else None
             params = tool_params(request)
             tool = params.get("name")
             modes = None
@@ -1022,7 +1312,7 @@ class AuditBoundary:
                 if streamed:
                     await refuse_streamed({"code": -32001, "message": "token_rotated", "data": {"operation_may_have_completed": True, "automatic_retry": False}})
                 else:
-                    await JSONResponse(response, 401)(scope, receive, send)
+                    await JSONResponse(response, 401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
             async def relay(report, sent):
                 nonlocal streamed, response_started
                 if sent > MAX_PROGRESS_EVENTS:
@@ -1065,6 +1355,7 @@ class AuditBoundary:
                         finally:
                             await reap(task, getter)
                 validate_buffered_response(emitted)
+                emitted = generic_transport_error(emitted)
             except (OSError, AuditUnavailable):
                 # Delivery failures already have a transport outcome. Reap the
                 # app above and leave interruption auditing to the outer guard.
@@ -1100,7 +1391,9 @@ class AuditBoundary:
             for event in starts:
                 for name, value in event.get("headers", []):
                     response_headers.setdefault(name.decode("latin-1").lower(), []).append(value.decode("latin-1"))
-            await self.audit.record("response", raw_response, correlation, secret_values=(original_token,), decode="response", status=status, response_headers=response_headers)
+            await self.audit.record("response", raw_response, correlation, secret_values=(original_token,),
+                                    decode="sha256" if method in CATALOG_METHODS and status == 200 and not streamed else "response",
+                                    status=status, response_headers=response_headers)
             await self.audit.record("connection_end", {"delivery": "committed-before-send"}, correlation, secret_values=(original_token,), heavy=False)
             if (authorization is not None or READ_CALLER.get()) and not self.still_authorized(original_token):
                 await refuse_rotated()
@@ -1229,35 +1522,63 @@ async def application(settings, roles, children, *, upgraded_from=None, upgrade_
     return boundary
 
 async def monitor(server, config, children, server_name):
-    import sys
-    from .certificates import CA_WARNING, ca_notice, renew
+    """Every MONITOR_SECONDS: stop the instance when a role process ended, warn before the CA expires and renew the server
+    certificate. An operating error (EMFILE, ENFILE, EIO and the like) is reported, at most once per
+    MONITOR_REPORT_SECONDS while it lasts, and the check is repeated; any other failure stops the instance."""
+    from .certificates import CA_WARNING, ca_notice, describe, renew, transient
+    loop = asyncio.get_running_loop()
     warned = None
-    try:
-        while not server.should_exit:
-            notice, remaining = ca_notice()
-            if remaining <= CA_WARNING and (warned is None or asyncio.get_running_loop().time() - warned >= 86400):
-                sys.stderr.write("netops: " + notice + "\n")
-                warned = asyncio.get_running_loop().time()
+    reported = None
+    failures = 0
+    while not server.should_exit:
+        problem = None
+        try:
             if any(child.poll() is not None for child in children):
                 server.should_exit = True
                 return
-            if renew(server_name) and config.ssl is not None:
-                config.ssl.load_cert_chain(str(STATE / "gateway" / "server.pem"), str(STATE / "gateway" / "server.key"))
-            await asyncio.sleep(60)
-    except Exception as error:
-        detail = str(error) if isinstance(error, ValueError) else type(error).__name__
-        sys.stderr.write("netops: certificate or role monitor failed (" + detail + "); instance is stopping\n")
-        server.should_exit = True
+            notice, remaining = ca_notice()
+            if remaining is None:
+                problem = notice
+            else:
+                if remaining <= CA_WARNING and (warned is None or loop.time() - warned >= 86400):
+                    sys.stderr.write("netops: " + notice + "\n")
+                    warned = loop.time()
+                if renew(server_name) and config.ssl is not None:
+                    config.ssl.load_cert_chain(str(STATE / "gateway" / "server.pem"), str(STATE / "gateway" / "server.key"))
+        except Exception as error:
+            if not transient(error):
+                detail = str(error) if isinstance(error, ValueError) else type(error).__name__
+                sys.stderr.write("netops: certificate or role monitor failed (" + detail + "); instance is stopping\n")
+                server.should_exit = True
+                return
+            problem = ("certificate or role check failed (" + describe(error) + "); the instance keeps running "
+                       "and repeats the check")
+        if problem is not None:
+            failures += 1
+            if reported is None or loop.time() - reported >= MONITOR_REPORT_SECONDS:
+                sys.stderr.write("netops: " + problem + " (failed checks in a row: " + str(failures) + ")\n")
+                reported = loop.time()
+        elif failures:
+            sys.stderr.write("netops: certificate and role checks succeeded again after " + str(failures) + " failed check(s)\n")
+            failures, reported = 0, None
+        await asyncio.sleep(MONITOR_SECONDS)
+
+def gateway_config(app, certfile, keyfile, **options):
+    """The uvicorn configuration of the gateway; serve with GatewayServer on a gateway_listener socket."""
+    settings = {"ssl_ciphers": TLS12_CIPHERS, "http": GatewayHTTPProtocol, "server_header": False,
+                "access_log": False, "log_level": "warning", "ws": "none", "timeout_graceful_shutdown": 30}
+    settings.update(options)
+    return uvicorn.Config(app, ssl_certfile=str(certfile), ssl_keyfile=str(keyfile), **settings)
 
 def serve(settings, roles, children, *, upgraded_from=None, upgrade_resumed=False):
     async def main():
         import sys
         from .certificates import CA_WARNING, ca_notice, renew
-        from .init import check_start
+        from .init import check_start, trusted_sources
         check_start(settings, STATE)
         renew(settings["server_name"])
         notice, remaining = ca_notice()
-        if remaining <= CA_WARNING:
+        if remaining is None or remaining <= CA_WARNING:
             sys.stderr.write("netops: " + notice + "\n")
         if stop_requested():
             return
@@ -1270,13 +1591,15 @@ def serve(settings, roles, children, *, upgraded_from=None, upgrade_resumed=Fals
             return
         if stop_requested():
             return
-        config = uvicorn.Config(app, host="0.0.0.0", port=8443, ssl_certfile=str(STATE / "gateway" / "server.pem"), ssl_keyfile=str(STATE / "gateway" / "server.key"), access_log=False, log_level="warning", ws="none", timeout_graceful_shutdown=30)
-        server = uvicorn.Server(config)
+        config = gateway_config(app, STATE / "gateway" / "server.pem", STATE / "gateway" / "server.key")
+        server = GatewayServer(config)
+        listener = gateway_listener(trusted=trusted_sources())
         handoff_stop(lambda: setattr(server, "should_exit", True))
         watcher = asyncio.create_task(monitor(server, config, children, settings["server_name"]))
         try:
-            await server.serve()
+            await server.serve(sockets=[listener])
         finally:
+            listener.close()
             handoff_stop(None)
             watcher.cancel()
             try:

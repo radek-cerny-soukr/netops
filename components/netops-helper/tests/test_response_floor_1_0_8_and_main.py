@@ -23,7 +23,7 @@ import pytest
 
 import builtins
 
-from netops import redaction_spans
+from netops import redaction, redaction_spans
 from netops.redaction_spans import Marked, edits, replace, sub
 from netops_helper import proxy_sanitize, sanitize
 from netops_helper.sanitize import redact_response
@@ -349,6 +349,9 @@ _TYPED = proxy_sanitize.CISCO_TYPED_SECRET
 # Texts where W1 changed the result of the main chain: the community rules (SNMP syntax only), ENC (FortiOS
 # values only), shadow lines (account lines, the hash value only), labels inside a word and a value already masked.
 _W1_TEXT = re.compile(r"(?i)communit|ENC|[:=]|passwd|token|\$|<REDACTED|\[REDACTED")
+# Texts where F-07 (1.0.22) changed the result of the main chain: the product masks `secret <value>`, the SNMP community
+# in CLI syntax and tokens of a known shape, and removes Unicode format characters.
+_F07_FORMS = (*redaction.COMMON_SECRET_FORMS, redaction.FORMAT_CONTROL)
 _ADJACENT_PASSWORD_COMMANDS = re.compile(
     r"(?i)\b(?:set|unset|encrypted)\s+password\b[^\r\n]*\b(?:set|unset|encrypted)\s+password\b"
 )
@@ -367,7 +370,8 @@ def test_generated_inputs_keep_every_character_both_chains_hide():
         only_1_0_8 += bool(hidden_1_0_8 - hidden_main)
         if (not _ACCOUNT_TEXT.search(text) and not _ACCOUNT_TEXT.search(_CONTROLS.sub("", text))
                 and not _TYPED.search(text) and not _TYPED.search(_CONTROLS.sub("", text))
-                and not _W1_TEXT.search(text) and not _ADJACENT_PASSWORD_COMMANDS.search(text)):
+                and not _W1_TEXT.search(text) and not _ADJACENT_PASSWORD_COMMANDS.search(text)
+                and not any(form.search(text) or form.search(_CONTROLS.sub("", text)) for form in _F07_FORMS)):
             # Without account text both credential layers agree and without a typed
             # `secret|password` line both proxies agree (the main proxy has no
             # CISCO_TYPED_SECRET, the earlier change): the main result, unchanged.

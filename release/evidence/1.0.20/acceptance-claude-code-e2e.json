@@ -1,0 +1,518 @@
+{
+ "candidate_commit": "17a40f62665667971d15d32a2f5b860e424fe93d",
+ "candidate_image": "sha256:6805726d2041797fdb1704e64b9e16dcd9be5b523188b5172022c03364ff489a",
+ "candidate_image_id": "sha256:6805726d2041797fdb1704e64b9e16dcd9be5b523188b5172022c03364ff489a",
+ "candidate_image_ref": "ghcr.io/radek-cerny-soukr/netops@sha256:6805726d2041797fdb1704e64b9e16dcd9be5b523188b5172022c03364ff489a",
+ "check_set": {
+  "count": 99,
+  "name": "netops-client-acceptance/1",
+  "sha256": "f8f2040835e1517b8780666f6338b7ec509bf3a988c633e31b3b00f37a891424"
+ },
+ "checks": [
+  {
+   "check": "client-home",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "auth-input",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-path",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-binary-pin",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-version",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "server-listen",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "ca-present",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "tls-instance-ca",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "tls-ca-curl",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "tls-system-trust",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "token-format",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "mcp-url",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-config",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "container-pre-client",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "image-inspect",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-export-before",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-export-after",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-export-final",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "container-post-client",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-positive-exit",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-no-ca-exit",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-bad-token-exit",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-env-isolation",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-append-only",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-positive-one-tools-call",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-request-response-correlation",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-authorization-redacted",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-positive-structured",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-01-helper-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-01-helper-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-01-helper-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-02-helper-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-02-helper-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-02-helper-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-03-helper-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-03-helper-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-03-helper-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-04-audit-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-04-audit-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-04-audit-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-05-audit-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-05-audit-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-05-audit-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-06-audit-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-06-audit-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-06-audit-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-07-admin-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-07-admin-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-07-admin-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-08-admin-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-08-admin-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-08-admin-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-09-admin-status-arguments",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-09-admin-status-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "call-09-admin-status-audit-pair",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-server-same-result",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-role-matrix-audit",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-positive-no-backend-401-or-refresh",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-no-ca-rejected",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-bad-token-rejected",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "audit-negatives-no-request",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "analysis",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "secret-scan-private",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "cleanup-symlinks-absent",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "cleanup-client-home-removed",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "secret-scan",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "secret-scan-report",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "client-overall",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-executed-copy",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-target",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-compose-source",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-env-derive",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-lock",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-admitted",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-stopped",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-rollback-start",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-bound",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-upload",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-receipts-secret-gate",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-receipts",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-setup",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-egress-preflight",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-script-bytes",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-identity-binding-verify",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-image-revision",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-download",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-upload",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-install",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-auth-stream",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-secret-gate",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-raw",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-home-absent",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-client-workdir-removed",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-cleanup",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-poweroff",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-final-rollback",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-server-lock-released",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  },
+  {
+   "check": "session-overall",
+   "detail": "recorded in the private evidence report (SHA-256 f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9)",
+   "status": "PASS"
+  }
+ ],
+ "client": "Claude Code 2.1.341",
+ "client_id": "claude",
+ "client_stub": false,
+ "date": "2026-12-10",
+ "fault_injected": "none",
+ "overall": "PASS",
+ "platform": "Debian GNU/Linux 13 (trixie) amd64 (NetOps image ghcr.io/radek-cerny-soukr/netops@sha256:6805726d2041797fdb1704e64b9e16dcd9be5b523188b5172022c03364ff489a)",
+ "private_report_sha256": "f36f5d1fa53121f21e78ff78473cd81f12ce375b38810fb25446101b2fd367d9",
+ "schema": "netops-acceptance-client/3",
+ "stopped_at": null
+}

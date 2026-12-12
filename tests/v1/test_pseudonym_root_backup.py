@@ -23,6 +23,9 @@ from unittest.mock import MagicMock, patch
 from netops import bootstrap, certificates, gateway, init, state as state_module
 from netops.files import UIDS, write_private
 from netops_core import pseudonym
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 QUICKSTART = Path(__file__).resolve().parents[2] / "docs" / "quickstart-1.0.md"
 CONTAINER_STATE = "/var/lib/netops"

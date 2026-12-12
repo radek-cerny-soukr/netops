@@ -188,5 +188,15 @@ sudo() {
         self.assertEqual(content, '{"selinux-enabled": true}\n')
 
 
+class SelftestRunsAsGatewayAccount(unittest.TestCase):
+    # As root without capabilities the 1.0.22 launcher refuses selftest in demote_gateway();
+    # the smoke check must use the gateway service account like the CI and candidate selftest.
+    def test_selftest_uses_the_ci_command(self):
+        lines = [line for line in SOURCE.read_text().splitlines() if '"$REF" selftest' in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("sudo docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "
+                      "--user 51000:51000 \"$REF\" selftest 2>&1", lines[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

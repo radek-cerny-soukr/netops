@@ -86,6 +86,7 @@ cat > "$script" <<'OP'
 set -u -o pipefail
 cd ~/netops || exit 1
 umask 077
+mkdir -m 0700 netops-key || exit 1
 cp env.example .env && sed -i "s|^NETOPS_IMAGE=.*|NETOPS_IMAGE=$1|; s|^NETOPS_BIND_IP=.*|NETOPS_BIND_IP=127.0.0.1|; s|^NETOPS_PORT=.*|NETOPS_PORT=$2|; s|^NETOPS_SERVER_NAME=.*|NETOPS_SERVER_NAME=localhost|" .env || exit 1
 C="docker compose -p $3"
 step() { "$@" > step.log 2>&1; rc=$?; echo "$rc"; }

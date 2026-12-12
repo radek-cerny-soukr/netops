@@ -154,6 +154,8 @@ def test_expired_suppression_does_not_suppress_and_is_reported():
     assert result.states == ((finding.fingerprint(), STATE_NEW),)
     assert result.counts[STATE_SUPPRESSED] == 0
     assert result.expired_suppressions == (suppression,)
+    # A suppression matching the finding is not orphaned, even when it has expired.
+    assert result.orphaned_suppressions == ()
 
 
 def test_expired_suppression_over_baseline_falls_back_to_open_known():
@@ -172,14 +174,6 @@ def test_orphaned_suppression_is_reported():
     assert result.orphaned_suppressions == (orphan,)
     assert result.expired_suppressions == ()
     assert result.states == ((finding.fingerprint(), STATE_NEW),)
-
-
-def test_suppression_matching_today_is_not_orphaned():
-    finding = make_finding()
-    suppression = FakeSuppression(fingerprint=finding.fingerprint(), expires=EARLIER)
-    result = classify((finding,), frozenset(), (suppression,), (), NOW)
-    assert result.orphaned_suppressions == ()
-    assert result.expired_suppressions == (suppression,)
 
 
 def test_suppression_for_gone_finding_is_orphaned():

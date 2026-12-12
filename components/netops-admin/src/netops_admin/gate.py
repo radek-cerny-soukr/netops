@@ -96,6 +96,7 @@ CLI_COMMANDS = {
     "plan": NOT_GATED, "schema-plan": NOT_GATED, "schema-verify": NOT_GATED, "verify": NOT_GATED,
     "doctor": NOT_GATED, "status": NOT_GATED, "recover": NOT_GATED, "unblock": NOT_GATED, "undo": NOT_GATED,
     "notify-retry": NOT_GATED, "enroll": NOT_GATED, "restore-lab-measurement-state": NOT_GATED,
+    "approve": NOT_GATED, "approval-mode": NOT_GATED,  # the human approval of an MCP apply (netops_admin.approval)
     "backup": NOT_GATED, "backup-eos": NOT_GATED, "backup-nxos": NOT_GATED, "backup-xe": NOT_GATED,
     "backup-xe-status": NOT_GATED, "backup-unseal": NOT_GATED, "backup-ios": NOT_GATED,
     "backup-ios-status": NOT_GATED, "backup-exos": NOT_GATED, "backup-exos-unseal": NOT_GATED,

@@ -111,6 +111,12 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(scan_gate.evaluate(report([finding]), NOW,
                                             [self.unavailable_assessment()])["status"], "fail")
 
+    def test_scan_fix_versions_match_unavailable_versions_in_any_order(self):
+        finding = match("High", "fixed")
+        finding["vulnerability"]["fix"]["versions"] = ["2", "3"]
+        assessment = dict(self.unavailable_assessment(), fix_unavailable_versions=["3", "2"])
+        self.assertEqual(scan_gate.evaluate(report([finding]), NOW, [assessment])["status"], "needs-assessment")
+
     def test_fixed_finding_without_versions_still_blocks(self):
         for versions in (None, [], "2"):
             with self.subTest(versions=versions):

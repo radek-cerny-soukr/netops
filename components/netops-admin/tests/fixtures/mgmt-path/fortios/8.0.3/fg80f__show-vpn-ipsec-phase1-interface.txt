@@ -1,6 +1,6 @@
 config vpn ipsec phase1-interface
     edit "VPN-T3"
-        set interface "LTE-OP2"
+        set interface "WAN-XX2"
         set ike-version 2
         set peertype any
         set net-device enable
@@ -32,7 +32,7 @@ config vpn ipsec phase1-interface
         set dpd-retryinterval 1
     next
     edit "VPN-T1"
-        set interface "LTE-OP1"
+        set interface "WAN-XX1"
         set ike-version 2
         set peertype any
         set net-device enable

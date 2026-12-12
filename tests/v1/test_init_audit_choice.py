@@ -36,10 +36,19 @@ class InitAuditChoice(unittest.TestCase):
         self.assertEqual(str(caught.exception), init.NONINTERACTIVE)
 
     def test_interactive_local_warns_once_and_reports_local_limits(self):
-        audit, output = self.choose(["", "LOCAL"])
-        self.assertEqual(audit["mode"], "local")
-        self.assertEqual(output.count(init.WARNING), 1)
-        self.assertIn("local segments 16777216 bytes", output)
+        for budget in (268435456, 16777216):
+            with self.subTest(audit_budget=budget):
+                audit, output = self.choose(["", "LOCAL"], audit_budget=budget)
+                self.assertEqual(audit["mode"], "local")
+                self.assertEqual(output.count(init.WARNING), 1)
+                self.assertIn(
+                    f"Audit budget: {budget} bytes. Local audit reserves half for read token records "
+                    "and the rest for all other records. A segment rotates when a write would exceed "
+                    "16 MiB or half the group's budget, whichever is smaller. Each write removes "
+                    "rotated segments in that group older than seven days, then the oldest remaining "
+                    "rotated segments as needed to stay within budget. Measure workload before choosing capacity.",
+                    output.splitlines(),
+                )
 
     def test_noninteractive_local_warns_once(self):
         audit, output = self.choose([], audit="local", accept_local_audit=True)

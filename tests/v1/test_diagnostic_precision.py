@@ -17,6 +17,9 @@ from netops.diagnostics import configuration_error, FIELDS, REASONS
 from netops.files import UIDS, write_private
 from netops_core import inventory
 import test_configuration_diagnostics as base
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 CANARY = base.CANARY
 REQUIRED = "is required for the selected platform, credential kind or channel"

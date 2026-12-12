@@ -239,6 +239,10 @@ volume; the readable ones can stay.
 
 ## Timer
 
+Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory. On upgrade, capture can take ownership of an empty, singly linked, regular root:root lock (0600) directly under the private gateway directory. Supply its exact path with `--lock-file`. Prepare other locks for UID 51000 yourself.
+
+For `--kind config`, each JSON unit reports `status` as `ok`, `incomplete` (a backup was retained with limited visibility) or `failed`. A complete run exits 0. A partial run, even one with only limited backups, exits 2. An empty selection also counts as incomplete. A run in which every selected unit failed exits 1.
+
 `netops capture` calls the public endpoint. Two runs of the same kind never overlap: each run holds an exclusive
 lock (`--lock-file`, default `$XDG_RUNTIME_DIR/netops-capture-<kind>-<uid>.lock`, else in the temporary
 directory), and a second run ends at once as `failed` with `capture_running` without calling the Helper.

@@ -241,7 +241,9 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
     raw = project(audit, 160)
     assert CANARY.encode() not in raw
     events = json.loads(raw)["events"]
-    assert {item["event"] for item in events} == kinds
+    # Approval is private to Admin and does not describe a device operation.
+    assert "approval" in kinds
+    assert {item["event"] for item in events} == kinds - {"approval"}
     assert next(item for item in events if item["event"] == "changeset-start") == {
         "event": "changeset-start", "at": iso(120), "device": None, "change_id": None,
         "changeset_id": "example-change", "phase": "apply", "run": "1" * 16,

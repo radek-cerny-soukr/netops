@@ -25,6 +25,8 @@ import time
 
 import pytest
 
+from support import child_bytecode
+
 
 ROOT = Path(__file__).parents[1]
 SCRIPT = ROOT / "src" / "netops_helper" / "proxy.py"
@@ -36,6 +38,19 @@ RUNNER_SECRET = "runner-password"
 COMMUNITY = "fixture-auth-key-1"
 PRIV_KEY = "fixture-priv-key-1"
 RUNNER_HOST_KEY = b64encode(b"runner-host-key-material").decode("ascii")
+
+
+# Interpreter options of the proxy children of this module: they read the bytecode of this process instead of
+# compiling the proxy and its imports from source inside their fixed deadlines (empty outside pytest: `main()`).
+CHILD_BYTECODE: list[str] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _child_bytecode(tmp_path_factory):
+    CHILD_BYTECODE[:] = child_bytecode.flags(
+        tmp_path_factory.mktemp("proxy-children"), SCRIPT, LAUNCHER, modules=("netops_helper.proxy",))
+    yield
+    CHILD_BYTECODE.clear()
 
 
 def _load_proxy():
@@ -1341,8 +1356,11 @@ def check_standalone_isolated_help(directory: Path) -> None:
         if key != "PYTHONPATH"
     }
     environment["PYTHONNOUSERSITE"] = "1"
+    # Isolated (-I) and without writing bytecode (-B); the interpreter reads the bytecode this process already
+    # has, instead of compiling the proxy and its imports again inside the deadline.
     completed = subprocess.run(
-        [sys.executable, "-I", "-B", str(LAUNCHER), "--help"],
+        [sys.executable, "-I", "-B", *(CHILD_BYTECODE or child_bytecode.flags(directory, SCRIPT)),
+         str(LAUNCHER), "--help"],
         cwd=directory,
         env=environment,
         stdin=subprocess.DEVNULL,
@@ -1783,7 +1801,7 @@ def check_end_to_end_over_a_fake_ssh(module, directory: Path) -> None:
         }) + b"\n",
     ))
     completed = subprocess.run(
-        [sys.executable, "-B", str(LAUNCHER)],
+        [sys.executable, "-B", *CHILD_BYTECODE, str(LAUNCHER)],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         input=calls,
@@ -1835,7 +1853,7 @@ def check_end_to_end_over_a_fake_ssh(module, directory: Path) -> None:
     record.unlink()
     _write(runner_path, _runner())
     refused = subprocess.run(
-        [sys.executable, "-B", str(LAUNCHER)],
+        [sys.executable, "-B", *CHILD_BYTECODE, str(LAUNCHER)],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         input=calls,
@@ -1873,7 +1891,7 @@ def check_a_dead_child_is_reported_while_stdin_stays_open(module, directory: Pat
     dead.chmod(0o755)
     record = directory / "fake-ssh-record.json"
     process = subprocess.Popen(
-        [sys.executable, "-B", str(LAUNCHER)],
+        [sys.executable, "-B", *CHILD_BYTECODE, str(LAUNCHER)],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         stdin=subprocess.PIPE,
@@ -1924,7 +1942,7 @@ def check_a_child_gone_before_the_first_request_is_reported(module, directory: P
     closed = directory / "fake-ssh-stdin-closed"
     closed.unlink(missing_ok=True)
     process = subprocess.Popen(
-        [sys.executable, "-B", str(LAUNCHER)],
+        [sys.executable, "-B", *CHILD_BYTECODE, str(LAUNCHER)],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, closed),
         stdin=subprocess.PIPE,
@@ -2336,7 +2354,7 @@ def check_hostile_server_lines_over_a_fake_ssh(module, directory: Path) -> None:
     hostile.chmod(0o755)
     record = directory / "fake-ssh-record.json"
     process = subprocess.Popen(
-        [sys.executable, "-B", str(LAUNCHER)],
+        [sys.executable, "-B", *CHILD_BYTECODE, str(LAUNCHER)],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         stdin=subprocess.PIPE,
@@ -2518,7 +2536,7 @@ def check_an_oversized_client_line_is_refused_whole(module, directory: Path) -> 
         _request(1, "helper_status", {}) + b"\n",
     ))
     completed = subprocess.run(
-        [sys.executable, "-B", str(LAUNCHER)],
+        [sys.executable, "-B", *CHILD_BYTECODE, str(LAUNCHER)],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         input=calls,
@@ -2592,7 +2610,7 @@ def check_the_proxy_file_runs_as_a_script(module, directory: Path) -> None:
         "PYTHONDONTWRITEBYTECODE": "1",
     })
     shown = subprocess.run(
-        [sys.executable, str(SCRIPT), "--help"],
+        [sys.executable, *CHILD_BYTECODE, str(SCRIPT), "--help"],
         cwd=directory, env=help_environment, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         timeout=20, check=False, text=True,
@@ -2632,8 +2650,11 @@ def record_proxy_path():
     environment["PYTHONPATH"] = os.pathsep.join(str(root) for root in (
         packages, ROOT.parent / "netops-core" / "src",
     ))
+    flags = list(CHILD_BYTECODE)
+    if flags:
+        child_bytecode.alias(flags, packages / "netops_helper", SCRIPT.parent)
     completed = subprocess.run(
-        [sys.executable, str(SCRIPT)], cwd=tmp_path, env=environment,
+        [sys.executable, *flags, str(SCRIPT)], cwd=tmp_path, env=environment,
         input=_request(1, "icmp_probe", {"target": "device-a"}) + b"\n",
         capture_output=True, timeout=30, check=False,
     )
@@ -2719,7 +2740,7 @@ def _stalling_proxy(module, directory: Path, refuse_restart: bool):
         "raise SystemExit(proxy.main())"
     ) % ([str(ROOT / "src"), str(ROOT.parent / "netops-core" / "src")],)
     process = subprocess.Popen(
-        [sys.executable, "-B", "-c", launcher],
+        [sys.executable, "-B", *CHILD_BYTECODE, "-c", launcher],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         stdin=subprocess.PIPE,
@@ -2936,7 +2957,7 @@ def check_a_server_line_over_the_frame_limit_ends_the_session(
         "raise SystemExit(proxy.main())"
     ) % ([str(ROOT / "src"), str(ROOT.parent / "netops-core" / "src")], limit)
     process = subprocess.Popen(
-        [sys.executable, "-B", "-c", launcher],
+        [sys.executable, "-B", *CHILD_BYTECODE, "-c", launcher],
         cwd=directory,
         env=_proxy_environment(module, directory, binaries, record),
         stdin=subprocess.PIPE,

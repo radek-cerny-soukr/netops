@@ -21,7 +21,7 @@
     },
     {
       "name": "host06",
-      "interface": "LTE-OP1",
+      "interface": "WAN-XX1",
       "ike-version": "2",
       "proposal": "aes256gcm-prfsha384",
       "dhgrp": "20",
@@ -32,7 +32,7 @@
     },
     {
       "name": "host02",
-      "interface": "LTE-OP2",
+      "interface": "WAN-XX2",
       "ike-version": "2",
       "proposal": "aes256gcm-prfsha384",
       "dhgrp": "20",

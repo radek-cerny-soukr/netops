@@ -9,13 +9,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from netops import __version__
-from netops.audit import Audit
+from netops.audit import Audit, AuditUnavailable
 from netops.gateway import HEALTH_PENDING_SECONDS, AuditBoundary
+from state_key_support import gateway_record
 
 TOKEN = 'synthetic-gateway-token-for-test-only-123456'
+TOKEN_RECORD = gateway_record(TOKEN)
 ROLES = ('helper', 'auditor', 'admin')
 SCHEMA = {'status': {'ok', 'degraded', 'failed'}, 'version': {__version__}, 'uptime_s': int,
-          'audit': {'writable': bool, 'queue_pending': int, 'oldest_pending_s': float, 'syslog_delivery_errors': int},
+          'audit': {'writable': bool, 'queue_pending': int, 'oldest_pending_s': float, 'syslog_delivery_errors': int,
+                    'evicted_segments': int},
           'roles': dict.fromkeys(ROLES, {'running', 'unavailable', 'disabled'}), 'admin_devices': {'not_available'}}
 
 
@@ -34,7 +37,7 @@ class Healthz(unittest.IsolatedAsyncioTestCase):
             await send({'type': 'http.response.body', 'body': b'{}'})
         self.boundary = AuditBoundary(not_found, self.audit)
         self.boundary.roles = {role: Child() for role in ROLES}
-        self.boundary.token = lambda: TOKEN
+        self.boundary.token = lambda: TOKEN_RECORD
 
     async def request(self, authenticated=True, query=b''):
         events = []
@@ -81,11 +84,19 @@ class Healthz(unittest.IsolatedAsyncioTestCase):
         await self.request()
         self.assertEqual(self.audit_records(), [])
 
+    async def fail_write(self):
+        # A previous append failed. The next protected record can succeed.
+        self.audit.current.write_bytes(b'{')
+        self.audit.current.chmod(0o600)
+        with self.assertRaises(AuditUnavailable):
+            await self.audit.record('request', {}, 'previous')
+        self.audit.current.unlink()
+
     async def test_query_rejection_is_audited_without_query(self):
-        self.audit.write_failed = True
+        await self.fail_write()
         with patch.object(self.audit, '_append', side_effect=PermissionError):
             await self.request()
-        self.audit.write_failed = True
+        await self.fail_write()
         status, _ = await self.request(query=b'x=1')
         self.assertEqual(status, 400)
         records = self.audit_records()
@@ -94,7 +105,7 @@ class Healthz(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('x=1', json.dumps(records))
 
     async def test_failure_record_has_no_response_body(self):
-        self.audit.write_failed = True
+        await self.fail_write()
         timestamp = datetime(2026, 1, 2, tzinfo=timezone.utc)
         correlation = uuid.UUID(int=1)
         with patch('netops.audit.datetime') as clock, patch('netops.gateway.uuid.uuid4', return_value=correlation):
@@ -126,7 +137,7 @@ class Healthz(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status, result['status'], result['audit']['queue_pending']), (503, 'failed', 1))
 
     async def test_unwritable(self):
-        self.audit.write_failed = True
+        await self.fail_write()
         with patch.object(self.audit, '_append', side_effect=PermissionError):
             status, result = await self.request()
         self.assertEqual((status, result['status'], result['audit']['writable']), (503, 'failed', False))

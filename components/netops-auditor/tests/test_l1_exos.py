@@ -48,6 +48,11 @@ def test_the_modules_are_listed_once_in_the_order_of_the_dump():
         "telnetd",
     )
     assert len(set(configuration.modules)) == len(configuration.modules)
+    # Matching and first read the flat list.
+    assert len(configuration.matching("configure", "vlan")) == 5
+    assert configuration.first("enable", "ssh2").module == "exsshd"
+    assert configuration.first("enable", "telnet") is None
+    assert configuration.matching("enable", "telnet") == ()
 
 
 def test_a_command_before_any_module_header_carries_no_module():
@@ -112,14 +117,6 @@ def test_blank_and_comment_lines_are_not_commands():
     configuration = parse("#\n# Module vlan configuration.\n#\n\n   \ncreate vlan v\n")
     assert len(configuration.commands) == 1
     assert configuration.commands[0].line == 6
-
-
-def test_matching_and_first_read_the_flat_list():
-    configuration = parse(load(CLEAN))
-    assert len(configuration.matching("configure", "vlan")) == 5
-    assert configuration.first("enable", "ssh2").module == "exsshd"
-    assert configuration.first("enable", "telnet") is None
-    assert configuration.matching("enable", "telnet") == ()
 
 
 def test_a_command_reads_its_argument_by_position():

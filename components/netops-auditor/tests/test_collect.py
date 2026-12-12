@@ -1201,6 +1201,8 @@ def test_ssh_fortios_asks_the_console_before_it_reads_the_configuration():
     runner = FakeRunner()
     ssh_call(runner)
     assert runner.commands() == ["get system console", "show"]
+    # Only the supplied session is used.
+    assert [call["argv"][0] for call in runner.calls] == ["session", "session"]
 
 
 def test_ssh_exos_reads_the_configuration_with_no_preamble():
@@ -1722,12 +1724,6 @@ def test_ssh_snapshot_feeds_the_completeness_check():
     assert missing == ("system interface", "firewall policy", "firewall address")
     assert completeness_finding(snapshot.device, missing)["evidence"]["missing_count"] == 3
     assert events[1].channel == CHANNEL_SSH
-
-
-def test_ssh_uses_only_the_supplied_fortios_session():
-    runner = FakeRunner()
-    ssh_call(runner)
-    assert [call["argv"][0] for call in runner.calls] == ["session", "session"]
 
 
 CONSOLE_PROMPTED = (

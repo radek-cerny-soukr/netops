@@ -513,7 +513,7 @@ def accounts(profile_lines, account='    edit "reader01"\n        set accprofile
 
 
 @pytest.mark.parametrize("profile_lines,reader", [
-    # FortiOS 8.0.3 build0253: sysgrp read shows the http-headers value in show and REST cmdb (measured 2026-12-10)
+    # Conservatively assume sysgrp read may expose http-headers through show and REST cmdb.
     (["set sysgrp read"], "sysgrp read"),
     (["set sysgrp read-write"], "sysgrp read-write"),
     (["set secfabgrp read"], "secfabgrp read"),

@@ -6,8 +6,8 @@ effectively root through sudo) reads and writes; the check account (unprivileged
 The safeguard is a persistent pair /etc/systemd/system/netops-guard-<id>.service and .timer (OnActiveSec=<safeguard>
 only). Before the change Admin saves the own drop-in (or its absence), the boot ID, the deadline on the uptime clock
 and a restore script under /var/lib/netops-admin/<id>/, enables the timer and reads it back (systemctl list-timers
---output=json, is-enabled). The timer is enabled, so a restart inside the window starts it again at boot and it fires
-OnActiveSec after the boot (measured on systemd 255: an enabled OnActiveSec timer is re-armed from its start at boot).
+--output=json, is-enabled). If the host restarts inside the window, we assume the enabled timer starts again
+at boot and its OnActiveSec interval runs from that new start.
 OnBootSec is not used: systemd evaluates an OnBootSec point that has already passed when the timer starts (a fresh
 timer has no last trigger), so on a running host it could fire the guard at once or leave only seconds.
 

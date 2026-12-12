@@ -711,8 +711,8 @@ def test_bounce_of_a_port_without_neighbor_returns_the_state_in_every_preflight(
 # --- management path over an IPsec tunnel (FortiOS 8.0.3, fixtures/mgmt-path/fortios/8.0.3) -----------------------
 # The Admin session reaches the FortiGate over a site-to-site IPsec tunnel: the route back to the session peer is a
 # BGP route whose next hop resolves into the tunnel, the next hop itself a static route into the tunnel. The tunnel
-# is not a FortiLink interface; its underlay is: the phase1-interface VPN-T1 is bound to LTE-OP1 (a FortiExtender
-# WAN) and the route to its remote gateway leaves on LTE-OP1 and LTE-OP2 (real answers), so the management path does
+# is not a FortiLink interface; its underlay is: the phase1-interface VPN-T1 is bound to WAN-XX1 (a FortiExtender
+# WAN) and the route to its remote gateway leaves on WAN-XX1 and WAN-XX2 (real answers), so the management path does
 # not cross the managed switch (the route reads of the peer and of the remote gateway, no ARP read).
 
 VPN = Path(__file__).parent / "fixtures" / "mgmt-path" / "fortios" / "8.0.3"
@@ -720,9 +720,9 @@ VPN_PEER = "198.51.100.66"
 TUNNEL_PEER = "203.0.113.253"
 REMOTE_GW = "203.0.113.29"
 BGP_PATH = "  * vrf default(0) 203.0.113.254 priority 1 (recursive via VPN-T1 tunnel 203.0.113.253)\n"
-UNDERLAY_PATHS = ("  * vrf default(0) 203.0.113.61, via LTE-OP1, origin 2\n"
-                  "  * vrf default(0) 203.0.113.73, via LTE-OP2, origin 2\n")
-VPN_T1 = '    edit "VPN-T1"\n        set interface "LTE-OP1"\n'
+UNDERLAY_PATHS = ("  * vrf default(0) 203.0.113.61, via WAN-XX1, origin 2\n"
+                  "  * vrf default(0) 203.0.113.73, via WAN-XX2, origin 2\n")
+VPN_T1 = '    edit "VPN-T1"\n        set interface "WAN-XX1"\n'
 
 
 def vpn(name):
@@ -739,16 +739,15 @@ def vpn_switch(cls=LabSwitch):
     switch.routes[VPN_PEER] = vpn("fg80f__route-details-bgp-recursive-tunnel.txt")
     switch.routes[REMOTE_GW] = vpn("fg80f__route-details-remote-gateway.txt")
     switch.phase1 = blocks(vpn("fg80f__show-vpn-ipsec-phase1-interface.txt"))
-    switch.extra_interfaces = blocks(vpn("fg80f__show-system-interface-lte-op1.txt"))
+    switch.extra_interfaces = blocks(vpn("fg80f__show-system-interface-wan-xx1.txt"))
     assert VPN_T1 in switch.phase1 and UNDERLAY_PATHS in switch.routes[REMOTE_GW]
     return switch
 
 
 def over_fortilink_vlan(switch, gateway_port):
-    """Derived from the real answers: the WAN of the tunnel is a VLAN carried by the FortiLink (the lab VLAN _default,
-    an upstream router without LLDP on gateway_port); the route to the remote gateway leaves through its router on
-    that VLAN."""
-    switch.phase1 = switch.phase1.replace(VPN_T1, VPN_T1.replace('"LTE-OP1"', '"_default"'))
+    """Derived from captured responses. The tunnel WAN uses VLAN _default over FortiLink.
+    The route to the remote gateway goes through an upstream router on gateway_port without LLDP."""
+    switch.phase1 = switch.phase1.replace(VPN_T1, VPN_T1.replace('"WAN-XX1"', '"_default"'))
     switch.routes[REMOTE_GW] = switch.routes[REMOTE_GW].replace(
         UNDERLAY_PATHS, "  * vrf default(0) 203.0.113.61, via _default, origin 2\n")
     switch.learn("203.0.113.61", "00:00:5e:00:53:61", "_default", gateway_port)
@@ -797,17 +796,17 @@ def test_route_selection_and_tunnel_underlay_read_the_real_answers_of_fortios_80
     assert exec_fortios.route_selection(vpn("fg80f__route-details-bgp-recursive-tunnel.txt")) == [
         (TUNNEL_PEER, "VPN-T1", True)]
     assert exec_fortios.route_selection(vpn("fg80f__route-details-remote-gateway.txt")) == [
-        ("203.0.113.61", "LTE-OP1", False), ("203.0.113.73", "LTE-OP2", False)]
+        ("203.0.113.61", "WAN-XX1", False), ("203.0.113.73", "WAN-XX2", False)]
     section = exec_fortios.fortios.parse_snapshot(vpn("fg80f__show-vpn-ipsec-phase1-interface.txt")).section(
         exec_fortios.fortios.PHASE1_TABLE)
     assert exec_fortios.tunnel_underlay(section.entries) == {
-        "vpn-t1": ("lte-op1", REMOTE_GW), "vpn-t2": ("wan1", REMOTE_GW), "vpn-t3": ("lte-op2", "203.0.113.196")}
+        "vpn-t1": ("wan-xx1", REMOTE_GW), "vpn-t2": ("wan1", REMOTE_GW), "vpn-t3": ("wan-xx2", "203.0.113.196")}
     # a dial-up gateway and a DDNS gateway have no fixed remote gateway
     text = vpn("fg80f__show-vpn-ipsec-phase1-interface.txt")
     for variant in ("        set type dynamic\n", "        set type ddns\n"):
         changed = text.replace(VPN_T1, VPN_T1 + variant)
         entries = exec_fortios.fortios.parse_snapshot(changed).section(exec_fortios.fortios.PHASE1_TABLE).entries
-        assert exec_fortios.tunnel_underlay(entries)["vpn-t1"] == ("lte-op1", None)
+        assert exec_fortios.tunnel_underlay(entries)["vpn-t1"] == ("wan-xx1", None)
 
 
 def test_session_over_an_ipsec_tunnel_on_an_independent_wan_allows_the_empty_access_port(tmp_path):
@@ -902,7 +901,7 @@ def test_tunnel_bound_to_a_fortilink_vlan_without_a_route_over_it_needs_the_arp_
     """The phase1-interface is bound to the FortiLink VLAN while the route to the remote gateway leaves elsewhere: the
     bound interface adds the step of the remote gateway itself on that VLAN (no gateway to fall back to)."""
     switch = vpn_switch()
-    switch.phase1 = switch.phase1.replace(VPN_T1, VPN_T1.replace('"LTE-OP1"', '"_default"'))
+    switch.phase1 = switch.phase1.replace(VPN_T1, VPN_T1.replace('"WAN-XX1"', '"_default"'))
     if learned:
         switch.learn(REMOTE_GW, "00:00:5e:00:53:29", "_default", "port2")
     _, enforce, _, _ = previews(tmp_path, switch)

@@ -6,6 +6,7 @@ slb_load, slb_vs_stat VS_APP_HTTP and tls_handshake_stats. The remaining device 
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections import deque
@@ -238,6 +239,19 @@ def run(device, auth=None, virtual_server=VS, vdom="root"):
             mock.patch.object(engine, "config_read", device.config_read), \
             mock.patch.object(engine, "ssh_read", device.ssh_read):
         return engine.triage_slb(auth or Auth(), virtual_server, vdom)
+
+
+@pytest.fixture(scope="module")
+def _scenario_cache():
+    return {}
+
+
+@pytest.fixture
+def default_result(_scenario_cache):
+    """The result of `run(Device())`, computed once per module (under the first user's fixtures) and copied."""
+    if "result" not in _scenario_cache:
+        _scenario_cache["result"] = run(Device())
+    return copy.deepcopy(_scenario_cache["result"])
 
 
 def ids(result):
@@ -579,9 +593,9 @@ def test_proxy_charges_the_whole_plan_and_keeps_the_capture_deadline():
     assert relay.pending_deadlines[1] - 100 == 670
 
 
-def test_result_states_its_vantage():
+def test_result_states_its_vantage(default_result):
     # live 1.0.7: tcp_probe said helper_host, a triage did not say where its facts come from
-    result = run(Device())
+    result = default_result
     assert result["ok"] is True
     assert result["vantage"] == {
         "kind": "device_cli_read", "device": Auth().alias, "packets_sent": False,
@@ -959,8 +973,8 @@ def test_both_read_plans_fit_the_reserved_triage_budget():
     assert rules.SCHEDULE_PLAN == 12 + 2 * rules.MAX_SCHEDULE_ENTRIES <= rules.RATE_COST
 
 
-def test_virtual_server_without_schedule_keeps_its_chain():
-    result = run(Device())
+def test_virtual_server_without_schedule_keeps_its_chain(default_result):
+    result = default_result
     assert "selection" not in result["chain"]["pool"] and "schedule" not in result["chain"]
     assert result["chain"]["vs"]["config"]["schedule_list"] is None
     assert result["chain"]["vs"]["config"]["schedule_pool_list"] == []

@@ -1,7 +1,10 @@
 import asyncio
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import fcntl
+import hashlib
+from itertools import chain
 import json
 import os
 import re
@@ -11,6 +14,7 @@ import ssl
 import stat
 import time
 import uuid
+from .access_tokens import READ_SCOPE
 from .files import MAX_MESSAGE, check_regular, read_private, sync_directory, write_private
 from .redaction import redact
 from .diagnostics import operation_error
@@ -38,8 +42,12 @@ START_RECORD_OVERHEAD = 4096
 SYSLOG_STALE_SECONDS = 300
 SYSLOG_MIN_RATE = 65536
 SMALL_AUDIT_MESSAGE = 65536
+READ_CALLER = ContextVar("netops_read_caller", default=False)
+READ_SEGMENT = re.compile(r"(?:current|[0-9]+)-read\.jsonl")
+QUEUE_NAME = re.compile(r"[0-9]+-([0-9a-f]{32})(-read)?\.queue")
+EVICTION_JOURNALS = ("segment-evictions.json", "read-segment-evictions.json")
+EVICTION_HISTORY = 32
 
-QUEUE_NAME = re.compile(r"[0-9]+-[0-9a-f]{32}\.queue")
 
 @contextmanager
 def directory_lock(directory):
@@ -81,12 +89,12 @@ def oldest_queued_age(directory, now=None):
 
 def file_order(path):
     name = path.name
-    if name == "current.jsonl":
+    if name in ("current.jsonl", "current-read.jsonl"):
         return (2, 0, name)
     stem, _, suffix = name.rpartition(".")
     prefix, dash, _ = stem.partition("-")
     if prefix.isascii() and prefix.isdigit():
-        if suffix == "jsonl" and not dash:
+        if suffix == "jsonl" and (not dash or name == prefix + "-read.jsonl"):
             return (1, int(prefix), name)
         if suffix == "queue" and dash:
             return (3, int(prefix), name)
@@ -138,7 +146,6 @@ def recover(directory):
         return _recover(directory)
 
 def _recover(directory):
-    import hashlib
     directory = Path(directory)
     plan = []
     for path in sorted(directory.glob("*.jsonl")):
@@ -190,6 +197,42 @@ def rejection_snapshot(directory, owner):
         counts[key] = value
     return counts, prior.get("first"), prior.get("last")
 
+
+def _eviction_journal(path, owner):
+    try:
+        state = json.loads(read_private(path, SEGMENT_READ_LIMIT, owner))
+    except FileNotFoundError:
+        return 0, [], []
+    if (not isinstance(state, dict) or type(state.get("count")) is not int or state["count"] < 0
+            or not isinstance(state.get("events"), list) or not isinstance(state.get("pending"), list)):
+        raise ValueError("Invalid audit eviction journal")
+    for event in chain(state["events"], state["pending"]):
+        if (not isinstance(event, dict) or not isinstance(event.get("time"), str)
+                or not isinstance(event.get("payload"), dict) or not isinstance(event["payload"].get("segment"), str)):
+            raise ValueError("Invalid audit eviction event")
+    # A deletion only counts once its uniquely named segment has disappeared.
+    # This also handles a crash or a failed unlink partway through the batch;
+    # an event whose segment still exists stays pending.
+    removed, waiting = [], []
+    for event in state["pending"]:
+        (waiting if (path.parent / event["payload"]["segment"]).exists() else removed).append(event)
+    return state["count"] + len(removed), (state["events"] + removed)[-EVICTION_HISTORY:], waiting
+
+
+def eviction_snapshot(directory, owner=None):
+    # No directory lock: the writer replaces each journal atomically, and
+    # /healthz must not wait for an audit write with fsync.
+    directory = Path(directory)
+    count, events = 0, []
+    if not directory.is_dir():
+        return count, events
+    for name in EVICTION_JOURNALS:
+        removed, history, _ = _eviction_journal(directory / name, owner)
+        count += removed
+        events.extend(history)
+    return count, sorted(events, key=lambda event: event["time"])
+
+
 class Audit:
     def __init__(self, directory, settings, secrets=()):
         self.directory = Path(directory)
@@ -200,7 +243,8 @@ class Audit:
         self.budget, self.segment_size, self.retention_seconds = audit_limits(settings)
         self.directory.mkdir(mode=0o700, exist_ok=True)
         self.current = self.directory / "current.jsonl"
-        self.write_failed = False
+        self.read_current = self.directory / "current-read.jsonl"
+        self.failed_scopes = set()
         self.syslog_delivery_errors = 0
         self.syslog_failing = False
         self.stop = asyncio.Event()
@@ -208,6 +252,10 @@ class Audit:
         self.rejections_due = 0.0
         self.rejections_task = None
         self.rejections, self.rejections_first, self.rejections_last = rejection_snapshot(self.directory, os.geteuid())
+
+    @property
+    def write_failed(self):
+        return bool(self.failed_scopes)
 
     def _rejection_snapshot(self):
         return {"representation": "aggregated-rejections", "counts": dict(self.rejections), "first": self.rejections_first, "last": self.rejections_last, "body_read": False, "body_retained": False, "headers_retained": False, "flush_interval_seconds": 60, "crash_may_lose_latest_seconds": 60}
@@ -246,58 +294,110 @@ class Audit:
         with directory_lock(self.directory):
             self._append_locked(encoded)
 
-    def _append_locked(self, encoded):
-        files = self._files()
-        if self.settings["mode"] == "local":
-            now = time.time()
-            for path in files:
-                if path != self.current and now - path.stat().st_mtime > self.retention_seconds:
-                    path.unlink()
-            if self.current.exists() and incomplete_tail(self.current):
-                raise AuditUnavailable("Incomplete prior audit write requires operator recovery")
-            if self.current.exists() and self.current.stat().st_size + len(encoded) > self.segment_size:
-                os.rename(self.current, self.directory / (str(time.time_ns()) + ".jsonl"))
-                sync_directory(self.directory)
-            files = self._files()
-            while sum(path.stat().st_size for path in files) + len(encoded) > self.budget:
-                candidates = [path for path in files if path != self.current]
-                if not candidates:
-                    raise AuditUnavailable("Audit budget exhausted")
-                min(candidates, key=lambda path: (path.stat().st_mtime_ns, file_order(path))).unlink()
-                sync_directory(self.directory)
-                files = self._files()
-            fd = os.open(self.current, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-            try:
-                check_regular(fd, os.geteuid())
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                length = os.fstat(fd).st_size
-                if length:
-                    tail = os.open(self.current, os.O_RDONLY | os.O_NOFOLLOW)
-                    try:
-                        if os.pread(tail, 1, length - 1) != b"\n":
-                            raise AuditUnavailable("Incomplete prior audit write requires operator recovery")
-                    finally:
-                        os.close(tail)
-                view = memoryview(encoded)
-                while view:
-                    count = os.write(fd, view)
-                    if count <= 0:
-                        raise OSError("No audit write progress")
-                    view = view[count:]
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+    def _rotate(self, current, read):
+        path = self.directory / (str(time.time_ns()) + ("-read.jsonl" if read else ".jsonl"))
+        os.rename(current, path)
+        sync_directory(self.directory)
+        return path
+
+    def _evict(self, segments, read):
+        if not segments:
+            return
+        journal = self.directory / EVICTION_JOURNALS[read]
+        count, history, pending = _eviction_journal(journal, os.geteuid())
+        # A segment whose earlier removal failed keeps its first event.
+        known = {event["payload"]["segment"] for event in pending}
+        now = datetime.now(timezone.utc).isoformat()
+        pending += [{"time": now, "direction": "audit_segment_evicted", "correlation": uuid.uuid4().hex,
+                     "payload": {"segment": path.name, "bytes": size, "reason": reason,
+                                 "scope": "read" if READ_SEGMENT.fullmatch(path.name) else "protected"}}
+                    for path, size, reason in segments if path.name not in known]
+        # The intent survives a partial deletion. Readers count the removals
+        # against this durable list, and the next eviction folds them into count.
+        data = json.dumps({"count": count, "events": history, "pending": pending}, separators=(",", ":")).encode()
+        write_private(journal, data, os.geteuid(), replace=True)
+        try:
+            for path, _, _ in segments:
+                path.unlink()
+        finally:
             sync_directory(self.directory)
-        else:
-            if sum(path.stat().st_size for path in files) + len(encoded) > self.budget:
-                raise AuditUnavailable("Syslog queue budget exhausted")
-            write_private(self.directory / (str(time.time_ns()) + "-" + uuid.uuid4().hex + ".queue"), encoded)
+
+    def _append_local(self, encoded, read):
+        # Separate budgets: the read token has a fixed reserve of half the budget,
+        # owner, Admin and legacy records the rest. Each scope expires and reclaims
+        # only its own segments, so neither can push out or starve the other.
+        reserve = self.budget // 2
+        limit = reserve if read else self.budget - reserve
+        current = self.read_current if read else self.current
+        if current.exists():
+            if incomplete_tail(current):
+                raise AuditUnavailable("Incomplete prior audit write requires operator recovery")
+            # At most half of the scope per segment, so recent history of the scope survives a rotation.
+            if current.stat().st_size + len(encoded) > min(self.segment_size, limit // 2):
+                self._rotate(current, read)
+
+        files = {path: path.stat() for path in self._files() if bool(READ_SEGMENT.fullmatch(path.name)) == read}
+        now = time.time()
+        removals = {path: "retention" for path in files
+                    if path != current and now - files[path].st_mtime > self.retention_seconds}
+        remaining = files.keys() - removals.keys()
+        used = sum(files[path].st_size for path in remaining) + len(encoded)
+        # Oldest rotated segments first. The active segment fits after rotation,
+        # so it is never reached.
+        for path in sorted(remaining, key=lambda path: (path == current, files[path].st_mtime_ns, file_order(path))):
+            if used <= limit:
+                break
+            if path == current:
+                raise AuditUnavailable("Audit budget exhausted")
+            removals[path] = "budget"
+            used -= files[path].st_size
+        self._evict([(path, files[path].st_size, reason) for path, reason in removals.items()], read)
+
+        fd = os.open(current, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            check_regular(fd, os.geteuid())
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            view = memoryview(encoded)
+            while view:
+                count = os.write(fd, view)
+                if count <= 0:
+                    raise OSError("No audit write progress")
+                view = view[count:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        sync_directory(self.directory)
+
+    def _append_locked(self, encoded):
+        read = READ_CALLER.get()
+        if self.settings["mode"] == "local":
+            self._append_local(encoded, read)
+            return
+        total, read_bytes = 0, 0
+        for path in self._files():
+            size = path.stat().st_size
+            total += size
+            if read and path.name.endswith("-read.queue"):
+                read_bytes += size
+        if read and (read_bytes + len(encoded) > self.budget // 2 or total + len(encoded) > self.budget):
+            raise AuditUnavailable("Read syslog queue budget exhausted")
+        if total + len(encoded) > self.budget:
+            raise AuditUnavailable("Syslog queue budget exhausted")
+        suffix = "-read.queue" if read else ".queue"
+        write_private(self.directory / (str(time.time_ns()) + "-" + uuid.uuid4().hex + suffix), encoded)
 
     async def record(self, direction, payload, correlation, secret_values=(), pre_redacted_paths=(), decode=None, heavy=True, **metadata):
         secrets = (*self.secrets, *secret_values)
+        read = READ_CALLER.get()
+        fingerprint = decode == "sha256"
         if decode is not None:
-            heavy = len(payload) > SMALL_AUDIT_MESSAGE
+            heavy = not fingerprint and len(payload) > SMALL_AUDIT_MESSAGE
         def prepare():
+            if fingerprint:
+                # The digest and byte length describe the exact bytes delivered to the client;
+                # the body itself is neither decoded nor kept.
+                sanitized, paths = redact({"metadata": metadata}, secrets)
+                return {**sanitized, "payload": {"sha256": hashlib.sha256(payload).hexdigest(), "bytes": len(payload)}}, paths, False
             content = payload
             invalid_json = False
             if decode == "request":
@@ -321,13 +421,18 @@ class Audit:
             except RecursionError as error:
                 raise AuditUnavailable("audit_unavailable: unsupported nesting depth") from error
             paths.extend(list(path) for path in pre_redacted_paths)
-            event = {"time": datetime.now(timezone.utc).isoformat(), "direction": direction, "correlation": correlation, "payload": sanitized["payload"], "redaction": {"paths": paths, "complete_content": not paths, "representation": "parsed-json", "byte_transcript": False}, **sanitized["metadata"]}
+            event = {"time": datetime.now(timezone.utc).isoformat(), "direction": direction, "correlation": correlation, "payload": sanitized["payload"], "redaction": {"paths": paths, "complete_content": not fingerprint and not paths, "representation": "sha256" if fingerprint else "parsed-json", "byte_transcript": False}, **sanitized["metadata"]}
+            if read:
+                event["caller_kind"] = READ_SCOPE
+            # A protected write (including a failed health check's audit)
+            # says nothing about space in the read queue, and vice versa.
+            scope = READ_SCOPE if read else "protected"
             async with self.lock:
                 try:
                     await asyncio.to_thread(self._append, event)
-                    self.write_failed = False
+                    self.failed_scopes.discard(scope)
                 except (OSError, ValueError, RecursionError, AuditUnavailable) as error:
-                    self.write_failed = True
+                    self.failed_scopes.add(scope)
                     raise AuditUnavailable("audit_unavailable") from error
             return invalid_json if decode == "request" else None
         async def commit():
@@ -348,7 +453,7 @@ class Audit:
         return result
 
     def _frames(self, path):
-        match = re.fullmatch(r"[0-9]+-([0-9a-f]{32})\.queue", path.name)
+        match = QUEUE_NAME.fullmatch(path.name)
         if match is None:
             raise ValueError("Audit queue filename has no persistent record identity")
         data = read_private(path, MAX_MESSAGE * 2, os.geteuid())

@@ -34,7 +34,7 @@ from .engine import CatalogError, available_platforms, load_catalog, run_platfor
 from .platforms import PLATFORMS
 from .findings import FingerprintError, checked_component
 from .store import BUSY_TIMEOUT_SECONDS, SCHEMA_VERSION, Store, schema_version
-from .suppressions import SuppressionError, load_for_tenant
+from .suppressions import SuppressionError, imported_path, load_for_tenant
 from .suppressions import load as load_suppressions
 
 STORE_VARIABLE = "NETOPS_AUDITOR_STORE"
@@ -256,7 +256,7 @@ def configuration() -> Configuration:
         )
     scope = _DELEGATION.get()
     if scope is not None:
-        return replace(_CONFIGURATION, store_path=scope.store, suppressions_path=None)
+        return replace(_CONFIGURATION, store_path=scope.store, suppressions_path=imported_path(scope.store.parent))
     return _CONFIGURATION
 
 

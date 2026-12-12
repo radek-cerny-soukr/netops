@@ -4,14 +4,14 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import ssl
-from urllib.parse import urlsplit
 
 import httpx
 
 from netops_admin.notify import discord_intent
-from netops_core.inputs import InputError, read_regular
+from netops_core.inputs import InputError
 from netops_helper import engine, inventory
+
+from .operator_client import client as _client
 
 PROTOCOL = "2025-06-18"
 EXIT_STATUS = {"pass": 0, "fail": 1, "incomplete": 2}
@@ -82,17 +82,7 @@ def main(args):
         result["reason"] = str(error)
     else:
         try:
-            parts = urlsplit(args.endpoint)
-            if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-                    or parts.path != "/mcp" or parts.query or parts.fragment):
-                raise ValueError("invalid NetOps endpoint")
-            token = read_regular(args.token_file, 256).decode("ascii").strip()
-            if len(token) < 32 or not token.isascii() or any(char.isspace() for char in token):
-                raise ValueError("invalid NetOps token")
-            ca = ssl.create_default_context(cafile=args.ca)
-            with httpx.Client(verify=ca, trust_env=False, timeout=75, headers={
-                "Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream",
-            }) as client:
+            with _client(args, 75) as client:
                 helper = _HelperClient(client, args.endpoint)
                 helper.initialize()
                 result = engine.check_intent(args.plan, plans, helper.switch_read)

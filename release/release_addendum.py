@@ -10,8 +10,8 @@ the release checksum list was signed, read from the transparency log time of its
 
 Before it writes anything the tool copies the input assets into a private temporary directory and runs the full report gate (`report_gate.py --acceptance`:
 privacy, the acceptance and release manifests, the checksum list, client check sets, blind installation fields and
-image probes) and verifies the Sigstore bundle of the checksum list with cosign and the maintainer's identity of
-quickstart step 5. Any finding is a failure and no addendum is written. The result of each report is its verified
+image probes) and verifies the Sigstore bundle of the checksum list with cosign and the signing identity of
+quickstart step 5 (from 1.0.22 the release signing workflow on the release tag, up to 1.0.21 the maintainer's GitHub account). Any finding is a failure and no addendum is written. The result of each report is its verified
 overall result; the number of passed checks is a separate column. When a report did not pass, the addendum says so
 and the tool exits with 1.
 
@@ -37,9 +37,13 @@ import report_gate
 
 CLIENT_ORDER = ("codex-cli-e2e", "claude-code-e2e")
 UNSAFE = re.compile(r"[\x00-\x1f\x7f`<>]")
-# The maintainer's signing identity, as in the cosign command of quickstart step 5.
-SIGNER_IDENTITY = "325383355+radek-cerny-soukr@users.noreply.github.com"
-SIGNER_ISSUER = "https://github.com/login/oauth"
+# The signing identity of the checksum list, as in the cosign command of quickstart step 5. From 1.0.22 the release
+# signing workflow signs on the release tag (keyless, GitHub Actions OIDC); up to 1.0.21 the maintainer's GitHub account.
+WORKFLOW_SIGNING_FROM = (1, 0, 22)
+WORKFLOW_IDENTITY = "https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v%s"
+WORKFLOW_ISSUER = "https://token.actions.githubusercontent.com"
+MAINTAINER_IDENTITY = "325383355+radek-cerny-soukr@users.noreply.github.com"
+MAINTAINER_ISSUER = "https://github.com/login/oauth"
 # Published acceptance sets that precede the 1.0.14 contract, pinned by the SHA-256 of their acceptance manifest.
 HISTORICAL_SETS = {"1.0.13": "6acc736efa64fbdf3d72e1c6193fe34ec43f23c42dfe4c8f8d64afd5d4f97cc4"}
 
@@ -60,14 +64,27 @@ def cell(value):
     return value.replace("|", "\\|")
 
 
+def workflow_signed(version):
+    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version if isinstance(version, str) else "")
+    return match is not None and tuple(int(part) for part in match.groups()) >= WORKFLOW_SIGNING_FROM
+
+
+def signer(version):
+    """(certificate identity, OIDC issuer) of the signature of the checksum list of version."""
+    if workflow_signed(version):
+        return WORKFLOW_IDENTITY % version, WORKFLOW_ISSUER
+    return MAINTAINER_IDENTITY, MAINTAINER_ISSUER
+
+
 def verify_signature(directory, version, cosign):
-    """cosign verify-blob of the checksum list with the maintainer's identity; the bundle is required."""
+    """cosign verify-blob of the checksum list with the signing identity of the version; the bundle is required."""
     sums = os.path.join(directory, "netops-%s-SHA256SUMS" % version)
     bundle = sums + ".sigstore.json"
     if not os.path.isfile(bundle):
         raise AddendumError("missing Sigstore bundle " + os.path.basename(bundle))
-    command = [cosign, "verify-blob", "--bundle", bundle, "--certificate-identity", SIGNER_IDENTITY,
-               "--certificate-oidc-issuer", SIGNER_ISSUER, sums]
+    identity, issuer = signer(version)
+    command = [cosign, "verify-blob", "--bundle", bundle, "--certificate-identity", identity,
+               "--certificate-oidc-issuer", issuer, sums]
     try:
         proc = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
     except FileNotFoundError:
@@ -167,9 +184,10 @@ def build_from_snapshot(directory, cosign, historical):
                 "assets of this release." % (version, version, version))
     text.append("")
     when = (" on %s (UTC)" % signed) if signed else ""
-    text.append("The acceptance ran on the release candidate image before the maintainer signed the release checksum list%s. "
+    who = "the release workflow" if workflow_signed(version) else "the maintainer"
+    text.append("The acceptance ran on the release candidate image before %s signed the release checksum list%s. "
                 "The published %s image is that image: source commit `%s`, image index digest `%s`."
-                % (when, version, accepted.commit, accepted.image))
+                % (who, when, version, accepted.commit, accepted.image))
     text.append("")
     if historical:
         text.append("These %s reports precede the structured blind installation fields and the image probe reports "

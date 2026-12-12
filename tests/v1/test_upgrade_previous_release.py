@@ -14,8 +14,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from netops import bootstrap, certificates, cli, files, gateway, init, operator, state
+from netops import bootstrap, certificates, cli, files, gateway, init, operator, state, state_key
+from netops import state_seal
 from netops.files import UIDS, write_private
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 
 ORIGINAL_GATEWAY_SERVE = gateway.serve
@@ -63,12 +67,21 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.stack.enter_context(patch.object(certificates, "DIRECTORY", self.path.parent))
         certificates.create_ca(self.settings["server_name"])
         certificates.renew(self.settings["server_name"])
+        # Private state already encrypted with the state key (the conversion of plain 1.0.21 files is covered by
+        # test_state_at_rest); this class checks the version conversion of the start.
+        self.token = "synthetic-existing-token-" + "x" * 40
         for name in ("gateway/token",
                      "helper/inventory.json", "helper/vault.json",
                      "auditor/store.sqlite", "admin/operations.jsonl"):
             path = self.root / name
             path.parent.mkdir(mode=0o700, exist_ok=True)
-            write_private(path, ("synthetic-existing-" + name + "\n").encode())
+            data = ("synthetic-existing-" + name + "\n").encode()
+            if name == "gateway/token":
+                data = state_key_support.token_record(self.token)
+            elif name == "helper/vault.json":
+                data = state_seal.seal(data, state_key.key(), state_key.VAULT_PURPOSE)
+            write_private(path, data)
+        state_key.ensure(self.root)
 
     def store(self, settings):
         write_private(self.path, (json.dumps(settings, indent=2) + "\n").encode(),
@@ -839,8 +852,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.assertEqual(records[0]["payload"], {"marker": "read-only-control"})
         expected_export = "".join(json.dumps(record, ensure_ascii=True, sort_keys=True) + "\n"
                                   for record in records)
-        expected = ((self.path.parent / "ca.pem").read_text(),
-                    (self.path.parent / "token").read_text(), expected_export)
+        expected = ((self.path.parent / "ca.pem").read_text(), self.token + "\n", expected_export)
         commands = (["netops", "ca"], ["netops", "token", "show"],
                     ["netops", "audit", "export"])
 

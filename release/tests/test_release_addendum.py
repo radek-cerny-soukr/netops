@@ -6,6 +6,7 @@ verified with cosign outside the tests.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,7 +103,8 @@ class PublishedRelease(Case):
         self.assertIn("| `acceptance-blind-upgrade-amd64.json` | PASS | 6/6 | from 1.0.12 |", out)
         self.assertIn("Overall result: PASS. All 26 reports passed.", out)
         self.assertIn("Offline TEST signature only", out)
-        # cosign verified the bundle of the checksum list with the maintainer's identity of quickstart step 5.
+        # cosign verified the bundle of the checksum list with the maintainer's identity that quickstart step 5 names
+        # for the releases before 1.0.22.
         self.assertEqual(arguments[:2], ["verify-blob", "--bundle"])
         bundle, sums = Path(arguments[2]), Path(arguments[-1])
         self.assertEqual((bundle.name, sums.name), (BUNDLE, SUMS))
@@ -111,9 +113,11 @@ class PublishedRelease(Case):
         self.assertFalse(bundle.parent.exists())
         identity = arguments[arguments.index("--certificate-identity") + 1]
         issuer = arguments[arguments.index("--certificate-oidc-issuer") + 1]
+        self.assertEqual((identity, issuer), ("325383355+radek-cerny-soukr@users.noreply.github.com", "https://github.com/login/oauth"))
         with open(QUICKSTART, encoding="utf-8") as stream:
             quickstart = stream.read()
-        self.assertIn("--certificate-identity %s \\\n  --certificate-oidc-issuer %s netops-" % (identity, issuer), quickstart)
+        self.assertIn("Releases before 1.0.22 were signed by the maintainer's GitHub account; verify their checksum list with "
+                      "`--certificate-identity %s --certificate-oidc-issuer %s` instead." % (identity, issuer), quickstart)
 
     def test_1013_reports_are_refused_without_the_historical_contract(self):
         err = self.gate_refuses("FAIL acceptance-blind-install-debian-amd64.json: blind installation report without schema netops-acceptance-blind-install/2")
@@ -261,6 +265,55 @@ class CompleteSet(Case):
         self.assertIn("| Codex CLI | 0.172.0 | Debian GNU/Linux 13 (trixie) amd64 | 2024-02-29 | PASS | 99/99 |", out)
         self.assertIn("| Claude Code | 2.1.331 | Debian GNU/Linux 13 (trixie) amd64 | 2024-03-01 | PASS | 99/99 |", out)
         self.assertIn("before the maintainer signed the release checksum list. ", out)
+
+    def test_from_1022_the_release_workflow_identity_of_the_tag_is_verified(self):
+        sys.path.insert(0, os.path.dirname(TOOL))
+        import release_addendum
+
+        version = "1.0.22"
+        check_sets = release_addendum.report_gate.approved_check_sets()
+        check_sets["netops-client-acceptance/1"]["versions"].append(version)
+        for row, date in (("codex-cli-e2e", "2026-12-12"), ("claude-code-e2e", "2026-12-12")):
+            report = self.set.load("acceptance-%s.json" % row)
+            report["date"] = date
+            self.set.set_report(row, report)
+        # the engine rows of a set from 1.0.18: one local engine-amd64-<role> report per role
+        self.set.use_local_engine_rows()
+        set_candidate_version(self.set, version)
+        with tempfile.TemporaryDirectory() as directory:
+            log = os.path.join(directory, "cosign.json")
+            with mock.patch.object(release_addendum.report_gate, "approved_check_sets", return_value=check_sets), \
+                    mock.patch.dict(os.environ, {"STUB_COSIGN_LOG": log, "STUB_COSIGN_RC": "0"}):
+                out, not_passed = release_addendum.build(self.set.path, COSIGN)
+            with open(log, encoding="utf-8") as stream:
+                arguments = json.load(stream)
+        self.assertEqual(not_passed, [])
+        identity = arguments[arguments.index("--certificate-identity") + 1]
+        issuer = arguments[arguments.index("--certificate-oidc-issuer") + 1]
+        self.assertEqual(identity, "https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.22")
+        self.assertEqual(issuer, "https://token.actions.githubusercontent.com")
+        self.assertEqual(Path(arguments[-1]).name, "netops-1.0.22-SHA256SUMS")
+        self.assertIn("before the release workflow signed the release checksum list. ", out)
+        self.assertNotIn("maintainer", out)
+        # quickstart step 5 prints the same identity and issuer with the version of the guide
+        with open(QUICKSTART, encoding="utf-8") as stream:
+            quickstart = stream.read()
+        documented = re.search(r"--certificate-identity (\S+)@refs/tags/v([0-9.]+) \\\n  --certificate-oidc-issuer (\S+) netops-\2-", quickstart)
+        self.assertEqual((documented[1] + "@refs/tags/v" + version, documented[3]), (identity, issuer))
+
+    def test_signer_follows_the_version(self):
+        sys.path.insert(0, os.path.dirname(TOOL))
+        import release_addendum
+
+        maintainer = ("325383355+radek-cerny-soukr@users.noreply.github.com", "https://github.com/login/oauth")
+        for version in ("1.0.13", "1.0.21", None, "1.0", "x"):
+            with self.subTest(version=version):
+                self.assertEqual(release_addendum.signer(version), maintainer)
+        for version in ("1.0.22", "1.0.100", "1.1.0", "2.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(release_addendum.signer(version),
+                                 ("https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v" + version,
+                                  "https://token.actions.githubusercontent.com"))
 
     def test_1014_without_run_dates_uses_signing_date(self):
         set_candidate_version(self.set, "1.0.14")

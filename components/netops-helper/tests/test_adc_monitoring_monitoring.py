@@ -248,20 +248,32 @@ def test_mcp_ntp_status_uses_the_recipe_default_when_timeout_is_omitted(wire_mon
 NTP_SECTION = 'show full-configuration system time ntp'
 
 
+@pytest.fixture(scope='module')
+def gate_tree(tmp_path_factory):
+    """One copy of the Helper source and the loaded gate for every case; the clean copy passes the gate."""
+    import shutil
+    from test_phase1_gate_source import _load_gate
+    root = tmp_path_factory.mktemp('gate-tree')
+    shutil.copytree(Path(__file__).parents[1] / 'src', root / 'src')
+    gate = _load_gate()
+    assert gate._phase1_surface_errors(root) == []
+    monitor = root / 'src/netops_helper/adc_monitoring.py'
+    return gate, root, monitor, monitor.read_text()
+
+
 @pytest.mark.parametrize('replacement, extra_code', [
     ('show full-configuration system', ''),
     (NTP_SECTION + ' extra', ''),
     (NTP_SECTION + '; show full-configuration', ''),
     (NTP_SECTION, "\nEXTRA = 'show full-' 'configuration'\n"),
 ])
-def test_source_gate_accepts_only_the_exact_ntp_section(tmp_path, replacement, extra_code):
-    import shutil
-    from test_phase1_gate_source import _load_gate
-    source = Path(__file__).parents[1] / 'src'
-    shutil.copytree(source, tmp_path / 'src')
-    gate = _load_gate()
-    assert gate._phase1_surface_errors(tmp_path) == []
-    monitor = tmp_path / 'src/netops_helper/adc_monitoring.py'
-    monitor.write_text(monitor.read_text().replace(NTP_SECTION, replacement) + extra_code)
-    assert any('adc_monitoring.py' in error and 'configuration export pattern' in error
-               for error in gate._phase1_surface_errors(tmp_path))
+def test_source_gate_accepts_only_the_exact_ntp_section(gate_tree, replacement, extra_code):
+    # Each case mutates only adc_monitoring.py of the shared copy and restores it (was: a copy and two gates per case).
+    gate, root, monitor, original = gate_tree
+    assert monitor.read_text() == original
+    monitor.write_text(original.replace(NTP_SECTION, replacement) + extra_code)
+    try:
+        assert any('adc_monitoring.py' in error and 'configuration export pattern' in error
+                   for error in gate._phase1_surface_errors(root))
+    finally:
+        monitor.write_text(original)

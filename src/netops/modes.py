@@ -116,7 +116,13 @@ def inventory_devices():
     return found
 
 
-def show():
+def show(*, container=False):
+    # Inventory metadata comes from three private role directories. Keep only
+    # that read in the operator bootstrap, then work on modes as the gateway.
+    inventory = inventory_devices()
+    if container:
+        from .bootstrap import demote_gateway
+        demote_gateway()
     owner = UIDS["gateway"]
     with modes.directory_lock(directory()):
         config = modes.load(directory(), owner)
@@ -124,7 +130,6 @@ def show():
     document = config.document or {}
     effective = modes.resolve(config)
     devices = document.get("devices", {})
-    inventory = inventory_devices()
     warnings = []
     if config.error is not None:
         warnings.append("config_error: " + config.error + "; the default (strictest) mode applies")
@@ -244,12 +249,15 @@ def accept_firmware(args):
     return modes.change(directory(), UIDS["gateway"], update, command=command, reason=args.reason, actor=actor())
 
 
-def main(args):
+def main(args, *, container=False):
     if euid() != 0:
         raise OperatorAccessError("Use the image default container user for netops mode; remove any --user override")
     require_initialized(STATE)
     if args.mode_action == "show":
-        return show()
+        return show(container=container)
+    if container:
+        from .bootstrap import demote_gateway
+        demote_gateway()
     read_state_settings(STATE)
     record = set_mode(args) if args.mode_action == "set" else accept_firmware(args)
     if record is None:

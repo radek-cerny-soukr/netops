@@ -110,6 +110,27 @@ def commands(serial, count=None):
     return ["ssh", *("command: " + step.command for step in audit.ssh_steps(serial)[:count])]
 
 
+@pytest.fixture(scope="module")
+def captured_collection(tmp_path_factory):
+    """One fake-ssh collection per captured session, played once for the whole module.
+
+    ``collected(directory, serial, known)`` returns the snapshot, the channel events and the lines the fake client
+    logged. The tests that only read the result of an unmodified capture share it instead of replaying the session.
+    """
+    cache = {}
+
+    def collected(directory, serial, known=()):
+        key = (directory, serial, tuple(known))
+        if key not in cache:
+            with pytest.MonkeyPatch.context() as patch:
+                log = fake_ssh(tmp_path_factory.mktemp("capture"), patch, captured(directory, serial), serial)
+                snapshot, events = run(serial, known)
+                cache[key] = (snapshot, events, log())
+        return cache[key]
+
+    return collected
+
+
 REPLAYS = (
     (F60 / "good" / "ro", SN108, "$"), (F60 / "good" / "sa", SN108, "#"), (F60 / "good" / "ro-sa", SN108, "$"),
     (F60 / "bad" / "sa", SN108, "#"), (F60 / "bad" / "ro-sa", SN108, "$"),
@@ -119,16 +140,15 @@ REPLAYS = (
 
 
 @pytest.mark.parametrize("directory,serial,marker", REPLAYS, ids=lambda value: str(value)[-22:])
-def test_one_session_replays_the_fixed_steps_into_the_typed_projection(tmp_path, monkeypatch, directory, serial,
+def test_one_session_replays_the_fixed_steps_into_the_typed_projection(captured_collection, directory, serial,
                                                                        marker):
     answers = captured(directory, serial)
     assert set(answers) == set(audit.FAMILY)
-    log = fake_ssh(tmp_path, monkeypatch, answers, serial)
-    snapshot, events = run(serial)
+    snapshot, events, log = captured_collection(directory, serial)
     # One client, the allowlisted commands in their order, no keystroke besides them (no pager
     # answer, no `execute`).
-    assert log() == commands(serial)
-    assert not any("execute" in line for line in log())
+    assert log == commands(serial)
+    assert not any("execute" in line for line in log)
     expected = l1.project(answers, serial)
     assert snapshot.text == expected.text() and snapshot.metadata.tree == expected
     assert snapshot.sha256 == hashlib.sha256(snapshot.text.encode()).hexdigest()
@@ -166,12 +186,10 @@ def test_two_switches_under_one_controller_are_two_identities(tmp_path, monkeypa
         "model": "FortiSwitch-224E-POE", "version": "8.0.2", "build": "0107"}
 
 
-def test_both_builds_and_the_108e_without_poe(tmp_path, monkeypatch):
+def test_both_builds_and_the_108e_without_poe(captured_collection):
     for directory, serial, model in ((F60 / "good" / "ro", SN108, "FortiSwitch-108E"),
                                      (F80 / "good" / "ro", SN224, "FortiSwitch-224E-POE")):
-        answers = captured(directory, serial)
-        fake_ssh(tmp_path, monkeypatch, answers, serial)
-        tree = run(serial)[0].metadata.tree
+        tree = captured_collection(directory, serial)[0].metadata.tree
         release = (tree.fact("controller.model"), tree.fact("controller.version"), tree.fact("controller.build"))
         assert release in audit.PROVEN_PATHS and tree.fact("switch.firmware")["model"] == model
         ports = tree.fact("ports")
@@ -543,7 +561,7 @@ def test_cli_collect_replays_one_switch_through_checks_store_and_mcp(tmp_path, m
     status_version = f"Version: {model} v{version},build"
     answers[audit.STATUS] = answers[audit.STATUS].replace(
         f"{status_version}{build}".encode(), f"{status_version}9999".encode(), 1)
-    fake_ssh(tmp_path, monkeypatch, answers, serial)
+    log = fake_ssh(tmp_path, monkeypatch, answers, serial)
     policy = {"fortiswitch_uplink_ports": {serial: {"ports": UPLINKS[serial], "complete": True}}}
     code, report, err = _collect_cli(tmp_path, capsys, "fsw-a", policy)
     assert code in (cli.EXIT_OK, cli.EXIT_INCOMPLETE), err
@@ -561,8 +579,10 @@ def test_cli_collect_replays_one_switch_through_checks_store_and_mcp(tmp_path, m
     assert report["collection"]["channel"] == "ssh"
     # Same capture with the controller build listed as tested: no warning, the same findings and status.
     monkeypatch.setitem(tested.VERIFIED_FIRMWARE, "fortios", (*tested.VERIFIED_FIRMWARE["fortios"], f"{version} build9999"))
-    code_again, again, _ = _collect_cli(tmp_path, capsys, "fsw-a", policy)
-    assert "warnings" not in again and code_again == code
+    code_again, again, err = _collect_cli(tmp_path, capsys, "fsw-a", policy)
+    assert code_again == code, err
+    assert log() == commands(serial) * 2
+    assert "warnings" not in again
     for field in ("findings", "rule_status", "coverage", "summary", "snapshot_sha256"):
         assert _strings(again[field] if field != "findings" else [
             {k: v for k, v in item.items() if k != "state"} for item in again[field]]) == _strings(

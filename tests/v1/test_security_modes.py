@@ -19,11 +19,15 @@ from unittest.mock import patch
 import httpx
 
 from netops import __version__, bootstrap, certificates, cli, gateway, init, modes as mode_cli, operator, state
+from state_key_support import gateway_token
 from netops.files import UIDS, write_private
 from netops.ipc import RoleUnavailable
 from netops_core import security_modes
 from netops_auditor.disclosure import NO_DEVICE_TEXT_TOOLS, STRICT_TOOLS as AUDITOR_STRICT_TOOLS
 from netops_helper.strict_tools import NO_DEVICE_TEXT, TOOLS as HELPER_STRICT_TOOLS
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 ROLE_MODULES = {"helper": "netops_helper.server", "auditor": "netops_auditor.mcp_server",
                 "admin": "netops_admin.mcp_server"}
@@ -446,7 +450,7 @@ class ModeCommand(StateCase):
 class ModesOverMcp(StateCase, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.stack.enter_context(patch.object(gateway, "STATE", self.root))
-        write_private(self.gateway / "token", TOKEN.encode())
+        write_private(self.gateway / "token", gateway_token(TOKEN))
         self.descriptors = {}
         for role, name in ROLE_MODULES.items():
             module = importlib.import_module(name)
@@ -558,6 +562,10 @@ class ModesOverMcp(StateCase, unittest.IsolatedAsyncioTestCase):
         responses = [row for row in rows if row["direction"] == "response"]
         self.assertGreaterEqual(len(responses), len(published) + 1)
         for row in responses:
+            # A catalog answer (tools/list) is audited as its digest and length only, never as its body.
+            if row["redaction"]["representation"] == "sha256":
+                self.assertEqual(set(row["payload"]), {"sha256", "bytes"})
+                continue
             if isinstance(row["payload"], dict) and row["payload"].get("id") not in (0, 1):
                 self.assertIn("security_modes", json.dumps(row["payload"]))
 

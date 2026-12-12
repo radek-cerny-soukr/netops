@@ -116,7 +116,7 @@ report docker-install PASS "$(sudo docker version --format 'Engine {{.Server.Ver
 if ! sudo docker pull -q "$REF" >/dev/null 2>&1; then report pull FAIL "$REF"; exit 1; fi
 got=$(sudo docker image inspect --format '{{json .RepoDigests}}' "$REF")
 case "$got" in *"${REF#*@}"*) report pull PASS "$REF" ;; *) report pull FAIL "repo digests $got" ;; esac
-out=$(sudo docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$REF" selftest 2>&1); src=$?
+out=$(sudo docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 51000:51000 "$REF" selftest 2>&1); src=$?
 if [ $src -eq 0 ] && printf '%s' "$out" | grep -q '"helper"'; then report selftest PASS "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], {k: v["tools"] for k, v in d["roles"].items()})' 2>/dev/null)"; else report selftest FAIL "rc $src: $out"; fi
 if [ "$ID" = fedora ]; then
   mode=$(getenforce)

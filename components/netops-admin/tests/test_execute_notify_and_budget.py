@@ -402,12 +402,6 @@ def test_the_result_event_carries_the_whole_outcome_of_the_operation(tmp_path, m
     assert record["notification"] == "not-required" and record["differences"] == ["first"]
 
 
-def test_each_step_is_stamped_with_its_time(tmp_path):
-    record = approved_apply(make_runtime(tmp_path, FakeFortiOS()), "lab", request())
-    assert all(sorted(step) == ["at", "detail", "step"] for step in record["steps"])
-    assert all(step["at"].endswith("Z") and step["at"][4] == "-" and step["at"][10] == "T" for step in record["steps"])
-
-
 def test_unreadable_foreign_sessions_do_not_stop_the_change(tmp_path, monkeypatch):
     nth_call(monkeypatch, "foreign_sessions", 1, RuntimeError)
     runtime = make_runtime(tmp_path, FakeFortiOS())

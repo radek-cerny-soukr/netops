@@ -22,6 +22,14 @@ UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosui
                "-B -m unittest -v \"$module\"")
 
 CANDIDATE = WORKFLOW.with_name("candidate.yml")
+DOCKERFILE = ROOT / "Dockerfile"
+TEST_IMAGE_STEP = "Build the unit test image on top of the tested product image"
+TEST_IMAGE_BUILD = ('docker build --target test --build-context "runtime=docker-image://$PRODUCT" '
+                    '--iidfile "$RUNNER_TEMP/netops-ci-test.iid" .')
+# The tested product image of each unit job: the image ci.yml built from the tested commit, the arm64 digest the
+# candidate build pushed.
+TEST_IMAGE_PRODUCT = {"ci": "netops-ci-product:${{ env.TESTED_SHA }}",
+                      "candidate": "${{ env.IMAGE }}@${{ needs.build.outputs.digest_arm64 }}"}
 # Jobs that run the installed product unit tests in shards: ci.yml unit (amd64, image built from the
 # tested commit) and candidate.yml unit-arm64 (the pushed arm64 image of the candidate).
 UNIT_JOBS = {"ci": "unit", "candidate": "unit-arm64"}
@@ -571,7 +579,8 @@ class Workflow(unittest.TestCase):
         self.assertIn('echo "config_$ARCH=$(cat "out/config-$ARCH.txt")"', push)
         self.assertIn('} >> "$GITHUB_OUTPUT"', push)
         self.assertLess(push.index('grep -Eqx \'sha256:[0-9a-f]{64}\' "out/digest-$ARCH.txt"'), push.index("$GITHUB_OUTPUT"))
-        self.assertNotIn("docker build", body)
+        # the only build is the test stage on the pulled digest (TestImage), never the product
+        self.assertEqual(re.findall(r"docker build[^\n]*", body), [TEST_IMAGE_BUILD])
         self.assertNotIn("buildx", body)
         self.assertLess(body.index("Pull the pushed arm64 image by digest"), body.index("Run the installed product unit tests"))
         self.assertNotIn("unittest discover", candidate)
@@ -592,7 +601,7 @@ class Workflow(unittest.TestCase):
                 "print('\\n'.join(names))\n" % (names,), encoding="utf-8")
             temp = root / "runner-temp"
             temp.mkdir()
-            (temp / "netops-ci-unit.iid").write_text("sha256:" + "a" * 64 + "\n", encoding="utf-8")
+            (temp / "netops-ci-test.iid").write_text("sha256:" + "a" * 64 + "\n", encoding="utf-8")
             tools = root / "bin"
             tools.mkdir()
             calls = root / "calls"
@@ -679,6 +688,110 @@ class Workflow(unittest.TestCase):
         for code in (1, 255):
             with self.subTest(code=code):
                 self.check_unit_pipeline(failing=code, failing_module="test_c")
+
+
+def dockerfile_stages(text=None):
+    """(FROM line, instruction lines) of every stage of the Dockerfile, continuation lines joined, comments dropped."""
+    text = DOCKERFILE.read_text(encoding="utf-8") if text is None else text
+    stages = []
+    for line in re.sub(r"\\\n", " ", text).splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith("FROM "):
+            stages.append((line, []))
+        else:
+            stages[-1][1].append(line)
+    return stages
+
+
+class TestImage(unittest.TestCase):
+    """F-11: the published image has no tests; the unit layer runs in a test image built on the tested product."""
+
+    def test_the_production_image_is_the_default_target_and_carries_no_tests(self):
+        stages = dockerfile_stages()
+        names = [re.search(r" AS ([a-z]+)$", line)[1] for line, _ in stages]
+        self.assertEqual(names, ["base", "builder", "runtime", "test", "production"])
+        froms = dict(zip(names, (line for line, _ in stages)))
+        self.assertEqual(froms["test"], "FROM runtime AS test")
+        # the last stage (what docker build and the candidate build publish) is the runtime stage unchanged
+        self.assertEqual(stages[-1], ("FROM runtime AS production", []))
+        bodies = dict(zip(names, (body for _, body in stages)))
+        self.assertEqual(bodies["test"][0], "COPY tests/v1 /opt/netops/tests")
+        for name in ("base", "builder", "runtime", "production"):
+            with self.subTest(stage=name):
+                self.assertFalse([line for line in bodies[name] if "tests" in line or "/opt/netops" in line])
+        runtime = " ".join(bodies["runtime"])
+        self.assertIn("pip uninstall --root-user-action=ignore --yes authlib websockets watchfiles pip", runtime)
+        # the engine regression builds its tester FROM the product image: apk and venv (ensurepip) must stay
+        self.assertNotIn("apk del", runtime)
+        self.assertNotIn("ensurepip", runtime)
+        # pip check runs while every dependency is still installed
+        self.assertLess(runtime.index("pip check"), runtime.index("pip uninstall"))
+        self.assertTrue(any(line.startswith("HEALTHCHECK ") for line in bodies["runtime"]))
+
+    def test_both_unit_jobs_build_the_same_test_image_on_their_tested_product(self):
+        blocks = {}
+        for workflow, job in UNIT_JOBS.items():
+            with self.subTest(workflow=workflow):
+                text = WORKFLOW.with_name(workflow + ".yml").read_text(encoding="utf-8")
+                body = job_bodies(text)[job]
+                self.assertEqual(body.count("      - name: %s\n" % TEST_IMAGE_STEP), 1)
+                self.assertIn("      - name: %s\n        env:\n          PRODUCT: %s\n        run: |\n"
+                              % (TEST_IMAGE_STEP, TEST_IMAGE_PRODUCT[workflow]), body)
+                blocks[workflow] = run_block(TEST_IMAGE_STEP, "  %s:\n" % job + body)
+                self.assertEqual(blocks[workflow].count(TEST_IMAGE_BUILD), 1)
+                self.assertNotIn("--pull", blocks[workflow])
+                # the product iid is written before (build or pull), the unit tests read the test image after
+                order = ["Run the image selftest", TEST_IMAGE_STEP, "Run the installed product unit tests"]
+                if workflow == "candidate":
+                    order[0] = "Pull the pushed arm64 image by digest"
+                self.assertEqual(sorted(order, key=body.index), order)
+                unit = run_block("Run the installed product unit tests", "  %s:\n" % job + body)
+                self.assertTrue(unit.startswith('set -euo pipefail\nref="$(cat "$RUNNER_TEMP/netops-ci-test.iid")"\n'))
+                self.assertNotIn("netops-ci-unit.iid", unit)
+        self.assertEqual(blocks["ci"], blocks["candidate"])
+        selftest = run_block("Run the image selftest")
+        self.assertIn('ref="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"', selftest)
+
+    def run_test_image_step(self, product_layers, test_layers, product_id="sha256:" + "b" * 64):
+        with tempfile.TemporaryDirectory(prefix="test-image-") as directory:
+            root = Path(directory)
+            temp = root / "runner-temp"
+            temp.mkdir()
+            (temp / "netops-ci-unit.iid").write_text("sha256:" + "b" * 64 + "\n", encoding="utf-8")
+            tools = root / "bin"
+            tools.mkdir()
+            (root / "product-layers").write_text("".join(layer + "\n" for layer in product_layers), encoding="utf-8")
+            (root / "test-layers").write_text("".join(layer + "\n" for layer in test_layers), encoding="utf-8")
+            docker = tools / "docker"
+            docker.write_text(
+                "#!/bin/bash\n"
+                "printf '%s\\n' \"$*\" >> \"$ROOT/calls\"\n"
+                "if [ \"$1\" = build ]; then printf 'sha256:%s' \"$(printf c%.0s {1..64})\" > \"${@: -2:1}\"; exit 0; fi\n"
+                "if [[ \"$*\" == *'{{.Id}}'* ]]; then printf '%s\\n' \"$PRODUCT_ID\"; exit 0; fi\n"
+                "if [ \"${@: -1}\" = \"sha256:$(printf b%.0s {1..64})\" ]; then cat \"$ROOT/product-layers\"; else cat \"$ROOT/test-layers\"; fi\n",
+                encoding="utf-8")
+            docker.chmod(0o700)
+            environment = dict(os.environ, RUNNER_TEMP=str(temp), ROOT=str(root), PRODUCT="netops-ci-product:" + HEAD,
+                               PRODUCT_ID=product_id, PATH=str(tools) + os.pathsep + os.environ.get("PATH", os.defpath))
+            result = subprocess.run(["bash", "-c", run_block(TEST_IMAGE_STEP)], cwd=root, env=environment,
+                                    capture_output=True, text=True, timeout=60)
+            calls = (root / "calls").read_text(encoding="utf-8") if (root / "calls").exists() else ""
+            return result.returncode, calls
+
+    def test_the_test_image_must_start_with_every_layer_of_the_product(self):
+        product = ["sha256:" + c * 64 for c in "123"]
+        code, calls = self.run_test_image_step(product, product + ["sha256:" + "4" * 64])
+        self.assertEqual(code, 0, calls)
+        self.assertIn("build --target test --build-context runtime=docker-image://netops-ci-product:%s" % HEAD, calls)
+        for name, layers in (("rebuilt product", ["sha256:" + "9" * 64] + product[1:] + ["sha256:" + "4" * 64]),
+                             ("no test layer", product), ("missing product layer", product[:2] + ["sha256:" + "4" * 64])):
+            with self.subTest(case=name):
+                self.assertNotEqual(self.run_test_image_step(product, layers)[0], 0)
+        # a tag that no longer names the tested product image is refused before any build
+        code, calls = self.run_test_image_step(product, product + ["sha256:" + "4" * 64], product_id="sha256:" + "d" * 64)
+        self.assertNotEqual(code, 0)
+        self.assertEqual([call for call in calls.splitlines() if call.startswith("build")], [])
 
 
 CHECKOUT_SOURCE = """      - name: Check out source

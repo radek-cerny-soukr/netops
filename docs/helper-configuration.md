@@ -2,7 +2,7 @@
 
 Configure devices with the instance stopped. Keep the private input outside the source repository with mode 600. Replace all example values, including the SSH host key pin obtained through an independently trusted channel. The account must be independently verified as read-only; the JSON declaration alone does not restrict the device account.
 
-Set `NETOPS_FORTIADC_BACKUP_KEY_FILE=/var/lib/netops/helper/fortiadc-backup.key` in the Compose `.env` to enable encrypted FortiADC history. Place a file containing 32 random bytes at that container path in the `netops-state` volume, owned by the Helper UID `51001` with mode `0600`. History for targets with `read` and `compare` configuration access is stored in `config-history` beside the Helper audit log.
+Set `NETOPS_FORTIADC_BACKUP_KEY_FILE=/var/lib/netops/helper/fortiadc-backup.key` in the Compose `.env` to enable encrypted FortiADC history. Place a file containing 32 random bytes at that container path in the `netops-state` volume, owned by the Helper UID `51001` with mode `0600`. History for targets with `read` and `compare` configuration access is stored in `config-history` beside the Helper audit log. Back up the file named by `NETOPS_FORTIADC_BACKUP_KEY_FILE` separately before replacing the volume. Keep its original bytes as described in [Encrypted device configuration backups](backup-format.md).
 
 The input has exactly `inventory` and `vault`. This is a complete schema example for one Linux device:
 
@@ -313,6 +313,10 @@ FortiOS backups and ordinary reads use the same field policy; aliases, comments,
 descriptions, contact information and locations are published in both in `standard`.
 In `strict` a backup hides them with `<UNVERIFIED:unclassified-field>`, as 1.0.17 did
 ([Disclosure modes](security/disclosure-modes.md#fortios-and-fortiadc)).
+
+Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory.
+
+For configuration backups the timer exits 0 for a complete run, 2 for partial success (including a retained backup with limited visibility), and 1 for failure. See [Timer](../components/netops-helper/docs/history.md#timer) for the per-unit results.
 
 Use a host timer to run `netops capture --kind config` daily with the instance
 endpoint, CA, token file and target selection. Configuration history uses
@@ -1153,6 +1157,8 @@ See [MCP verification](fortios-wifi-rest.md#verify-access),
 [rotation/revocation](fortios-wifi-rest.md#rotate-and-revoke).
 
 ## Intent check (netops check-intent)
+
+For in-container file permissions see [Durable configuration backups and drift](#durable-configuration-backups-and-drift).
 
 `netops check-intent PLAN` runs one read-only check of a named plan through the
 public Helper MCP endpoint and exits. It never changes a device and has no

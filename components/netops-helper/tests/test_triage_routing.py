@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from collections import deque
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -95,6 +96,19 @@ DIAGNOSTIC_STEPS = [diagnostic_step("ping"), diagnostic_step("traceroute")]
 
 def ids(items):
     return [item["id"] for item in items]
+
+
+@pytest.fixture(scope="module")
+def _scenario_cache():
+    return {}
+
+
+@pytest.fixture
+def clean_result(_scenario_cache):
+    """The result of `run(outputs())`, computed once per module (under the first user's fixtures) and copied."""
+    if "result" not in _scenario_cache:
+        _scenario_cache["result"] = run(outputs())[0]
+    return copy.deepcopy(_scenario_cache["result"])
 
 
 def test_clean_chain_is_never_called_healthy_and_says_what_is_not_simulated():
@@ -347,8 +361,8 @@ def test_untested_identity_runs_the_full_chain_without_a_warning(status):
     assert result["firmware_support"]["message"] is None
 
 
-def test_tested_identity_has_no_warning():
-    result, _ = run(outputs())
+def test_tested_identity_has_no_warning(clean_result):
+    result = clean_result
     assert result["firmware_support"]["status"] == "tested" and "warnings" not in result
 
 
@@ -493,8 +507,8 @@ def _section(interface="wan1"):
                            catalog_platform=lambda: "fortinet", read_inventory=inventory)
 
 
-def test_clean_chain_recommends_firewall_probes_through_the_first_forwarding_interface():
-    result, _ = run(outputs())
+def test_clean_chain_recommends_firewall_probes_through_the_first_forwarding_interface(clean_result):
+    result = clean_result
     assert result["next_steps"] == DIAGNOSTIC_STEPS
 
 

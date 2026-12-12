@@ -14,7 +14,7 @@ import collect_health_bootstrap_trace as collector
 CID = "a" * 64
 SHIM = [90, 900]
 INIT = [100, 1000]
-HEALTH = ["/usr/local/bin/python", "/usr/local/bin/netops", "health"]
+HEALTH = ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health"]
 
 
 def process(pid, birth, uid, argv, parent):
@@ -30,9 +30,9 @@ def root_health(pid=200, birth=10100, argv=None):
 
 
 def fixture():
-    rows = [process(100, 1000, 51000, ["/usr/local/bin/python", "/usr/local/bin/netops", "serve"], SHIM)]
+    rows = [process(100, 1000, 51000, ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"], SHIM)]
     for pid, role, uid in ((101, "helper", 51001), (102, "auditor", 51002), (103, "admin", 51003)):
-        rows.append(process(pid, 1000, uid, ["/usr/local/bin/python", "-m", "netops", "worker", role], INIT))
+        rows.append(process(pid, 1000, uid, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", role], INIT))
         if role in ("helper", "admin"):
             rows[-1]["groups"] = [51004]
     shim = {"key": SHIM, "exe_identity": [8, 1001], "exe": "/usr/bin/containerd-shim-runc-v2",
@@ -687,10 +687,10 @@ class CapturedPermissionExitControls(unittest.TestCase):
                 self.assertEqual(actual["exited"], [[200, 10100]])
 
     def test_shared_observation_command_uid_and_prior_transition_contract(self):
-        commands = [(SERVE := ["/usr/local/bin/python", "/usr/local/bin/netops", "serve"], {51000}),
-                    (["/usr/local/bin/python", "-m", "netops", "worker", "helper"], {51001}),
-                    (["/usr/local/bin/python", "-m", "netops", "worker", "auditor"], {51002}),
-                    (["/usr/local/bin/python", "-m", "netops", "worker", "admin"], {51003}),
+        commands = [(SERVE := ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"], {51000}),
+                    (["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper"], {51001}),
+                    (["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "auditor"], {51002}),
+                    (["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "admin"], {51003}),
                     (HEALTH, {0, 51000}), (["runc", "init"], {0})]
         for command, accepted in commands:
             for uid in (0, 51000, 51001, 51002, 51003, 999):

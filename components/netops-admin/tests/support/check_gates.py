@@ -221,6 +221,10 @@ FILE_RULES = {
     }),
 }
 PATH_RULES = {
+    # Preview identifiers and character categories in approval reasons.
+    "src/netops_admin/approval.py": (PLANNING_MODULES | {"secrets", "unicodedata"}, {}),
+    # Offline journal inspection checks directory modes and supplies a store to the reader.
+    "src/netops_admin/export_state.py": (PLANNING_MODULES | {"stat"}, {"types": frozenset(("SimpleNamespace",))}),
     "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
     "src/netops_admin/exec_linux.py": (PLANNING_MODULES | {"base64", "shlex"}, {}),
     "src/netops_admin/linux_admin.py": (EXECUTION_MODULES | {"base64"}, {"contextlib": frozenset(("contextmanager",))}),

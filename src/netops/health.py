@@ -18,6 +18,8 @@ async def check_roles(roles):
 
 def check():
     if os.geteuid() == 0:
+        from .state_key import provide
+        provide(UIDS["gateway"])
         demote(UIDS["gateway"])
     if os.geteuid() != UIDS["gateway"]:
         raise OperatorAccessError("Health runs only under the default container operator or gateway user")

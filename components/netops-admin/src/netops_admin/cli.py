@@ -237,6 +237,54 @@ def _operate(args, finish, *, require_export=True) -> int:
     return EXIT_CONFIRMED_BLOCKED if record.get("reason") in execute.BLOCKING_REASONS else 0
 
 
+def _approval_parser(commands) -> None:
+    from netops_admin import approval
+
+    approve = commands.add_parser(
+        "approve", help="person on the Admin host: approve one stored MCP preview; its apply may then run once within "
+                        "%d s (the preview_id is in the approval block of the preview answer)" % approval.APPLY_SECONDS)
+    approve.add_argument("--config", required=True, type=Path)
+    approve.add_argument("preview_id", nargs="?", help="preview_id of the preview answer")
+    approve.add_argument("--list", action="store_true", help="list the stored previews that are not expired")
+    approve.add_argument("--reason", help="optional note of the person; only its length is audited")
+    mode = commands.add_parser(
+        "approval-mode", help="operator: show or set whether an MCP apply needs a preview approved with admin approve "
+                              "(enforce, the default) or only its plan_sha256 as in 1.0.21 (off); a change is audited")
+    mode.add_argument("--config", required=True, type=Path)
+    mode.add_argument("mode", nargs="?", choices=approval.MODES)
+    mode.add_argument("--reason", help="why the mode changes (required with a mode)")
+
+
+def _approval(args) -> int:
+    from netops_admin import approval
+    from netops_admin.audit import AuditLog
+    from netops_admin.config import load_config
+    from netops_admin.state import Store
+
+    config = load_config(args.config)
+    store, audit = Store(config.state_dir), AuditLog(config.audit_file)
+    if args.command == "approval-mode":
+        if args.mode is None:
+            if args.reason is not None:
+                raise Rejected(["--reason is given with a mode: enforce or off"])
+            _emit(approval.mode(store))
+        else:
+            _emit(approval.set_mode(store, audit, args.mode, args.reason))
+        return 0
+    if args.list == (args.preview_id is not None):
+        raise Rejected(["name one preview ID, or --list"])
+    if args.list:
+        if args.reason is not None:
+            raise Rejected(["--reason is given with a preview ID"])
+        unreadable = []
+        previews = approval.listing(store, unreadable)
+        _emit({"result": "ready", "mode": approval.mode(store)["mode"], "previews": previews,
+               **approval.unreadable_guide(unreadable)})
+        return 0
+    _emit(dict(approval.approve(store, audit, args.preview_id, args.reason), result="approved"))
+    return 0
+
+
 def _changeset_parser(commands) -> None:
     """netops-admin changeset: registered only with the changeset implementation."""
     group = commands.add_parser("changeset", help="preview, apply, inspect or return a changeset of 2 to 8 profile "
@@ -650,12 +698,15 @@ def _main(argv=None, *, require_export=True) -> int:
     maintain_exos.add_argument("--console-verified-at", help="UTC time YYYY-MM-DDTHH:MM:SSZ when a separate console "
                                "of the switch was last proven to answer; required by select-image and restart")
     maintain_exos.add_argument("--confirm", help="plan_sha256 from the preview")
+    _approval_parser(commands)
     if changeset.implementation() is not None:
         _changeset_parser(commands)
     args = parser.parse_args(argv)
     try:
         if args.command in LEGACY_MEMBER_COMMANDS:
             raise Rejected(["admin %s is retired. %s" % (args.command, LEGACY_MEMBER_GUIDE)])
+        if args.command in ("approve", "approval-mode"):
+            return _approval(args)
         if args.command == "restore-lab-measurement-state":
             from netops_admin.audit import AuditLog
             from netops_admin.config import load_config

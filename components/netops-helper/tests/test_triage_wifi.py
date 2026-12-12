@@ -1,5 +1,6 @@
 """wifi_triage over the measured FortiOS 8.0.2 Wi-Fi output: what it concludes and what it refuses to conclude."""
 
+import copy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -64,6 +65,19 @@ def steps(result):
     return [item["step"] for item in result["missing"]]
 
 
+@pytest.fixture(scope="module")
+def _scenario_cache():
+    return {}
+
+
+@pytest.fixture
+def clean_result(_scenario_cache):
+    """The result of `run(outputs())`, computed once per module (under the first user's fixtures) and copied."""
+    if "result" not in _scenario_cache:
+        _scenario_cache["result"] = run(outputs())[0]
+    return copy.deepcopy(_scenario_cache["result"])
+
+
 def test_client_is_followed_from_events_to_ap_radio_vap_and_rf():
     result, calls = run(outputs())
     assert [query for query, _ in calls] == [
@@ -88,8 +102,8 @@ def test_client_is_followed_from_events_to_ap_radio_vap_and_rf():
                                  "wifi_rf_analysis", "wifi_neighbors"]
 
 
-def test_a_last_event_disconnect_is_a_notice_and_the_verdict_is_never_healthy():
-    result, _ = run(outputs())
+def test_a_last_event_disconnect_is_a_notice_and_the_verdict_is_never_healthy(clean_result):
+    result = clean_result
     assert ids(result) == ["F-WIFI-CLIENT-DISCONNECTED"]
     assert result["findings"][0]["severity"] == "notice"
     assert result["findings"][0]["sources"][0]["query"] == "wifi_events"
@@ -98,8 +112,8 @@ def test_a_last_event_disconnect_is_a_notice_and_the_verdict_is_never_healthy():
     assert "healthy" not in json.dumps(result).lower()
 
 
-def test_without_rest_the_signal_and_the_switch_port_are_missing_with_a_stable_reason_and_the_next_step():
-    result, _ = run(outputs())
+def test_without_rest_the_signal_and_the_switch_port_are_missing_with_a_stable_reason_and_the_next_step(clean_result):
+    result = clean_result
     assert RSSI in result["missing"]
     assert any(m["step"] == "locate_endpoint" and "lldp_uplink" in m for m in result["missing"])
     assert any(m["step"] == "rf_data" for m in result["missing"])
@@ -263,8 +277,8 @@ def test_identity_other_than_the_tested_model_runs_without_a_warning():
         run(outputs(system_status="garbage"))
 
 
-def test_tested_identity_has_no_warning():
-    result, _ = run(outputs())
+def test_tested_identity_has_no_warning(clean_result):
+    result = clean_result
     assert result["firmware_support"]["status"] == "tested" and "warnings" not in result
     assert "warnings" not in t.overview(result)
 
@@ -278,8 +292,8 @@ def test_exactly_one_canonical_client_selector_is_required(mac, ip):
         run(outputs(), mac=mac, ip=ip)
 
 
-def test_next_steps_use_only_tools_that_exist_and_verified_values():
-    result, _ = run(outputs())
+def test_next_steps_use_only_tools_that_exist_and_verified_values(clean_result):
+    result = clean_result
     assert [step["tool"] for step in result["next_steps"]] == ["ssh_read", "ssh_read", "locate_endpoint"]
     assert result["next_steps"][0]["arguments"]["parameters"] == {"wtp_id": AP2}
     assert result["next_steps"][2]["arguments"] == {"targets": [ALIAS], "endpoint": CLIENT}

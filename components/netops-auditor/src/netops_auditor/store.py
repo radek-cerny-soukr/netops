@@ -64,7 +64,7 @@ SCHEMA = (
         accepted_at TEXT NOT NULL,
         accepted_by TEXT NOT NULL,
         note TEXT NOT NULL,
-        run_id INTEGER NOT NULL REFERENCES runs(id)
+        run_id INTEGER REFERENCES runs(id)
     )""",
     "CREATE UNIQUE INDEX IF NOT EXISTS baseline_tenant_device_fingerprint ON baseline(tenant, device, fingerprint)",
     "CREATE INDEX IF NOT EXISTS baseline_tenant_device ON baseline(tenant, device)",
@@ -638,6 +638,15 @@ class Store:
                 ),
             )
         return connection.total_changes - before
+
+    def import_baseline(self, row) -> None:
+        """Only for a fresh store. An imported acceptance has no local originating run."""
+        cursor = self._connection.execute(_INSERT_BASELINE, (
+            row["tenant"], row["device"], row["fingerprint"], row["rule_id"], row["object_key"],
+            row["accepted_at"], row["accepted_by"], row["note"], None,
+        ))
+        if not cursor.rowcount:
+            raise StoreError("Duplicate imported baseline entry")
 
     def baseline_fingerprints(self, tenant, device) -> frozenset:
         rows = self._connection.execute(_SELECT_BASELINE_FINGERPRINTS, (tenant, device)).fetchall()
