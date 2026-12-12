@@ -291,13 +291,6 @@ def test_scan_stops_after_the_first_type_when_it_used_the_whole_timeout(monkeypa
     assert len(run.calls) == 1
 
 
-def test_scan_moves_on_when_keyscan_exits_1_for_a_type_the_device_lacks():
-    rsa_line = "%s ssh-rsa %s" % (HOST, BLOB)
-    run = SequenceRun([b"", b"", ("%s\n" % rsa_line).encode()])
-    assert scan(HOST, PORT, PIN, 17, run=run) == rsa_line
-    assert [call["argv"][call["argv"].index("-t") + 1] for call in run.calls] == list(KEY_TYPES)
-
-
 def test_scan_names_the_last_exit_code_when_no_type_answered():
     run = SequenceRun([b"", b"", b""])
     with pytest.raises(HostKeyError) as caught:

@@ -31,6 +31,66 @@ _ENCRYPTED_SECRET_VALUE = re.compile(
 _URL_TOKEN_PREFIX = r"(?<=[?&])(?:api[_-]?|access[_-]?)?token="
 _URL_TOKEN_VALUE = r"""[^&#\s"']+"""
 
+# The Unicode format characters (general category Cf): bidi embeddings, overrides, isolates and marks, zero-width
+# characters, the BOM, the invisible operators, the interlinear annotation and the tag characters. They are removed
+# before any rule reads a text: inside a label they would hide it from the rules (`pass\u200bword=`), and a bidi
+# override makes a reader see the text in another order. The ranges are those of the Unicode database of the runtime
+# (test_redaction_common_secret_forms compares them).
+FORMAT_CONTROL = re.compile(
+    r"[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064"
+    r"\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3"
+    r"\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]"
+)
+# A value that is already a placeholder of a redaction layer (this module, the Helper, FortiOS `ENC <redacted>`).
+PLACEHOLDER = re.compile(r"\[REDACTED\]|<REDACTED(?::credential(?:#[0-9]+)?)?>|<redacted>|<PRIVATE-KEY-REDACTED>")
+# A placeholder can also be cut at the end of a text: a page of a paged read ends inside a long line (`<REDA`).
+# A placeholder in quotes (`secret 9 "<REDACTED>"`, the Helper masks inside the quotes) is a placeholder too.
+_NOT_PLACEHOLDER = (r"""(?!["']?[^\s,;"']*(?:\[REDACTED\]|<REDACTED|<redacted|<PRIVATE-KEY-REDACTED>))"""
+                    r"""(?!["']?[<\[][\w:#-]*\Z)""")
+_QUOTED_VALUE = r'"(?:[^"\\\r\n]|\\[^\r\n])*"' + r"|'[^'\r\n]*'"
+# `secret <value>` in the CLI syntax of the vendors (IOS/IOS XE `enable secret 9 …`, `username … secret 5 …`, EOS
+# `username … secret sha512 …`, Junos `secret "…"`, Switch Engine `shared-secret encrypted "…"`) and in free text of
+# a log. After a type (a number, a hash name, `encrypted`) or in quotes any value is the secret. A bare value is taken
+# when it looks like a credential (a digit, a symbol or a change of case inside it), so prose (`the secret is`,
+# `shared secret mismatch`) and an address (`secret 192.0.2.1`) stay as they are. The level and the type are atomic: a
+# type before a placeholder (`secret 5 <REDACTED:credential#1>`) is never taken for the value, and neither is a type
+# word at the end of a text (a page that ends with `secret sha512`).
+SECRET_WORD_VALUE = re.compile(
+    r"""(?i)((?<![A-Za-z0-9])(?:[A-Za-z]+[-_])?secret[ \t]+(?>(?:level[ \t]+\d+[ \t]+)?"""
+    r"""(?:(?P<typed>(?:\d{1,2}|sha512|sha256|sha1|scrypt|pbkdf2|md5|encrypted)[ \t]+)(?=\S))?))"""
+    + _NOT_PLACEHOLDER +
+    r"""(?:""" + _QUOTED_VALUE + r"""|(?(typed)|"""
+    # a bare value: no address, no type word, and the look of a credential
+    r"""(?!\d{1,3}(?:\.\d{1,3}){3}(?![\w.]))"""
+    r"""(?!(?:\d{1,2}|sha512|sha256|sha1|scrypt|pbkdf2|md5|encrypted|level)(?![^\s,;"']))"""
+    r"""(?=[^\s,;"']*(?:[0-9$!@#%^&*+/\\_~]|(?-i:[a-z][A-Z]))))"""
+    r"""[^\s,;"'=:|][^\s,;"']*)"""
+)
+# The SNMP v1/v2c community in CLI syntax: IOS, IOS XE, NX-OS, EOS and Fabric Engine `snmp-server community <value>`,
+# Junos `set snmp community <value>`, net-snmp `rocommunity`/`rwcommunity`, Switch Engine `configure snmp add
+# community readonly|readwrite [encrypted|hex] <value>`. `community` alone is a BGP word (`set community 65000:100`,
+# `policy-options community NAME members …`) and stays.
+SNMP_COMMUNITY_VALUE = re.compile(
+    r"""(?i)((?<![\w-])(?>snmp(?:-server)?[ \t]+community|r[ow]community6?"""
+    r"""|configure[ \t]+snmp[ \t]+add[ \t]+community[ \t]+(?:readonly|readwrite)(?:[ \t]+(?:encrypted|hex))?)[ \t]+)"""
+    r"""(?!string\b|add[ \t]+[^\r\n]*\bname[ \t]*=|create[ \t]+(?=\S))""" + _NOT_PLACEHOLDER +
+    r"""(?:""" + _QUOTED_VALUE + r"""|[^\s,;"'|][^\s,;"']*)"""
+)
+# Tokens of a known shape, wherever they stand (also without a label): GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+# `github_pat_`), GitLab (`glpat-`) and Slack (`xoxb-`, `xoxp-` …). The prefix names the kind and stays; the rest is
+# the value. An AWS access key ID (`AKIA…`, `ASIA…`) names an account and stays (secret class credential-attribute,
+# netops_core.secret_classes `access-key-id`); the secret key is masked by its label.
+KNOWN_TOKENS = (
+    re.compile(r"(?<![A-Za-z0-9])(gh[pousr]_)[A-Za-z0-9]{30,}"),
+    re.compile(r"(?<![A-Za-z0-9])(github_pat_)[A-Za-z0-9_]{30,}"),
+    re.compile(r"(?<![A-Za-z0-9])(glpat-)[A-Za-z0-9_.-]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])(xox[abposr]-)[A-Za-z0-9-]{10,}"),
+)
+COMMON_SECRET_FORMS = (SECRET_WORD_VALUE, SNMP_COMMUNITY_VALUE, *KNOWN_TOKENS)
+# One scan decides whether a string can hold any of them or a format character: the rules run only then.
+COMMON_CANDIDATE = re.compile(r"(?i:secret|community)|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|"
+                              + FORMAT_CONTROL.pattern)
+
 PATTERNS = (
     # The label stays, only the value is hidden (`password: [REDACTED]`). A label inside a word stays a label
     # (`fortitoken`), except sudoers `NOPASSWD:` and the Proxmox token ID handled below.
@@ -82,14 +142,19 @@ CREDENTIAL_PHRASE = r"auth(?:entication)?[-_. ]?(?:string|text)"
 # A value that is already a placeholder or a vault reference.
 _PLACEHOLDER_START = PLACEHOLDER_STARTS
 
+# The prefixes of KNOWN_TOKENS; `secret` and `community` are candidates already.
+TOKEN_CANDIDATES = ("gh[pousr]_", "github_pat_", "glpat-", "xox[abposr]-")
+
 CANDIDATE = re.compile(
-    r"\\|-----BEGIN |passwd|community|" + CREDENTIAL_PHRASE + "|"
+    r"\\|-----BEGIN |passwd|community|" + CREDENTIAL_PHRASE + "|" + "|".join(TOKEN_CANDIDATES) + "|"
+    + FORMAT_CONTROL.pattern + "|"
     + "|".join(re.escape(field).replace("_", "[-_]")
                for field in (*sorted(SECRET_FIELDS), *SECRET_CLASS_CANDIDATES, *CREDENTIAL_CANDIDATES)),
     re.I,
 )
 
-MIN_CANDIDATE_LENGTH = min(map(len, (*SECRET_FIELDS, *SECRET_CLASS_CANDIDATES, *CREDENTIAL_CANDIDATES, "authstring", "-----BEGIN ", "passwd", "community")))
+# The shortest word candidate; a format character (one character) is checked apart in has_candidate.
+MIN_CANDIDATE_LENGTH = min(map(len, (*SECRET_FIELDS, *SECRET_CLASS_CANDIDATES, *CREDENTIAL_CANDIDATES, "authstring", "-----BEGIN ", "passwd", "community", "ghp_", "glpat-", "xoxb-")))
 
 
 # The name contains redact, so CodeQL does not take its result for a secret (see
@@ -104,6 +169,45 @@ def redact_secret_class_values(text, mask="[REDACTED]"):
         text = sub(pattern, lambda match: match[1] + mask, text)
     changes = [(start, end, mask) for start, end in labeled_redaction_spans(text)]
     return edits(text, changes) if changes else text
+
+def common_secret_form_spans(text, pattern):
+    """The positions of every match of ``pattern`` (one of COMMON_SECRET_FORMS) in ``text``, in order, as ``(start,
+    end, low, high)``: the match and the range ``text[low:high]`` of its value that a mask replaces (inside its quotes
+    for a value in quotes). The label, the type and the token prefix before ``low`` and a closing quote stay. A vault
+    reference stays as it is: ``low`` and ``high`` are None. Only positions, no text: each caller builds the edits of
+    the match with its own mask (redaction_spans.edits)."""
+    spans = []
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        low = start + len(match.group(1))
+        if _VAULT_REFERENCE_VALUE.fullmatch(text, low, end):
+            spans.append((start, end, None, None))
+        elif end - low >= 2 and text[low] in "\"'" and text[end - 1] == text[low]:
+            spans.append((start, end, low + 1, end - 1))
+        else:
+            spans.append((start, end, low, end))
+    return spans
+
+def mask_common_secret_forms(text, mask="[REDACTED]"):
+    """``text`` with the value of every COMMON_SECRET_FORMS match replaced by ``mask``: `secret <value>`, the SNMP
+    community in CLI syntax and the tokens of a known shape. The label, the type and the token prefix stay; a vault
+    reference and a placeholder stay as they are, so a second pass changes nothing. A value in quotes is masked inside
+    its quotes, as the Helper masks a log value. The Helper applies the same rules to device logs
+    (netops_helper.sanitize.redact_device_log) with its own mask, from the same positions (common_secret_form_spans)."""
+    if COMMON_CANDIDATE.search(text) is None:
+        return text
+    for pattern in COMMON_SECRET_FORMS:
+        changes = [(start, end, text[start:end] if low is None else text[start:low] + mask + text[high:end])
+                   for start, end, low, high in common_secret_form_spans(text, pattern)]
+        if changes:
+            text = edits(text, changes)
+    return text
+
+
+def strip_format_controls(text):
+    """``text`` without the Unicode format characters of FORMAT_CONTROL."""
+    return sub(FORMAT_CONTROL, "", text)
+
 
 def mask_credential_attribute_values(text, mask="[REDACTED]"):
     """The final credential-attribute pass of the gateway response redaction chain (netops_core.credential_attributes),
@@ -223,7 +327,7 @@ def _spanning_ranges(text, known):
     return ranges
 
 def has_candidate(text):
-    if len(text) < MIN_CANDIDATE_LENGTH and "\\" not in text:
+    if len(text) < MIN_CANDIDATE_LENGTH and "\\" not in text and FORMAT_CONTROL.search(text) is None:
         return False
     for start in range(0, len(text), 16384):
         if CANDIDATE.search(text, start, start + 16448):
@@ -333,11 +437,23 @@ def redact(value, secrets=()):
                     if output != item:
                         paths.append(path)
                     return output
+            common = COMMON_CANDIDATE.search(output) is not None
+            if common:
+                output = sub(FORMAT_CONTROL, "", output)
             for secret in sorted(known, key=len, reverse=True):
                 output = replace(output, secret, "[REDACTED]")
             output = private_keys(output)
             for pattern in PATTERNS:
                 output = sub(pattern, _replacement, output)
+            if common:
+                # COMMON_CANDIDATE already selected this string: the rules run without a second scan (no rule matches
+                # a text without a candidate, so the result is that of mask_common_secret_forms).
+                for pattern in COMMON_SECRET_FORMS:
+                    changes = [(start, end, output[start:end] if low is None
+                                else output[start:low] + "[REDACTED]" + output[high:end])
+                               for start, end, low, high in common_secret_form_spans(output, pattern)]
+                    if changes:
+                        output = edits(output, changes)
             output = redact_secret_class_values(output)
             output = mask_credential_attribute_values(output)
             if output != item:
@@ -346,6 +462,31 @@ def redact(value, secrets=()):
         return item
     payload = visit(value, [])
     return payload, paths
+
+def placeholder_paths(value):
+    """The paths (named as redact names them, `$json` for an embedded JSON document) of the strings of ``value`` that
+    hold a placeholder of a redaction layer (PLACEHOLDER), inner paths before the string that holds them. The worker
+    adds them to `netops/redactions`: a value that an earlier layer (the Helper) already masked is a redaction of the
+    response although this module leaves the string unchanged."""
+    paths = []
+    def visit(item, path):
+        if isinstance(item, dict):
+            for key, part in item.items():
+                visit(part, path + [str(key)])
+        elif isinstance(item, list):
+            for index, part in enumerate(item):
+                visit(part, path + [str(index)])
+        elif isinstance(item, str) and PLACEHOLDER.search(item):
+            if json_envelope(item):
+                try:
+                    decoded = json.loads(item)
+                except (ValueError, RecursionError):
+                    decoded = None
+                if isinstance(decoded, (dict, list)):
+                    visit(decoded, path + ["$json"])
+            paths.append(path)
+    visit(value, [])
+    return paths
 
 def terminal_safe(value):
     return dumps(value, ensure_ascii=True, sort_keys=True)

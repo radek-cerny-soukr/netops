@@ -155,6 +155,37 @@ def test_real_adapter_backup_is_durable_and_readable_after_restart(env, archive_
         assert read(env, snapshot_id=captured["snapshot_id"])["isError"]
 
 
+@pytest.mark.parametrize("env", ["fortiadc"], indirect=True)
+@pytest.mark.parametrize("damage", [None, "version", "tag"], ids=["original", "unknown-version", "bad-tag"])
+def test_fortiadc_read_1022(env, archive_paths, monkeypatch, damage):
+    """Reopen the fixed config_backup record using the synthetic key in archive_paths."""
+    root, _ = archive_paths
+    fixture, = (REAL.parent / "backup-1.0.22").glob("*/*.aesgcm")
+    target = root / fixture.parent.name
+    root.mkdir(mode=0o700)
+    target.mkdir(mode=0o700)
+    data = bytearray(fixture.read_bytes())
+    if damage == "version":
+        data[data.index(0) + 1] = 0xff
+    elif damage == "tag":
+        data[-1] ^= 1
+    path = target / fixture.name
+    path.write_bytes(data)
+    path.chmod(0o600)
+    identity = path.name.split("-", 1)[0]
+    env["bridge"] = restart(monkeypatch)
+    response = read(env, snapshot_id=identity)
+    assert not env["wire"].calls
+    if damage is None:
+        assert not response["isError"]
+        record = response["structuredContent"]
+        assert record["snapshot_id"] == identity and record["configuration_complete"]
+        assert "set ip 192.0.2.10/24" in record["untrusted_device_output"]
+    else:
+        assert response["isError"]
+        assert "untrusted_device_output" not in response.get("structuredContent", {})
+
+
 @pytest.mark.parametrize("env,capture", [
     ("cisco_ios", "cisco_ios/router-config/iosvl2"),
     ("cisco_xe", "cisco_xe/xe-config/iol-xe-switch"),
@@ -554,6 +585,55 @@ def test_unreadable_archive_is_reported_and_skipped_by_drift(env, archive_paths,
     next(archive_paths[0].glob(f"*/{first['snapshot_id']}-*.json")).write_bytes(b"{}")
     alone = drift(env)
     assert alone["error_code"] == "no_comparable_pair" and alone["unreadable_count"] == 3
+
+
+@pytest.mark.parametrize("env", ["fortios"], indirect=True)
+def test_retention_decodes_each_new_capture_once_and_rechecks_damage(env, archive_paths, monkeypatch):
+    decoded = []
+    decode = configuration._decode_saved_snapshot
+
+    def counting(path, *args, **kwargs):
+        if kwargs.get("history"):
+            decoded.append(path.name.split("-")[0])
+        return decode(path, *args, **kwargs)
+
+    monkeypatch.setattr(configuration, "_decode_saved_snapshot", counting)
+    identities = [backup(env)["snapshot_id"] for _ in range(3)]
+    assert decoded == identities
+
+    first, second, third = identities
+    directory, = archive_paths[0].iterdir()
+    damaged, = directory.glob(first + "-*.json")
+    before = damaged.stat()
+    damaged.write_bytes(damaged.read_bytes().replace(b'"version":2', b'"version":3'))
+    os.utime(damaged, ns=(before.st_atime_ns, before.st_mtime_ns))
+    sidecar = directory / (second + ".disclosure")
+    sidecar.write_bytes(b"{}")
+    sidecar.chmod(0o600)
+    decoded.clear()
+    current = read(env)["structuredContent"]
+    assert current["history_retained"] and current["history_unavailable_count"] == 2
+    assert first in decoded and third not in decoded
+    assert damaged.exists() and sidecar.exists()
+    assert read(env, snapshot_id=first)["isError"]
+    assert read(env, snapshot_id=second)["isError"]
+
+
+@pytest.mark.parametrize("env", ["fortios", "fortiadc"], indirect=True)
+def test_retention_rechecks_archives_after_security_context_changes(env, archive_paths):
+    if env["platform"] == "fortios":
+        env["wire"].config += f'config system global\n    set hostname "{CANARY}"\nend\n'
+    previous = backup(env)["snapshot_id"]
+    archive, = archive_paths[0].glob(f"*/{previous}-*")
+    # Stay in the same process, with the same target, file and login.
+    if env["platform"] == "fortios":
+        env["bridge"].proxy._remember_session_secrets((CANARY,))
+    else:
+        archive_paths[1].write_bytes(os.urandom(32))
+    current = read(env)["structuredContent"]
+    assert current["history_retained"] and current["history_unavailable_count"] == 1
+    assert previous not in {item["snapshot_id"] for item in current["recent_snapshots"]}
+    assert archive.exists()
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)

@@ -13,6 +13,10 @@ from netops.gateway import AuditBoundary
 from netops.redaction import redact
 
 from loop_handoff import answered
+from state_key_support import gateway_record
+
+TOKEN = "synthetic-gateway-token-for-test-only-123456"
+TOKEN_RECORD = gateway_record(TOKEN)
 
 
 class AuditCancellation(unittest.IsolatedAsyncioTestCase):
@@ -113,13 +117,13 @@ class AuditCancellation(unittest.IsolatedAsyncioTestCase):
                     await send({"type": "http.response.start", "status": 200, "headers": []})
                     await send({"type": "http.response.body", "body": b'{"result":"synthetic-result"}'})
                 boundary = AuditBoundary(app, audit)
-                boundary.token = lambda: "synthetic-gateway-token-for-test-only-123456"
+                boundary.token = lambda: TOKEN_RECORD
                 async def receive():
                     return {"type": "http.request", "body": b'{"method":"synthetic-call"}', "more_body": False}
                 async def send(event):
                     sent.append(event)
                 scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp",
-                         "headers": [(b"authorization", ("Bearer " + boundary.token()).encode())]}
+                         "headers": [(b"authorization", ("Bearer " + TOKEN).encode())]}
                 with patch.object(audit_module, "redact", blocked):
                     task = asyncio.create_task(boundary(scope, receive, send))
                     try:
@@ -168,13 +172,13 @@ class AuditCancellation(unittest.IsolatedAsyncioTestCase):
                 app_started.set()
                 await asyncio.Event().wait()
             boundary = AuditBoundary(app, audit)
-            boundary.token = lambda: "synthetic-gateway-token-for-test-only-123456"
+            boundary.token = lambda: TOKEN_RECORD
             async def receive():
                 return {"type": "http.request", "body": b'{}', "more_body": False}
             async def send(event):
                 sent.append(event)
             scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp",
-                     "headers": [(b"authorization", ("Bearer " + boundary.token()).encode())]}
+                     "headers": [(b"authorization", ("Bearer " + TOKEN).encode())]}
             with patch.object(audit_module, "redact", blocked):
                 task = asyncio.create_task(boundary(scope, receive, send))
                 try:
@@ -208,13 +212,13 @@ class AuditCancellation(unittest.IsolatedAsyncioTestCase):
                 app_started.set()
                 await asyncio.Event().wait()
             boundary = AuditBoundary(app, audit)
-            boundary.token = lambda: "synthetic-gateway-token-for-test-only-123456"
+            boundary.token = lambda: TOKEN_RECORD
             async def receive():
                 return {"type": "http.request", "body": b'{}', "more_body": False}
             async def send(event):
                 sent.append(event)
             scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp",
-                     "headers": [(b"authorization", ("Bearer " + boundary.token()).encode())]}
+                     "headers": [(b"authorization", ("Bearer " + TOKEN).encode())]}
             stderr = io.StringIO()
             attempts = []
             actual_append = audit._append
@@ -300,10 +304,11 @@ class AuditCancellation(unittest.IsolatedAsyncioTestCase):
                 async def app(scope, receive, send):
                     calls.append(True)
                 boundary = AuditBoundary(app, audit)
+                records = gateway_record(token), gateway_record(token + "-rotated")
                 def read_token():
                     nonlocal reads
                     reads += 1
-                    return token if reads == 1 else token + "-rotated"
+                    return records[0] if reads == 1 else records[1]
                 boundary.token = read_token
                 actual_reject = audit.reject
                 async def reject(reason):
@@ -352,7 +357,7 @@ class AuditCancellation(unittest.IsolatedAsyncioTestCase):
                 reads += 1
                 if reads > 1:
                     raise OSError("synthetic-private-token-read-failure")
-                return token
+                return gateway_record(token)
             boundary.token = read_token
             async def receive():
                 return {"type": "http.request", "body": b"{}", "more_body": False}

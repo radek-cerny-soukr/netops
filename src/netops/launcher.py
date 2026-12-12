@@ -1,3 +1,4 @@
+import os
 import signal
 import sys
 
@@ -29,7 +30,11 @@ def handoff_stop(callback):
         callback()
 
 
-def main():
+def main(*, container=False):
+    command = sys.argv[1:2]
+    if container and os.geteuid() == 0 and command in (["health"], ["version"], ["selftest"], ["--help"], ["-h"]):
+        from .bootstrap import demote_gateway
+        demote_gateway()
     serving = sys.argv[1:2] == ["serve"]
     previous = signal.signal(signal.SIGTERM, request_stop) if serving else None
     if serving:
@@ -38,7 +43,7 @@ def main():
         from .cli import main as run
         if serving and stop_requested():
             return 0
-        return run()
+        return run(container=container)
     finally:
         if serving:
             handoff_stop(None)

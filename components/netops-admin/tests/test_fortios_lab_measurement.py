@@ -527,12 +527,16 @@ def test_configure_admin_audits_disabling_without_another_write(tmp_path, monkey
     import os
     import sys
 
-    from netops import operator
+    from netops import operator, state_seal
+    from netops.files import write_private
     from netops_admin.state import Store
     from enrollment_helpers import certify
 
     directory = tmp_path / "admin"
     directory.mkdir()
+    runtime_key = tmp_path / "runtime.key"
+    write_private(runtime_key, os.urandom(state_seal.KEY_BYTES))
+    monkeypatch.setenv(state_seal.KEY_FILE_ENV, str(runtime_key))
     monkeypatch.setattr(operator, "STATE", tmp_path)
     uid = os.geteuid()
     monkeypatch.setattr(operator, "acquire_state", lambda: None)

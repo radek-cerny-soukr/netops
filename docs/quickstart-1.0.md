@@ -1,6 +1,6 @@
 # NetOps 1.0 quickstart
 
-This guide describes NetOps 1.0.21. The GitHub download steps apply once the release is published. For candidate testing, see the [pre-publication test kit instructions](#5-download-and-verify-the-release).
+This guide describes NetOps 1.0.22. The GitHub download steps apply once the release is published. For candidate testing, see the [pre-publication test kit instructions](#5-download-and-verify-the-release).
 
 Install NetOps on a Linux host with Docker Engine and Compose. Work through each step and its check before connecting MCP clients or enrolling devices. [System requirements](../README.md#minimum-requirements) · [Supported hosts](verified-support.md#installation-and-qualification-by-host)
 
@@ -25,6 +25,8 @@ Steps 1 to 3 require host administration. If Docker access, `curl` and `jq` are 
 The host reaches `github.com` and `ghcr.io` for the release files and the image, MCP clients reach the published HTTPS port set in `.env`, and the host reaches the enrolled devices on the ports of their reads and operations (SSH, HTTPS, SNMP) and, with syslog audit, the syslog receiver (default TCP 6514).
 
 The host minimum is 2 vCPUs, 2 GiB of RAM and 2 GiB of free disk ([minimum requirements](../README.md#minimum-requirements)). The container defaults suit that minimum. On a stronger host, you can raise the container limits in `.env`, as [step 6](#6-configure-env) describes. The gateway admits up to 16 concurrent requests independently of the CPU quota.
+
+The read token and Auditor delegations share up to eight slots. If no eligible slot is available or a large request waits 10 seconds for its turn, HTTP 503 `server_busy` means the request did not run. Retry after one second. See [Gateway limits](architecture-1.0.md#gateway-limits) for large requests and connection limits.
 
 To change the audit budget, pass `--audit-budget <bytes>` on the first `init`. The default is 256 MiB and the minimum is 16 MiB. A larger budget needs more disk and can retain more local audit history or queue more records for syslog delivery.
 
@@ -175,7 +177,7 @@ docker info --format '{{json .SecurityOptions}}'
 
 ## 4. Install curl, jq and cosign
 
-`curl` downloads the release, `jq` reads JSON output in later checks, and cosign verifies the maintainer's signature.
+`curl` downloads the release, `jq` reads JSON output in later checks, and cosign verifies the release signature.
 
 Run scripts containing `apt-get` or `dnf` from a file, or redirect those commands with `< /dev/null` when sending the script through standard input, as in [step 1](#1-install-docker-engine).
 
@@ -251,26 +253,28 @@ If a download fails, the block stops before it installs anything, for example wi
 
 ## 5. Download and verify the release
 
-**Using a pre-publication test kit?** Follow **Step 5 of the quickstart with the kit** in the `TESTING-KIT.md` supplied with your kit. Skip the GitHub download and the **Files handed to you** blocks below: they expect the release bundle `netops-1.0.21-SHA256SUMS.sigstore.json`, which a kit does not contain; a kit carries the TEST bundle `netops-1.0.21-SHA256SUMS.test-sigstore.json` instead. The kit instructions use the candidate filenames and cover the whole step: confirm the TEST public key, set `SOURCE` and copy the kit files into `~/netops`, run verification 1 (the TEST signature and checksums, which must pass) and run verification 2 (the release signature, which cannot pass before publication). Then continue with step 6. The kit contains candidate assets, the TEST bundle and the TEST public key. Kits issued before acceptance contain no acceptance reports. See [the source kit instructions](../release/TESTING-KIT.md#step-5-of-the-quickstart-with-the-kit).
+**Using a pre-publication test kit?** Follow **Step 5 of the quickstart with the kit** in the `TESTING-KIT.md` supplied with your kit. Skip the GitHub download and the **Files handed to you** blocks below: they expect the release bundle `netops-1.0.22-SHA256SUMS.sigstore.json`, which a kit does not contain; a kit carries the TEST bundle `netops-1.0.22-SHA256SUMS.test-sigstore.json` instead. The kit instructions use the candidate filenames and cover the whole step: confirm the TEST public key, set `SOURCE` and copy the kit files into `~/netops`, run verification 1 (the TEST signature and checksums, which must pass) and run verification 2 (the release signature, which cannot pass before publication). Then continue with step 6. The kit contains candidate assets, the TEST bundle and the TEST public key. Kits issued before acceptance contain no acceptance reports. See [the source kit instructions](../release/TESTING-KIT.md#step-5-of-the-quickstart-with-the-kit).
 
-The block creates the private instance directory `~/netops` unless it exists and downloads `compose.yaml`, `env.example`, the release manifest `netops-1.0.21-manifest.json`, `netops-1.0.21-SHA256SUMS` and `netops-1.0.21-SHA256SUMS.sigstore.json` from the GitHub release. It uses the bundle to verify the maintainer's signature on the checksum list, then checks the three installation files against that list. Run every following command in `~/netops`. The block stops at the first failed command, so cosign never runs on an incomplete download, and it downloads nothing when `~/netops` already holds a `.env`, the configuration of an instance that [step 6](#6-configure-env) creates. The block sets the instance directory to mode 700, including an existing directory:
+The block creates the private instance directory `~/netops` unless it exists and downloads `compose.yaml`, `env.example`, the release manifest `netops-1.0.22-manifest.json`, `netops-1.0.22-SHA256SUMS` and `netops-1.0.22-SHA256SUMS.sigstore.json` from the GitHub release. It uses the bundle to verify the release signature on the checksum list, then checks the three installation files against that list. Run every following command in `~/netops`. The block stops at the first failed command, so cosign never runs on an incomplete download, and it downloads nothing when `~/netops` already holds a `.env`, the configuration of an instance that [step 6](#6-configure-env) creates. The block sets the instance directory to mode 700, including an existing directory:
 
 ```sh
 mkdir -p -m 700 ~/netops && cd ~/netops &&
 if test -e .env; then echo 'netops: ~/netops already holds .env; nothing downloaded' >&2; false; fi &&
 chmod 700 . &&
 (
-  for f in compose.yaml env.example netops-1.0.21-manifest.json netops-1.0.21-SHA256SUMS netops-1.0.21-SHA256SUMS.sigstore.json; do
-    curl -fsSLO "https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.21/$f" || exit 1
+  for f in compose.yaml env.example netops-1.0.22-manifest.json netops-1.0.22-SHA256SUMS netops-1.0.22-SHA256SUMS.sigstore.json; do
+    curl -fsSLO "https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.22/$f" || exit 1
   done
 ) &&
-cosign verify-blob --bundle netops-1.0.21-SHA256SUMS.sigstore.json \
-  --certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com \
-  --certificate-oidc-issuer https://github.com/login/oauth netops-1.0.21-SHA256SUMS &&
-sha256sum -c --ignore-missing netops-1.0.21-SHA256SUMS
+cosign verify-blob --bundle netops-1.0.22-SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.22 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.22-SHA256SUMS &&
+sha256sum -c --ignore-missing netops-1.0.22-SHA256SUMS
 ```
 
-Continue with step 6 only when both commands succeed: cosign prints `Verified OK`, and sha256sum prints an `OK` line for each of the three installation files `compose.yaml`, `env.example` and `netops-1.0.21-manifest.json`. cosign uses the bundle `netops-1.0.21-SHA256SUMS.sigstore.json` as the input for verifying the signature of `netops-1.0.21-SHA256SUMS`; the signature covers the checksum list, and the checksum list covers the files. `--ignore-missing` skips a listed file that is not in the directory without any message, so a missing `OK` line for one of the three files can mean a missing file, a file not listed in `netops-1.0.21-SHA256SUMS` or a failed check; in each case, do not continue. If a download or a check fails, do not continue with step 6. For a failed download, curl prints the cause and includes the status for HTTP errors, for example `curl: (22) The requested URL returned error: 504`. Once the cause is fixed, or after a few minutes for a temporary error of GitHub, run the same block again: it downloads all five files again and overwrites those of the failed attempt, so nothing needs to be removed first. A failed first attempt can leave an empty `~/netops` (mode 700); that does no harm, because the block uses it again, and nothing needs to be deleted. If the block stops with `netops: ~/netops already holds .env; nothing downloaded`, do not remove the directory, since it can hold an existing instance; check what it holds first. Skipping the check does not make the files verified.
+Continue with step 6 only when both commands succeed: cosign prints `Verified OK`, and sha256sum prints an `OK` line for each of the three installation files `compose.yaml`, `env.example` and `netops-1.0.22-manifest.json`. cosign uses the bundle `netops-1.0.22-SHA256SUMS.sigstore.json` as the input for verifying the signature of `netops-1.0.22-SHA256SUMS`; the signature covers the checksum list, and the checksum list covers the files. `--ignore-missing` skips a listed file that is not in the directory without any message, so a missing `OK` line for one of the three files can mean a missing file, a file not listed in `netops-1.0.22-SHA256SUMS` or a failed check; in each case, do not continue. If a download or a check fails, do not continue with step 6. For a failed download, curl prints the cause and includes the status for HTTP errors, for example `curl: (22) The requested URL returned error: 504`. Once the cause is fixed, or after a few minutes for a temporary error of GitHub, run the same block again: it downloads all five files again and overwrites those of the failed attempt, so nothing needs to be removed first. A failed first attempt can leave an empty `~/netops` (mode 700); that does no harm, because the block uses it again, and nothing needs to be deleted. If the block stops with `netops: ~/netops already holds .env; nothing downloaded`, do not remove the directory, since it can hold an existing instance; check what it holds first. Skipping the check does not make the files verified.
+
+**Who signs the release.** GitHub Actions signs the checksum list with the identity of the release signing workflow, without a personal key or account: the workflow `.github/workflows/release.yml` of `radek-cerny-soukr/netops` runs when the release tag `v1.0.22` is pushed after the acceptance, checks the release files again and signs them. The `--certificate-identity` above names that workflow on that tag, and `--certificate-oidc-issuer` names the token issuer of GitHub Actions; cosign refuses a signature by any other workflow, tag or account. Releases before 1.0.22 were signed by the maintainer's GitHub account; verify their checksum list with `--certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com --certificate-oidc-issuer https://github.com/login/oauth` instead.
 
 **Files handed to you.** These blocks are for files of a published release; for a pre-publication test kit, follow `TESTING-KIT.md` as described at the start of this step. The official distribution is the GitHub release above. When the host cannot reach GitHub, or someone gives you the files, put them in a separate directory and set `SOURCE` to its absolute path in the shell where you run the blocks, for example `SOURCE="$HOME/netops-files"`. The blocks do not set `SOURCE`; they stop with `Set SOURCE to the directory of the handed files` when it is empty, and with the name of the first missing file before copying anything.
 
@@ -285,37 +289,49 @@ prepare_netops() {
 }
 ```
 
-Then run the following block in the same shell. It copies the five files with their original names and verifies the maintainer's signature and checksums:
+Then run the following block in the same shell. It copies the five files with their original names and verifies the release signature and checksums:
 
 ```sh
 prepare_netops &&
 (
-  for f in compose.yaml env.example netops-1.0.21-manifest.json netops-1.0.21-SHA256SUMS netops-1.0.21-SHA256SUMS.sigstore.json; do
+  for f in compose.yaml env.example netops-1.0.22-manifest.json netops-1.0.22-SHA256SUMS netops-1.0.22-SHA256SUMS.sigstore.json; do
     test -f "$SOURCE/$f" || { echo "netops: $SOURCE/$f is missing; nothing copied" >&2; exit 1; }
   done &&
-  for f in compose.yaml env.example netops-1.0.21-manifest.json netops-1.0.21-SHA256SUMS netops-1.0.21-SHA256SUMS.sigstore.json; do
+  for f in compose.yaml env.example netops-1.0.22-manifest.json netops-1.0.22-SHA256SUMS netops-1.0.22-SHA256SUMS.sigstore.json; do
     cp "$SOURCE/$f" . || exit 1
   done
 ) &&
-cosign verify-blob --bundle netops-1.0.21-SHA256SUMS.sigstore.json \
-  --certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com \
-  --certificate-oidc-issuer https://github.com/login/oauth netops-1.0.21-SHA256SUMS &&
-sha256sum -c --ignore-missing netops-1.0.21-SHA256SUMS
+cosign verify-blob --bundle netops-1.0.22-SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.22 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.22-SHA256SUMS &&
+sha256sum -c --ignore-missing netops-1.0.22-SHA256SUMS
 ```
 
-Continue to step 6 only when cosign prints `Verified OK` and sha256sum prints an `OK` line for each of `compose.yaml`, `env.example` and `netops-1.0.21-manifest.json`. A missing line or failed check means not to continue. The image is still pulled by its digest in step 7. The copied files get the mode they had in `SOURCE`, limited by the umask; the instance directory (mode 700) keeps them private.
+Continue to step 6 only when cosign prints `Verified OK` and sha256sum prints an `OK` line for each of `compose.yaml`, `env.example` and `netops-1.0.22-manifest.json`. A missing line or failed check means not to continue. The image is still pulled by its digest in step 7. The copied files get the mode they had in `SOURCE`, limited by the umask; the instance directory (mode 700) keeps them private.
 
 **Pre-publication test kits.** As stated at the start of this step, a kit does not use the blocks above: follow **Step 5 of the quickstart with the kit** in `TESTING-KIT.md` instead, including verification 2.
 
-Keep the TEST bundle under its original name. The public release check requires the maintainer's GitHub certificate and a public transparency-log entry.
+Keep the TEST bundle under its original name. The public release check requires the certificate of the release signing workflow and a public transparency-log entry.
 
 Files for which the release `cosign verify-blob` command, with the certificate identity and issuer above, does not print `Verified OK` are not a verified release, even when `sha256sum` prints `OK`. For a public installation, continue to step 6 only with release files that pass both release checks.
 
-**Installation subset and uploaded release assets.** `netops-1.0.21-SHA256SUMS` lists the uploaded release assets except for the checksum list itself and its Sigstore bundle. The list covers `compose.yaml`, `env.example`, the release manifest, the SBOMs (`netops-1.0.21-linux-<arch>.cdx.json`), scan reports (`...-grype.json`) and gate reports (`...-gate.json`) for `amd64` and `arm64`, the vulnerability assessments `netops-1.0.21-vulnerability-assessments.json`, the acceptance manifest `netops-1.0.21-acceptance-manifest.json` and the acceptance reports (`acceptance-*.json`). For installation, the checksum check requires only the three installation files. To check additional listed assets, download them into `~/netops` and run `sha256sum -c --ignore-missing netops-1.0.21-SHA256SUMS` again with the verified list. Check for an `OK` line for each additional asset. To verify all uploaded release assets, download them from the release page, including the checksum list and its bundle. Run the `cosign verify-blob` command above and require `Verified OK`, then run `sha256sum -c netops-1.0.21-SHA256SUMS` without `--ignore-missing`. The checksum command must succeed and print `OK` for each listed asset. A missing listed file causes the check to fail.
+**Installation subset and uploaded release assets.** `netops-1.0.22-SHA256SUMS` lists the uploaded release assets except for the checksum list itself and its Sigstore bundle. The list covers `compose.yaml`, `env.example`, the release manifest, the SBOMs (`netops-1.0.22-linux-<arch>.cdx.json`), scan reports (`...-grype.json`) and gate reports (`...-gate.json`) for `amd64` and `arm64`, the vulnerability assessments `netops-1.0.22-vulnerability-assessments.json`, the acceptance manifest `netops-1.0.22-acceptance-manifest.json` and the acceptance reports (`acceptance-*.json`). For installation, the checksum check requires only the three installation files. To check additional listed assets, download them into `~/netops` and run `sha256sum -c --ignore-missing netops-1.0.22-SHA256SUMS` again with the verified list. Check for an `OK` line for each additional asset. To verify all uploaded release assets, download them from the release page, including the checksum list and its bundle. Run the `cosign verify-blob` command above and require `Verified OK`, then run `sha256sum -c netops-1.0.22-SHA256SUMS` without `--ignore-missing`. The checksum command must succeed and print `OK` for each listed asset. A missing listed file causes the check to fail.
+
+**Build provenance (optional).** GitHub Actions also records signed build provenance: the release signing workflow for every asset listed in the signed checksum list, and the candidate workflow that built the image for the image index that `env.example` pins. The checks need the GitHub CLI `gh`, logged in with `gh auth login` to any GitHub account, and run in `~/netops` after the checks above:
+
+```sh
+gh attestation verify compose.yaml --repo radek-cerny-soukr/netops \
+  --signer-workflow radek-cerny-soukr/netops/.github/workflows/release.yml --source-ref refs/tags/v1.0.22 &&
+gh attestation verify "oci://$(sed -n 's/^NETOPS_IMAGE=//p' env.example)" --repo radek-cerny-soukr/netops \
+  --signer-workflow radek-cerny-soukr/netops/.github/workflows/candidate.yml \
+  --source-digest "$(jq -r .source.commit netops-1.0.22-manifest.json)"
+```
+
+Each command prints `Verification succeeded!`. The first binds `compose.yaml` to the release tag; any other asset of the checksum list is checked the same way. The second binds the image index to the source commit of the release manifest and to the build in GitHub Actions. These checks add to the cosign and checksum checks above and do not replace them. Releases before 1.0.22 have no provenance attestations.
 
 The `env.example` of the release pins the image by the index digest recorded in the manifest; keep that digest pin. Use only the `env.example` of the release: the `env.example` in the source repository holds the placeholder `replace-me-with-signed-release-image-at-sha256-digest` instead of an image, and Compose stops at that line with `pull access denied for replace-me-with-signed-release-image-at-sha256-digest, repository does not exist or may require 'docker login'`. No registry login is needed for NetOps; download and verify the release files instead.
 
-The manifest field `vulnerability_gate` summarizes the release scan. `needs-assessment` means that findings remain and require written assessments (`netops-1.0.21-vulnerability-assessments.json` on the same release page). It can include High or Critical findings marked fixed by the scanner when a matching, dated assessment demonstrates that the listed fixed versions have not been released. Publishing also requires the separate assessment-coverage check to pass. `pass` means no findings; a blocking or unknown gate result prevents release. Both `pass` and `needs-assessment` need no action for the installation: continue with step 6. To review the remaining findings, read their assessments in `netops-1.0.21-vulnerability-assessments.json`, which the checksum list covers. Files whose manifest shows `fail` or `unknown` are not a release; do not install them, and with a pre-publication test kit report the value to the release maintainer.
+The manifest field `vulnerability_gate` summarizes the release scan. `needs-assessment` means that findings remain and require written assessments (`netops-1.0.22-vulnerability-assessments.json` on the same release page). It can include High or Critical findings marked fixed by the scanner when a matching, dated assessment demonstrates that the listed fixed versions have not been released. Publishing also requires the separate assessment-coverage check to pass. `pass` means no findings; a blocking or unknown gate result prevents release. Both `pass` and `needs-assessment` need no action for the installation: continue with step 6. To review the remaining findings, read their assessments in `netops-1.0.22-vulnerability-assessments.json`, which the checksum list covers. Files whose manifest shows `fail` or `unknown` are not a release; do not install them, and with a pre-publication test kit report the value to the release maintainer.
 
 ## 6. Configure .env
 
@@ -334,6 +350,7 @@ cp env.example .env
 - `NETOPS_CPUS` (default `2`). Set the container CPU quota. Raise it on a stronger host. On a one-CPU host, add `NETOPS_CPUS=1` to `.env` before the first Compose run (`printf 'NETOPS_CPUS=1\n' >> .env`); Docker refuses the default of 2 CPUs there.
 - `NETOPS_MEMORY` (default `1g`). Set the container memory limit. Raise it on a stronger host.
 - `NETOPS_FORTIADC_BACKUP_KEY_FILE` (default empty). Set the container path to a pre-provisioned key to enable encrypted history. [FortiADC history configuration](helper-configuration.md)
+- `NETOPS_TRUSTED_SOURCES` (default empty). List trusted source addresses or CIDR networks of remote MCP clients, separated by commas, for example `192.0.2.10,198.51.100.0/24`. Connections from them may use 32 of the 256 gateway connections that other addresses cannot fill. The gateway automatically trusts loopback inside the container and a specific `NETOPS_BIND_IP`. Wildcard binds (`0.0.0.0` and `::`) add no trusted source. A local proxy can change the source address. Enter the address that the gateway sees ([Gateway limits](architecture-1.0.md#gateway-limits)).
 
 The minimum is 2 vCPU, 2 GiB RAM and 2 GiB disk; on a stronger host, also choose a larger `--audit-budget` at `init` for a longer local audit history ([Resource limits](#resource-limits)). Choose one of the two cases.
 
@@ -353,9 +370,15 @@ The clients must reach `NETOPS_PORT` on the bind address. With Docker as root, D
 
 **Details.** An `init` refused because of these `.env` values, an `--audit-budget` below 16 MiB or a `--syslog-port` outside 1–65535 writes no NetOps state. An `init` refused later, at the audit choice (input ending at a prompt, local audit not accepted, a missing or invalid syslog host, an invalid port typed at the prompt), leaves empty `admin`, `auditor`, `gateway` and `helper` directories in the state volume and sets mode 0711 on its root. The `Invalid certificate DNS name` diagnostic is shared by `NETOPS_SERVER_NAME` and `--syslog-host` validation. A repeated `init` uses them normally; a restore needs an empty volume (see [Back up and restore state](#back-up-and-restore-state)). In both cases Compose has already created the project's named volume (`<project>_netops-state`) and network for the `run` command; they stay until you remove them with Docker. When Compose itself rejects the configuration before `init` runs, for example `invalid ip address` for an unedited `NETOPS_BIND_IP`, nothing is created. While `NETOPS_SERVER_NAME` differs from the name fixed at init the instance refuses to start. `NETOPS_BIND_IP` and `NETOPS_PORT` can change; apply them with `docker compose up -d`, which recreates the container (`restart` keeps the old port mapping).
 
-Compose uses the stable project name `netops`; moving the directory does not change the state volume. For multiple instances, give each instance its own directory with its own `.env` (a distinct `NETOPS_PORT`, and its own `NETOPS_SERVER_NAME` where needed) and use a different explicit `docker compose -p <instance>` on every command. A command without `-p` or `COMPOSE_PROJECT_NAME` addresses the project `netops`, whichever directory it runs in. Commands quoted in NetOps messages, such as `docker compose logs netops` or `docker compose run --rm netops audit recover`, are written without `-p`; for an additional instance add its `-p <instance>` to them as well. Never run two instances against one state volume.
+Compose uses the stable project name `netops`; moving the directory does not change the state volume. Move the matching `netops-key` directory with `compose.yaml`. For multiple instances, give each instance its own directory with its own `.env` (a distinct `NETOPS_PORT`, and its own `NETOPS_SERVER_NAME` where needed) and use a different explicit `docker compose -p <instance>` on every command. A command without `-p` or `COMPOSE_PROJECT_NAME` addresses the project `netops`, whichever directory it runs in. Commands quoted in NetOps messages, such as `docker compose logs netops` or `docker compose run --rm netops audit recover`, are written without `-p`; for an additional instance add its `-p <instance>` to them as well. Never run two instances against one state volume.
 
 ## 7. Initialize and start
+
+**Importing an existing instance?** Skip this step. Follow [Import before the first start](transfer.md#import-before-the-first-start) with an empty state volume and an empty `netops-key/` directory. Running `init` would prevent the import.
+
+Before the first Compose command, create a private key directory beside `compose.yaml`. Both examples below do this for a new instance. For a retry, keep the existing directory and key. Use the default container user throughout. NetOps switches to the service account for ordinary gateway commands.
+
+`init` creates `netops-key/state.key` (32 random bytes in base64, mode 0600, owned by root with rootful Docker). Compose mounts the directory at `/etc/netops-key` outside the state volume. NetOps uses this key to protect role credentials, the CA private key and stored tokens with AES-256-GCM.
 
 `init` creates the instance CA, the token and the private state, and asks where the audit goes. NetOps records every MCP request and response in an audit before it acts; choose the target now:
 
@@ -366,6 +389,7 @@ Download the image, run init, start the instance and show its state:
 
 ```sh
 cd ~/netops &&
+mkdir -p -m 700 netops-key &&
 docker compose pull --quiet && docker compose run --rm netops init && docker compose up -d --wait && docker compose ps
 ```
 
@@ -373,6 +397,7 @@ Without a terminal, for example in a script or over `ssh` without a terminal, in
 
 ```sh
 cd ~/netops &&
+mkdir -p -m 700 netops-key &&
 docker compose pull --quiet < /dev/null && docker compose run --rm -T netops init --audit local --accept-local-audit < /dev/null && docker compose up -d --wait < /dev/null && docker compose ps < /dev/null
 ```
 
@@ -384,17 +409,21 @@ Interactive `init` asks in this order:
 2. With a receiver: `TLS syslog port [6514]:` — press Enter for 6514 or enter the port.
 3. Without a receiver: init prints the disk warning of local audit (`Local audit is discouraged but permitted. ...`) and asks `Type LOCAL to accept local audit:` — type `LOCAL` in capitals. Any other answer stops init.
 
-`init` then prints the audit budget (`Audit budget: ...` for local audit, `Audit queue budget: ...` for syslog audit), the connection details (`MCP URL`, the `Authorization` header form, how to export the CA, the CA settings for Claude Code, Codex and other MCP clients, `No token value is included in this output.` and the expiry of the instance CA) and ends with `No network device is enrolled. ...`. The CA export line reads `Export the public CA: docker compose run --rm -T netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)`. The note in parentheses applies only to an additional instance with its own Compose project name ([Explicit project names](#explicit-project-names)), not to the instance in `~/netops`. `-T` makes the command work in a terminal and in a script. You need not run it, because [step 8](#8-export-the-ca-and-the-token) exports the CA in the form that also works in a script, `docker compose run --rm -T netops ca < /dev/null > netops-ca.pem`: `-T` runs NetOps without a terminal, so the file receives only the output of NetOps, and `< /dev/null` keeps Compose from reading the following lines of a script as input ([Commands in scripts](#commands-in-scripts)).
+`init` then prints the audit budget (`Audit budget: ...` for local audit, `Audit queue budget: ...` for syslog audit), the connection details (`MCP URL`, the `Authorization` header form, how to export the CA, the CA settings for Claude Code, Codex and other MCP clients, `No token value is included in this output.` and the expiry of the instance CA), then `State key: /etc/netops-key/state.key in the container, netops-key/state.key beside compose.yaml on the host. ...` and finally `No network device is enrolled. ...`. [Back up the key now](#back-up-the-state-key), separately from the volume. The CA export line reads `Export the public CA: docker compose run --rm -T netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)`. The note in parentheses applies only to an additional instance with its own Compose project name ([Explicit project names](#explicit-project-names)), not to the instance in `~/netops`. `-T` makes the command work in a terminal and in a script. You need not run it, because [step 8](#8-export-the-ca-and-the-token) exports the CA in the form that also works in a script, `docker compose run --rm -T netops ca < /dev/null > netops-ca.pem`: `-T` runs NetOps without a terminal, so the file receives only the output of NetOps, and `< /dev/null` keeps Compose from reading the following lines of a script as input ([Commands in scripts](#commands-in-scripts)).
 
 Without a terminal, choose the audit explicitly as in the second block: `init --audit syslog --syslog-host <host> [--syslog-port <port>]` or `init --audit local --accept-local-audit`. With local audit, the second block also prints the disk warning `Local audit is discouraged but permitted. ...` before the audit budget. Ending the input at an interactive prompt (EOF) stops init with `init needs an interactive terminal`.
 
-Both audit inputs and outputs consume disk. The default local budget is 256 MiB, rotating 16 MiB segments, with a maximum age of seven days; the budget can shorten retained history. A syslog queue does not drop old records to make room: once full, new operations are blocked. With local audit, measure usage with `netops audit stats`; on an instance initialized with syslog audit it shows only the local queue of records not yet delivered, so measure on the receiver. Size the deployment for its actual traffic. TLS delivery alone does not prove receiver persistence. Repeating init preserves CA, token and data. On an initialized instance it still checks `.env`, `--audit-budget` and `--syslog-port` as above and refuses a changed `NETOPS_SERVER_NAME`, but does not check `--syslog-host`, so an invalid value is accepted; otherwise it prints the connection details and `Already initialized; CA, token and data preserved.` and exits 0 without a warning: it does not apply `--audit`, `--accept-local-audit`, `--syslog-host`, `--syslog-port`, `--audit-budget` or `--disable-admin`. To move a local-audit instance to a syslog receiver, use `configure syslog` as described below; the audit budget and the Admin choice stay as chosen at the first init.
+Both audit inputs and outputs consume disk. Local audit reserves half of `--audit-budget` for read token records even when no read token is configured. Owner, Admin and all other records, including older segments, share the other half. The default 256 MiB gives each group 128 MiB. A segment rotates at 16 MiB or half the group's allowance, whichever is smaller. Each local write removes rotated segments in its group older than seven days and can remove newer ones, oldest first, to fit the group budget.
+
+Syslog delivery runs in the background. The queue shares one budget across all records, with an additional cap of half the budget on read token records. While the receiver is slow or unavailable, requests can continue as long as their audit records fit in the local queue. A record that cannot fit triggers `audit_unavailable`. Older queued records stay in place. With local audit, measure usage with `netops audit stats`; on an instance initialized with syslog audit it shows only the local queue of records not yet delivered, so measure on the receiver. Size the deployment for its actual traffic. TLS delivery alone does not prove receiver persistence. Repeating init preserves CA, token and data. On an initialized instance it still checks `.env`, `--audit-budget` and `--syslog-port` as above and refuses a changed `NETOPS_SERVER_NAME`, but does not check `--syslog-host`, so an invalid value is accepted; otherwise it prints the connection details and `Already initialized; CA, token and data preserved.` and exits 0 without a warning: it does not apply `--audit`, `--accept-local-audit`, `--syslog-host`, `--syslog-port`, `--audit-budget` or `--disable-admin`. To move a local-audit instance to a syslog receiver, use `configure syslog` as described below; the audit budget and the Admin choice stay as chosen at the first init.
 
 ### Commands in scripts
 
 Typed by hand in a terminal, the commands of this guide run as shown. In a script, or whenever standard input is not your terminal, add `-T` to `docker compose run` and `docker compose exec` and redirect every other `docker compose` command, such as `pull`, `up` and `ps`, with `< /dev/null` as well; keep intentional JSON or snapshot input redirections on commands that read those inputs. Run scripts from a file: when a shell script itself arrives through stdin, Compose run can consume its later lines even with `-T`. The CA export command that `init`, `connection` and `ca rotate` print already contains `-T`. When you copy a hint that NetOps prints into a script, add `-T` after `run --rm` if it is missing and `< /dev/null` at the end, for example `docker compose run --rm -T netops ca < /dev/null > netops-ca.pem`. Steps 3 and 4 say how they run without a terminal, step 7 has a separate block for it, and the blocks of step 8 and of the checks from step 9 on already use this form, so they run unchanged in a terminal and in a script.
 
 ## 8. Export the CA and the token
+
+For encrypted state, `token show` (including `--scope read`) needs the default container user (root) and the matching `netops-key/state.key`. NetOps loads key material before switching to UID 51000. Each token record holds a salted SHA-256 hash for authentication and an encrypted value for display.
 
 Export the public instance CA to `netops-ca.pem` and read the bearer token into the environment variable `NETOPS_TOKEN` of this shell. The token is the only credential an MCP client needs; `init` and the start output never print it, and `token show` is the command that does:
 
@@ -416,6 +445,8 @@ The block is the same typed in a terminal and in a script. Run the complete bloc
 
 ## 9. Check the instance without an MCP client
 
+Use the default user for `docker compose exec`. The health launcher switches to UID 51000 before loading the command. Live Admin and Auditor commands prepare the required locks and audit records before switching to their role accounts.
+
 These checks need no AI client and no client account, but `jq` from [step 4](#4-install-curl-jq-and-cosign) to read the JSON answers. Run them in the instance directory (`cd ~/netops`). The commands that use `$NETOPS_TOKEN` read the token from the shell of [step 8](#8-export-the-ca-and-the-token): run them in that shell or, in a script, in the same script file after the script block of step 8. In a new shell or in a separate script `$NETOPS_TOKEN` is empty: repeat the step 8 block there first.
 
 ```sh
@@ -424,7 +455,7 @@ docker compose exec -T netops netops health < /dev/null
 docker compose exec -T netops netops version < /dev/null
 ```
 
-`health` prints `ready` and `version` prints `1.0.21`. Set `NETOPS_URL` to the MCP URL printed by `connection`; for a client on the same host it is:
+`health` prints `ready` and `version` prints `1.0.22`. Set `NETOPS_URL` to the MCP URL printed by `connection`; for a client on the same host it is:
 
 ```sh
 NETOPS_URL=https://localhost:8443/mcp
@@ -438,7 +469,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert netops-ca.pem \
   -X POST "$NETOPS_URL" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-It prints `401`. A request with the token must be accepted with HTTP status 200. The header is passed to curl through standard input, so the token does not appear on a command line:
+It prints `401`. The reply carries `WWW-Authenticate: Bearer`. The gateway sends no `Server` header. A request with the token must be accepted with HTTP status 200. The header is passed to curl through standard input, so the token does not appear on a command line:
 
 ```sh
 printf 'Authorization: Bearer %s\n' "$NETOPS_TOKEN" |
@@ -459,7 +490,7 @@ printf 'Authorization: Bearer %s\n' "$NETOPS_TOKEN" |
   jq '.result.tools | length'
 ```
 
-NetOps 1.0.21 prints `66`, with 39 Helper, 8 Auditor and 19 Admin tools. On an instance initialized with `init --disable-admin` it prints `47`. The published 1.0.20 image returns the same counts.
+NetOps 1.0.22 prints `66`, with 39 Helper, 8 Auditor and 19 Admin tools. On an instance initialized with `init --disable-admin` it prints `47`.
 
 Optionally, compare this count with the tool list of the image. `netops selftest` prints the version and, for each role, the number and the names of its MCP tools as one JSON object; it reads only the image, not the state or the token of the instance. This check is optional: the installation and the later steps do not depend on it.
 
@@ -468,7 +499,7 @@ docker compose exec -T netops netops selftest < /dev/null |
   jq -c '{version, tools: (.roles | map_values(.tools))}'
 ```
 
-Compare `version` with the version in the signed manifest for the image you installed. NetOps 1.0.21 reports `{"admin":19,"auditor":8,"helper":39}` under `tools`. The published 1.0.20 image reports the same counts. On an instance initialized with `init --disable-admin`, `selftest` still reports all roles included in the image, and the public `tools/list` counts only the enabled roles as described above. The release manifest `netops-1.0.21-manifest.json`, covered by the signed checksum list, records image digests and release file checksums.
+Compare `version` with the version in the signed manifest for the image you installed. NetOps 1.0.22 reports `{"admin":19,"auditor":8,"helper":39}` under `tools`. On an instance initialized with `init --disable-admin`, `selftest` still reports all roles included in the image, and the public `tools/list` counts only the enabled roles as described above. The release manifest `netops-1.0.22-manifest.json`, covered by the signed checksum list, records image digests and release file checksums.
 
 Finally read the audit summary:
 
@@ -476,7 +507,7 @@ Finally read the audit summary:
 docker compose run --rm -T netops audit stats < /dev/null
 ```
 
-It prints one JSON object on one line, with sorted keys and a space after each separator. With local audit, `records` counts the stored audit records, including the `initialize` and `tools/list` requests and their responses above; with syslog audit it counts only the records not yet delivered to the receiver. `unauthenticated_rejections` summarizes refused requests without a valid token: it is `null` until the first such request has been refused, and after the 401 check above it is an object whose `counts` include `authentication_required`. Refused requests are counted, never stored. Besides the MCP requests and responses, `records` includes an `instance_start` record at each start. For each successful MCP request above, NetOps writes `connection_end` after it records the response in the audit and before it starts sending the response to the client. On a new local-audit instance started once and checked exactly as above, `records` is therefore `7`: `instance_start` and, for each of `initialize` and `tools/list`, the request, the response and `connection_end`.
+It prints one JSON object on one line, with sorted keys and a space after each separator. With local audit, `records` counts the stored audit records, including the `initialize` and `tools/list` requests and their responses above; with syslog audit it counts only the records not yet delivered to the receiver. `unauthenticated_rejections` summarizes refused requests without a valid token: it is `null` until the first such request has been refused, and after the 401 check above it is an object whose `counts` include `authentication_required`. These unauthenticated rejections are counted without storing the requests. Besides the MCP requests and responses, `records` includes an `instance_start` record at each start. For each successful MCP request above, NetOps writes `connection_end` after it records the response in the audit and before it starts sending the response to the client. On a new local-audit instance started once and checked exactly as above, `records` is therefore `7`: `instance_start` and, for each of `initialize` and `tools/list`, the request, the response and `connection_end`.
 
 List the audited requests with their time and method:
 
@@ -489,7 +520,7 @@ With local audit it prints one line for `initialize` and one for `tools/list`. T
 
 The authenticated `GET /healthz` reads only local state, never contacts a device and rejects a query string with HTTP 400. It reports `status`, `version`, `uptime_s`, the `audit` block, `roles` and `admin_devices`; `admin_devices` is always `not_available` because the existing Admin interface cannot enumerate device states.
 
-- The status is `failed` (HTTP 503) if the audit is unavailable or the syslog queue has reached its byte budget. An unwritable audit or an incomplete final record in the current local audit file makes the audit unavailable.
+- The status is `failed` (HTTP 503) if the audit is unavailable or the syslog queue has reached its byte budget. An unwritable audit or an incomplete final record in the current local audit file makes the audit unavailable. After a gateway audit append fails, `audit.writable` stays `false` until a write succeeds in each group that failed. Recording the failed health check can clear a failure in the owner group. A read token failure keeps health at HTTP 503 until a read token audit write succeeds.
 - Otherwise it is `degraded` (HTTP 200) if a role is `unavailable`, the oldest queued syslog record is more than 60 seconds old, or syslog delivery is currently failing. With none of these conditions it is `ok` (HTTP 200).
 - `oldest_pending_s` is the age in seconds of the oldest record still waiting for syslog delivery (`0.0` in local mode or with an empty queue). `queue_pending` counts the queued records.
 - `syslog_delivery_errors` counts failed delivery attempts since the gateway started. It is informational, is never reset and does not by itself change `status`.
@@ -503,16 +534,16 @@ printf 'Authorization: Bearer %s\n' "$NETOPS_TOKEN" |
   curl -sS --fail-with-body --cacert netops-ca.pem -H @- -w '\nHTTP %{http_code}\n' "${NETOPS_URL%/mcp}/healthz"
 ```
 
-A healthy instance prints a JSON body on one line whose `status` is `ok`, followed by `HTTP 200`. On a new healthy instance with local audit and all roles enabled, the body holds `"status":"ok"`, `"version":"1.0.21"`, an `uptime_s` in seconds, the `audit` block with `"writable":true`, `"queue_pending":0`, `"oldest_pending_s":0.0` and `"syslog_delivery_errors":0`, `roles` with `"running"` for `helper`, `auditor` and `admin`, and `"admin_devices":"not_available"`. A `degraded` snapshot also returns HTTP 200. When curl receives an HTTP 503 response, `--fail-with-body` lets it print the body and exit with code 22. If curl fails before it receives an HTTP response, the write-out can print `HTTP 000` along with the error.
+A healthy instance prints a JSON body on one line whose `status` is `ok`, followed by `HTTP 200`. On a new healthy instance with local audit and all roles enabled, the body holds `"status":"ok"`, `"version":"1.0.22"`, an `uptime_s` in seconds, the `audit` block with `"writable":true`, `"queue_pending":0`, `"oldest_pending_s":0.0` and `"syslog_delivery_errors":0`, `roles` with `"running"` for `helper`, `auditor` and `admin`, and `"admin_devices":"not_available"`. A `degraded` snapshot also returns HTTP 200. When curl receives an HTTP 503 response, `--fail-with-body` lets it print the body and exit with code 22. If curl fails before it receives an HTTP response, the write-out can print `HTTP 000` along with the error.
 
 ### Check the image that runs
 
-The release manifest `netops-1.0.21-manifest.json` is covered by the signed checksum list. It records `image.index_digest`, the multi-architecture index that `NETOPS_IMAGE` pins, and the platform manifest digest for each architecture (`image.platforms.<arch>.digest`). The container runs the image for its selected platform. Docker 29 with the containerd image store reports the index or manifest digest as the image ID (`docker inspect --format '{{.Image}}'`), while the classic store reports the image configuration digest. Compare the selected platform manifest digest from Docker with the corresponding value in the verified release manifest.
+The release manifest `netops-1.0.22-manifest.json` is covered by the signed checksum list. It records `image.index_digest`, the multi-architecture index that `NETOPS_IMAGE` pins, and the platform manifest digest for each architecture (`image.platforms.<arch>.digest`). The container runs the image for its selected platform. Docker 29 with the containerd image store reports the index or manifest digest as the image ID (`docker inspect --format '{{.Image}}'`), while the classic store reports the image configuration digest. Compare the selected platform manifest digest from Docker with the corresponding value in the verified release manifest.
 
 ```sh
 cd ~/netops &&
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; *) echo "unsupported architecture" >&2; false ;; esac &&
-EXPECTED="$(jq -r --arg a "$ARCH" '.image.platforms[$a].digest' netops-1.0.21-manifest.json)" &&
+EXPECTED="$(jq -r --arg a "$ARCH" '.image.platforms[$a].digest' netops-1.0.22-manifest.json)" &&
 CONTAINER="$(docker compose ps -q netops < /dev/null)" &&
 RUNNING="$(docker container inspect --format '{{.ImageManifestDescriptor.digest}}' "$CONTAINER")" &&
 printf 'release manifest: %s\nrunning image:    %s\n' "$EXPECTED" "$RUNNING" &&
@@ -593,7 +624,7 @@ Each role answers without an enrolled device. To try another tool, replace `help
 |---|---|---|---|
 | Helper | `helper_status` | none | The status of the Helper role, with no enrolled aliases yet |
 | Helper | `read_query_catalog` | none | One page of the read-only queries, by default 25 (at most 100) and at most 48,000 bytes |
-| Auditor | `list_rules` | none | The rules of the configured catalog. The default FortiOS catalog has 43 rules in NetOps 1.0.21. |
+| Auditor | `list_rules` | none | The rules of the configured catalog. The default FortiOS catalog has 43 rules in NetOps 1.0.22. |
 | Auditor | `rule_detail` | `rule_id`, an ID from `list_rules` | One rule with remediation, evidence fields and known false positives |
 | Auditor | `audit_status` | none | No devices yet |
 | Admin | `admin_status` | none | The error result `admin_not_configured` until Admin is configured |
@@ -631,6 +662,8 @@ docker compose run -T --rm netops configure helper < helper-private.json
 docker compose run -T --rm netops configure admin < admin-private.json
 docker compose up -d --wait
 ```
+
+For a first MCP change, wait for a ready `admin_preview`. By default a person reviews the stored preview and runs its `approval.approve_command` on the host before the client calls `admin_apply` with the same request and hash. See [Admin approval](admin-configuration.md#approval-of-mcp-changes-by-a-person).
 
 ### Optional FortiOS Wi-Fi REST enrollment
 
@@ -761,6 +794,8 @@ This removal is a plain shell command, not a NetOps operator command: `--entrypo
 
 A client that keeps trusting the previous CA stays exposed to its key. If rotation is interrupted, the instance refuses to start because the CA and server certificate files are missing or do not match; run `ca rotate` again.
 
+Compose rotates the service output shown by `docker compose logs netops` at 10 MB per file and keeps up to three files. Configure audit retention independently through local storage or a TLS syslog receiver.
+
 If a local audit write was interrupted, for example by power loss, the instance refuses to start and `docker compose logs netops` reports an incomplete final audit record; on a running instance the healthcheck reports it. `audit tail`, `pending`, `stats` and `export` skip the incomplete bytes, name the segment and exit with status 1 whenever they meet an incomplete or invalid record. The supplied `restart: unless-stopped` policy can leave Compose showing `Restarting`; `up --wait` then fails. Stop the instance before recovery as below:
 
 ```sh
@@ -785,13 +820,19 @@ docker compose run --rm -T netops token show --scope read < /dev/null
 docker compose run --rm netops token revoke --scope read
 ```
 
-The token is kept in the private file `gateway/token-read` and is accepted only on `/mcp`, not by `/healthz`. A new value is accepted and a replaced or revoked one is refused immediately, without a restart. `token rotate --scope read` refuses a value that matches the instance token or an Auditor delegate token and changes nothing, and `configure auditor-delegation` refuses a caller token equal to the read token. The audit records requests made with it with `caller_kind: read`, never the token value. The instance token and the Auditor delegate tokens keep their access, also after an upgrade from 1.0.20; `token show` and `token rotate` without `--scope read` act on the instance token as before; `token revoke` applies to the read token only and is refused without `--scope read`. When `gateway/token-read` cannot be read, for example after a restore with wrong permissions, only the read token is refused and the gateway log names the file; the instance token and the Auditor delegate tokens keep their access.
+The read token has an encrypted record in the private file `gateway/token-read` and is accepted only on `/mcp`, not by `/healthz`. A new value is accepted and a replaced or revoked one is refused immediately, without a restart. `token rotate --scope read` refuses a value that matches the instance token or an Auditor delegate token and changes nothing, and `configure auditor-delegation` refuses a caller token equal to the read token. The audit records requests made with it with `caller_kind: read`, never the token value. The instance token and the Auditor delegate tokens keep their access, also after an upgrade from 1.0.21; `token show` and `token rotate` without `--scope read` act on the instance token as before; `token revoke` applies to the read token only and is refused without `--scope read`. When `gateway/token-read` cannot be read, for example after a restore with wrong permissions, only the read token is refused and the gateway log names the file; the instance token and the Auditor delegate tokens keep their access.
+
+## Export and import
+
+To move settings to a new instance, follow the [transfer guide](transfer.md). Stop the source, run `netops export --check` and resolve any issues before exporting. Send the encrypted export and the source `netops-key/state.key` through separate channels. Import creates a new state key for the target.
+
+Keep the source volume for its audit records and Admin journal. The export excludes device configuration backups and their keys. [Transfer the backup keys separately](transfer.md#transfer-the-configuration-backup-keys-separately) from the archives they protect.
 
 ## Back up and restore state
 
-To move to a new release, install it cleanly and restore the backup of the immediately preceding release into it ([Upgrade from the previous release](#upgrade-from-the-previous-release)); skipping a release and downgrading are not supported, and the product refuses such state.
+Use the same release for a routine restore. For a [1.0.21 to 1.0.22 upgrade](#upgrade-from-the-previous-release), restore the backup into a clean 1.0.22 project. NetOps refuses to start with state from a newer release or from more than one release back. Skipping releases and downgrading are unsupported.
 
-Stop the source instance before copying its complete named volume. The archive contains private CA keys, the bearer token, role credentials and device data. Keep the archive and its source manifest together in a private directory outside source checkouts, plus the verified Compose file, .env and image digest separately. The manifest contains metadata and hashes, not file contents.
+Stop the source instance before copying its complete named volume. A 1.0.22 archive contains device data and encrypted CA keys, role credentials and token records. It excludes the state key. **Losing that key makes the encrypted instance and its backups unusable.** A 1.0.21 archive contains plaintext credentials and needs no state key. Keep the archive and its source manifest together in a private directory outside source checkouts, plus the verified Compose file, .env and image digest separately. The manifest contains metadata and hashes, not file contents.
 
 ### Back up state
 
@@ -840,6 +881,21 @@ docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" stop &&
 
 The archive covers the whole volume, including the files `store.sqlite-wal` and `store.sqlite-shm` that can lie beside the Auditor store; they belong to the store, so never copy `store.sqlite` alone. The complete command must succeed before treating these files as a backup. A failed manifest or tar command can leave partial new files; do not restore them or overwrite an earlier backup. Investigate the failure and use a new backup filename for another attempt. After a routine backup, start the source instance again with `docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" up -d --wait`; during an upgrade keep it stopped.
 
+### Back up the state key
+
+For 1.0.22, run the following in the source instance directory after initialization or upgrade. Set `KEY_BACKUP_DIR` to an existing private directory on a separate medium. Use a new destination for each instance. Keep the matching key apart from the volume archive. The command refuses to overwrite an existing file.
+
+~~~sh
+(
+  umask 077
+  set -C
+  docker compose run --rm -T --entrypoint cat netops /etc/netops-key/state.key < /dev/null > "${KEY_BACKUP_DIR:?}/state.key" &&
+  test -s "$KEY_BACKUP_DIR/state.key"
+)
+~~~
+
+Require a successful exit before relying on the copy. A failed command can leave an empty file. There is no state key to copy from a 1.0.21 source. Device backup keys are independent of this key. Keep them separately as described in [Encrypted device configuration backups](backup-format.md).
+
 ### Restore state
 
 For a restore, prepare a separate instance directory with the verified image and release files of the release you restore into (the same release for a plain restore, the new release for an upgrade), the same server name and port, and its own .env. Use a different Compose project name so Docker creates a new state volume. An `init` run in the target project before can have left a skeleton in its volume (see above); restore needs an empty target and refuses any other. If the target volume is not empty, choose another new project name instead; do not remove an existing volume to make room for a restore. Keep the original stopped if it still exists and do not run init on the target. The original volume is not needed: the comparison uses the source manifest saved with the backup. Add the project name to the `.env` of the target as `COMPOSE_PROJECT_NAME`, for example with `printf 'COMPOSE_PROJECT_NAME=netops-restored\n' >> .env` in its directory. Compose reads it from the `.env` beside the `compose.yaml` it uses, so every `docker compose` command for that directory, including the commands without `-p` in this guide and those quoted in NetOps messages, addresses the restored instance; `-p` overrides it.
@@ -851,6 +907,16 @@ BACKUP_FILE="$HOME/netops-backup/netops-state.tar"
 RESTORED_COMPOSE="<target-directory>/compose.yaml"
 RESTORED_PROJECT=netops-restored
 ~~~
+
+For a plain restore of encrypted state, set `KEY_BACKUP_DIR` to the separate key backup directory and install the matching key before R2.
+
+~~~sh
+cd "$(dirname "$RESTORED_COMPOSE")" &&
+mkdir -m 700 netops-key &&
+install -m 600 "${KEY_BACKUP_DIR:?}/state.key" netops-key/state.key
+~~~
+
+Without it, startup reports `The state key /etc/netops-key/state.key is missing, but this state is encrypted`. A different key gives `does not match this state`. NetOps never generates a replacement for encrypted state. For an upgrade from 1.0.21 skip this copy and use the empty key directory created in [Prepare the 1.0.22 instance](#prepare-the-1022-instance).
 
 **Block R2: restore and start.** Then run the restore block in the same shell. The repeated manifest code is the same calculation as in the backup block. Extraction requires an empty target, and every following step, including start, depends on success of the previous step:
 
@@ -886,7 +952,7 @@ cmp "$BACKUP_FILE.source-manifest.json" "$BACKUP_FILE.restored-manifest.json" &&
 docker compose -f "$RESTORED_COMPOSE" -p "$RESTORED_PROJECT" up -d --wait
 ~~~
 
-A missing backup or manifest, a nonempty target, failed extraction or any metadata/checksum difference stops the chain before startup. A nonempty target stops it at the emptiness check with a Python traceback that ends in `AssertionError`; that means the target state volume is not empty. Keep the restored manifest private beside the backup. When the host does not have the image of the restored instance yet, the first `docker compose run` of the block downloads it from `ghcr.io`, so the host needs access to `ghcr.io` and Compose prints the download progress before the emptiness check; the upgrade downloads the image earlier, in [Prepare the 1.0.21 instance](#prepare-the-1021-instance).
+A missing backup or manifest, a nonempty target, failed extraction or any metadata/checksum difference stops the chain before startup. A nonempty target stops it at the emptiness check with a Python traceback that ends in `AssertionError`; that means the target state volume is not empty. Keep the restored manifest private beside the backup. When the host does not have the image of the restored instance yet, the first `docker compose run` of the block downloads it from `ghcr.io`, so the host needs access to `ghcr.io` and Compose prints the download progress before the emptiness check; the upgrade downloads the image earlier, in [Prepare the 1.0.22 instance](#prepare-the-1022-instance).
 
 **Block R3: checks after the restore.** After start, run these checks in the same shell as the restore block, with the restored project. In a new shell, first set `RESTORED_COMPOSE` and `RESTORED_PROJECT` to the same values:
 
@@ -901,15 +967,25 @@ All commands must exit successfully; the service must be healthy and connection 
 
 ## Upgrade from the previous release
 
-**Recommended procedure: install NetOps 1.0.21 cleanly in a new directory and restore into it the backup of NetOps 1.0.20, the immediately preceding release.** On startup, NetOps 1.0.21 accepts state from 1.0.21 or 1.0.20 with the supported state schema. Skipping releases and downgrading are unsupported. An older instance is upgraded release by release with the guide of each release.
+Upgrade from 1.0.20 or older is not supported; install 1.0.22 from scratch. 1.0.22 is the transition release: 1.0.21 upgrades to it in place, later releases are reached from it by export and import.
 
-The procedure has three blocks and a check: back up the 1.0.20 instance (block B2), install 1.0.21 cleanly (download and verify, prepare), restore the backup into it (block R2) and verify. The 1.0.20 instance, its directory and its state volume stay unchanged for a [rollback](#rollback). The new instance keeps the server name, port, CA, token, role configuration, data and audit of the backup; MCP clients keep their configuration, token and CA file. No manual state migration is required. The syslog audit format is unchanged, so a receiver configured for 1.0.20 stays as it is.
+For a move from 1.0.22 to a later release, follow [Export and import](#export-and-import).
 
-Before the backup, finish open Admin operations with 1.0.20 (`admin recover`). After the upgrade, run and approve a fresh preview for each pending change. Restart any paged read begun before the upgrade at offset 0. For the upgrade to 1.0.20, follow the [1.0.20 upgrade procedure](https://github.com/radek-cerny-soukr/netops/blob/v1.0.20/docs/quickstart-1.0.md#upgrade-from-the-previous-release).
+**Upgrading from 1.0.21.** NetOps 1.0.22 converts the 1.0.21 state in place on first start. Run this conversion on a restored copy so that you can roll back. Keep the original 1.0.21 image on the host along with its release files and state volume. Do not rely on downloading them again.
 
-NetOps 1.0.21 accepts Admin enrollments issued by 1.0.20 when only the profile files changed by this release differ and the device configuration, administrator accounts, firmware, `notify` and the export status file stay the same. The first change moves the enrollment to the current profiles. Use the MCP tool `admin_doctor` on a running instance or the CLI command `admin doctor` while the instance is stopped to check device readiness. [Admin operator commands](admin-configuration.md#admin-mcp-tools-and-operator-commands)
+The procedure has three blocks and a check: back up the 1.0.21 instance (block B2), install 1.0.22 cleanly (download and verify, prepare), restore the backup into it (block R2) and verify. The 1.0.21 instance, its directory and its state volume stay unchanged for a [rollback](#rollback). The new instance keeps the server name, port, CA, token, role configuration, data and retained audit records of the backup; MCP clients keep their configuration, token and CA file. No manual state migration is required. The syslog audit format is unchanged, so a receiver configured for 1.0.21 stays as it is.
 
-After the upgrade, Admin needs no notification channel: a configured ntfy channel and the Discord webhook of `netops check-intent --notify` keep working, and an instance without `notify` records `notification` `not-required`. Archives of `admin backup` written by 1.0.20 need `--expected-serial` for `admin fortios-restore`. [1.0.21 upgrade notes](../release/notes-1.0.21.md#upgrade)
+Before the backup, finish open Admin operations with 1.0.21 (`admin recover`). After the upgrade, run and approve a fresh preview for each pending change. Restart any paged read begun before the upgrade at offset 0.
+
+A 1.0.21 preview has no stored approval. In the default `enforce` mode its MCP apply is refused with `admin_approval_required`. Have a person review the new preview and run `docker compose exec netops netops admin approve PREVIEW_ID` in the new instance directory. To retain hash-only approval, run `docker compose exec netops netops admin approval-mode off --reason "…"`. Admin audits the mode change and applies made with approval off.
+
+**Before backup, preserve the audit history you need and record the output of `audit pending`.** All local segments from 1.0.21 count against the owner group's half of the budget (128 MiB by default). Even without a read token, the first write to this group can remove expired segments and the oldest owner history above that limit. `audit pending` can only reconstruct entries from retained records.
+
+For container timers, give UID 51000 private CA and token copies and a readable inventory. On the first `capture` with the exact `--lock-file` path directly under `/var/lib/netops/gateway`, NetOps takes ownership of a root:root regular lock only if it is empty, singly linked and mode 0600 in the private gateway directory. For custom paths, stop the timer and use `chown 51000:51000` on the dedicated lock and its private directory inside the container. See [Timer](../components/netops-helper/docs/history.md#timer).
+
+Admin enrollments issued by 1.0.21 stay valid after the upgrade to 1.0.22 if the device configuration, administrator accounts, firmware, `notify` and the export status file stay the same. Use the MCP tool `admin_doctor` on a running instance or the CLI command `admin doctor` while the instance is stopped to check device readiness. [Admin operator commands](admin-configuration.md#admin-mcp-tools-and-operator-commands)
+
+After the upgrade, Admin needs no notification channel: a configured ntfy channel and the Discord webhook of `netops check-intent --notify` keep working, and an instance without `notify` records `notification` `not-required`. [1.0.22 upgrade notes](../release/notes-1.0.22.md#upgrade)
 
 Run the blocks of this section in order in one shell; they use the variables that the following block sets. The variable blocks B1 under [Back up state](#back-up-state) and R1 under [Restore state](#restore-state) are not part of this sequence: they set `BACKUP_FILE` to another file. The backup block B2 and the restore and check blocks R2 and R3 are part of it.
 
@@ -919,17 +995,17 @@ Docker lists the project and the directory of every NetOps instance on the host,
 docker ps -a --filter label=com.docker.compose.service=netops --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.project.working_dir"}} {{.Status}}'
 ```
 
-The line of the 1.0.20 instance gives `OLD_INSTANCE` (directory) and `SOURCE_PROJECT` (project) below; its `version` check in [Before the upgrade](#before-the-upgrade) must print `1.0.20`.
+The line of the 1.0.21 instance gives `OLD_INSTANCE` (directory) and `SOURCE_PROJECT` (project) below; its `version` check in [Before the upgrade](#before-the-upgrade) must print `1.0.21`.
 
-If the 1.0.20 instance is the one that the 1.0.20 quickstart installs, in `~/netops` with the default project `netops`, run the following block unchanged. An instance created by the upgrade in the [1.0.20 guide](https://github.com/radek-cerny-soukr/netops/blob/v1.0.20/docs/quickstart-1.0.md#upgrade-from-the-previous-release) is in `~/netops-1.0.20` with the project `netops-1020`; set `OLD_INSTANCE` and `SOURCE_PROJECT` to these values. Otherwise change only the values that apply:
+For a 1.0.21 installation in `~/netops` with the default project `netops`, run the block unchanged. For an instance upgraded to 1.0.21, the directory may be `~/netops-1.0.21` and the project `netops-1021`. Use the directory and project from the listing above.
 
-- `OLD_INSTANCE`: the directory of the 1.0.20 instance, if it is not `~/netops`.
-- `SOURCE_PROJECT`: the project name of the 1.0.20 instance, if it uses another one through `-p` or `COMPOSE_PROJECT_NAME`.
-- `NEW_RELEASE` and `NEW_INSTANCE`: only if you want other directories than `~/netops-1.0.21-release` and `~/netops-1.0.21`; use absolute paths of directories that do not exist yet.
+- `OLD_INSTANCE`: the directory of the 1.0.21 instance, if it is not `~/netops`.
+- `SOURCE_PROJECT`: the project name of the 1.0.21 instance, if it uses another one through `-p` or `COMPOSE_PROJECT_NAME`.
+- `NEW_RELEASE` and `NEW_INSTANCE`: only if you want other directories than `~/netops-1.0.22-release` and `~/netops-1.0.22`; use absolute paths of directories that do not exist yet.
 - `BACKUP_DIR`: only if you want the backup somewhere other than `~/netops-backup`; use another absolute path.
-- `RESTORED_PROJECT`: only if `netops-1021` is already used by an existing project or volume; use another valid Compose project name that no existing project or volume uses, because the restore needs an empty volume. The listing above shows only projects with containers; `docker volume ls` lists the state volume `netops-1021_netops-state` also of a project without containers.
+- `RESTORED_PROJECT`: only if `netops-1022` is already used by an existing project or volume; use another valid Compose project name that no existing project or volume uses, because the restore needs an empty volume. The listing above shows only projects with containers; `docker volume ls` lists the state volume `netops-1022_netops-state` also of a project without containers.
 
-The 1.0.21 instance gets the new project `netops-1021` in the new directory `~/netops-1.0.21`; see [Explicit project names](#explicit-project-names). Compose prefers a `COMPOSE_PROJECT_NAME` or `NETOPS_IMAGE` exported in the shell over the line in `.env`, so the block removes both from this shell; the commands for the 1.0.20 instance name its project and file explicitly. The following blocks use only these variables; where this section names `~/netops-1.0.21-release`, `~/netops-1.0.21` or `~/netops-backup`, or says that a command prints `netops-1021`, read your value instead. `umask 077` keeps the files that the following blocks create private, including `netops-ca.pem` in [Verify the upgrade](#verify-the-upgrade). In a new shell, run this block again before you continue:
+The 1.0.22 instance gets the new project `netops-1022` in the new directory `~/netops-1.0.22`; see [Explicit project names](#explicit-project-names). Compose prefers a `COMPOSE_PROJECT_NAME` or `NETOPS_IMAGE` exported in the shell over the line in `.env`, so the block removes both from this shell; the commands for the 1.0.21 instance name its project and file explicitly. The following blocks use only these variables; where this section names `~/netops-1.0.22-release`, `~/netops-1.0.22` or `~/netops-backup`, or says that a command prints `netops-1022`, read your value instead. `umask 077` keeps the files that the following blocks create private, including `netops-ca.pem` in [Verify the upgrade](#verify-the-upgrade). In a new shell, run this block again before you continue:
 
 ```sh
 umask 077
@@ -937,18 +1013,18 @@ unset COMPOSE_PROJECT_NAME NETOPS_IMAGE
 OLD_INSTANCE="$HOME/netops"
 SOURCE_COMPOSE="$OLD_INSTANCE/compose.yaml"
 SOURCE_PROJECT=netops
-NEW_RELEASE="$HOME/netops-1.0.21-release"
-NEW_INSTANCE="$HOME/netops-1.0.21"
+NEW_RELEASE="$HOME/netops-1.0.22-release"
+NEW_INSTANCE="$HOME/netops-1.0.22"
 RESTORED_COMPOSE="$NEW_INSTANCE/compose.yaml"
-RESTORED_PROJECT=netops-1021
+RESTORED_PROJECT=netops-1022
 BACKUP_DIR="$HOME/netops-backup"
-BACKUP_FILE="$BACKUP_DIR/netops-1.0.20-state.tar"
+BACKUP_FILE="$BACKUP_DIR/netops-1.0.21-state.tar"
 mkdir -p -m 700 "$BACKUP_DIR"
 ```
 
 ### Before the upgrade
 
-Check that the 1.0.20 instance runs NetOps 1.0.20 and is healthy. Record the output of `mode show` for the post-upgrade comparison.
+Check that the 1.0.21 instance runs NetOps 1.0.21 and is healthy. Record the output of `mode show` for the post-upgrade comparison.
 
 ```sh
 docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" ps
@@ -959,36 +1035,37 @@ docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" run --rm -T netops conn
 docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" run --rm -T netops audit pending < /dev/null
 ```
 
-`version` prints `1.0.20` and `health` prints `ready`. If the instance reports an incomplete final audit record, run `audit recover` as described in [Day-to-day operation](#day-to-day-operation) with the previous release before the upgrade. Note the MCP URL that `connection` prints: the verification of the new instance compares it. Note the entries that `audit pending` lists (NetOps prints nothing when there are none, Compose may print `Container ... Creating` and `Container ... Created` lines on standard error, see [installation step 7](#7-initialize-and-start)); the upgrade keeps every entry. Before it converts the state, the first start of the new release makes the checks listed in [Refused first start](#refused-first-start).
+`version` prints `1.0.21` and `health` prints `ready`. If the instance reports an incomplete final audit record, run `audit recover` as described in [Day-to-day operation](#day-to-day-operation) with the previous release before the upgrade. Note the MCP URL that `connection` prints: the verification of the new instance compares it. Note the entries that `audit pending` lists (NetOps prints nothing when there are none, Compose may print `Container ... Creating` and `Container ... Created` lines on standard error, see [installation step 7](#7-initialize-and-start)). Some entries may disappear when local segments expire or the new budget takes effect. Before it converts the state, the first start of the new release makes the checks listed in [Refused first start](#refused-first-start).
 
-Back up the instance: run block B2 of [Back up state](#back-up-state), the block labelled **Block B2: backup** that starts with `STATE_MANIFEST=` and whose last command ends with `tar netops -C /var/lib/netops -cpf - . < /dev/null > "$BACKUP_FILE"`, unchanged in this shell. It uses `SOURCE_COMPOSE`, `SOURCE_PROJECT` and `BACKUP_FILE` from the block at the start of the upgrade; do not run block B1, which sets the values of a routine backup, and do not run the restore block R2. The backup block stops the instance. Keep the 1.0.20 instance directory with its `compose.yaml` and `.env` and its state volume unchanged, do not start the 1.0.20 instance again and do not remove it until the upgraded instance is verified: it is the rollback. Keep the backup as well.
+Back up the instance: run block B2 of [Back up state](#back-up-state), the block labelled **Block B2: backup** that starts with `STATE_MANIFEST=` and whose last command ends with `tar netops -C /var/lib/netops -cpf - . < /dev/null > "$BACKUP_FILE"`, unchanged in this shell. It uses `SOURCE_COMPOSE`, `SOURCE_PROJECT` and `BACKUP_FILE` from the block at the start of the upgrade; do not run block B1, which sets the values of a routine backup, and do not run the restore block R2. The backup block stops the instance. Keep the 1.0.21 instance directory with its `compose.yaml` and `.env` and its state volume unchanged, do not start the 1.0.21 instance again and do not remove it until the upgraded instance is verified: it is the rollback. Keep the backup as well.
 
 ### Download and verify the new release
 
-The block creates the new directory `~/netops-1.0.21-release` (`NEW_RELEASE`) unless it exists, downloads `compose.yaml`, `env.example`, `netops-1.0.21-manifest.json`, `netops-1.0.21-SHA256SUMS` and `netops-1.0.21-SHA256SUMS.sigstore.json` from the 1.0.21 GitHub release into it, not into the instance directory, and verifies them there in the same way as for a new installation. It stops at the first failed command:
+The block creates the new directory `~/netops-1.0.22-release` (`NEW_RELEASE`) unless it exists, downloads `compose.yaml`, `env.example`, `netops-1.0.22-manifest.json`, `netops-1.0.22-SHA256SUMS` and `netops-1.0.22-SHA256SUMS.sigstore.json` from the 1.0.22 GitHub release into it, not into the instance directory, and verifies them there in the same way as for a new installation. It stops at the first failed command:
 
 ```sh
 mkdir -p -m 700 "$NEW_RELEASE" && cd "$NEW_RELEASE" &&
 (
-  for f in compose.yaml env.example netops-1.0.21-manifest.json netops-1.0.21-SHA256SUMS netops-1.0.21-SHA256SUMS.sigstore.json; do
-    curl -fsSLO "https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.21/$f" || exit 1
+  for f in compose.yaml env.example netops-1.0.22-manifest.json netops-1.0.22-SHA256SUMS netops-1.0.22-SHA256SUMS.sigstore.json; do
+    curl -fsSLO "https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.22/$f" || exit 1
   done
 ) &&
-cosign verify-blob --bundle netops-1.0.21-SHA256SUMS.sigstore.json \
-  --certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com \
-  --certificate-oidc-issuer https://github.com/login/oauth netops-1.0.21-SHA256SUMS &&
-sha256sum -c --ignore-missing netops-1.0.21-SHA256SUMS
+cosign verify-blob --bundle netops-1.0.22-SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.22 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.22-SHA256SUMS &&
+sha256sum -c --ignore-missing netops-1.0.22-SHA256SUMS
 ```
 
-All commands must succeed: cosign prints `Verified OK` and sha256sum prints `OK` for `compose.yaml`, `env.example` and `netops-1.0.21-manifest.json`. After a failed download or check, run the block again in the same shell: it downloads all five files again into the release directory and overwrites those of the failed attempt.
+All commands must succeed: cosign prints `Verified OK` and sha256sum prints `OK` for `compose.yaml`, `env.example` and `netops-1.0.22-manifest.json`. After a failed download or check, run the block again in the same shell: it downloads all five files again into the release directory and overwrites those of the failed attempt.
 
-### Prepare the 1.0.21 instance
+### Prepare the 1.0.22 instance
 
-The block creates `~/netops-1.0.21` (`NEW_INSTANCE`), copies `compose.yaml` and `env.example` from the verified release directory into it and writes its `.env`. It takes the pinned `NETOPS_IMAGE` from the verified 1.0.21 `env.example`, copies `NETOPS_BIND_IP`, `NETOPS_PORT`, `NETOPS_SERVER_NAME` and any explicit `NETOPS_CPUS`, `NETOPS_MEMORY` or `NETOPS_FORTIADC_BACKUP_KEY_FILE` from the 1.0.20 `.env`, then sets `COMPOSE_PROJECT_NAME` to the new project's name. It reads the old instance's files and stops at the first failed command, including when the new directory already exists.
+The block creates `~/netops-1.0.22` (`NEW_INSTANCE`), copies `compose.yaml` and `env.example` from the verified release directory into it and writes its `.env`. It takes the pinned `NETOPS_IMAGE` from the verified 1.0.22 `env.example`, copies `NETOPS_BIND_IP`, `NETOPS_PORT`, `NETOPS_SERVER_NAME` and any explicit `NETOPS_CPUS`, `NETOPS_MEMORY` or `NETOPS_FORTIADC_BACKUP_KEY_FILE` from the 1.0.21 `.env`, then sets `COMPOSE_PROJECT_NAME` to the new project's name. It reads the old instance's files and stops at the first failed command, including when the new directory already exists.
 
 ```sh
 mkdir -m 700 "$NEW_INSTANCE" && cd "$NEW_INSTANCE" &&
 cp "$NEW_RELEASE/compose.yaml" "$NEW_RELEASE/env.example" . &&
+mkdir -m 700 netops-key &&
 umask 077 &&
 grep '^NETOPS_IMAGE=' env.example > .env &&
 grep -E '^NETOPS_(BIND_IP|PORT|SERVER_NAME|CPUS|MEMORY|FORTIADC_BACKUP_KEY_FILE)=' "$OLD_INSTANCE/.env" >> .env &&
@@ -996,37 +1073,39 @@ printf 'COMPOSE_PROJECT_NAME=%s\n' "$RESTORED_PROJECT" >> .env &&
 cat .env
 ```
 
-Check that `cat .env` shows the 1.0.21 image pin, the old bind address, port and server name, and `COMPOSE_PROJECT_NAME=netops-1021`. It should also show a line for each of `NETOPS_CPUS`, `NETOPS_MEMORY` and `NETOPS_FORTIADC_BACKUP_KEY_FILE` set explicitly in the old `.env`. If the 1.0.20 instance runs on a one-CPU host without a CPU limit line, add `NETOPS_CPUS=1` to the new `.env`. The next block writes the resolved Compose configuration to `$BACKUP_DIR/compose-config-1.0.21.json` and downloads the pinned image with `docker compose pull --quiet` before the restore.
+Check that `cat .env` shows the 1.0.22 image pin, the old bind address, port and server name, and `COMPOSE_PROJECT_NAME=netops-1022`. It should also show a line for each of `NETOPS_CPUS`, `NETOPS_MEMORY` and `NETOPS_FORTIADC_BACKUP_KEY_FILE` set explicitly in the old `.env`. If the 1.0.21 instance runs on a one-CPU host without a CPU limit line, add `NETOPS_CPUS=1` to the new `.env`. The next block writes the resolved Compose configuration to `$BACKUP_DIR/compose-config-1.0.22.json` and downloads the pinned image with `docker compose pull --quiet` before the restore.
 
 ```sh
 cd "$NEW_INSTANCE" &&
 grep '^NETOPS_IMAGE=' "$NEW_RELEASE/env.example" .env &&
-docker compose config --format json < /dev/null > "$BACKUP_DIR/compose-config-1.0.21.json" &&
-jq -r '.name, .services.netops.image' "$BACKUP_DIR/compose-config-1.0.21.json" &&
-test "$(jq -r .name "$BACKUP_DIR/compose-config-1.0.21.json")" = "$RESTORED_PROJECT" &&
-test "NETOPS_IMAGE=$(jq -r .services.netops.image "$BACKUP_DIR/compose-config-1.0.21.json")" = "$(grep '^NETOPS_IMAGE=' "$NEW_RELEASE/env.example")" &&
+docker compose config --format json < /dev/null > "$BACKUP_DIR/compose-config-1.0.22.json" &&
+jq -r '.name, .services.netops.image' "$BACKUP_DIR/compose-config-1.0.22.json" &&
+test "$(jq -r .name "$BACKUP_DIR/compose-config-1.0.22.json")" = "$RESTORED_PROJECT" &&
+test "NETOPS_IMAGE=$(jq -r .services.netops.image "$BACKUP_DIR/compose-config-1.0.22.json")" = "$(grep '^NETOPS_IMAGE=' "$NEW_RELEASE/env.example")" &&
 docker compose pull --quiet < /dev/null
 ```
 
-- **Expected output.** The two `NETOPS_IMAGE` assignments match, `jq` prints `netops-1021` and the pinned image of the 1.0.21 `env.example`, and both `test` commands succeed. If a `test` fails, the resolved project or image differs from the expected value, for example because of a variable exported in the shell; run the variable block at the start of the upgrade again and repeat this block. Check that `docker compose pull --quiet` exits successfully. With typical Compose settings it may display status messages such as `Image <image> Pulling` or `Image <image> Pulled`.
+- **Expected output.** The two `NETOPS_IMAGE` assignments match, `jq` prints `netops-1022` and the pinned image of the 1.0.22 `env.example`, and both `test` commands succeed. If a `test` fails, the resolved project or image differs from the expected value, for example because of a variable exported in the shell; run the variable block at the start of the upgrade again and repeat this block. Check that `docker compose pull --quiet` exits successfully. With typical Compose settings it may display status messages such as `Image <image> Pulling` or `Image <image> Pulled`.
 - **If it fails.** Each command runs only after the preceding one succeeded, so a failure shows as a nonzero exit status and the message of Compose. Repeat the block after you fix the cause.
-- **Compose configuration file.** The redirection `>` has already truncated `compose-config-1.0.21.json` in `$BACKUP_DIR` to 0 bytes, also over a good file of the same name from an earlier run of this block, so after a failure of `docker compose config` the file may be empty or partial (and may still parse); do not use it, whatever its size and whatever `jq` does with it.
-- **Missing values.** If `docker compose config` fails with `Set NETOPS_BIND_IP`, `Set NETOPS_PORT` or `Set NETOPS_SERVER_NAME`, the `.env` of the 1.0.20 instance lacks that line; add it to the new `.env` with the value that the 1.0.20 instance uses.
-- **Image download.** If GHCR reports `content descriptor ... from remote: not found`, wait about a minute and repeat the pull with the same image digest. For other pull failures, check access to `ghcr.io` and repeat the block when the cause is fixed. No registry login is needed; the 1.0.20 instance stays stopped and unchanged meanwhile.
+- **Compose configuration file.** The redirection `>` has already truncated `compose-config-1.0.22.json` in `$BACKUP_DIR` to 0 bytes, also over a good file of the same name from an earlier run of this block, so after a failure of `docker compose config` the file may be empty or partial (and may still parse); do not use it, whatever its size and whatever `jq` does with it.
+- **Missing values.** If `docker compose config` fails with `Set NETOPS_BIND_IP`, `Set NETOPS_PORT` or `Set NETOPS_SERVER_NAME`, the `.env` of the 1.0.21 instance lacks that line; add it to the new `.env` with the value that the 1.0.21 instance uses.
+- **Image download.** If GHCR reports `content descriptor ... from remote: not found`, wait about a minute and repeat the pull with the same image digest. For other pull failures, check access to `ghcr.io` and repeat the block when the cause is fixed. No registry login is needed; the 1.0.21 instance stays stopped and unchanged meanwhile.
 
 Do not run `init` in the new instance.
 
-### Restore and start the 1.0.21 instance
+### Restore and start the 1.0.22 instance
+
+Use the new `compose.yaml` and the empty `netops-key` directory created above. The mount `./netops-key:/etc/netops-key:z` is required.
 
 Restore the backup: run block R2 of [Restore state](#restore-state), the block labelled **Block R2: restore and start** that starts with `STATE_MANIFEST=` and ends with `up -d --wait`, unchanged in this shell, then block R3, the checks that follow it. They use `BACKUP_FILE`, `RESTORED_COMPOSE` and `RESTORED_PROJECT` from the block at the start of the upgrade; do not run block R1, which sets the values of a plain restore, and do not run the backup block B2. The restore block starts the instance as its last command, after the restored state matches the manifest of the backup.
 
-Do not run `init` and do not run `docker compose down -v` at any point of the upgrade. The first start of the new release converts the restored state: it makes the checks in [Refused first start](#refused-first-start), the later ones under the instance lock after it reads the gateway configuration again, and then replaces only its recorded product version, `1.0.20`, with `1.0.21`. Every other setting, the CA, the token, role data and the existing audit records stay as they are, and later starts do not change the configuration again. A process of the new release started while another process still runs on the same state, for example with `docker compose run` or `docker run`, is refused with `An existing instance is using this state; stop it before starting or upgrading` and changes nothing.
+Do not run `init` and do not run `docker compose down -v` at any point of the upgrade. The first start of the new release converts the restored state: it makes the checks in [Refused first start](#refused-first-start), the later ones under the instance lock after it reads the gateway configuration again, then changes the recorded product version from `1.0.21` to `1.0.22`. It creates `netops-key/state.key` and encrypts the role vaults (including delegated Auditor vaults), current and retired CA keys and token files. The log lists converted paths after `netops: encrypted the private state files of the previous release with the state key`. Clients retain their CA and tokens. [Back up the new key immediately](#back-up-the-state-key). Keep the untouched 1.0.21 volume for rollback. A process of the new release started while another process still runs on the same state, for example with `docker compose run` or `docker run`, is refused with `An existing instance is using this state; stop it before starting or upgrading` and changes nothing.
 
-Until this first start, the restored state still belongs to 1.0.20. Operator commands of the new release that change state, including `init`, `token rotate`, `configure`, `ca rotate` and `audit recover`, refuse it with `State belongs to NetOps 1.0.20; start NetOps 1.0.21 to upgrade it before running this command. Do not reinitialize existing state` and change nothing; `connection`, `ca`, `token show` and the `audit` reads keep working. Run the start that this message asks for in the 1.0.21 instance directory, where `.env` names the 1.0.21 project, for example `cd "$NEW_INSTANCE" && docker compose up -d --wait`. An interrupted procedure can be completed by repeating its remaining steps.
+Until this first start, the restored state still belongs to 1.0.21. Operator commands of the new release that change state, including `init`, `token rotate`, `configure`, `ca rotate` and `audit recover`, refuse it with `State belongs to NetOps 1.0.21; start NetOps 1.0.22 to upgrade it before running this command. Do not reinitialize existing state` and change nothing; `connection`, `ca`, `token show` and the `audit` reads keep working. Run the start that this message asks for in the 1.0.22 instance directory, where `.env` names the 1.0.22 project, for example `cd "$NEW_INSTANCE" && docker compose up -d --wait`. An interrupted procedure can be completed by repeating its remaining steps.
 
 ### Verify the upgrade
 
-Run these commands in the directory of the 1.0.21 instance, in a shell without an exported `COMPOSE_PROJECT_NAME` or `NETOPS_IMAGE` (the variable block at the start of the upgrade removes them). They need no `-p`: its `.env` names the project `netops-1021`, and every later command of this guide in that directory addresses the 1.0.21 instance in the same way:
+Run these commands in the directory of the 1.0.22 instance, in a shell without an exported `COMPOSE_PROJECT_NAME` or `NETOPS_IMAGE` (the variable block at the start of the upgrade removes them). They need no `-p`: its `.env` names the project `netops-1022`, and every later command of this guide in that directory addresses the 1.0.22 instance in the same way:
 
 ```sh
 cd "$NEW_INSTANCE"
@@ -1039,13 +1118,13 @@ docker compose run --rm -T netops audit pending < /dev/null
 docker compose run --rm -T netops ca < /dev/null > netops-ca.pem
 ```
 
-- **Expected output.** `version` prints `1.0.21`, `health` prints `ready` and `connection` prints the same MCP URL as the `connection` of the 1.0.20 instance that you noted before the backup. The hint `(add -p <instance> before run for an additional instance)` that `connection` prints does not apply in this directory: its `.env` names the project, so the commands need no `-p`.
-- **Security modes.** The `disclosure`, `disclosure_source`, `admin_gate` and `admin_gate_source` fields of `mode show` match the recorded 1.0.20 output; an instance that never set a disclosure mode shows `"disclosure": "strict"` and `"disclosure_source": "default"`.
+- **Expected output.** `version` prints `1.0.22`, `health` prints `ready` and `connection` prints the same MCP URL as the `connection` of the 1.0.21 instance that you noted before the backup. The hint `(add -p <instance> before run for an additional instance)` that `connection` prints does not apply in this directory: its `.env` names the project, so the commands need no `-p`.
+- **Security modes.** The `disclosure`, `disclosure_source`, `admin_gate` and `admin_gate_source` fields of `mode show` match the recorded 1.0.21 output; an instance that never set a disclosure mode shows `"disclosure": "strict"` and `"disclosure_source": "default"`.
 - **With local audit**, `audit tail` prints up to the last five audit records in read order, each as one line of JSON. The converting `instance_start` with the `upgrade` field is among them unless MCP clients that connected after the start have already added five newer records; then `audit export` holds it in the full history. An instance whose audit holds fewer records prints all of them. This shows that the audit of the new instance can be read.
 - **With syslog audit** `audit tail` can print nothing: locally there is only the queue of records not yet delivered and, on an instance switched from local audit, its earlier local segments, while the delivered records are at the receiver, where you verify them.
-- **CA file.** The upgrade keeps the instance CA, and the last command exports it into the 1.0.21 directory; point MCP clients that read `netops-ca.pem` from the old directory, for example through `NODE_EXTRA_CA_CERTS`, to `$NEW_INSTANCE/netops-ca.pem` before you remove the old directory.
+- **CA file.** The upgrade keeps the instance CA, and the last command exports it into the 1.0.22 directory; point MCP clients that read `netops-ca.pem` from the old directory, for example through `NODE_EXTRA_CA_CERTS`, to `$NEW_INSTANCE/netops-ca.pem` before you remove the old directory.
 
-The `instance_start` audit record of the converting start names both versions as `"upgrade": {"from": "1.0.20", "to": "1.0.21"}`; later starts have no `upgrade` field. With local audit, list the `instance_start` records with their time and content:
+The `instance_start` audit record of the converting start names both versions as `"upgrade": {"from": "1.0.21", "to": "1.0.22"}`; later starts have no `upgrade` field. With local audit, list the `instance_start` records with their time and content:
 
 ```sh
 cd "$NEW_INSTANCE" &&
@@ -1058,7 +1137,7 @@ AUDIT_EXPORT="$BACKUP_DIR/netops-audit-export-$(date -u +%Y%m%dT%H%M%SZ).jsonl" 
 jq -c 'select(.direction == "instance_start") | {time, payload}' "$AUDIT_EXPORT"
 ```
 
-- **Expected output.** The line of the converting start contains `"upgrade":{"from":"1.0.20","to":"1.0.21"}`; the lines before it are earlier starts that the audit still retains. Retention and the audit budget can have removed older lines.
+- **Expected output.** The line of the converting start contains `"upgrade":{"from":"1.0.21","to":"1.0.22"}`; the lines before it are earlier starts that the audit still retains. Retention and the audit budget can have removed older lines.
 - **Export file.** The export file `netops-audit-export-<UTC time>.jsonl` stays in `$BACKUP_DIR`, and `$AUDIT_EXPORT` names it in the same shell; each run writes a new file named by its start time, and an existing file is never overwritten (`set -C`).
 - **If it fails.** `jq` runs only after `audit export` succeeded: if the export fails or reports a faulty segment, the exit status is nonzero, the message of NetOps is printed and `jq` prints nothing. With a faulty segment (exit status 1) the file holds the readable records but not an incomplete final record or a record that is not valid JSON, so it is not complete; continue according to the message, for an incomplete final audit record see [Day-to-day operation](#day-to-day-operation).
 - **With syslog audit**, `audit export` holds only the records not yet delivered (and, after a switch from local audit, the earlier local segments), so the line of the converting start is usually not there: look for the `instance_start` record with the `upgrade` field in the archive of the receiver instead.
@@ -1066,24 +1145,24 @@ jq -c 'select(.direction == "instance_start") | {time, payload}' "$AUDIT_EXPORT"
 The converting start writes this record only after every role is ready:
 
 - **Pending upgrade file.** Before it converts the state, the converting start writes the private file `gateway/upgrade-pending.json` with both versions, and it removes that file only after the record is written.
-- **Resumed record.** If the converting start stops before it writes the record, for example because a role refused to start (see [Refused first start](#refused-first-start)) or after an interruption, the next start does not convert again but writes the record once every role is ready, with `"upgrade": {"from": "1.0.20", "to": "1.0.21", "resumed": true}`, and `docker compose logs netops` of that start reports `netops: the converting first start from 1.0.20 stopped before its audit record; this start records the upgrade`. The time of that record is the time of the completing start, not of the conversion. A stop between that record and the removal of the file repeats the record with `"resumed": true` at the following start.
+- **Resumed record.** If the converting start stops before it writes the record, for example because a role refused to start (see [Refused first start](#refused-first-start)) or after an interruption, the next start does not convert again but writes the record once every role is ready, with `"upgrade": {"from": "1.0.21", "to": "1.0.22", "resumed": true}`, and `docker compose logs netops` of that start reports `netops: the converting first start from 1.0.21 stopped before its audit record; this start records the upgrade`. The time of that record is the time of the completing start, not of the conversion. A stop between that record and the removal of the file repeats the record with `"resumed": true` at the following start.
 - **If it fails.** A start that finds the file for another version than the state refuses with `Pending upgrade record does not match the state; inspect private state and audit before retrying`; do not remove the file, restore the backup as described in [Rollback](#rollback). If no `instance_start` record since the upgrade has the `upgrade` field, that is a defect; report it.
 
-With local audit `audit pending` still lists the entries from before the upgrade; with syslog audit an entry leaves the local queue once it is delivered, so look for it at the receiver. Then make one call with each MCP client without changing its configuration, for example the first `helper_status` call above, and find its request and response: with local audit in `audit tail` or `audit export`, with syslog audit at the receiver.
+With local audit, compare `audit pending` with your saved list and check missing entries against the backup. Removal of a segment does not resolve a pending operation. With syslog audit, look for delivered records at the receiver. Then make one call with each MCP client without changing its configuration, for example the first `helper_status` call above, and find its request and response: with local audit in `audit tail` or `audit export`, with syslog audit at the receiver.
 
 ### Explicit project names
 
-The 1.0.20 instance keeps its project: `netops`, or the name it uses with `-p` or `COMPOSE_PROJECT_NAME`; it is `SOURCE_PROJECT` of the backup. The 1.0.21 instance uses the new project `netops-1021`, because the restore needs an empty volume, and its `.env` names it as `COMPOSE_PROJECT_NAME`. Compose reads that line from the `.env` beside the `compose.yaml` it uses, so every `docker compose` command for the 1.0.21 instance directory, also without `-p` and also the commands quoted in NetOps messages, addresses the 1.0.21 instance and its volume; `-p` overrides it, and so does a `COMPOSE_PROJECT_NAME` exported in the shell, which Compose prefers over `.env`. The shipped `compose.yaml` sets `name: netops`. Without `-p`, `COMPOSE_PROJECT_NAME` or a Compose file `name:`, Compose uses the project directory's basename.
+The 1.0.21 instance keeps its project: `netops`, or the name it uses with `-p` or `COMPOSE_PROJECT_NAME`; it is `SOURCE_PROJECT` of the backup. The 1.0.22 instance uses the new project `netops-1022`, because the restore needs an empty volume, and its `.env` names it as `COMPOSE_PROJECT_NAME`. Compose reads that line from the `.env` beside the `compose.yaml` it uses, so every `docker compose` command for the 1.0.22 instance directory, also without `-p` and also the commands quoted in NetOps messages, addresses the 1.0.22 instance and its volume; `-p` overrides it, and so does a `COMPOSE_PROJECT_NAME` exported in the shell, which Compose prefers over `.env`. The shipped `compose.yaml` sets `name: netops`. Without `-p`, `COMPOSE_PROJECT_NAME` or a Compose file `name:`, Compose uses the project directory's basename.
 
 ### Several operators of one instance
 
-Installations with the same project name on the same Docker daemon share a Compose project. With the shipped `name: netops` and no override, this can happen across directories or user accounts. A previous `compose.yaml` and `.env` still address the 1.0.20 instance if they resolve to its project name on the same daemon: `docker compose` there can start it again on its unchanged state and the same port, and its `token rotate` changes only the token of that state. All operators of one instance switch to the 1.0.21 instance directory, whose `.env` names its project, and coordinate the downtime. Keep the 1.0.20 instance stopped while 1.0.21 runs. An independent instance uses its own explicit `-p` project and its own port.
+Installations with the same project name on the same Docker daemon share a Compose project. With the shipped `name: netops` and no override, this can happen across directories or user accounts. A previous `compose.yaml` and `.env` still address the 1.0.21 instance if they resolve to its project name on the same daemon: `docker compose` there can start it again on its unchanged state and the same port, and its `token rotate` changes only the token of that state. All operators of one instance switch to the 1.0.22 instance directory, whose `.env` names its project, and coordinate the downtime. Keep the 1.0.21 instance stopped while 1.0.22 runs. An independent instance uses its own explicit `-p` project and its own port.
 
 ### Refused first start
 
-Before the first start of the new release converts the state, it checks the state in the order of the list below and stops at the first check that fails. A refused first start does not convert the state: the gateway configuration still records `1.0.20`, and `docker compose logs netops` reports the reason as `netops: <reason>; operation failed without automatic retry`. As for an incomplete audit record, the supplied restart policy can leave Compose showing `Restarting`, and `up --wait` then fails. The first start refuses:
+Before the first start of the new release converts the state, it checks the state in the order of the list below and stops at the first check that fails. A refusal during these pre-conversion checks leaves the state version unchanged. The gateway configuration still records `1.0.21`, and `docker compose logs netops` reports the reason as `netops: <reason>; operation failed without automatic retry`. As for an incomplete audit record, the supplied restart policy can leave Compose showing `Restarting`, and `up --wait` then fails. The first start refuses:
 
-- a gateway configuration `gateway/config.json` that is missing: `NetOps is not initialized; run docker compose run --rm netops init first`; that cannot be read as a private file of the gateway user or is not valid JSON or holds a duplicate key, NaN or Infinity: `Initialized private state cannot be read safely; initialize a new instance or use the matching release to inspect existing state`; or that records another state schema or a product version other than `1.0.20` and `1.0.21`: `Unsupported state schema; use the matching NetOps release and its verified recovery procedure` or `State belongs to another product version; automatic upgrade or downgrade is refused. Use the verified release procedure`. A container that runs as a user other than root and the gateway user, for example with a `--user` override, cannot read an existing gateway configuration and is refused here with the second message;
+- a gateway configuration `gateway/config.json` that is missing: `NetOps is not initialized; run docker compose run --rm netops init first`; that cannot be read as a private file of the gateway user or is not valid JSON or holds a duplicate key, NaN or Infinity: `Initialized private state cannot be read safely; initialize a new instance or use the matching release to inspect existing state`; or that records another state schema or a product version other than `1.0.21` and `1.0.22`: `Unsupported state schema; use the matching NetOps release and its verified recovery procedure` or `State belongs to another product version; automatic upgrade or downgrade is refused. Use the verified release procedure`. A container that runs as a user other than root and the gateway user, for example with a `--user` override, cannot read an existing gateway configuration and is refused here with the second message;
 - what every start of NetOps 1.0 checks before it uses the state: a container that does not run as root but can read the gateway configuration, for example with `--user 51000`: `Initialization and the short start bootstrap require the declared container user and capabilities`; a state path `/var/lib/netops` that is a symbolic link to a directory: `State must be a real directory`; data in it other than the role directories `gateway`, `helper`, `auditor` and `admin`: `State contains data outside the NetOps 1.x layout; 0.x volumes are not migrated or modified`; a runtime directory `/run/netops` that is missing: `Operation failed; inspect private state and audit before retrying`, or that is not a real directory: `State and runtime must be real directories`; a role directory in `/var/lib/netops` that is not a directory owned by its role user with mode 0700, or in `/run/netops` with mode 0755: `Unsafe state directory ownership or permissions`. Before it checks the role directories, the start gives `/var/lib/netops` and `/run/netops` owner root and mode 0711, and it creates a missing role directory;
 - an instance lock `gateway/instance.lock` that is not a single regular file, is owned by a user other than the gateway user or root, or has permissions for group or others, with the messages for files below; a missing lock is created and a lock owned by root is given to the gateway user. A lock that another process of the same state holds: `An existing instance is using this state; stop it before starting or upgrading`. Under the lock the start reads the gateway configuration again, with the messages of the first item;
 - audit limits in the gateway configuration outside the supported range: `Invalid audit disk budget or retention`;
@@ -1097,23 +1176,25 @@ Before the first start of the new release converts the state, it checks the stat
 
 A private file is a single regular file, neither a symbolic link nor a file with further hard links, owned by the user of its role (gateway 51000, Auditor 51002, Admin 51003), readable by that user and without permissions for group or others; modes 0600 and 0400 are private. Unless the list names another message, a file that is not private is refused with `Unexpected file owner`, `Private file permissions are required` or `A single-link regular file is required`, a file above its size limit with `File exceeds its documented size limit`, a file that changes while it is read with `File changed during read` or `File length changed during read`, and a symbolic link or a file that cannot be opened for a reason other than being missing with `Operation failed; inspect private state and audit before retrying`, or with `NetOps could not access required files; check ownership and permissions` when access is denied. In the same way, unless the list names another message, content that the JSON parser refuses is reported with the message of the parser, and other invalid content with only an error type: a missing key such as `counts`, `tenant` or `catalog` with `KeyError`, a JSON value of the wrong type, for example a list instead of an object or a number instead of text, with `TypeError` and, for the Admin configuration, with `AttributeError`, and very deep nesting with `RecursionError`. A gateway configuration edited by hand is refused only where a check in the list cannot use a setting, in the same way, with the text of the error or only its error type, for example a removed `audit` setting or its `mode`, or a removed `server_name` or `admin_enabled` setting, with `KeyError`. A removed audit limit `budget_bytes`, `segment_bytes` or `retention_seconds` uses its default, and an audit limit is converted to an integer before the range check. These messages do not name the file; check the files and directories in the order of the list. A missing audit directory, a missing rejection summary and a missing Auditor configuration pass; the Auditor then uses the default tenant and catalog.
 
-State that NetOps created passes the checks of files and directories in this list: NetOps writes these files with mode 0600 for the user of their role and creates the audit directory with mode 0700 for the gateway user. A refusal by one of these checks therefore points to a file or directory that was changed by hand, for example its owner, its mode or a symbolic link in its place, or to state restored with other owners or modes; NetOps does not correct them. NetOps 1.0.20 makes the checks of the gateway state in this list, from the audit limits to the CA and server certificate files, on every start, so they refuse state of a 1.0.20 instance that started and reported `ready` only when it was changed or restored with other owners or modes after that start. Stop the instance, give the file or directory from the list the owner and mode described here and start the new release again. Do not run `init`, and keep the backup until the upgraded instance is verified.
+State that NetOps created passes the checks of files and directories in this list: NetOps writes these files with mode 0600 for the user of their role and creates the audit directory with mode 0700 for the gateway user. A refusal by one of these checks therefore points to a file or directory that was changed by hand, for example its owner, its mode or a symbolic link in its place, or to state restored with other owners or modes; NetOps does not correct them. NetOps 1.0.21 makes the checks of the gateway state in this list, from the audit limits to the CA and server certificate files, on every start, so they refuse state of a 1.0.21 instance that started and reported `ready` only when it was changed or restored with other owners or modes after that start. Stop the instance, give the file or directory from the list the owner and mode described here and start the new release again. Do not run `init`, and keep the backup until the upgraded instance is verified.
 
-The first start checks the Auditor and the Admin configuration only as far as the list says: as a private file of the role user that holds a JSON object and, for the Auditor, text values for `tenant` and `catalog`. The roles of the previous release refuse such a configuration when they start; the new release refuses it already before the conversion, so the state is not converted. Everything else that the roles need is checked only by the roles after the conversion, when they start or when they handle a call, for example the values of `tenant` and `catalog`, such as a value with a NUL character or an unknown catalog, the Auditor store `auditor/store.sqlite` and, when the Admin configuration lists devices, the complete Admin configuration. A first start that a role refuses when it starts has already converted the state to 1.0.21, and the instance does not start: `docker compose logs netops` reports `RuntimeError` for the gateway and, for the role, one of the messages above or only an error type such as `ConfigurationError`. Such a start writes no `instance_start` audit record: the converting start writes that record, with the `upgrade` field, only after every role is ready. After the correction the next start does not convert again; once every role is ready it writes the record with `"resumed": true` in the `upgrade` field, as [Verify the upgrade](#verify-the-upgrade) describes. Stop the instance, correct the configuration and start the instance again, or restore the backup as described in [Rollback](#rollback).
+The first start checks the Auditor and the Admin configuration only as far as the list says: as a private file of the role user that holds a JSON object and, for the Auditor, text values for `tenant` and `catalog`. If either configuration fails these checks, NetOps stops before converting the state. Everything else that the roles need is checked only by the roles after the conversion, when they start or when they handle a call, for example the values of `tenant` and `catalog`, such as a value with a NUL character or an unknown catalog, the Auditor store `auditor/store.sqlite` and, when the Admin configuration lists devices, the complete Admin configuration. A first start that a role refuses when it starts has already converted the state to 1.0.22, and the instance does not start: `docker compose logs netops` reports `RuntimeError` for the gateway and, for the role, one of the messages above or only an error type such as `ConfigurationError`. Such a start writes no `instance_start` audit record: the converting start writes that record, with the `upgrade` field, only after every role is ready. After the correction the next start does not convert again; once every role is ready it writes the record with `"resumed": true` in the `upgrade` field, as [Verify the upgrade](#verify-the-upgrade) describes. Stop the instance, correct the configuration and start the instance again, or restore the backup as described in [Rollback](#rollback).
 
 ### Interrupted first start
 
-After a power loss or a killed container during the first start of the new release, the gateway configuration is either still the previous one or completely converted. A private temporary file whose name starts with `.netops-` can remain in the state volume. It is not authoritative state and not a commit; NetOps neither reads nor removes it automatically. Start the instance again with the new release and verify it as above. If the configuration was still the previous one, that start converts it and, once every role is ready, records the `upgrade` field. If it was already converted, that start does not convert again; once every role is ready it records the `upgrade` field with `"resumed": true`, as [Verify the upgrade](#verify-the-upgrade) describes. A first start that one of the checks in [Refused first start](#refused-first-start) refuses, for example because of an incomplete final audit record, a changed `NETOPS_SERVER_NAME`, missing, unreadable or mismatched CA and server certificate files, a CA that expires too soon to renew the server certificate, an audit directory or a state file with a changed owner or mode, or an unreadable Auditor or Admin configuration, is refused before the conversion: the gateway configuration still records `1.0.20`. Recover an incomplete final audit record with the release that the state belongs to: `audit recover` of the new release refuses state that is not yet converted, with the message above, and changes nothing.
+Keep the same key directory throughout recovery. The version update precedes encryption. If encryption stopped partway through, the next start with the matching key converts the remaining plaintext files. Do not delete the key or try to start 1.0.21 against this volume.
+
+After a power loss or a killed container during the first start of the new release, the gateway configuration is either still the previous one or completely converted. A private temporary file whose name starts with `.netops-` can remain in the state volume. It is not authoritative state and not a commit; NetOps neither reads nor removes it automatically. Start the instance again with the new release and verify it as above. If the configuration was still the previous one, that start converts it and, once every role is ready, records the `upgrade` field. If the version was already updated, that start skips the version change and checks for remaining files to encrypt. Once every role is ready it records the `upgrade` field with `"resumed": true`, as [Verify the upgrade](#verify-the-upgrade) describes. A first start that one of the checks in [Refused first start](#refused-first-start) refuses, for example because of an incomplete final audit record, a changed `NETOPS_SERVER_NAME`, missing, unreadable or mismatched CA and server certificate files, a CA that expires too soon to renew the server certificate, an audit directory or a state file with a changed owner or mode, or an unreadable Auditor or Admin configuration, is refused before the conversion: the gateway configuration still records `1.0.21`. Recover an incomplete final audit record with the release that the state belongs to: `audit recover` of the new release refuses state that is not yet converted, with the message above, and changes nothing.
 
 ### Rollback
 
-A release refuses state that a newer release has started on. Setting `NETOPS_IMAGE` back to the previous digest is not a rollback: NetOps 1.0.20 then does not start, its log reports `State belongs to another product version; automatic upgrade or downgrade is refused. Use the verified release procedure`, and the state does not change. Do not edit the product version recorded in the state by hand; that is not a rollback either.
+A release refuses state that a newer release has started on. Setting `NETOPS_IMAGE` back to the previous digest is not a rollback: NetOps 1.0.21 then does not start, its log reports `State belongs to another product version; automatic upgrade or downgrade is refused. Use the verified release procedure`, and the state does not change. Do not edit the product version recorded in the state by hand; that is not a rollback either.
 
-The way back is the 1.0.20 instance that the upgrade left unchanged. Its state is that of the backup and does not contain audit records written after it.
+The way back is the 1.0.21 instance that the upgrade left unchanged. Its state is that of the backup and does not contain audit records written after it.
 
 The blocks of this section use the variables `SOURCE_COMPOSE`, `SOURCE_PROJECT`, `RESTORED_COMPOSE`, `RESTORED_PROJECT` and `BACKUP_DIR` of the block at the start of [Upgrade from the previous release](#upgrade-from-the-previous-release). A rollback usually runs in a new shell, where they are empty; then run that block again first, with the values of your upgrade. It only sets the variables and `umask 077`; `mkdir -p` leaves the existing backup directory unchanged.
 
-Keep the audit records written after the backup before the rollback: stop the 1.0.21 instance and, with its project and Compose file, write the export to a new private file:
+Keep the audit records written after the backup before the rollback: stop the 1.0.22 instance and, with its project and Compose file, write the export to a new private file:
 
 ```sh
 docker compose -f "$RESTORED_COMPOSE" -p "$RESTORED_PROJECT" stop &&
@@ -1124,25 +1205,25 @@ docker compose -f "$RESTORED_COMPOSE" -p "$RESTORED_PROJECT" stop &&
 )
 ```
 
-With local audit the export holds the complete retained audit history of the 1.0.21 instance: the records restored from the backup and the records written after it. With syslog audit, records already delivered are no longer in the export; keep the receiver archive, which holds them, together with the export, which holds only the records still queued and, after `configure syslog`, the earlier local segments. Keep the 1.0.21 instance stopped.
+With local audit the export holds the complete retained audit history of the 1.0.22 instance: the records restored from the backup and the records written after it. With syslog audit, records already delivered are no longer in the export; keep the receiver archive, which holds them, together with the export, which holds only the records still queued and, after `configure syslog`, the earlier local segments. Keep the 1.0.22 instance stopped.
 
-With syslog audit the receiver keeps its configuration and its part archive. The 1.0.20 instance sends the records of its queue again, also those that 1.0.21 already delivered; the persistent record ID identifies each repeated record.
+With syslog audit the receiver keeps its configuration and its part archive. The 1.0.21 instance sends the records of its queue again, also those that 1.0.22 already delivered; the persistent record ID identifies each repeated record.
 
-Then start the 1.0.20 instance with its own Compose file and project and check it with the commands of [Before the upgrade](#before-the-upgrade):
+Then start the 1.0.21 instance with its own Compose file and project and check it with the commands of [Before the upgrade](#before-the-upgrade):
 
 ```sh
 docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" up -d --wait &&
 docker compose -f "$SOURCE_COMPOSE" -p "$SOURCE_PROJECT" ps
 ```
 
-Then check the 1.0.20 instance:
+Then check the 1.0.21 instance:
 
-- **Version and connection.** The commands of [Before the upgrade](#before-the-upgrade) print `1.0.20` and `ready`, and `connection` prints the MCP URL that you noted before the backup.
-- **State and audit.** The 1.0.20 instance resumes the state, CA and token kept for rollback and writes an `instance_start` without an `upgrade` field. With local audit, check the retained backup history and compare `audit pending` with the entries noted before the backup; retention and the audit budget still apply. With syslog audit, queued records can disappear locally after delivery, so verify them and this start in the receiver archive. The records written by 1.0.21 after the backup remain in the saved export and, with syslog audit, the receiver archive.
-- **MCP clients.** If neither the token nor the CA was rotated after the backup, clients keep working with the same credentials and CA file; point a client that uses `$NEW_INSTANCE/netops-ca.pem` back to the `netops-ca.pem` of the 1.0.20 directory before you remove the 1.0.21 directory. Otherwise, before reconnecting to the rollback instance, load its token and export its CA using its own Compose file and project, then update every client. A CA file exported from the upgraded instance after CA rotation does not authenticate the rollback instance.
-- **Role reads.** Repeat the role reads used before the backup, for example the first `helper_status` call, and find their request and response in the audit, before you remove the 1.0.21 instance.
+- **Version and connection.** The commands of [Before the upgrade](#before-the-upgrade) print `1.0.21` and `ready`, and `connection` prints the MCP URL that you noted before the backup.
+- **State and audit.** The 1.0.21 instance resumes the state, CA and token kept for rollback and writes an `instance_start` without an `upgrade` field. With local audit, check the retained backup history and compare `audit pending` with the entries noted before the backup; retention and the audit budget still apply. With syslog audit, queued records can disappear locally after delivery, so verify them and this start in the receiver archive. The records written by 1.0.22 after the backup remain in the saved export and, with syslog audit, the receiver archive.
+- **MCP clients.** If neither the token nor the CA was rotated after the backup, clients keep working with the same credentials and CA file; point a client that uses `$NEW_INSTANCE/netops-ca.pem` back to the `netops-ca.pem` of the 1.0.21 directory before you remove the 1.0.22 directory. Otherwise, before reconnecting to the rollback instance, load its token and export its CA using its own Compose file and project, then update every client. A CA file exported from the upgraded instance after CA rotation does not authenticate the rollback instance.
+- **Role reads.** Repeat the role reads used before the backup, for example the first `helper_status` call, and find their request and response in the audit, before you remove the 1.0.22 instance.
 
-Both instances use the same port: keep the 1.0.21 instance stopped and never run both at once. Remove the 1.0.21 instance and its volume with `docker compose -f "$RESTORED_COMPOSE" -p "$RESTORED_PROJECT" down -v` only after the rollback is verified and the export is kept. If the 1.0.20 instance or its volume was changed, restore the backup as described in [Back up and restore state](#back-up-and-restore-state) with the 1.0.20 release files instead.
+Both instances use the same port: keep the 1.0.22 instance stopped and never run both at once. Remove the 1.0.22 instance and its volume with `docker compose -f "$RESTORED_COMPOSE" -p "$RESTORED_PROJECT" down -v` only after the rollback is verified and the export is kept. If the 1.0.21 instance or its volume was changed, restore the backup as described in [Back up and restore state](#back-up-and-restore-state) with the 1.0.21 release files instead.
 
 ## Auditor operator workflows
 
@@ -1174,7 +1255,7 @@ Each finished finding has a state, defined in the [Auditor MCP tools](../compone
 
 ### Auditor tools and catalogues
 
-The Auditor evaluates configurations against a rule catalog and stores finished findings in a private store. NetOps 1.0.21 includes catalogs for FortiOS (43 rules), FortiSwitch (27), Switch Engine (27), FortiADC (9), Arista EOS (20), Cisco IOS/IOS XE (22 in a shared catalog), Cisco NX-OS (19), Juniper Junos (19), Fabric Engine (24), Ruckus (19) and Linux (28). Use `list_rules` to see the rules of the catalog selected on your instance.
+The Auditor evaluates configurations against a rule catalog and stores finished findings in a private store. NetOps 1.0.22 includes catalogs for FortiOS (43 rules), FortiSwitch (27), Switch Engine (27), FortiADC (9), Arista EOS (20), Cisco IOS/IOS XE (22 in a shared catalog), Cisco NX-OS (19), Juniper Junos (19), Fabric Engine (24), Ruckus (19) and Linux (28). Use `list_rules` to see the rules of the catalog selected on your instance.
 
 Operator commands (the running instance also accepts `auditor run`, `collect` and `status` through `docker compose exec`):
 
@@ -1277,7 +1358,7 @@ Starting the same project with docker compose up -d --wait attaches that retaine
 docker compose down -v
 ~~~
 
-This removes the project's named state volume, including its configuration, CA and keys, token, role data and retained local audit. Restoration then requires the backup. Remove private operator input files, exported certificates and client configuration separately when they are no longer needed. For an additional instance, use its explicit -p project name on every command as described above.
+This removes the project's named state volume, including its configuration, CA and keys, token, role data and retained local audit. Restoration then requires both the backup and its state key. `down -v` leaves `netops-key` beside `compose.yaml`. Remove that directory only after retiring the instance and all its backups. With rootful Docker the generated key file belongs to root. Remove private operator input files, exported certificates and client configuration separately when they are no longer needed. For an additional instance, use its explicit -p project name on every command as described above.
 
 To remove the NetOps image as well, run in the instance directory, before you delete `.env`:
 

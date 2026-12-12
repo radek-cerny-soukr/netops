@@ -141,15 +141,15 @@ def test_the_rib_shows_the_bgp_route_that_lost_to_a_connected_route(monkeypatch)
     assert (rib["state"], rib["total_entries"], rib["selected"], rib["fib"], rib["not_selected"]) == ("ok", 28, 27, 27, 1)
     assert rib["inactive"] == [{
         "prefix": "203.0.113.232/24", "protocol": "bgp", "distance": 200, "gateway": "192.0.2.254",
-        "interface": "HUB-O1", "fib": False, "vrf": "default",
+        "interface": "VPN-T1", "fib": False, "vrf": "default",
         "selected_instead": [{"protocol": "connected", "distance": None, "gateway": None, "interface": "wan1"}] * 2}]
     default = [entry for entry in rib["entries"] if entry["prefix"] == "0.0.0.0/0"]
     assert [(e["gateway"], e["interface"], e["selected"], e["fib"]) for e in default] == [
-        ("203.0.113.249", "wan1", True, True), ("203.0.113.248", "LTE-OP1", True, True),
-        ("203.0.113.247", "LTE-OP2", True, True)]
+        ("203.0.113.249", "wan1", True, True), ("203.0.113.248", "WAN-XX1", True, True),
+        ("203.0.113.247", "WAN-XX2", True, True)]
     tunnel = next(entry for entry in rib["entries"] if entry["prefix"] == "192.0.2.0/24")
     assert (tunnel["protocol"], tunnel["distance"], tunnel["gateway"], tunnel["interface"]) == (
-        "static", 5, "203.0.113.242", "HUB-O1")
+        "static", 5, "203.0.113.242", "VPN-T1")
     assert PASSWORD not in json.dumps(answer)
 
 
@@ -178,7 +178,7 @@ def test_the_60f_rib_has_every_route_selected(monkeypatch):
 
 def test_an_unknown_rib_line_makes_the_database_incomplete(monkeypatch):
     # Mutation of the real gateway-ha capture: the BGP entry in a shape that was not measured.
-    _fake(monkeypatch, FORTIGATE_HA["routing_table_database"].replace("(recursive via HUB-O1", "(unresolved via HUB-O1"))
+    _fake(monkeypatch, FORTIGATE_HA["routing_table_database"].replace("(recursive via VPN-T1", "(unresolved via VPN-T1"))
     rib = _read("routing_table_database")["route_database"]
     assert (rib["state"], rib["unreadable_lines"], rib["not_selected"]) == ("incomplete", 1, 0)
 
@@ -216,7 +216,7 @@ def test_bgp_neighbor_detail_of_every_peer(monkeypatch):
     assert first["address_families"]["IPv4 Unicast"] == {
         "accepted_prefixes": 1, "prefixes_in_rib": 1, "announced_prefixes": 1}
     assert len(first["address_families"]) == 5
-    assert (first["local_address"], first["nexthop_interface"]) == ("192.0.2.1", "HUB-O1")
+    assert (first["local_address"], first["nexthop_interface"]) == ("192.0.2.1", "VPN-T1")
 
 
 def test_bgp_neighbor_detail_of_one_enrolled_peer(monkeypatch):
@@ -296,7 +296,7 @@ def test_the_fortigate_ha_interface_list_keeps_aliases_and_tunnels(monkeypatch):
     _fake(monkeypatch, _interface_reads(FORTIGATE_HA["interface_list"], "gateway-ha"))
     rows = {row["name"]: row for row in _read("interface_list")["interfaces"]["interfaces"]}
     assert (rows["quarantine"]["alias"], rows["quarantine"]["link"]) == ("quarantine.fortilink", "up")
-    assert (rows["HUB-O1"]["role"], rows["HUB-O1"]["mtu"], rows["HUB-O1"]["link"]) == ("point_to_point", 1402, "up")
+    assert (rows["VPN-T1"]["role"], rows["VPN-T1"]["mtu"], rows["VPN-T1"]["link"]) == ("point_to_point", 1402, "up")
     assert rows["wan1"]["alias"] is None
 
 

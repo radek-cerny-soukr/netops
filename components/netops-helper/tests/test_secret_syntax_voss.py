@@ -71,8 +71,7 @@ VALUE = "Kv0ssValueQ1"
     # aaa-shared-secret
     ("radius server host 192.0.2.50 key {v} used-by cli", "radius server host 192.0.2.50 key " + M + " used-by cli"),
     ("tacacs server host 192.0.2.51 key {v} port 49", "tacacs server host 192.0.2.51 key " + M + " port 49"),
-    # a key that reads like a type flag is the value when an option follows it
-    ("radius server host 192.0.2.50 key 7 used-by cli", "radius server host 192.0.2.50 key " + M + " used-by cli"),
+    # a key that reads like a type flag is the value when an option follows it: `key 7 used-by cli` above
     ("radius dynamic-server client 192.0.2.52 secret {v}", "radius dynamic-server client 192.0.2.52 secret " + M),
     # ipsec, psk and fallback
     ("ipsec security-association SA1 esp hmac-sha1 auth-key {v}",

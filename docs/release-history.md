@@ -1,6 +1,10 @@
 # NetOps release history
 
-These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope. Redaction statements in these sections describe the release they belong to. Since 1.0.18 NetOps masks only the values of the [secret classes](security/secret-classes.md) and returns network information; this replaces the earlier promise that everything the 1.0.8 redaction hid stays hidden.
+These summaries and dated verification records describe earlier versions. The source for earlier releases is available in the history of the `main` branch. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope. Redaction statements in these sections describe the release they belong to. Since 1.0.18 NetOps masks only the values of the [secret classes](security/secret-classes.md) and returns network information; this replaces the earlier promise that everything the 1.0.8 redaction hid stays hidden.
+
+## What's new in 1.0.21
+
+NetOps 1.0.21 added the read token, FortiOS DHCP reservation and FortiExtender firmware reads, IPsec updates, private FortiOS archive restore and Switch Engine STPD VLAN bindings. Admin notifications became optional. [Release notes](../release/notes-1.0.21.md)
 
 ## What's new in 1.0.20
 
@@ -77,7 +81,7 @@ See the [1.0.10 release notes](../release/notes-1.0.10.md) and the [changelog](.
 
 ## What's new in 1.0.9
 
-NetOps 1.0.9 follows NetOps 1.0.8. It adds configuration captures and `config_diff` for ExtremeXOS, Cisco and Arista, FortiOS IPv6 route lookup and multi-VDOM reads, NX-OS vPC and EOS/EXOS MLAG views, ExtremeXOS optics and chassis summaries, Wi-Fi AP backhaul correlation and FortiADC schedule-pool triage. The Auditor gains `findings_summary` and collection while NetOps runs; Admin gains `expected_plan_sha256`, `admin_undo_preview`, the measured FortiOS `firewall service custom` profile and ExtremeXOS port admin-state and PoE cycles. Upgrading from 1.0.8 needs no inventory or credential change; only 1.0.8 is accepted as the previous release ([upgrade guide](https://github.com/radek-cerny-soukr/netops/blob/v1.0.9/docs/quickstart-1.0.md#upgrade-from-the-previous-release)).
+NetOps 1.0.9 follows NetOps 1.0.8. It adds configuration captures and `config_diff` for ExtremeXOS, Cisco and Arista, FortiOS IPv6 route lookup and multi-VDOM reads, NX-OS vPC and EOS/EXOS MLAG views, ExtremeXOS optics and chassis summaries, Wi-Fi AP backhaul correlation and FortiADC schedule-pool triage. The Auditor gains `findings_summary` and collection while NetOps runs; Admin gains `expected_plan_sha256`, `admin_undo_preview`, the measured FortiOS `firewall service custom` profile and ExtremeXOS port admin-state and PoE cycles.
 
 - **Configuration captures and `config_diff` on ExtremeXOS, Cisco and Arista.** Configuration captures add narrowly gated ExtremeXOS, Cisco IOS, IOS XE, NX-OS and Arista EOS full views; each requires explicit configuration access, a supported live identity and device permission for the fixed command, and device refusal returns `device-refused`, never an empty snapshot ([identities and account requirements](helper-configuration.md#configuration-captures-on-exos-cisco-and-arista)). `config_diff` compares snapshots on those five platforms with a shortest line edit script (Myers), refuses oversized comparisons with `config_diff_limit_exceeded` and does not compare hidden content (`hidden_lines_compared: false`). FortiOS/FortiADC retain positional comparison.
 - **FortiOS multi-VDOM reads.** Catalogue, normalized-table and routing/VPN/health triage reads verify the session VDOM and context, label `data_scope`, and fail closed on ambiguous identity, context or interface ownership; only the enrolled current VDOM is read. A per-VDOM administrator logged in through an interface of its VDOM reads that VDOM directly once the device proves the login context (verified live on the FortiGate-60F 7.6.8 build3744 on 2026-11-15, source 7bec0b7, 112/112 checks passed). Multi-VDOM `config_read` with `redaction="minimal"` and `triage_flow` remain unsupported ([scope and refusals](helper-configuration.md#fortios-multi-vdom-reads)).
@@ -91,14 +95,14 @@ See the [1.0.9 release notes](../release/notes-1.0.9.md) and the [changelog](../
 
 ## What's new in 1.0.8
 
-NetOps 1.0.8 follows 1.0.7 on the same install, enrollment and audit procedures. It adds two daily-work reads, fixes FortiOS route and VLAN parsing, hardens the Auditor store and the HTTP response readers, and states the minimum requirements and the platforms on which the installation was run. Upgrading from 1.0.7 needs no inventory or credential change ([upgrade guide](https://github.com/radek-cerny-soukr/netops/blob/v1.0.8/docs/quickstart-1.0.md#upgrade-from-the-previous-release)).
+NetOps 1.0.8 follows 1.0.7 on the same install, enrollment and audit procedures. It adds two daily-work reads, fixes FortiOS route and VLAN parsing, hardens the Auditor store and the HTTP response readers, and states the minimum requirements and the platforms on which the installation was run.
 
 - **CDP neighbours.** `switch_read(table="cdp_neighbor")` returns the CDP neighbours of Cisco IOS, IOS XE and NX-OS from the opt-in `cdp_neighbors` query: local port, full Device ID, neighbour port, management IP, platform and capabilities.
 - **Linux tables.** `switch_read` returns interfaces (state, MAC; MTU for one enrolled interface), IP addresses with MAC and default gateway, IPv4 routes, ARP/ND neighbours and the bridge forwarding table of a Linux host, and `locate_endpoint` reads the Linux neighbour and bridge tables. A neighbour is never reported as a switch port: when a Linux host has the endpoint as a neighbour but no matching bridge port, the result stays `incomplete` unless another enrolled switch locates the endpoint.
 - **FortiOS routes and VLANs.** Recursive BGP next hops, summary and Null routes, the route codes of FortiOS 7.6 and 8.0 and VLAN interfaces with `config ipv6` are parsed instead of reported as unparsed.
 - **Tunnel-mode Wi-Fi clients.** A Wi-Fi client of a tunnel-mode SSID (the SSID default) is expected not to be learned on the switches between its access point and controller because its traffic is carried in CAPWAP to the FortiGate; `locate_endpoint` then reports it as not found in the checked data. Use `wifi_clients` or `wifi_triage` to identify the access point, then locate the access point through LLDP or its MAC. In the recorded run the client's MAC was absent from both checked switch FDBs; the cause of that absence was not established.
 - **Stricter HTTP response handling and Auditor store.** The Wi-Fi REST reader (Helper) and the FortiOS REST collector (Auditor) refuse a chunk-size line that is not plain hexadecimal, which the Python 3.14.10 standard library still accepts (CVE-2026-103995); the Auditor checks the type of every expected schema object of a store. Admin `doctor` reads the journal once per request in its local checks.
-- **Requirements and platforms.** [Minimum requirements](https://github.com/radek-cerny-soukr/netops/blob/v1.0.8/README.md#minimum-requirements) and [Supported platforms](https://github.com/radek-cerny-soukr/netops/blob/v1.0.8/README.md#supported-platforms): the quickstart procedure was run on Ubuntu 24.04 and 26.04, on rootless Docker (Ubuntu 24.04, Debian 13) and on Raspberry Pi OS 64-bit.
+- **Requirements and platforms.** The quickstart procedure was run on Ubuntu 24.04 and 26.04, on rootless Docker (Ubuntu 24.04, Debian 13) and on Raspberry Pi OS 64-bit.
 - **Open dependency findings.** Some findings remain in the pinned base image. Depending on the finding, no fixed Python 3.14 release was available, the upstream fix is not yet packaged in Alpine 3.24, or no fix is released at all (the `sqlite3` shell finding). NetOps lists them with written assessments instead of claiming they are gone ([details](../release/notes-1.0.8.md#known-dependency-findings)).
 
 See the [1.0.8 release notes](../release/notes-1.0.8.md) and the [changelog](../CHANGELOG.md). Everything introduced by 1.0.7 (switch and router tables, `locate_endpoint`, Wi-Fi diagnostics, `triage_flow`) remains available and is described below; the 1.0.8 changes to it are listed above.
@@ -153,7 +157,7 @@ Live verification of NetOps 1.0.5 on 2026-11-01: FortiGate 60F with FortiOS 7.6.
 
 ## Earlier MCP client verification
 
-The signed checksum list of the [GitHub release v1.0.15](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.15) covers the client and blind installation reports. The blind installations passed all eight checks on Debian 13 (amd64 and arm64) and Fedora 44 Server (amd64, SELinux enforcing), with rootful Docker Engine 29.10.1 and Compose 5.8.1.
+The signed checksum list for NetOps 1.0.15 covers the client and blind installation reports. The blind installations passed all eight checks on Debian 13 (amd64 and arm64) and Fedora 44 Server (amd64, SELinux enforcing), with rootful Docker Engine 29.10.1 and Compose 5.8.1.
 
 **Tested for NetOps 1.0.15 (2026-12-01)**. Codex CLI 0.172.0 and Claude Code 2.1.333 used the release candidate image on Debian 13.7 with Docker Engine 29.10.1 and Compose 5.8.1.
 
@@ -162,7 +166,7 @@ The signed checksum list of the [GitHub release v1.0.15](https://github.com/rade
 | Codex CLI | 0.172.0 | Linux (Debian 13.7, amd64) | PASS 99/99 |
 | Claude Code | 2.1.333 | Linux (Debian 13.7, amd64) | PASS 99/99 |
 
-The client reports for NetOps 1.0.14 are covered by the signed checksum list of the [GitHub release v1.0.14](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.14).
+The signed checksum list for NetOps 1.0.14 covered the client reports.
 
 **Tested for NetOps 1.0.14 (2026-11-29)**: Codex CLI 0.172.0 and Claude Code 2.1.332, on a release candidate image, before the maintainer signed the release checksum list:
 
@@ -171,7 +175,7 @@ The client reports for NetOps 1.0.14 are covered by the signed checksum list of 
 | Codex CLI | 0.172.0 | Linux (Debian 13 VM, amd64) | PASS 99/99 |
 | Claude Code | 2.1.332 | Linux (Debian 13 VM, amd64) | PASS 99/99 |
 
-**Tested for NetOps 1.0.13 (2026-11-24)**: Codex CLI 0.172.0 and Claude Code 2.1.331, on the release candidate image, before the maintainer signed the release checksum list; the same image was published as the 1.0.13 image (index digest `sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20`). The client reports are among the acceptance reports (`acceptance-*.json`) covered by the signed checksum list of the [GitHub release v1.0.13](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.13); see the [release notes](../release/notes-1.0.13.md#post-release-update-2026-11-24):
+**Tested for NetOps 1.0.13 (2026-11-24)**: Codex CLI 0.172.0 and Claude Code 2.1.331, on the release candidate image, before the maintainer signed the release checksum list; the same image was published as the 1.0.13 image. The client reports are among the acceptance reports (`acceptance-*.json`) covered by the signed checksum list for NetOps 1.0.13; see the [release notes](../release/notes-1.0.13.md#post-release-update-2026-11-24):
 
 | Client | Version | Platform | Result |
 |---|---|---|---|
@@ -194,7 +198,7 @@ Codex CLI 0.171.0 and Claude Code 2.1.330 passed the client acceptance of the Ne
 | Codex CLI | 0.168.0 | Linux (Debian 13, amd64) | Client default (no model override) | PASS: Helper, Auditor and Admin roles, 9 calls matched in the audit, wrong token and missing CA rejected |
 | Claude Code | 2.1.323 | Linux (Ubuntu 24.04.5 LTS, amd64) | claude-haiku-4-5-20251001 | PASS: Helper, Auditor and Admin roles, 9 calls matched in the audit, wrong token and missing CA rejected |
 
-**Tested for NetOps 1.0.7 (2026-11-12)** against the released image `ghcr.io/radek-cerny-soukr/netops@sha256:e04b19091819897e1bb4dec11416253b1dd598c18d5567325583b7e7e5fb8dfc`:
+**Tested for NetOps 1.0.7 (2026-11-12)** against the released image:
 
 | Client | Version | Platform | Model | Result |
 |---|---|---|---|---|
@@ -203,4 +207,4 @@ Codex CLI 0.171.0 and Claude Code 2.1.330 passed the client acceptance of the Ne
 
 In the 1.0.7–1.0.9 runs, each listed client called `helper_status` over MCP with the instance bearer token and CA; its successful request and response were matched in the audit. Negative checks verified rejection of a wrong token and a missing CA.
 
-Tests of NetOps 1.0.1–1.0.6 are documented in the [release history](https://github.com/radek-cerny-soukr/netops/releases); Open WebUI v0.12.3 was last tested with 1.0.1.
+Open WebUI v0.12.3 was last tested with 1.0.1.

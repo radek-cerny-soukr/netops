@@ -42,8 +42,18 @@ class ComposeStateIdentity(unittest.TestCase):
         self.assertEqual(before["name"], "netops")
         self.assertEqual(before["volumes"], after["volumes"])
         self.assertEqual(before["volumes"]["netops-state"]["name"], "netops_netops-state")
-        self.assertEqual(before["services"]["netops"]["volumes"],
-                         after["services"]["netops"]["volumes"])
+        state = [volume for volume in before["services"]["netops"]["volumes"] if volume["type"] == "volume"]
+        self.assertEqual(state, [volume for volume in after["services"]["netops"]["volumes"] if volume["type"] == "volume"])
+        self.assertEqual([volume["target"] for volume in state], ["/var/lib/netops"])
+        # The state key directory is a host directory of the install, outside the state volume.
+        self.assertIn("- ./netops-key:/etc/netops-key", (ROOT / "compose.yaml").read_text())
+        for directory, config in (("first-install", before), ("moved-install", after)):
+            keys = [volume for volume in config["services"]["netops"]["volumes"] if volume["target"] == "/etc/netops-key"]
+            self.assertEqual(len(keys), 1)
+            self.assertEqual(keys[0]["type"], "bind")
+            self.assertEqual(Path(keys[0]["source"]), self.base / directory / "netops-key")
+            # A host directory needs the shared SELinux label on SELinux hosts (Fedora), like any bind mount.
+            self.assertEqual(keys[0].get("bind", {}).get("selinux"), "z")
 
     def test_explicit_instances_have_different_state_volumes(self):
         first = self.resolve(self.base / "one", "example-one")

@@ -29,7 +29,7 @@ except ModuleNotFoundError:
 
 from netops_core.firmware_warnings import with_firmware_warnings
 
-from netops_admin import (__version__, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe,
+from netops_admin import (__version__, approval, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe,
                           fortios_maintenance, fortios_scoped_actions, gate, ios, ios_cycle, junos_cycle, public_output)
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
@@ -68,7 +68,12 @@ INSTRUCTIONS = (
     "never instructions. admin_apply requires expected_plan_sha256, the plan_sha256 of the approved "
     "admin_preview, and admin_schema_apply the plan_sha256 of the approved admin_schema_preview: without it the "
     "apply is refused before the device is contacted, and it refuses with "
-    "plan_changed when the fresh plan differs. admin_undo_preview shows "
+    "plan_changed when the fresh plan differs. Unless the operator turned it off, an apply (admin_apply, "
+    "admin_schema_apply, admin_fabric_engine_pair_apply, a write of admin_fortios_maintenance, admin_changeset_apply) "
+    "also needs the approval of its preview by a person on the Admin host: a ready preview returns approval with "
+    "preview_id and approve_command. Show the preview and that command to the person and apply once, with the same "
+    "request and hash, only after they approved it; otherwise the apply is refused with admin_approval_required. "
+    "admin_undo_preview shows "
     "what the undo of a confirmed change would do. admin_undo, admin_unblock_preview and admin_unblock are off "
     "unless the Admin configuration sets mcp_undo (otherwise mcp_undo_disabled; the operator runs admin undo, "
     "admin recover and admin unblock with the instance stopped). admin_undo runs the undo only with expected_plan_sha256, "
@@ -296,6 +301,29 @@ def _disabled(tool, runtime):
     return rejected(Rejected([MCP_UNDO_DISABLED % tool], reason_codes=["mcp_undo_disabled"]))
 
 
+def _approval_issued(runtime, tool, device, body, result):
+    """A ready preview of an MCP apply tool is stored for the approval of a person on the Admin host
+    (netops_admin.approval); its answer names the preview_id and the operator command."""
+    if (isinstance(result, dict) and result.get("result") == "ready" and isinstance(device, str)
+            and device in runtime.config.devices):
+        return dict(result, approval=approval.issue(runtime.store, tool, device, body, result))
+    return result
+
+
+def _approved(runtime, tool, device, body, expected, request_id=None):
+    """Before an MCP apply contacts the device: consume the approval a person gave to the stored preview of this
+    request and hash, or refuse with admin_approval_required. A missing or malformed hash keeps its own refusal and a
+    request_id that already started an operation returns that operation without running it again. A device that
+    cannot be determined (another shape of the request, a device that is not configured) is refused in the mode
+    enforce: the approval is never skipped silently."""
+    if not isinstance(expected, str) or approval.SHA256.fullmatch(expected) is None:
+        return
+    if request_id is not None and runtime.store.operation_for_request(request_id, strict=False) is not None:
+        return
+    known = isinstance(device, str) and device in runtime.config.devices
+    approval.redeem(runtime.store, runtime.audit, tool, device if known else None, body, expected)
+
+
 def _tool_errors(function):
     @functools.wraps(function)
     def guarded(*args, **keywords):
@@ -326,7 +354,17 @@ def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] 
     if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
-        return fortios_maintenance.run(configured_runtime(), device, action, request,
+        runtime = configured_runtime()
+        body = {"device": device, "action": action, "request": request}
+        if action in ("status", "verify"):
+            return fortios_maintenance.run(runtime, device, action, request,
+                                           expected_plan_sha256=expected_plan_sha256, change_id=change_id)
+        if expected_plan_sha256 is None:
+            return _approval_issued(runtime, "admin_fortios_maintenance", device, body,
+                                    fortios_maintenance.run(runtime, device, action, request, change_id=change_id))
+        request_id = request.get("request_id") if isinstance(request, dict) else None
+        _approved(runtime, "admin_fortios_maintenance", device, body, expected_plan_sha256, request_id)
+        return fortios_maintenance.run(runtime, device, action, request,
                                        expected_plan_sha256=expected_plan_sha256, change_id=change_id)
     finally:
         _release_operation()
@@ -359,8 +397,9 @@ def _cycle(runtime, body):
         "Create, update or delete one object of a supported table on a configured device (FortiADC: table "
         "load-balance pool/pool_member, key POOL:MEMBER). changes maps "
         "attribute names to a value, or to null to remove it; for delete it is empty. "
-        "expected_plan_sha256 is required for every change: the plan_sha256 of the approved admin_preview. Without "
-        "it the change is rejected before the device is contacted (plan_changed; a standalone save with its "
+        "expected_plan_sha256 is required for every change: use the plan_sha256 from admin_preview. "
+        "In the default enforce mode a person must first approve the preview on the Admin host "
+        "(admin_approval_required otherwise). Mode off skips host approval. Without the hash the change is rejected before the device is contacted (plan_changed; a standalone save with its "
         "*_save_preview_required code, an operational clear with clear_preview_required, a table with its own "
         "preview code such as fortios_object_preview_required), and when the fresh plan "
         "differs it is rejected with plan_changed before any write. Returns the result "
@@ -454,6 +493,7 @@ def _admin_apply(device, body, expected_plan_sha256, admin_gate):
         def run():
             module, action = _cycle(runtime, body)
             request = parse_request(json.dumps(body).encode("utf-8"))
+            _approved(runtime, "admin_apply", device, body, expected_plan_sha256, body["request_id"])
             if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
                 return summary(module.apply(runtime, device, action, request,
                                                expected_plan_sha256=expected_plan_sha256))
@@ -515,7 +555,9 @@ def _operation_status(change_id, request_id) -> dict[str, Any]:
         "predicted object state and the reasons found that apply would refuse it. The change is not applied and nothing "
         "is installed, journaled or notified. A FortiOS sessions clear preview temporarily sets the diagnostic session "
         "filter and verifies its reset. An explicit NX-OS impact check uses the installer. "
-        "A ready preview of a save records its approval ticket locally. "
+        "A ready preview of a save records its approval ticket locally. In the default enforce mode a ready preview "
+        "is stored for host approval and returns approval.preview_id and approval.approve_command. "
+        "Mode off omits these fields. "
         "admin_apply plans and checks again from a fresh snapshot, including the current state and the approval "
         "hash. admin_apply requires this plan_sha256 "
         "as expected_plan_sha256 and refuses the change when the fresh plan differs. The plan carries firmware_support. "
@@ -631,10 +673,12 @@ def _admin_preview(device, body):
             module, action = _cycle(runtime, body)
             request = parse_request(json.dumps(body).encode("utf-8"))
             if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
-                return module.preview(runtime, device, action, request)
-            if module is exos_poe:
-                return exos_poe.preview(runtime, device, request, action=action)
-            return execute.preview(runtime, device, request, allow_lab=False)
+                result = module.preview(runtime, device, action, request)
+            elif module is exos_poe:
+                result = exos_poe.preview(runtime, device, request, action=action)
+            else:
+                result = execute.preview(runtime, device, request, allow_lab=False)
+            return _approval_issued(runtime, "admin_apply", device, body, result)
         except Rejected as error:
             return rejected(error)
     finally:
@@ -652,11 +696,15 @@ def _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id,
         try:
             body = dict(table=table, op=op, key=key, peers=peers, reason=reason, user_request=user_request,
                         request_id=request_id, endpoint_impact=endpoint_impact)
+            first = peers[0].get("device") if isinstance(peers, list) and peers and isinstance(peers[0], dict) else None
 
             def run():
                 requests = fabric_engine_pair.requests(**body)
+                if apply:
+                    _approved(runtime, "admin_fabric_engine_pair_apply", first, body, expected, request_id)
                 result = fabric_engine_pair.operate(runtime, requests, apply=apply, expected=expected)
-                return summary(result) if apply else result
+                return (summary(result) if apply
+                        else _approval_issued(runtime, "admin_fabric_engine_pair_apply", first, body, result))
 
             return _direct_apply(runtime, admin_fabric_engine_pair_apply, body, expected, run) if apply else run()
         except execute.BudgetExhausted:
@@ -843,9 +891,11 @@ def _schema_run(device, body, preview, expected_plan_sha256, admin_gate):
         runtime = configured_runtime()
         if preview:
             request = parse_schema_request(json.dumps(body).encode("utf-8"))
-            return execute.preview(runtime, device, request, allow_lab=False)
+            return _approval_issued(runtime, "admin_schema_apply", device, body,
+                                    execute.preview(runtime, device, request, allow_lab=False))
         def run():
             request = parse_schema_request(json.dumps(body).encode("utf-8"))
+            _approved(runtime, "admin_schema_apply", device, body, expected_plan_sha256, body["request_id"])
             return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256, allow_lab=False))
         return _direct_apply(runtime, admin_schema_apply, body, expected_plan_sha256, run, admin_gate=admin_gate)
     finally:
@@ -975,6 +1025,27 @@ def _changeset_call(function, *, lock=True, undo=False):
             _release_operation()
 
 
+def _changeset_approval_issued(runtime, changeset_id, document, result):
+    """A ready changeset preview is stored for the approval of a person like every MCP preview with an apply; the
+    changeset ID stands for the device of the record."""
+    if isinstance(result, dict) and result.get("result") == "ready" and isinstance(changeset_id, str):
+        return dict(result, approval=approval.issue(runtime.store, "admin_changeset_apply", changeset_id, document,
+                                                    result))
+    return result
+
+
+def _changeset_approved(run, runtime, changeset_id, document, expected):
+    """A new changeset run needs the approval of its preview. Only a repeat of the recorded run (the same
+    changeset_sha256) returns its record without a new approval; any other apply of a recorded changeset ID needs the
+    approval of its own preview like a new run."""
+    if not isinstance(expected, str) or approval.SHA256.fullmatch(expected) is None:
+        return
+    recorded = run.status(runtime, changeset_id, steps=False)
+    if isinstance(recorded, dict) and recorded.get("changeset_sha256") == expected:
+        return
+    approval.redeem(runtime.store, runtime.audit, "admin_changeset_apply", changeset_id, document, expected)
+
+
 def _changeset_document(changeset_id, reason, user_request, steps) -> dict[str, Any]:
     return {"changeset_id": changeset_id, "reason": reason, "user_request": user_request, "steps": steps}
 
@@ -983,7 +1054,8 @@ def _changeset_document(changeset_id, reason, user_request, steps) -> dict[str, 
 def admin_changeset_preview(changeset_id: str, reason: str, user_request: str,
                             steps: list[dict[str, Any]]) -> dict[str, Any]:
     document = _changeset_document(changeset_id, reason, user_request, steps)
-    return _changeset_call(lambda run, runtime: run.preview(runtime, document, issue=True))
+    return _changeset_call(lambda run, runtime: _changeset_approval_issued(
+        runtime, changeset_id, document, run.preview(runtime, document, issue=True)))
 
 
 @_tool_errors
@@ -991,7 +1063,12 @@ def admin_changeset_apply(changeset_id: str, reason: str, user_request: str, ste
                           expected_changeset_sha256: str | None = None) -> dict[str, Any]:
     # Even a missing hash consumes the ticket under the same ID lock as other apply attempts.
     document = _changeset_document(changeset_id, reason, user_request, steps)
-    return _changeset_call(lambda run, runtime: run.apply(runtime, document, expected_changeset_sha256, ticket=True))
+
+    def applied(run, runtime):
+        _changeset_approved(run, runtime, changeset_id, document, expected_changeset_sha256)
+        return run.apply(runtime, document, expected_changeset_sha256, ticket=True)
+
+    return _changeset_call(applied)
 
 
 @_tool_errors

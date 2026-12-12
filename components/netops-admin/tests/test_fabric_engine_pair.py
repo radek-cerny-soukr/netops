@@ -581,10 +581,8 @@ def test_smlt_readback_consumes_vist_readback_and_peer_precondition(monkeypatch)
         pair._observe(peer, baseline=True)
 
 
-@pytest.mark.parametrize("mode,automatic_id,timer_seconds", [
-    ("create", False, 300), ("create", True, 300), ("create", False, 60), ("smlt", False, 300),
-])
-def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mode, automatic_id, timer_seconds):
+def mcp_pair_lab(tmp_path, monkeypatch, mode="create", automatic_id=False, timer_seconds=300):
+    """Two enrolled Fabric Engine peers behind the MCP server and the pair request (also test_admin_approval)."""
     lab = Lab(mode, None)
     if automatic_id:
         for snapshots in (lab.before, lab.after, lab.saved):
@@ -628,6 +626,14 @@ def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mod
     if mode == "smlt":
         body.update(table="smlt", op="update", key="63", endpoint_impact="63", user_request="Remove SMLT",
                     peers=[dict(device=name, changes={"configured": "no"}) for name in names])
+    return lab, runtime, body, names
+
+
+@pytest.mark.parametrize("mode,automatic_id,timer_seconds", [
+    ("create", False, 300), ("create", True, 300), ("create", False, 60), ("smlt", False, 300),
+])
+def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mode, automatic_id, timer_seconds):
+    lab, runtime, body, names = mcp_pair_lab(tmp_path, monkeypatch, mode, automatic_id, timer_seconds)
     single = {key: value for key, value in body.items() if key != "peers"} | body["peers"][0]
     assert mcp_server.admin_preview(**single)["reason_codes"] == ["fabric_engine_pair_required"]
     if timer_seconds == 60:
@@ -637,7 +643,7 @@ def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mod
         assert lab.events == []
         return
     if mode == "create":
-        wrong = dict(body, peers=[body["peers"][0], dict(device=names[1], changes=change | {
+        wrong = dict(body, peers=[body["peers"][0], dict(device=names[1], changes=body["peers"][1]["changes"] | {
             "peer-system-id": "02ff.0000.0030"})])
         assert mcp_server.admin_fabric_engine_pair_preview(**wrong)["reason_codes"] == ["fabric_engine_peer_identity"]
     assert lab.events == []

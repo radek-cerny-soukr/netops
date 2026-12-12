@@ -124,6 +124,14 @@ def failure(run, credential=None, remote_path=PATH, **kwargs):
     return caught.value
 
 
+@pytest.fixture(scope="module")
+def default_run():
+    """One default call, shared by the tests that only inspect how the client was started."""
+    run = FakeRun()
+    call(run)
+    return run
+
+
 def options_of(call_argv):
     return [call_argv[index] for index in range(len(call_argv)) if call_argv[index - 1] == "-o"]
 
@@ -144,9 +152,8 @@ def test_the_client_call_is_the_hardened_one_of_the_ssh_transport():
     assert run.known_hosts == HOST_KEY_LINE + "\n"
 
 
-def test_the_batch_is_never_a_file_and_never_more_than_one_command():
-    run = FakeRun()
-    call(run)
+def test_the_batch_is_never_a_file_and_never_more_than_one_command(default_run):
+    run = default_run
     assert "-b" not in run.argv()
     assert run.batch() == b'ls -ln "/safe/log"\n'
     assert run.batch().count(b"\n") == 1
@@ -335,9 +342,8 @@ def test_a_credential_of_another_kind_is_refused_before_the_client():
     assert run.calls == []
 
 
-def test_the_default_timeout_is_the_one_of_this_module():
-    run = FakeRun()
-    call(run)
+def test_the_default_timeout_is_the_one_of_this_module(default_run):
+    run = default_run
     assert run.calls[-1]["kwargs"]["timeout"] == DEFAULT_TIMEOUT_SECONDS
 
 
@@ -574,9 +580,8 @@ def test_chatter_without_the_connection_line_is_still_a_refusal():
     assert "could not list the path" in str(error)
 
 
-def test_the_client_keeps_the_log_level_that_prints_a_failed_negotiation():
-    run = FakeRun()
-    call(run)
+def test_the_client_keeps_the_log_level_that_prints_a_failed_negotiation(default_run):
+    run = default_run
     assert not any(option.startswith("LogLevel=") for option in options_of(run.argv()))
     assert "-q" not in run.argv()
 

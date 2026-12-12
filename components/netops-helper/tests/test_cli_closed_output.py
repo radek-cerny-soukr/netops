@@ -9,37 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from netops_helper import proxy
-
-
-def _cli(monkeypatch, tmp_path, failure):
-    stopped = []
-    monkeypatch.setattr(proxy.sys, "argv", ["netops-helper-proxy"])
-    monkeypatch.setattr(proxy.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"request\n")))
-    monkeypatch.setattr(proxy.legacy_configuration, "legacy_configuration_detail", lambda path: None)
-    monkeypatch.setattr(proxy.Proxy, "_load_runner", lambda self: {"credential": "owned", "host": "runner.example.invalid", "port": 22, "host_key_fingerprint": "owned-pin"})
-    monkeypatch.setattr(proxy.Proxy, "_vault", lambda self, names: {})
-    monkeypatch.setattr(proxy.Proxy, "_credential", lambda self, vault, name: SimpleNamespace(kind="ssh-key"))
-    monkeypatch.setattr(proxy.Proxy, "_session_secrets", lambda *args: ())
-    monkeypatch.setattr(proxy, "_private_directory", lambda: str(tmp_path / "owned"))
-    monkeypatch.setattr(proxy.hostkey, "scan", lambda *args: "owned-key")
-    monkeypatch.setattr(proxy.hostkey, "known_hosts_file", lambda *args: "owned-known-hosts")
-
-    class Controller:
-        def __init__(self, *args):
-            pass
-
-        def start(self):
-            return True
-
-        def forward(self, line):
-            raise failure
-
-        def stop(self):
-            stopped.append(True)
-            return 0
-
-    monkeypatch.setattr(proxy, "_SessionController", Controller)
-    return stopped
+from support import child_bytecode
+from support.closed_output_cli import cli as _cli
 
 
 def test_closed_cli_output_quiets_final_flush_and_stops(monkeypatch, tmp_path):
@@ -62,18 +33,23 @@ def test_other_output_errors_remain_visible(monkeypatch, tmp_path):
     assert refused.value is failure
 
 
-def test_cli_shutdown_with_closed_owned_pipe_has_no_traceback(tmp_path):
+def test_cli_shutdown_with_closed_owned_pipe_has_no_traceback(tmp_path, tmp_path_factory):
+    # The child imports only the proxy and the pytest-free helper (no pytest, no run of this file), and gets
+    # the parent's bytecode, so it does not compile the proxy and its imports again inside the deadline.
     script = "\n".join((
-        "import io, runpy, sys, pytest",
+        "import io, sys",
         "from pathlib import Path",
-        "helpers = runpy.run_path(sys.argv[1])",
-        "helpers['_cli'](pytest.MonkeyPatch(), Path(sys.argv[2]), BrokenPipeError())",
+        "sys.path.insert(0, sys.argv[1])",
+        "from support.closed_output_cli import Patch, cli",
+        "from netops_helper import proxy",
+        "cli(Patch(), Path(sys.argv[2]), BrokenPipeError())",
         "sys.stdout = io.TextIOWrapper(io.BufferedWriter(io.FileIO(1, 'w', closefd=False)))",
         "sys.stdout.write('buffered output')",
-        "raise SystemExit(helpers['proxy'].main())",
+        "raise SystemExit(proxy.main())",
     ))
     child = subprocess.Popen(
-        [sys.executable, "-B", "-c", script, str(Path(__file__).resolve()), str(tmp_path)],
+        [sys.executable, "-B", *child_bytecode.flags(tmp_path_factory.getbasetemp()), "-c", script,
+         str(Path(__file__).resolve().parent), str(tmp_path)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         env={**os.environ, "PYTHONPATH": os.pathsep.join((
             str(Path(__file__).resolve().parents[1] / "src"),

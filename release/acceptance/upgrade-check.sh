@@ -21,7 +21,9 @@ URL=https://$SERVER_NAME:$PORT/mcp
 TARGET=linux-a.example.invalid
 
 umask 077
-mkdir -p "$WORK/from" "$WORK/to" "$WORK/secret" "$OUT" || exit 2
+# netops-key: the state key directory of NetOps 1.0.22 and later beside compose.yaml (created by the operator, so the
+# scratch directory stays removable); an older compose.yaml does not mount it.
+mkdir -p "$WORK/from/netops-key" "$WORK/to/netops-key" "$WORK/secret" "$OUT" || exit 2
 cp "$FROM_COMPOSE" "$WORK/from/compose.yaml" && cp "$TO_COMPOSE" "$WORK/to/compose.yaml" || exit 2
 for side in from to; do
   image=$FROM_IMAGE; [ "$side" = to ] && image=$TO_IMAGE
@@ -145,6 +147,7 @@ second_start_to() {
   dc_to logs --no-color > "$WORK/to-logs.txt" 2>&1 &&
   dc_to stop &&
   state_manifest dc_to "$TO_QUICKSTART" "$WORK/m2.json" &&
+  dc_to run --rm -T --entrypoint python netops -B - headers --root /var/lib/netops < "$HERE/verify_state.py" > "$WORK/to-headers.json" &&
   dc_to run --rm -T --entrypoint tar netops -C /var/lib/netops -cf - gateway/config.json gateway/audit < /dev/null > "$WORK/after-gw.tar"
 }
 

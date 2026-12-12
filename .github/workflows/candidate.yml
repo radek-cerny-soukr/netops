@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.21-candidate
+      - release/1.0.22-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.21
+  VERSION: 1.0.22
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
@@ -106,7 +106,7 @@ jobs:
             --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true" \
             --metadata-file "$RUNNER_TEMP/metadata.json" .
           mkdir -p out
           python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/metadata.json" > "out/digest-$ARCH.txt"
@@ -172,8 +172,8 @@ jobs:
           retention-days: 30
 
   unit-arm64:
-    # The installed product unit tests on the pushed arm64 image (amd64: unit job of ci.yml),
-    # beside index and runtime. Same shards and the same run block as the unit job of ci.yml.
+    # The installed product unit tests in the test image built on the pushed arm64 image (amd64: unit job of
+    # ci.yml), beside index and runtime. Same shards and the same run blocks as the unit job of ci.yml.
     needs: build
     runs-on: ubuntu-24.04-arm
     env:
@@ -187,9 +187,10 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
-        # The estimates of the ci.yml unit shards times 0.94, the arm64/amd64 ratio of the unit test
-        # steps of the 1.0.18 candidate 3 (1874/1994 s); timeout max(5, ceil(2.0 x estimate)) minutes
-        # (job_estimate_seconds(), UNIT_TIMEOUT_FACTOR). A manual run of a tree without parts
+        # Multiply the ci.yml unit shard estimates in seconds by 1874/1994 (about 0.94) for arm64.
+        # This ratio comes from the arm64 and amd64 unit test steps of 1.0.18 candidate 3.
+        # unit_timeouts() in release/tests/test_unit_shards.py computes max(5, ceil(2.0 x seconds / 60))
+        # minutes from those estimates. A manual run of a tree without parts
         # (SPLIT_MODULES in release/unit_shards.py) keeps the whole redaction corpus in shard 1.
         include:
           - shard: 1
@@ -227,7 +228,7 @@ jobs:
         run: bash "$CI_TOOLS"/release/describe_runner.sh
 
       # release/unit_shards.py uses the standard library only; like the arm64 runtime job, this job uses
-      # the python3 of the runner image (the tests themselves run inside the pushed product image)
+      # the python3 of the runner image (the tests themselves run inside the test image on the pushed product image)
       - name: Pull the pushed arm64 image by digest
         env:
           # outputs of the build job, not its image artifact: only the digest is needed, never the saved tar
@@ -243,12 +244,31 @@ jobs:
           test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$CONFIG"
           docker image inspect --format '{{.Id}}' "$ref" > "$RUNNER_TEMP/netops-ci-unit.iid"
 
+      - name: Build the unit test image on top of the tested product image
+        env:
+          PRODUCT: ${{ env.IMAGE }}@${{ needs.build.outputs.digest_arm64 }}
+        run: |
+          set -euo pipefail
+          product="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
+          [[ "$product" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect -f '{{.Id}}' "$PRODUCT")" = "$product"
+          # the test stage of the Dockerfile (tests/v1 in /opt/netops/tests) on the tested product image, never a rebuild of it
+          docker build --target test --build-context "runtime=docker-image://$PRODUCT" --iidfile "$RUNNER_TEMP/netops-ci-test.iid" .
+          ref="$(cat "$RUNNER_TEMP/netops-ci-test.iid")"
+          [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
+          # the test image starts with every layer of the product image: the tests run the tested product unchanged
+          docker image inspect -f '{{join .RootFS.Layers "\n"}}' "$product" > "$RUNNER_TEMP/product-layers"
+          docker image inspect -f '{{join .RootFS.Layers "\n"}}' "$ref" > "$RUNNER_TEMP/test-layers"
+          test -s "$RUNNER_TEMP/product-layers"
+          test "$(wc -l < "$RUNNER_TEMP/test-layers")" -gt "$(wc -l < "$RUNNER_TEMP/product-layers")"
+          test "$(head -n "$(wc -l < "$RUNNER_TEMP/product-layers")" "$RUNNER_TEMP/test-layers")" = "$(cat "$RUNNER_TEMP/product-layers")"
+
       - name: Run the installed product unit tests
         env:
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          ref="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
+          ref="$(cat "$RUNNER_TEMP/netops-ci-test.iid")"
           [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
           export ref
           mkdir -p test-logs/unit
@@ -319,6 +339,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # build provenance of the image index (Sigstore certificate of this workflow, GitHub attestation store)
+      id-token: write
+      attestations: write
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -376,6 +399,14 @@ jobs:
             cat "out/release/netops-$VERSION-SHA256SUMS"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest the build provenance of the image index
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          # the index that env.example of the release pins; the attestation binds it to this run and commit
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.index_digest }}
+          push-to-registry: false
 
       - name: Keep the candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

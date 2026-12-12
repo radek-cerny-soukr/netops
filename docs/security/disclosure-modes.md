@@ -2,7 +2,7 @@
 
 NetOps 1.0.20 adds the security mode `disclosure`. It decides how much device text the MCP client, and so the language model behind it, receives from Helper and Auditor reads. The values are `strict` (the default) and `standard` (the disclosure of 1.0.19). Admin is not projected; see [Admin](#admin).
 
-- `standard` returns the text of the standard redaction without the strict projection: device output with the values of the [secret classes](secret-classes.md) masked. It keeps the wider disclosure level of 1.0.19 and includes the redaction corrections and response fields of this release.
+- `standard` returns the text of the standard redaction without the strict projection: device output with the values of the [secret classes](secret-classes.md) masked. It keeps the wider disclosure level of 1.0.19 and includes the redaction corrections and response fields of this release. In Helper output, `<REDACTED>` marks a value removed by Helper and `[REDACTED]` can mark one removed by the product rules, for example after a Unicode space following `secret`.
 - `strict` projects the standard text with the allowlists of NetOps 1.0.17 as the basis. Lines, values and sections that the allowlist does not verify become markers. Some reads are projected partially: a configuration query keeps what the grammar of its platform verifies, and a log keeps record headers and the messages of selected events. Reads that quote no verified state (`opaque`) are masked whole.
 
 1.0.17 is the basis of the projection, not an upper bound on what `strict` shows and not a promise of the same output: `802.1-tlvs` and `802.3-tlvs` are visible although 1.0.17 hid them (see [FortiOS and FortiADC](#fortios-and-fortiadc)), and markers can differ from those of 1.0.17.

@@ -116,7 +116,10 @@ def fake_ap(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("line_ending", ["\r\n", "\n"], ids=["crlf", "lf"])
-def test_replay_every_observed_read_and_the_logout_through_core_pty(fake_ap, line_ending):
+def test_replay_every_observed_read_and_the_logout_through_core_pty(fake_ap, line_ending, monkeypatch):
+    # The fake AP answers each of the ~60 commands in one write; the 0.12 s settle time after each reply only slows
+    # the replay down, so it is shortened here (every command, line ending and assertion stays).
+    monkeypatch.setattr(transport, "_QUIET", 0.02)
     commands = list(COMMANDS)
     assert commands[0] == ruckus_zoneflex.VERSION
     assert commands[43] == "get mgmt"  # End of the original Core capture.
@@ -235,7 +238,7 @@ def test_doctor_keeps_identity_when_the_read_probe_stops_responding(fake_ap):
         (ruckus_zoneflex.VERSION, COMMANDS[ruckus_zoneflex.VERSION]),
         (ruckus_zoneflex.READ_PROBE, None),
     ], logout=False)
-    report = transport.doctor(device, credential, idle_timeout_seconds=1.5)
+    report = transport.doctor(device, credential, idle_timeout_seconds=0.7)
     assert report.reachable and report.authenticated and not report.read_capable
     assert report.failure == "idle_timeout"
     assert report.identity.model == "7055"

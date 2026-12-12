@@ -13,6 +13,23 @@ from pathlib import Path
 
 PROTOCOL = "2025-06-18"
 UNCHANGED = ("gateway/ca.pem", "gateway/ca.key", "gateway/server.key", "gateway/token")
+# NetOps 1.0.22 encrypts private state files at rest. Its first start after an upgrade from 1.0.21 replaces
+# the plain CA keys, token files and role vaults by encrypted files with the same owner and mode and adds the key
+# identifier record; the CA certificate and the server key stay byte-identical. Later upgrades find them encrypted
+# and keep every file of UNCHANGED byte-identical again.
+SEALING_RELEASE = (1, 0, 22)
+SEALING_UNCHANGED = ("gateway/ca.pem", "gateway/server.key")
+SEALING_CHANGED = ("gateway/ca.key", "gateway/token")
+SEALED_MAGIC = b"NETOPS-SEALED\x00\x01"
+SEALED = "NETOPS-SEALED"
+TOKEN_RECORD = "netops-token/2"
+TOKEN_PREFIX = b'{"format":"netops-token/2"'
+TOKEN_FILES = ("gateway/token", "gateway/token-read")
+STATE_KEY_RECORD = "gateway/state-key.json"
+GATEWAY_UID = 51000
+HEADERS = "to-headers.json"
+SEALED_FILE = re.compile(r"gateway/(?:retired-ca-[^/]+/)?ca\.key|gateway/token(?:-read)?"
+                         r"|(?:helper|admin|auditor)/vault\.json|auditor/delegated/[^/.][^/]*/vault\.json")
 MAY_CHANGE = {"gateway/instance.lock", "gateway/server.pem", "gateway/config.json",
               "gateway/audit/rejections.json", "helper/operations.jsonl", "admin/operations.jsonl"}
 DYNAMIC_KEYS = {"time", "timestamp", "now", "uptime", "uptime_seconds", "started", "started_at",
@@ -167,7 +184,52 @@ def tool_payload(reply, product):
     return {"isError": is_error, "content": strip_dynamic(content, product)}
 
 
-def diff_manifest(old, new, may_change, *, upgrade=None):
+def release(version):
+    if not isinstance(version, str):
+        return None
+    match = re.fullmatch(r"([0-9]+[.][0-9]+[.][0-9]+)(?:-[0-9A-Za-z.-]+)?(?:[+][0-9A-Za-z.-]+)?", version)
+    return tuple(map(int, match[1].split("."))) if match else None
+
+
+def seals_state(transition):
+    """True for an upgrade from a release with plain private files to 1.0.22 or later."""
+    old, new = (release(version) for version in transition)
+    return old is not None and new is not None and old < SEALING_RELEASE <= new
+
+
+def expected_header(path):
+    return TOKEN_RECORD if path in TOKEN_FILES else SEALED
+
+
+def header_kind(raw):
+    """The at-rest format of a private file, never any of its content."""
+    if raw.startswith(SEALED_MAGIC):
+        return SEALED
+    if raw.startswith(TOKEN_PREFIX):
+        return TOKEN_RECORD
+    return "plain"
+
+
+def state_headers(root):
+    """At-rest formats of the files that 1.0.22 encrypts (run inside the container on the state volume)."""
+    base = Path(root)
+    found = {}
+    for path in sorted(base.rglob("*")):
+        name = path.relative_to(base).as_posix()
+        if SEALED_FILE.fullmatch(name) and path.is_file() and not path.is_symlink():
+            with path.open("rb") as stream:
+                found[name] = header_kind(stream.read(len(TOKEN_PREFIX)))
+    return found
+
+
+def unsealed(manifest, headers):
+    """Private files of an upgraded 1.0.22 state that are not stored in their encrypted format."""
+    return sorted(path for path in manifest if SEALED_FILE.fullmatch(path)
+                  and headers.get(path) != expected_header(path))
+
+
+def diff_manifest(old, new, may_change, *, upgrade=None, sealed=None):
+    """Differences of two state manifests; sealed (the at-rest formats of the new state) permits the encryption."""
     problems = []
     for path in sorted(set(old) | set(new)):
         audit = path.startswith("gateway/audit/") and path.endswith(".jsonl")
@@ -179,12 +241,18 @@ def diff_manifest(old, new, may_change, *, upgrade=None):
                 # st_nlink == 1 for every regular file, so a digest means a single-link regular file.
                 if new[path][:4] != [51001, 51001, 0o600, 32] or new[path][4] is None:
                     problems.append("unsafe private file " + path)
+            elif sealed is not None and path == STATE_KEY_RECORD:
+                if new[path][:3] != [GATEWAY_UID, GATEWAY_UID, 0o600] or new[path][4] is None:
+                    problems.append("unsafe private file " + path)
             elif not audit:
                 problems.append("new " + path)
         elif old[path] == new[path]:
             continue
         elif old[path][:3] != new[path][:3]:
             problems.append("owner/mode " + (path or "."))
+        elif sealed is not None and SEALED_FILE.fullmatch(path):
+            if sealed.get(path) != expected_header(path):
+                problems.append("not encrypted " + path)
         elif not (audit or path in may_change):
             problems.append("changed " + path)
     return problems
@@ -530,10 +598,25 @@ def report(args):
     check("restore-manifest-identical", src.exists() and restored.exists() and src.read_bytes() == restored.read_bytes() and len(m0) > 5,
           "%d paths" % len(m0))
 
-    same = [p for p in UNCHANGED if p in m0 and m0.get(p) == m1.get(p) == m2.get(p)]
+    transition = env["FROM_VERSION"], env["TO_VERSION"]
+    sealing = seals_state(transition)
+    headers = (load(HEADERS) or {}) if sealing else None
+    unchanged = SEALING_UNCHANGED if sealing else UNCHANGED
+    same = [p for p in unchanged if p in m0 and m0.get(p) == m1.get(p) == m2.get(p)]
     ca_same = read("to-ca.pem") == read("from-ca.pem") != ""
-    check("CA-key-token-unchanged", len(same) == len(UNCHANGED) and ca_same,
-          "identical %d/%d (%s), CA output identical=%s" % (len(same), len(UNCHANGED), ",".join(same), ca_same))
+    detail = "identical %d/%d (%s), CA output identical=%s" % (len(same), len(unchanged), ",".join(same), ca_same)
+    ok = len(same) == len(unchanged) and ca_same
+    if sealing:
+        # Encrypted at rest instead of byte-identical: same owner and mode, unchanged by the second start, and the
+        # original token still authenticates over TLS verified with the original CA (to-mcp.json of second_start_to).
+        sealed = [p for p in SEALING_CHANGED if p in m0 and p in m1 and m0[p][:3] == m1[p][:3]
+                  and m1.get(p) == m2.get(p) and headers.get(p) == expected_header(p)]
+        access = ((load("to-mcp.json") or {}).get("probes") or {}).get("token") == 200
+        ok = ok and len(sealed) == len(SEALING_CHANGED) and access
+        detail += "; encrypted at rest %d/%d (%s), original token with original CA %s" % (
+            len(sealed), len(SEALING_CHANGED), ",".join("%s %s" % (p, expected_header(p)) for p in sealed),
+            "accepted" if access else "refused")
+    check("CA-key-token-unchanged", ok, detail)
 
     before, after = (tar_members(w / "backup.tar") if (w / "backup.tar").exists() else {}), \
         (tar_members(w / "after-gw.tar") if (w / "after-gw.tar").exists() else {})
@@ -545,8 +628,9 @@ def report(args):
     except (KeyError, ValueError) as error:
         check("configuration-unchanged", False, "%s: %s" % (type(error).__name__, error))
 
-    transition = env["FROM_VERSION"], env["TO_VERSION"]
-    problems = diff_manifest(m0, m1, MAY_CHANGE, upgrade=transition) if m0 and m1 else ["manifest missing"]
+    problems = diff_manifest(m0, m1, MAY_CHANGE, upgrade=transition, sealed=headers) if m0 and m1 else ["manifest missing"]
+    if sealing and m1:
+        problems += ["not encrypted " + p for p in unsealed(m1, headers) if "not encrypted " + p not in problems]
     roles = sorted(p for p in m0 if p.split("/")[0] in ("helper", "auditor", "admin") and m0[p][4] is not None)
     populated = all(any(p.startswith(role + "/") for p in roles) for role in ("helper", "auditor", "admin"))
     check("role-data-unchanged", not problems and populated,
@@ -662,12 +746,17 @@ def main():
     p.add_argument("--token-file", required=True)
     p.add_argument("--target", required=True)
     p.add_argument("--out", required=True)
+    p = sub.add_parser("headers")
+    p.add_argument("--root", required=True)
     p = sub.add_parser("report")
     p.add_argument("--work", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--secret", action="append", default=[])
     p.add_argument("--api-changes")
     args = parser.parse_args()
+    if args.cmd == "headers":
+        print(json.dumps(state_headers(args.root), sort_keys=True))
+        return 0
     return mcp(args) if args.cmd == "mcp" else report(args)
 
 

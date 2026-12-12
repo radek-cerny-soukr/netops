@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from collections import deque
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -83,6 +84,19 @@ def run(values, flow=FLOW, sessions="not_run", refused=None):
 
 def ids(items):
     return [item["id"] for item in items]
+
+
+@pytest.fixture(scope="module")
+def _scenario_cache():
+    return {}
+
+
+@pytest.fixture
+def no_session_result(_scenario_cache):
+    """The result of `run(outputs(), sessions=NONE)`, computed once per module (first user's fixtures), copied."""
+    if "result" not in _scenario_cache:
+        _scenario_cache["result"] = run(outputs(), sessions=NONE)[0]
+    return copy.deepcopy(_scenario_cache["result"])
 
 
 # ---- input checks -------------------------------------------------------------------------------------------------
@@ -308,8 +322,8 @@ def test_allowed_flow_with_a_session_reads_the_documented_calls_and_reports_the_
         assert finding["sources"] and all(s["content_sha256"] for s in finding["sources"])
 
 
-def test_allowed_flow_without_a_session_is_allowed_no_session_only_after_a_complete_read():
-    result, _, _ = run(outputs(), sessions=NONE)
+def test_allowed_flow_without_a_session_is_allowed_no_session_only_after_a_complete_read(no_session_result):
+    result = no_session_result
     assert result["verdict"] == "allowed_no_session" and result["chain"]["session"]["matching"] == 0
     assert result["chain"]["nat"] == {"state": "unknown", "translations": []}
     assert ids(result["findings"]) == ["F-FLOW-POLICY-ACCEPT"]
@@ -504,8 +518,8 @@ def test_untested_identity_runs_the_lookup_without_a_warning(status):
     assert "FortiGate-80F 8.0.2 build0251" in result["firmware_support"]["tested_versions"]
 
 
-def test_tested_identity_has_no_warning():
-    result, _, _ = run(outputs(), sessions=NONE)
+def test_tested_identity_has_no_warning(no_session_result):
+    result = no_session_result
     assert result["firmware_support"]["status"] == "tested" and "warnings" not in result
 
 

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import httpx
 
 from history_support import eos, exos, fortigate, history  # noqa: F401
-from netops import gateway, ipc, worker
+from netops import access_tokens, gateway, ipc, state_seal, worker
 from netops.files import write_private
 from netops_core.disclosure_strict import strict_layer
 from netops_helper import endpoint_worker, engine, proxy, strict_tools, wifi_rest
@@ -38,7 +38,7 @@ def test_helper_registry_through_mcp(tmp_path, monkeypatch, history):
     role = state / "helper"
     role.mkdir(parents=True)
     (state / "gateway").mkdir()
-    write_private(state / "gateway/token", TOKEN.encode())
+    write_private(state / "gateway/token", access_tokens.record(TOKEN, os.urandom(state_seal.KEY_BYTES)))
     monkeypatch.setitem(worker.UIDS, "helper", os.geteuid())
     monkeypatch.setitem(worker.UIDS, "gateway", os.geteuid())
     monkeypatch.setattr(worker, "TARGET_LOCK_ROLES", frozenset())

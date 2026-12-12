@@ -53,7 +53,8 @@ def workflow_run_block(workflow, name):
 class WorkflowCalls(unittest.TestCase):
     def test_ci_and_candidate_use_only_the_existing_sha_pinned_actions(self):
         allowed = {"checkout", "setup-python", "upload-artifact", "download-artifact"}
-        for workflow in ("ci.yml", "candidate.yml"):
+        # actions/attest records build provenance only in the candidate index job and the release signing workflow
+        for workflow, extra in (("ci.yml", set()), ("candidate.yml", {"attest"}), ("release.yml", {"attest"})):
             with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
                 text = stream.read()
             self.assertNotRegex(text, r"(?m)^\s*pull_request_target\b")
@@ -61,7 +62,16 @@ class WorkflowCalls(unittest.TestCase):
                 match = re.fullmatch(r"actions/([a-z-]+)@[0-9a-f]{40}", action)
                 with self.subTest(workflow=workflow, action=action):
                     self.assertIsNotNone(match)
-                    self.assertIn(match[1], allowed)
+                    self.assertIn(match[1], allowed | extra)
+        # one pin per action across the workflows, as for the other actions of the repository
+        pins = {}
+        for workflow in ("ci.yml", "candidate.yml", "release.yml", "codeql.yml", "cve-daily.yml"):
+            for name, sha, comment in re.findall(r"(?m)^\s*uses:\s*(actions/[a-z-]+)@([0-9a-f]{40}) # (v\S+)$", workflow_text(workflow)):
+                pins.setdefault(name, set()).add((sha, comment))
+        for name, found in pins.items():
+            with self.subTest(action=name):
+                self.assertEqual(len(found), 1, found)
+        self.assertEqual(pins["actions/attest"], {("1e69f48acb82d1966a394da916b4c1698aa569d6", "v4.2.2")})
 
     def test_candidate_jobs_and_their_needs(self):
         jobs = workflow_jobs("candidate.yml")
@@ -102,9 +112,13 @@ class WorkflowCalls(unittest.TestCase):
         jobs = workflow_jobs("candidate.yml")
         writers = {job for job, body in jobs.items() if re.search(r"(?m)^ +[a-z-]+: write$", body)}
         self.assertEqual(writers, {"build", "index"})
-        for job in ("build", "index"):
-            with self.subTest(job=job):
-                self.assertIn("    permissions:\n      contents: read\n      packages: write\n", jobs[job])
+        grants = {job: re.findall(r"(?m)^      ([a-z-]+): (read|write)$", jobs[job].split("    permissions:\n", 1)[1].split("\n    steps:", 1)[0])
+                  for job in ("build", "index")}
+        self.assertEqual(grants["build"], [("contents", "read"), ("packages", "write")])
+        # the index job alone also signs the build provenance of the image index with the OIDC identity of the run
+        self.assertEqual(grants["index"], [("contents", "read"), ("packages", "write"), ("id-token", "write"),
+                                           ("attestations", "write")])
+        self.assertNotIn("id-token", text.replace(jobs["index"], ""))
         self.assertIn("    permissions:\n      contents: read\n", jobs["unit-arm64"])
         # the pushed arm64 image is pulled from the public package without a login, like in the runtime job
         self.assertNotIn("packages:", jobs["unit-arm64"])
@@ -228,6 +242,17 @@ sudo() { return 0; }
         # the report expects one result per tooling item
         report = workflow_jobs("ci.yml")["report"]
         self.assertIn("          TOOLING_ITEMS: %s\n" % " ".join(item for _, item in rows), report)
+
+    def test_ci_checks_admin_golden_metadata_once_in_root_tooling(self):
+        jobs = workflow_jobs("ci.yml")
+        command = "        run: python -B scripts/golden_meta.py --check\n"
+        self.assertEqual(workflow_text("ci.yml").count(command), 1)
+        self.assertIn(
+            "      - name: Check Admin golden fixture metadata\n"
+            "        if: ${{ matrix.item == 'root' && (github.event_name != 'workflow_dispatch' || "
+            "hashFiles('scripts/golden_meta.py') != '') }}\n" + command,
+            jobs["tooling"],
+        )
 
     def test_the_engine_container_keeps_its_memory_and_tmpfs_limits(self):
         # the engine regression now runs outside GitHub Actions; the shared container runner keeps its limits
@@ -434,6 +459,144 @@ sudo() { return 0; }
         # no step writing or uploading a result runs for push or pull_request
         self.assertEqual(text.count(MANUAL), 4)
         self.assertEqual(len(re.findall(r"(?m)^        if: \$\{\{ success\(\) \}\}$", text)), 0)
+
+
+def workflow_steps(workflow, job):
+    """{step name: step text} of a job, in order."""
+    body = workflow_jobs(workflow)[job].split("    steps:\n", 1)[1]
+    return {re.match(r"name: (.+)\n", step)[1]: step for step in re.split(r"(?m)^      - (?=name: )", body)[1:]}
+
+
+class ReleaseSigningWorkflow(unittest.TestCase):
+    IDENTITY = "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+    ISSUER = "https://token.actions.githubusercontent.com"
+
+    def test_runs_only_on_release_tags_and_a_manual_run_without_secrets(self):
+        text = workflow_text("release.yml")
+        self.assertIn('\non:\n  push:\n    tags:\n      - "v1.0.*"\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\n', text)
+        self.assertNotRegex(text, r"(?m)^\s*(pull_request|pull_request_target|schedule|branches):")
+        self.assertNotIn("secrets.", text)
+        self.assertNotIn("environment:", text)
+        self.assertIn("  group: release-${{ github.ref }}\n  cancel-in-progress: false\n", text)
+        jobs = workflow_jobs("release.yml")
+        self.assertEqual(list(jobs), ["sign"])
+        grants = re.findall(r"(?m)^      ([a-z-]+): (read|write)$", jobs["sign"].split("    permissions:\n", 1)[1].split("\n    steps:", 1)[0])
+        self.assertEqual(grants, [("actions", "read"), ("attestations", "write"), ("contents", "write"), ("id-token", "write")])
+        steps = workflow_steps("release.yml", "sign")
+        self.assertIn("          persist-credentials: false\n", steps["Check out source"])
+        self.assertIn("timeout-minutes: 15", jobs["sign"])
+
+    def test_signs_only_after_every_check_and_never_replaces_a_bundle(self):
+        steps = list(workflow_steps("release.yml", "sign"))
+        order = ["Identify the release tag", "Collect the draft release of the tag", "Check the release manifest against the tag",
+                 "Check the candidate run and CI of the commit", "Collect the candidate files of the candidate run",
+                 "Collect the amd64 acceptance reports of the candidate run", "Collect the arm64 acceptance reports of the candidate run",
+                 "Check the draft against the candidate run", "Install verified cosign", "Run the signing gates on the draft assets",
+                 "Sign the checksum list with the identity of this workflow", "Attest the build provenance of the release assets",
+                 "Keep the signed checksum list and its bundle", "Upload the bundle to the draft release"]
+        self.assertEqual([name for name in steps if name in order], order)
+        text = workflow_steps("release.yml", "sign")
+        # no step may continue after a failure: every check stops the job
+        self.assertNotIn("continue-on-error", workflow_text("release.yml"))
+        self.assertNotRegex(workflow_text("release.yml"), r"(?m)^        if: ")
+        draft = text["Collect the draft release of the tag"]
+        self.assertLess(draft.index("release_signing.py draft"), draft.index("gh release download"))
+        gates = text["Run the signing gates on the draft assets"]
+        self.assertIn('python3 -B release/report_gate.py --acceptance "$RUNNER_TEMP/signing/assets"', gates)
+        self.assertRegex(gates.replace("\\\n", " "), r"pwsh -NoProfile -NonInteractive -File release/sign/netops-release-sign\.ps1 "
+                         r"-CandidateDir \"\$RUNNER_TEMP/signing/assets\" +-SourceDir \"\$GITHUB_WORKSPACE\" -Cosign \S+ -CheckOnly\n")
+        for name in ("Collect the candidate files of the candidate run", "Collect the amd64 acceptance reports of the candidate run",
+                     "Collect the arm64 acceptance reports of the candidate run"):
+            with self.subTest(step=name):
+                self.assertIn("          run-id: ${{ steps.manifest.outputs.run_id }}\n", text[name])
+                self.assertIn("          repository: ${{ github.repository }}\n", text[name])
+        self.assertIn("          name: release-candidate\n", text["Collect the candidate files of the candidate run"])
+        sign = text["Sign the checksum list with the identity of this workflow"]
+        self.assertIn('"$RUNNER_TEMP/tools/cosign" sign-blob --yes --bundle "$sums.sigstore.json" "$sums"', sign)
+        self.assertIn('--certificate-identity "%s"' % self.IDENTITY, sign)
+        self.assertIn('--certificate-oidc-issuer "$OIDC_ISSUER" "$sums"', sign)
+        self.assertIn("  OIDC_ISSUER: %s\n" % self.ISSUER, workflow_text("release.yml"))
+        self.assertNotIn("--key", sign)
+        self.assertNotIn("fulcio-auth-flow", sign)
+        attest = text["Attest the build provenance of the release assets"]
+        self.assertIn("subject-checksums: ${{ runner.temp }}/signing/signed/netops-${{ steps.tag.outputs.version }}-SHA256SUMS\n", attest)
+        upload = text["Upload the bundle to the draft release"]
+        self.assertIn('gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP/signing/signed/netops-$VERSION-SHA256SUMS.sigstore.json"', upload)
+        self.assertNotIn("--clobber", workflow_text("release.yml"))
+        self.assertIn("          name: release-signature-${{ github.run_attempt }}\n", text["Keep the signed checksum list and its bundle"])
+
+    def test_cosign_is_the_verified_release_of_the_quickstart(self):
+        text = workflow_text("release.yml")
+        version = re.search(r"(?m)^  COSIGN_VERSION: ([0-9.]+)$", text)[1]
+        self.assertRegex(text, r"(?m)^  COSIGN_SHA256: [0-9a-f]{64}$")
+        with open(os.path.join(ROOT, "docs", "quickstart-1.0.md"), encoding="utf-8") as stream:
+            self.assertIn("COSIGN_VERSION=%s &&" % version, stream.read())
+        install = workflow_steps("release.yml", "sign")["Install verified cosign"]
+        self.assertIn('https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64', install)
+        self.assertIn('echo "$COSIGN_SHA256  $RUNNER_TEMP/tools/cosign" | sha256sum -c -', install)
+        self.assertLess(install.index("sha256sum -c"), install.index("chmod 0755"))
+        self.assertIn("    runs-on: ubuntu-24.04\n", workflow_jobs("release.yml")["sign"])
+
+    def test_documented_identity_is_the_identity_the_workflow_verifies(self):
+        sys.path.insert(0, os.path.join(ROOT, "release"))
+        import release_addendum
+        repository = "radek-cerny-soukr/netops"
+        expected = self.IDENTITY.replace("$GITHUB_REPOSITORY", repository).replace("$GITHUB_REF", "refs/tags/v%s")
+        self.assertEqual(release_addendum.WORKFLOW_IDENTITY, expected)
+        self.assertEqual(release_addendum.WORKFLOW_ISSUER, self.ISSUER)
+        with open(os.path.join(ROOT, "docs", "quickstart-1.0.md"), encoding="utf-8") as stream:
+            quickstart = stream.read()
+        commands = re.findall(r"--certificate-identity (\S+) \\\n  --certificate-oidc-issuer (\S+) netops-([0-9.]+)-SHA256SUMS", quickstart)
+        self.assertEqual(len(commands), 3)
+        for identity, issuer, version in commands:
+            self.assertEqual((identity, issuer), (expected % version, self.ISSUER))
+        with open(os.path.join(ROOT, "release", "TESTING-KIT.md"), encoding="utf-8") as stream:
+            self.assertIn("--certificate-identity %s \\\n  --certificate-oidc-issuer %s netops-<VERSION>-SHA256SUMS"
+                          % (expected % "<VERSION>", self.ISSUER), stream.read())
+        # the candidate attests the image index that env.example pins; the documented check names that workflow
+        self.assertIn("--signer-workflow %s/.github/workflows/candidate.yml" % repository, quickstart)
+        self.assertIn("--signer-workflow %s/.github/workflows/release.yml --source-ref refs/tags/v" % repository, quickstart)
+
+    def test_candidate_attests_the_image_index(self):
+        index = workflow_steps("candidate.yml", "index")
+        names = list(index)
+        step = index["Attest the build provenance of the image index"]
+        self.assertEqual(names.index("Attest the build provenance of the image index"),
+                         names.index("Create the multi-architecture index and the candidate manifest") + 1)
+        self.assertIn("          subject-name: ${{ env.IMAGE }}\n", step)
+        self.assertIn("          subject-digest: ${{ steps.manifest.outputs.index_digest }}\n", step)
+        self.assertIn("          push-to-registry: false\n", step)
+        others = [job for job, body in workflow_jobs("candidate.yml").items() if "actions/attest@" in body]
+        self.assertEqual(others, ["index"])
+
+    def run_tag_step(self, ref, version="1.0.22", tamper_sha=False):
+        block = workflow_run_block("release.yml", "Identify the release tag")
+        with tempfile.TemporaryDirectory() as work:
+            os.makedirs(os.path.join(work, ".github", "workflows"))
+            with open(os.path.join(work, ".github", "workflows", "candidate.yml"), "w", encoding="utf-8") as stream:
+                stream.write("env:\n  VERSION: %s\n" % version)
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", work]
+            subprocess.run(git[:1] + ["init", "-q", work], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "t"], check=True)
+            sha = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            output = os.path.join(work, "output")
+            env = dict(os.environ, GITHUB_REF=ref, GITHUB_SHA="0" * 40 if tamper_sha else sha, GITHUB_OUTPUT=output)
+            run = subprocess.run(["bash", "-e", "-c", block], cwd=work, env=env, capture_output=True, text=True, timeout=30)
+            written = open(output, encoding="utf-8").read() if os.path.exists(output) else ""
+            return run, written
+
+    def test_tag_step_accepts_only_the_release_tag_of_the_built_version(self):
+        run, written = self.run_tag_step("refs/tags/v1.0.22")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(written, "version=1.0.22\ntag=v1.0.22\n")
+        for ref, kwargs in (("refs/heads/release/1.0.22-candidate", {}), ("refs/heads/main", {}), ("refs/tags/v1.0.22-rc1", {}),
+                            ("refs/tags/v1.0.022", {}), ("refs/tags/v1.1.0", {}), ("refs/tags/v1.0.23", {}),
+                            ("refs/tags/v1.0.22", {"tamper_sha": True}), ("refs/tags/v1.0.2", {"version": "1.0.22"})):
+            with self.subTest(ref=ref, **kwargs):
+                run, written = self.run_tag_step(ref, **kwargs)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(written, "")
 
 
 if __name__ == "__main__":

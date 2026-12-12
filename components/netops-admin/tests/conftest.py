@@ -47,6 +47,16 @@ def admin_gate_warn_unless_set(monkeypatch):
     monkeypatch.setitem(gate._FALLBACK, "input", gate.Input(document=dict(WARN_MODES)))
 
 
+@pytest.fixture(autouse=True)
+def approval_off_unless_set(monkeypatch):
+    """A test that sets no approval mode runs as 1.0.21 did (an MCP apply binds only the plan_sha256 of its preview);
+    the approval tests set the production default (enforce) themselves (test_admin_approval.py). Production without
+    an approval mode file applies enforce."""
+    from netops_admin import approval
+
+    monkeypatch.setattr(approval, "DEFAULT", approval.OFF)
+
+
 @pytest.fixture
 def watch_export_status(monkeypatch):
     """Keep the simulated export status fresh before each operation on a wired device."""
@@ -73,6 +83,69 @@ def watch_export_status(monkeypatch):
         exports[str(export)] = export
 
     return watch
+
+
+# Modules that change what load_profiles() reads or checks (profile files, parse_profile, the registries it
+# validates against) or that test its errors: they always use the uncached loader.
+REAL_PROFILE_LOADING = frozenset({
+    "test_admin_gate", "test_areg_slots", "test_exos_aaa", "test_exos_port_admin_poe",
+    "test_exos_switch_port_controls", "test_fabric_engine_mcp_workflows", "test_fabric_engine_profiles",
+    "test_firewall_policy", "test_firewall_service_custom", "test_fortios_admin_trusthost", "test_fortios_ntp",
+    "test_fortios_oneshot", "test_fortios_tables_registry", "test_request_and_profiles",
+})
+
+
+# Tests that run exactly as before this cache (not to be touched by test speed-ups): the whole module
+# test_except_branches_execute and test_af7b_ports::test_recovery_journal_boundaries.
+UNTOUCHED_MODULES = frozenset({"test_except_branches_execute"})
+UNTOUCHED_TESTS = frozenset({("test_af7b_ports", "test_recovery_journal_boundaries")})
+
+
+def profiles_cached_in(module_name, test_name):
+    """True when the test with this function name (without parameters) in this test module gets the cached
+    load_profiles() of profiles_loaded_once."""
+    module = module_name.rpartition(".")[2]
+    return not (module in REAL_PROFILE_LOADING or module in UNTOUCHED_MODULES
+                or (module, test_name) in UNTOUCHED_TESTS)
+
+
+@pytest.fixture(autouse=True)
+def profiles_loaded_once(request, monkeypatch):
+    """The packaged profiles are read and checked by the real load_profiles() at the first call of a test; every
+    later call in the same test gets a copy of that result instead of parsing all profile files again (they do not
+    change during a test). Every netops_admin module
+    that imported the function by name is covered; a test that patches load_profiles itself still wins. Modules in
+    REAL_PROFILE_LOADING and the untouched tests keep the uncached loader."""
+    if not profiles_cached_in(request.module.__name__, request.node.originalname):
+        yield
+        return
+    import sys
+
+    from netops_admin import profiles
+
+    original = profiles.load_profiles
+    loaded = []
+
+    def load_profiles():
+        if not loaded:
+            loaded.append(original())
+        return dict(loaded[0])
+
+    initial = sys.modules.copy()
+    for name, module in initial.items():
+        if (name == "netops_admin" or name.startswith("netops_admin.")) and \
+                getattr(module, "load_profiles", None) is original:
+            monkeypatch.setattr(module, "load_profiles", load_profiles)
+
+    yield
+
+    # A module first imported by this test can bind the wrapper via "from ... import load_profiles".
+    # It was absent from the monkeypatch list, so restore just that binding at teardown.
+    for name in sys.modules.keys() - initial.keys():
+        if name.startswith("netops_admin."):
+            module = sys.modules.get(name)
+            if getattr(module, "load_profiles", None) is load_profiles:
+                module.load_profiles = original
 
 
 import importlib.util as _sandbox_import  # noqa: E402

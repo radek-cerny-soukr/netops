@@ -1,0 +1,35 @@
+{
+  "schema": "netops-acceptance-blind-install/2",
+  "candidate_commit": "4db6677d45b40f48712345fdb72a6c62b612f583",
+  "candidate_image": "sha256:8126b4e40d9ca59705b6781f990812f1b824ab4d113df0e49fdebc35d3d8fc21",
+  "version": "1.0.21",
+  "rehearsal": false,
+  "protocol_sha256": "26c702939d211d52c41b52cc57bbf371c4c4f3744a7cf70833f65535ac4fe674",
+  "host": {"os": "Debian GNU/Linux", "os_version": "13", "architecture": "arm64", "docker_mode": "rootful", "docker_version": "29.10.2"},
+  "step3": {
+    "branch": "docker-group",
+    "rc": 0,
+    "new_session": {
+      "tty": {"rc": 0, "docker_group": true, "server_version": "29.10.2"},
+      "no_tty": {"rc": 0, "docker_group": true, "server_version": "29.10.2"}
+    }
+  },
+  "step5": {"branch": "files-handed", "signature": "test", "rc": 0, "release_rc": 1},
+  "step6": {"branch": "same-host", "rc": 0},
+  "compose": {"state": "running", "health": "healthy"},
+  "healthz": {"http_code": 200, "body": {"status": "ok", "version": "1.0.21", "uptime_s": 27, "audit": {"writable": true, "queue_pending": 0, "oldest_pending_s": 0.0, "syslog_delivery_errors": 0}, "roles": {"helper": "running", "auditor": "running", "admin": "running"}, "admin_devices": "not_available"}},
+  "digest_check": {"method": "manifest-descriptor", "expected": "sha256:706020397022ac6a6c86ab29a6f555dbc60a2e65db2b69cdc427d1b2e612f5c4", "running": "sha256:706020397022ac6a6c86ab29a6f555dbc60a2e65db2b69cdc427d1b2e612f5c4", "result": "MATCH"},
+  "selftest": {"status": "PASS", "passed": 4, "failed": 0, "tools_listed": 66, "tools_expected": 66},
+  "checks": [
+    {"check": "cosign-verify-blob", "status": "PASS", "rc": 0},
+    {"check": "sha256sum-check", "status": "PASS", "rc": 0},
+    {"check": "container-healthy", "status": "PASS", "rc": 0},
+    {"check": "health-ready", "status": "PASS", "rc": 0},
+    {"check": "version-is-candidate", "status": "PASS", "rc": 0},
+    {"check": "unauthenticated-401", "status": "PASS", "rc": 0},
+    {"check": "mcp-tools-list", "status": "PASS", "rc": 0},
+    {"check": "audit-without-token", "status": "PASS", "rc": 0}
+  ],
+  "overall": "PASS",
+  "signature_scope": "Only the TEST signature of the kit was verified; the release signature cannot be verified before publication."
+}

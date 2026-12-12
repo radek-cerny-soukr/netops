@@ -401,7 +401,7 @@ def test_seen_bytes_add_up_over_two_timeouts(terminal):
     terminal.send("operator")
     time.sleep(0.3)
     with pytest.raises(SessionError) as second:
-        terminal.expect(["never"], 1.0)
+        terminal.expect(["never"], 0.6)
     assert first.value.transcript_bytes > 0
     assert second.value.transcript_bytes > 0
     assert terminal.seen_bytes == first.value.transcript_bytes + second.value.transcript_bytes
@@ -410,11 +410,11 @@ def test_seen_bytes_add_up_over_two_timeouts(terminal):
 
 
 def test_seen_bytes_add_up_over_a_timeout_and_the_end_of_the_session():
-    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 20, rest=1.5)))
+    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 20, rest=1.0)))
     try:
         handle.expect(["READY"], 10.0)
         with pytest.raises(SessionError) as first:
-            handle.expect(["never"], 1.0)
+            handle.expect(["never"], 0.6)
         with pytest.raises(SessionError) as second:
             handle.expect(["never"], 10.0)
         assert first.value.transcript_bytes == 10
@@ -427,11 +427,11 @@ def test_seen_bytes_add_up_over_a_timeout_and_the_end_of_the_session():
 
 
 def test_seen_bytes_add_up_over_a_timeout_and_an_overflow():
-    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 100, rest=1.5, linger=5.0)), capture_max_bytes=50)
+    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 100, rest=1.0, linger=5.0)), capture_max_bytes=50)
     try:
         handle.expect(["READY"], 10.0)
         with pytest.raises(SessionError) as first:
-            handle.expect(["never"], 1.0)
+            handle.expect(["never"], 0.6)
         with pytest.raises(SessionError) as second:
             handle.expect(["never"], 10.0)
         assert first.value.transcript_bytes == 10

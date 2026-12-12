@@ -7,9 +7,12 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from netops import __version__, cli, operator, health
+from netops import access_tokens, __version__, cli, operator, health
 from netops.diagnostics import OPERATION_SUFFIX, operation_error
 from netops.state import OperatorAccessError, StateCompatibilityError, read_state_settings
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 CANARY = "SYNTHETIC-PRIVATE-OS-DETAIL"
 FAILURE = "Operation failed; inspect private state and audit before retrying"
@@ -18,8 +21,8 @@ PERMISSION = "NetOps could not access required files; check ownership and permis
 
 class CliOperationScope(unittest.TestCase):
     cases = (
-        (["token", "show"], cli, "read_private"),
-        (["token", "rotate"], cli, "write_private"),
+        (["token", "show"], access_tokens, "read_private"),
+        (["token", "rotate"], access_tokens, "write_private"),
         (["ca", "export"], cli, "read_private"),
         (["ca", "rotate"], operator, "acquire_state"),
         (["connection"], cli, "read_private"),

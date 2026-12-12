@@ -8,7 +8,8 @@ import json
 import re
 from typing import Iterable
 import bisect
-from netops.redaction import PASSPHRASE_ASSIGNMENT, PVE_TOKEN, json_envelope
+from netops.redaction import (COMMON_CANDIDATE, COMMON_SECRET_FORMS, FORMAT_CONTROL, PASSPHRASE_ASSIGNMENT, PVE_TOKEN,
+                              common_secret_form_spans, json_envelope)
 from netops.redaction_spans import Marked, mask, dumps
 from netops import redaction_spans as _spans
 from netops_core import credential_attributes
@@ -562,6 +563,17 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
         output = _mask_log_values(output, _LOG_LINUX_OPTIONS)
     output = _mask_log_values(output, _LOG_AUTHFAIL_COMMUNITY, _LOG_BAD_COMMUNITY,
                               _LOG_HTTP_AUTHORIZATION, *_LOG_WEBHOOK_PATHS, _LOG_HTTP_QUERY, _LOG_CREDENTIAL)
+    # `secret <value>`, the SNMP community in CLI syntax and tokens of a known shape (the rules of the product
+    # redaction, which a device log bypasses: device_logs.strip_log_output), from the positions that the product
+    # redaction computes (netops.redaction.common_secret_form_spans), applied as netops.redaction.mask_common_secret_forms
+    # applies them (redaction_spans.edits, not the tracked edits of this module).
+    if COMMON_CANDIDATE.search(output) is not None:
+        for pattern in COMMON_SECRET_FORMS:
+            changes = [(start, end, output[start:end] if low is None
+                        else output[start:low] + "<REDACTED>" + output[high:end])
+                       for start, end, low, high in common_secret_form_spans(output, pattern)]
+            if changes:
+                output = _spans.edits(output, changes)
     return redact_log_secrets(output, secrets)
 
 
@@ -1002,8 +1014,10 @@ C0_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f]")
 
 
 def strip_terminal_controls(value: str) -> str:
-    """Drop terminal escape sequences and C0 controls except newline and tab."""
-    return sub(C0_CONTROL, "", sub(ANSI_CONTROL, "", value))
+    """Drop terminal escape sequences, C0 controls except newline and tab and the Unicode format characters
+    (``netops.redaction.FORMAT_CONTROL``: bidi controls, zero-width characters), so none of them hides a label from a
+    rule or reorders the text for a reader."""
+    return sub(FORMAT_CONTROL, "", sub(C0_CONTROL, "", sub(ANSI_CONTROL, "", value)))
 
 
 

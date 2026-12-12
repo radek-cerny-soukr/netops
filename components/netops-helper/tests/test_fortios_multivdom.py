@@ -284,6 +284,7 @@ def test_a_read_only_profile_refuses_diagnose_with_unknown_action_only():
 
 
 def test_a_multi_vdom_read_runs_inside_the_verified_context_and_names_its_vdom(device):
+    # Also: a global account with `config vdom` never sends the login probe (exact `sent`, single status exec).
     replay = device("512-A-root-arp")
     result = engine.ssh_read(fortigate("arp_table"), "fortinet", "arp_table", None, 0, 16000)
     assert result["ok"] is True, result
@@ -1178,13 +1179,6 @@ def test_a_global_account_without_config_vdom_stays_unverified(device):
     assert replay.sent == ["config vdom", "get system status", "get system arp"]
     physical = engine.ssh_read(fortigate("physical_interfaces"), "fortinet", "physical_interfaces", None, 0, 16000)
     assert physical["error_code"] == "vdom_context_unverified"
-
-
-def test_a_global_account_with_config_vdom_never_sends_the_login_probe(device):
-    replay = device("512-A-root-arp")
-    result = engine.ssh_read(fortigate("arp_table"), "fortinet", "arp_table", None, 0, 16000)
-    assert result["ok"] is True and result["vdom_index"] == 0
-    assert replay.sent == ["config vdom", "edit root", "get system arp", "end"]
 
 
 def test_triage_health_of_a_per_vdom_administrator_names_the_new_code_for_every_global_part(device):

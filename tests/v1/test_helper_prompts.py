@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from netops import gateway, __version__
+from state_key_support import gateway_token
 from netops.files import write_private
 
 
@@ -17,7 +18,7 @@ class HelperPrompts(unittest.IsolatedAsyncioTestCase):
             directory = state / 'gateway'
             directory.mkdir(mode=0o700)
             token = 'synthetic-gateway-token-for-public-test-only-12345'
-            write_private(directory / 'token', token.encode())
+            write_private(directory / 'token', gateway_token(token))
             write_private(directory / 'config.json', json.dumps({'version': 1, 'product_version': __version__, 'audit': {'mode': 'local'}}).encode())
             with patch.object(gateway, 'STATE', state), patch.object(gateway, 'startup_rpc', AsyncMock(return_value={'tools': []})), patch.object(gateway, 'rpc', AsyncMock()) as rpc:
                 app = await gateway.application({'audit': {'mode': 'local'}}, roles, [])

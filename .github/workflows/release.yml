@@ -1,0 +1,201 @@
+name: Release signing
+
+# The push of a release tag v1.0.N signs the checksum list of the draft release of that tag with the identity of this
+# workflow (keyless Sigstore) and attests the build provenance of the release assets. The release process creates
+# the draft and pushes the tag only after the acceptance; this job repeats the signing gate on the draft itself.
+# A manual run on the tag repeats the signing after a failed run; on any other ref it refuses.
+on:
+  push:
+    tags:
+      - "v1.0.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  COSIGN_VERSION: 3.1.4
+  # SHA-256 of cosign-linux-amd64 in cosign_checksums.txt of the official cosign v3.1.4 release
+  COSIGN_SHA256: 424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+  OIDC_ISSUER: https://token.actions.githubusercontent.com
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    # Estimate 5 min: downloads, the two signing gates and one signature
+    timeout-minutes: 15
+    permissions:
+      # the artifacts of the candidate run named by the release manifest
+      actions: read
+      attestations: write
+      # a draft release is visible only with write access; the job uploads the bundle to the draft
+      contents: write
+      # the OIDC token of this workflow is the signing identity
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
+
+      - name: Identify the release tag
+        id: tag
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/v(1\.0\.(0|[1-9][0-9]*))$ ]]; then
+            echo "Signing runs only on a release tag v1.0.N, not on $GITHUB_REF" >&2
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # the tag names the version the candidate workflow of the same tree built
+          grep -qxF "  VERSION: $version" .github/workflows/candidate.yml
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.15.2
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: 3.15.2
+
+      - name: Install locked SBOM validation tooling
+        run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
+
+      - name: Collect the draft release of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/signing/assets"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/signing/releases.json"
+          python3 -B release/release_signing.py draft --releases "$RUNNER_TEMP/signing/releases.json" --tag "$TAG"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/signing/assets"
+
+      - name: Check the release manifest against the tag
+        id: manifest
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -B release/release_signing.py manifest --assets "$RUNNER_TEMP/signing/assets" --version "$VERSION" \
+            --commit "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/signing/manifest.out"
+          grep -Eqx 'run_id=[1-9][0-9]*' "$RUNNER_TEMP/signing/manifest.out"
+          cat "$RUNNER_TEMP/signing/manifest.out" >> "$GITHUB_OUTPUT"
+
+      - name: Check the candidate run and CI of the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.manifest.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/signing/candidate-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=success&per_page=100" \
+            > "$RUNNER_TEMP/signing/ci-runs.json"
+          python3 -B release/release_signing.py runs --run "$RUNNER_TEMP/signing/candidate-run.json" \
+            --ci-runs "$RUNNER_TEMP/signing/ci-runs.json" --run-id "$RUN_ID" --commit "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY"
+
+      - name: Collect the candidate files of the candidate run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/signing/candidate
+          run-id: ${{ steps.manifest.outputs.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+
+      - name: Collect the amd64 acceptance reports of the candidate run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: acceptance-actions-amd64
+          path: ${{ runner.temp }}/signing/actions-amd64
+          run-id: ${{ steps.manifest.outputs.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+
+      - name: Collect the arm64 acceptance reports of the candidate run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: acceptance-actions-arm64
+          path: ${{ runner.temp }}/signing/actions-arm64
+          run-id: ${{ steps.manifest.outputs.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+
+      - name: Check the draft against the candidate run
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -B release/release_signing.py match --assets "$RUNNER_TEMP/signing/assets" --version "$VERSION" \
+            --candidate "$RUNNER_TEMP/signing/candidate/release" \
+            --actions "$RUNNER_TEMP/signing/actions-amd64" --actions "$RUNNER_TEMP/signing/actions-arm64"
+
+      - name: Install verified cosign
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 300 \
+            --connect-timeout 20 --max-time 120 -o "$RUNNER_TEMP/tools/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/tools/cosign" | sha256sum -c -
+          chmod 0755 "$RUNNER_TEMP/tools/cosign"
+          "$RUNNER_TEMP/tools/cosign" version
+
+      - name: Run the signing gates on the draft assets
+        run: |
+          set -euo pipefail
+          # the report gate and the signing tool of the release process, the tool only as the gate (-CheckOnly)
+          python3 -B release/report_gate.py --acceptance "$RUNNER_TEMP/signing/assets"
+          pwsh -NoProfile -NonInteractive -File release/sign/netops-release-sign.ps1 -CandidateDir "$RUNNER_TEMP/signing/assets" \
+            -SourceDir "$GITHUB_WORKSPACE" -Cosign "$RUNNER_TEMP/tools/cosign" -CheckOnly
+
+      - name: Sign the checksum list with the identity of this workflow
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          sums="netops-$VERSION-SHA256SUMS"
+          mkdir -p "$RUNNER_TEMP/signing/signed"
+          cp "$RUNNER_TEMP/signing/assets/$sums" "$RUNNER_TEMP/signing/signed/$sums"
+          cd "$RUNNER_TEMP/signing/signed"
+          "$RUNNER_TEMP/tools/cosign" sign-blob --yes --bundle "$sums.sigstore.json" "$sums"
+          # the identity users verify, as in step 5 of the quickstart
+          "$RUNNER_TEMP/tools/cosign" verify-blob --bundle "$sums.sigstore.json" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" "$sums"
+          cmp "$sums" "$RUNNER_TEMP/signing/assets/$sums"
+
+      - name: Attest the build provenance of the release assets
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          # every asset listed in the signed checksum list
+          subject-checksums: ${{ runner.temp }}/signing/signed/netops-${{ steps.tag.outputs.version }}-SHA256SUMS
+
+      - name: Keep the signed checksum list and its bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signature-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signing/signed/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload the bundle to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          # never replaces an asset: a bundle already in the draft fails the upload
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP/signing/signed/netops-$VERSION-SHA256SUMS.sigstore.json"

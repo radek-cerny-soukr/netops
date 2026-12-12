@@ -58,6 +58,9 @@ def test_both_gates_pass_on_a_normal_change(tmp_path):
     assert record["result"] == "confirmed"
     assert steps(record).index("audit_passed") < steps(record).index("check_identity_passed") \
         < steps(record).index("confirm_start")
+    # each step is stamped with its time (merged from test_execute_notify_and_budget, same scenario)
+    assert all(sorted(step) == ["at", "detail", "step"] for step in record["steps"])
+    assert all(step["at"].endswith("Z") and step["at"][4] == "-" and step["at"][10] == "T" for step in record["steps"])
 
 
 def test_new_audit_finding_reverts(tmp_path, monkeypatch):

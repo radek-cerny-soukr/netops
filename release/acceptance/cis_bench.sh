@@ -65,7 +65,7 @@ run smoke-selftest grep -q '"check":"selftest","status":"PASS"' "$OUT/smoke.json
 run image-id sudo docker image inspect --format '{{.Id}}' "$IMAGE" > "$OUT/cis-image-id.txt"
 run image-id-lines test "$(wc -l < "$OUT/cis-image-id.txt")" -eq 1
 run image-id-format grep -Ex 'sha256:[0-9a-f]{64}' "$OUT/cis-image-id.txt" > /dev/null
-run mkdir-instance mkdir "$instance"
+run mkdir-instance mkdir -m 0700 "$instance" "$instance/netops-key"
 created=1
 run copy-profile cp "$BUNDLE/compose.yaml" "$instance/compose.yaml"
 run copy-env cp "$BUNDLE/env.example" "$instance/.env"

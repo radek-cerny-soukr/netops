@@ -1,8 +1,8 @@
 Routing table for VRF=default(0)
 Routing entry for 0.0.0.0/0
   Known via "static", distance 1, metric 0, best
-  * vrf default(0) 203.0.113.61, via LTE-OP1, origin 2
-  * vrf default(0) 203.0.113.73, via LTE-OP2, origin 2
+  * vrf default(0) 203.0.113.61, via WAN-XX1, origin 2
+  * vrf default(0) 203.0.113.73, via WAN-XX2, origin 2
 
 
 

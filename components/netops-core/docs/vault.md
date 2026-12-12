@@ -12,6 +12,8 @@ not repeated.
 
 ## The file itself
 
+NetOps encrypts each role vault at rest with AES-256-GCM (header `NETOPS-SEALED`) using a key derived from the [state key](../../../docs/architecture-1.0.md#state-encryption) outside the volume. A standalone vault supplied to a role CLI can be plain JSON with mode 0600 or 0400.
+
 Before the document is parsed, the file is opened once, with `O_NOFOLLOW` and without blocking, and
 everything is judged on that open descriptor (`fstat`), never on the path:
 
@@ -27,9 +29,7 @@ the substituted link to obtain credentials.
 | the hard links | the file must have exactly one name; a second hard link is refused, naming the count |
 | the file mode | must be `0600` or `0400`; any other mode is refused, naming the mode that was found and the two that are accepted |
 
-The document is then read from the same descriptor, no further than `VAULT_MAX_BYTES` (1 MiB,
-1048576 bytes) plus one byte; a longer file is refused as `larger than 1048576 bytes` before anything
-is parsed. Because nothing is looked up by name a second time, a file that replaces the vault path
+The document is then read from the same descriptor, allowing for the header, nonce and authentication tag of a sealed file. The JSON after decryption or a plain JSON input must fit in `VAULT_MAX_BYTES` (1 MiB, 1048576 bytes). Because nothing is looked up by name a second time, a file that replaces the vault path
 before the open is the one that is judged, and the replacement of a file after it was opened is never
 read: the opened file then has no name left (0 hard links) and is refused as well.
 

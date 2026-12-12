@@ -19,3 +19,9 @@ python3 -B release/sbom_gate.py SBOM.cdx.json --image IMAGE --digest sha256:DIGE
 ```
 
 The CLI exits nonzero on invalid input or missing/corrupt schemas. Pipeline integration validates both architectures before copying or writing candidate artifacts.
+
+## Alpine package pins and reproducibility
+
+Candidate builds pin the Alpine base, APK package versions and BuildKit version to make the runtime and compiler APK layers reproducible on linux/amd64 and linux/arm64. The candidate image exporter uses the commit time as `SOURCE_DATE_EPOCH` with `rewrite-timestamp=true`.
+
+When refreshing the Alpine pins, probe both architectures with the same OpenSSH client subpackages as the Dockerfile. Use `apk add --no-cache openssh-client-common openssh-client-default openssh-keygen`. Carry the resulting versions and any changed dependencies into the pinned runtime package list.

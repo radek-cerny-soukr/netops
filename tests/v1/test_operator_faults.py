@@ -9,6 +9,9 @@ from unittest.mock import patch
 from netops import __version__, certificates, operator
 from netops.audit import Audit, AuditUnavailable
 from netops.files import write_private
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 NAME = "mcp.example.invalid"
 

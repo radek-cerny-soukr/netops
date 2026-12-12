@@ -1162,6 +1162,8 @@ def _operation_result(name, command, field, mutation):
 
 def _state_result(name, command, label, *, fingerprint_version=None):
     """Expected exit status or reason code for a shape that must be refused."""
+    if name == "enrollment" and label == "nested-certificate":
+        return "enrollment_required"
     if label in ("missing", "root=null"):
         if name == "enrollment":
             return "enrollment_required"
@@ -1231,6 +1233,11 @@ def test_every_broken_state_file_is_refused(capsys, bench, name):
     fingerprint_version = document.get("fp_version") if isinstance(document, dict) else None
     shapes = {label: text.encode("utf-8", "surrogatepass") for label, text in json_shapes(document, STATE_WRONG).items()}
     shapes.update(byte_shapes(valid.decode("utf-8"), ANSWER_LONG))
+    if name == "enrollment":
+        # A complete 4000-level object straddles the JSON recursion limit across interpreters.
+        # Test a readable certificate without protocol/binding and a definitely broken deep one.
+        shapes["nested-certificate"] = b'{"a":' * 64 + b"1" + b"}" * 64
+        shapes["truncated-deep-object"] = shapes.pop("shallow-deep-object")[:-1]
     commands = _state_commands(bench)
 
     def check(case):

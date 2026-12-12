@@ -1,8 +1,9 @@
 """Deterministic split of the installed product unit tests into CI shards.
 
-The image copies tests/v1 to /opt/netops/tests and CI used to run all of it
-with ``python -m unittest discover``.  This tool lists the same test modules
-(top-level ``test*.py``, the default discovery pattern) and assigns each
+The test image (stage ``test`` of the Dockerfile, built on the tested product
+image, which itself carries no tests) copies tests/v1 to /opt/netops/tests; CI
+used to run all of it with ``python -m unittest discover``.  This tool lists the
+same test modules (top-level ``test*.py``, the default discovery pattern) and assigns each
 module to exactly one shard: modules are placed longest first on the least
 loaded process slot of all shards (PARALLEL slots per shard; ties: lower
 slot, then lower shard) using the estimated WEIGHTS, so the same tree always
@@ -24,7 +25,7 @@ split gives them, but the runner starts them only after the parallel part of
 the shard has finished, one at a time, with no other test container running.
 
   --list                 print every test module, sorted (CI runs it on the
-                         source and, from stdin, inside the product image and
+                         source and, from stdin, inside the test image and
                          compares both lists)
   --shards N --shard K   print the units (modules or module parts) of shard K, one per line: the
                          parallel part longest first (the order the runner
@@ -57,7 +58,7 @@ import argparse
 from pathlib import Path
 import sys
 
-# run from a file on the host, or from stdin inside the product image (with --tests)
+# run from a file on the host, or from stdin inside the test image (with --tests)
 ROOT = Path(globals().get("__file__", "unit_shards.py")).resolve().parents[1]
 TESTS = ROOT / "tests" / "v1"
 
@@ -86,6 +87,7 @@ WEIGHTS = {
     "test_audit_contract_negatives": 4.2,
     "test_audit_file_order": 36.1,
     "test_audit_pending_truth": 9.7,
+    "test_audit_retention": 30.0,
     "test_audit_shutdown": 20.8,
     "test_auditor_admin_gate_compatibility": 1.4,
     "test_auditor_ctrl_c_message": 2.8,
@@ -95,6 +97,7 @@ WEIGHTS = {
     "test_body_receive_deadline": 5.6,
     "test_bootstrap_directories": 1.4,
     "test_ca_and_audit_recovery": 12.5,
+    "test_capture_operator": 1.0,
     "test_catalog_paging_block": 12.5,
     "test_cli_operation_scope": 2.8,
     "test_collect_inventory_guidance": 4.2,
@@ -132,6 +135,7 @@ WEIGHTS = {
     "test_fortiadc_live_export": 4.2,
     "test_fortiadc_profile_coverage": 2.8,
     "test_gateway_operator_inputs": 34.8,
+    "test_gateway_resilience": 15.0,
     "test_health_live_tail": 1.4,
     "test_health_queue_bytes": 1.4,
     "test_healthz": 5.6,
@@ -171,6 +175,7 @@ WEIGHTS = {
     "test_redaction_candidate_contract": 1.4,
     "test_redaction_candidate_scan": 59.8,
     "test_redaction_capability": 1.4,
+    "test_redaction_common_secret_forms": 1.0,
     "test_redaction_fastpath_contract": 1.4,
     "test_redaction_json_accounts": 4.2,
     "test_redaction_private_keys": 1.4,
@@ -190,9 +195,11 @@ WEIGHTS = {
     "test_snmp_config_credentials": 4.2,
     "test_snmpv3_auth": 1.4,
     "test_snmpv3_engine": 2.8,
+    "test_standard_disclosure_log_forms": 5.0,
     "test_start_role_config_admission": 2.8,
     "test_start_semantic_admission": 2.8,
     "test_startup_rpc": 2.8,
+    "test_state_at_rest": 9.0,
     "test_state_version": 2.8,
     "test_switch_managed_bridge": 5.6,
     "test_switch_read_audit_g2a": 2.8,

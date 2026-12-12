@@ -1,12 +1,13 @@
 import argparse
 import asyncio
+from heapq import merge
+from itertools import chain
 import importlib
 import json
 import os
-import secrets
 import sys
 from . import __version__
-from .files import STATE, UIDS, read_private, write_private
+from .files import STATE, UIDS, read_private
 from .state import StateCompatibilityError, OperatorAccessError, require_initialized
 from .diagnostics import RoleConfigurationError, SyslogConfigurationError, operation_message, OPERATION_FAILURE, OPERATION_PERMISSION, OPERATION_SUFFIX, GENERAL_OPERATION_FAILURE, GENERAL_OPERATION_PERMISSION
 
@@ -78,9 +79,9 @@ def pending_entries(chains):
             outcome = "no response recorded; the operation may have completed; do not retry writes automatically"
         yield {**chain["request"], "outcome": outcome}
 
-def main():
+def main(*, container=False):
     parser = argparse.ArgumentParser(prog="netops")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,configure,admin,auditor,ca,token,audit,mode,check-intent,capture}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,export,import,configure,admin,auditor,ca,token,audit,mode,check-intent,capture}")
     for name in ("version", "selftest", "serve", "connection", "health"):
         commands.add_parser(name)
     worker = commands.add_parser("worker")
@@ -92,6 +93,17 @@ def main():
     init.add_argument("--syslog-port", type=int, default=6514)
     init.add_argument("--audit-budget", type=int, default=268435456)
     init.add_argument("--disable-admin", action="store_true")
+    export = commands.add_parser("export", help="export the settings of a stopped instance",
+                                 description="Redirect binary stdout to a file. The summary and SHA-256 go to stderr. "
+                                             "Keep the source state.key separate from this file.")
+    export.add_argument("--check", action="store_true",
+                        help="report readiness and how many changes will lose undo, without writing an export")
+    transfer = commands.add_parser("import", help="import settings into a new, empty state volume",
+                                   description="Read an encrypted export from stdin and print a summary to stdout. "
+                                               "Do not run init first.")
+    transfer.add_argument("--source-key", required=True, metavar="PATH",
+                          help="path to the source instance's state.key outside the state volume")
+    transfer.add_argument("--check", action="store_true", help="check the export without writing state or a key")
     configure = commands.add_parser("configure")
     configure.add_argument("role", choices=("helper", "admin", "auditor", "auditor-delegation", "syslog"))
     for role in ("admin", "auditor"):
@@ -142,6 +154,15 @@ def main():
         if args.action != "reassemble" and args.record_id is not None:
             parser.error("--record-id is only valid for audit reassemble")
     try:
+        if container and (
+            args.command in {"connection", "check-intent", "capture"}
+            or (args.command == "ca" and args.action == "export")
+            or (args.command == "audit" and args.action != "recover")
+        ):
+            from .bootstrap import adopt_capture_lock, demote_gateway
+            if args.command == "capture":
+                adopt_capture_lock(args.lock_file)
+            demote_gateway()
         if args.command == "check-intent":
             from .intent import main as check_intent
             return check_intent(args)
@@ -150,7 +171,7 @@ def main():
             return capture_main(args)
         if args.command == "mode":
             from .modes import main as mode_main
-            return mode_main(args)
+            return mode_main(args, container=container)
         if args.command == "version":
             print(__version__)
             return 0
@@ -169,6 +190,12 @@ def main():
         if args.command == "init":
             from .init import initialize
             return initialize(args)
+        if args.command == "export":
+            from . import export
+            return export.main(args)
+        if args.command == "import":
+            from . import import_state
+            return import_state.main(args)
         if args.command == "configure":
             from .operator import configure
             return configure(args.role)
@@ -194,6 +221,12 @@ def main():
         if args.command == "token":
             if os.geteuid() != 0:
                 raise OperatorAccessError("Use the image default container user for token display or rotation; remove any --user override")
+            if container:
+                from .bootstrap import demote_gateway
+                if args.action in {"show", "rotate"}:
+                    from .state_key import provide
+                    provide(UIDS["gateway"])
+                demote_gateway()
             require_initialized(STATE)
             from . import access_tokens
             if args.scope == "read":
@@ -211,11 +244,11 @@ def main():
                     print("No read token was configured.")
                 return 0
             if args.action == "show":
-                sys.stdout.write(read_private(STATE / "gateway" / "token", owner=UIDS["gateway"]).decode())
+                sys.stdout.write(access_tokens.show_owner(STATE))
             else:
                 from .state import read_state_settings
                 read_state_settings(STATE)
-                write_private(STATE / "gateway" / "token", (secrets.token_urlsafe(48) + "\n").encode(), UIDS["gateway"], replace=True)
+                access_tokens.rotate_owner(STATE)
                 print("Token rotated; existing authorization is invalid.")
             return 0
         if args.command == "audit" and args.action == "reassemble":
@@ -266,7 +299,7 @@ def main():
             return recover_audit()
         if args.command == "audit":
             require_initialized(STATE)
-            from .audit import RECOVER_HINT, file_order, split_records
+            from .audit import READ_SEGMENT, RECOVER_HINT, eviction_snapshot, file_order, split_records
             from .redaction import terminal_safe
             from collections import Counter, deque
             entries = deque(maxlen=max(0, min(args.lines, 10000)))
@@ -276,26 +309,41 @@ def main():
             total_records = 0
             directory = STATE / "gateway" / "audit"
             problems = []
-            for path in sorted(list(directory.glob("*.jsonl")) + list(directory.glob("*.queue")), key=file_order):
-                raw = read_private(path, 33554432, UIDS["gateway"])
-                lines, fragment = split_records(raw)
-                if fragment:
-                    problems.append(path.name + " ends with an incomplete record that was not shown; " + RECOVER_HINT)
-                for line in lines:
+            def records(paths):
+                for path in paths:
                     try:
-                        item = json.loads(line)
-                    except ValueError:
-                        problems.append(path.name + " holds a complete record that is not valid JSON and was not shown; keep the segment and inspect it, `audit recover` does not change complete records")
+                        raw = read_private(path, 33554432, UIDS["gateway"])
+                    except FileNotFoundError:
+                        # The writer may rotate, evict or deliver a file after our listing.
                         continue
-                    total_bytes += len(line) + 1
+                    lines, fragment = split_records(raw)
+                    if fragment:
+                        problems.append(path.name + " ends with an incomplete record that was not shown; " + RECOVER_HINT)
+                    for line in lines:
+                        try:
+                            item = json.loads(line)
+                        except ValueError:
+                            problems.append(path.name + " holds a complete record that is not valid JSON and was not shown; keep the segment and inspect it, `audit recover` does not change complete records")
+                            continue
+                        yield item, len(line) + 1
+
+            evicted, history = eviction_snapshot(directory, UIDS["gateway"])
+            segments = sorted(directory.glob("*.jsonl"), key=file_order)
+            local = merge(records(path for path in segments if not READ_SEGMENT.fullmatch(path.name)),
+                          records(path for path in segments if READ_SEGMENT.fullmatch(path.name)),
+                          ((item, 0) for item in history), key=lambda row: row[0].get("time", ""))
+            queue = records(sorted(directory.glob("*.queue"), key=file_order))
+            for item, size in chain(local, queue):
+                if args.action == "tail":
+                    entries.append(item)
+                elif args.action == "pending" and size:
+                    note_pending(chains, item)
+                elif args.action in ("show", "export"):
+                    print(terminal_safe(item))
+                elif args.action == "stats" and size:
+                    total_bytes += size
                     total_records += 1
                     counts[item["direction"]] += 1
-                    if args.action == "tail":
-                        entries.append(item)
-                    elif args.action == "pending":
-                        note_pending(chains, item)
-                    elif args.action != "stats":
-                        print(terminal_safe(item))
             if args.action == "tail":
                 for item in entries:
                     print(terminal_safe(item))
@@ -305,7 +353,7 @@ def main():
             elif args.action == "stats":
                 rejections_path = STATE / "gateway" / "audit" / "rejections.json"
                 rejections = json.loads(read_private(rejections_path, 4096, UIDS["gateway"])) if rejections_path.exists() else None
-                print(terminal_safe({"records": total_records, "bytes": total_bytes, "mean_record_bytes": total_bytes / total_records if total_records else 0, "directions": dict(counts), "unauthenticated_rejections": rejections}))
+                print(terminal_safe({"records": total_records, "bytes": total_bytes, "mean_record_bytes": total_bytes / total_records if total_records else 0, "directions": dict(counts), "unauthenticated_rejections": rejections, "evicted_segments": evicted}))
             for problem in problems:
                 sys.stderr.write("netops: audit " + problem + "\n")
             return 1 if problems else 0

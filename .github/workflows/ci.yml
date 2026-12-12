@@ -96,6 +96,10 @@ jobs:
       - name: Check the public source for private data and product identity
         run: python -B release/check_source.py
 
+      - name: Check Admin golden fixture metadata
+        if: ${{ matrix.item == 'root' && (github.event_name != 'workflow_dispatch' || hashFiles('scripts/golden_meta.py') != '') }}
+        run: python -B scripts/golden_meta.py --check
+
       - name: Install locked SBOM validation tooling
         run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
 
@@ -180,8 +184,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
-        # Timeout max(5, ceil(2.0 x estimate)) minutes (job_estimate_seconds() and UNIT_TIMEOUT_FACTOR in
-        # release/tests/test_unit_shards.py; 2.0 covers the 1.6x spread of unit shard runners). Every run,
+        # unit_timeouts() in release/tests/test_unit_shards.py calculates these limits from the
+        # deployed estimates in seconds: max(5, ceil(2.0 x seconds / 60)) minutes. The factor of 2.0
+        # covers the 1.6x spread of unit shard runners. Every run,
         # also a manual one, splits the redaction floor corpus and the window boundaries of a tested tree that
         # declares the parts into parts that fill every process slot (SPLIT_MODULES in release/unit_shards.py;
         # --check estimates at most 251 s for the test step, also with workflow_dispatch).
@@ -263,12 +268,31 @@ jobs:
           mkdir -p test-logs
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 51000:51000 "$ref" selftest 2>&1 | tee test-logs/selftest.log
 
+      - name: Build the unit test image on top of the tested product image
+        env:
+          PRODUCT: netops-ci-product:${{ env.TESTED_SHA }}
+        run: |
+          set -euo pipefail
+          product="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
+          [[ "$product" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker image inspect -f '{{.Id}}' "$PRODUCT")" = "$product"
+          # the test stage of the Dockerfile (tests/v1 in /opt/netops/tests) on the tested product image, never a rebuild of it
+          docker build --target test --build-context "runtime=docker-image://$PRODUCT" --iidfile "$RUNNER_TEMP/netops-ci-test.iid" .
+          ref="$(cat "$RUNNER_TEMP/netops-ci-test.iid")"
+          [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
+          # the test image starts with every layer of the product image: the tests run the tested product unchanged
+          docker image inspect -f '{{join .RootFS.Layers "\n"}}' "$product" > "$RUNNER_TEMP/product-layers"
+          docker image inspect -f '{{join .RootFS.Layers "\n"}}' "$ref" > "$RUNNER_TEMP/test-layers"
+          test -s "$RUNNER_TEMP/product-layers"
+          test "$(wc -l < "$RUNNER_TEMP/test-layers")" -gt "$(wc -l < "$RUNNER_TEMP/product-layers")"
+          test "$(head -n "$(wc -l < "$RUNNER_TEMP/product-layers")" "$RUNNER_TEMP/test-layers")" = "$(cat "$RUNNER_TEMP/product-layers")"
+
       - name: Run the installed product unit tests
         env:
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          ref="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
+          ref="$(cat "$RUNNER_TEMP/netops-ci-test.iid")"
           [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
           export ref
           mkdir -p test-logs/unit

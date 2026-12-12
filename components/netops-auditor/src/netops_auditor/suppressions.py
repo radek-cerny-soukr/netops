@@ -8,6 +8,7 @@ from . import jsontext
 from .findings import FingerprintError, checked_component, fingerprint_of
 from .inputs import InputError, read_regular
 
+IMPORTED_FILE = "imported-suppressions.json"
 FILE_VERSION = 2
 MAX_SUPPRESSIONS_BYTES = 4 * 1024 * 1024
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -211,6 +212,11 @@ def load(path, tenant) -> tuple:
         seen[entry.fingerprint] = index
         suppressions.append(entry)
     return tuple(suppressions)
+
+
+def imported_path(directory):
+    path = directory / IMPORTED_FILE
+    return path if path.is_file() else None
 
 
 def load_for_tenant(path, tenant) -> tuple:

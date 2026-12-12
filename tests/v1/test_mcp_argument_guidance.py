@@ -12,10 +12,14 @@ import jsonschema
 from fastmcp import FastMCP
 from netops import __version__, gateway
 from netops.audit import Audit
+from state_key_support import gateway_token
 from netops.files import write_private
 from netops.ipc import RoleUnavailable
 from netops_core.disclosure_strict import strict_layer
 from netops_helper.proxy import Proxy
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 
 class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
@@ -51,7 +55,7 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
             token = "synthetic-gateway-audit-token-for-tests"
             source = "SYNTHETIC-SOURCE-CANARY"
             uid = os.geteuid()
-            write_private(gateway_dir / "token", token.encode())
+            write_private(gateway_dir / "token", gateway_token(token))
             with Store(role / "store.sqlite") as store:
                 for name, platform in (("switch", "exos"), ("firewall", "fortios")):
                     store.record_run("default", name, "b" * 64, source, f"{platform}:1:" + "a" * 64, (),
@@ -301,7 +305,7 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
             directory = state / "gateway"
             directory.mkdir(mode=0o700)
             token = "synthetic-gateway-token-for-public-test-only-12345"
-            write_private(directory / "token", token.encode())
+            write_private(directory / "token", gateway_token(token))
             write_private(directory / "config.json", json.dumps({"version": 1, "product_version": __version__, "audit": {"mode": "local"}}, separators=(",", ":")).encode())
             audit = Audit(directory / "audit", {"mode": "local"})
             server = FastMCP("audited-argument-contract")

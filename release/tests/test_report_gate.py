@@ -778,6 +778,21 @@ class ReportGate(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("host name", out)
 
+    def test_actual_env_example_as_rendered_for_the_release_passes(self):
+        sys.path.insert(0, os.path.dirname(GATE))
+        import candidate_manifest
+        image, digest = "ghcr.io/radek-cerny-soukr/netops", "sha256:" + "1" * 64
+        source = pathlib.Path(GATE).resolve().parents[1] / "env.example"
+        rendered = candidate_manifest.pinned_env(str(source), image, digest)
+        self.assertIn("NETOPS_IMAGE=%s@%s\n" % (image, digest), rendered)
+        self.assertIn("# NETOPS_TRUSTED_SOURCES=\n", rendered)
+        files = self.clean()
+        files["env.example"] = rendered
+        rc, out = self.run_gate(files)
+        self.assertNotIn("FAIL env.example", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("report_gate=PASS", out)
+
 
 if __name__ == "__main__":
     unittest.main()

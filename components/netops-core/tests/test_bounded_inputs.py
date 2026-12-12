@@ -90,7 +90,7 @@ def test_vault_over_the_limit_is_refused(tmp_path):
     os.chmod(path, 0o600)
     with pytest.raises(vault.VaultError) as error:
         vault.load(path)
-    assert "larger than %d bytes" % VAULT_LIMIT in str(error.value)
+    assert "file is too large" in str(error.value)
 
 
 def test_vault_at_the_limit_is_read(tmp_path):

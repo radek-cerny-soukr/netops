@@ -18,6 +18,9 @@ from cryptography import x509
 from cryptography.x509.oid import ExtensionOID, NameOID
 from netops import __version__, audit as audit_module, bootstrap, certificates, cli, gateway, operator
 from netops.files import UIDS, write_private
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 SHORT_NAME = "mcp.example.invalid"
 LONG_NAME = "a" * 56 + ".netops-long-name.example.invalid"

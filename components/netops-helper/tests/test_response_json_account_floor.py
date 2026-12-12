@@ -277,7 +277,9 @@ PASSES = {
     # rules agree: one chain
     "no-difference": ("username admin secret 9 synthetic-canary\nhostname r1\n", 1, 1, 1, 1),
     # the 1.0.8 chain hides nothing more: the current chain is the result
-    "difference-empty-floor": (json.dumps({"config": "username admin secret 9 $9$abc\nhostname r1"}), 2, 2, 2, 2),
+    # (1.0.22: the product rule `secret <type> <value>` hides `$9$abc` of `username admin secret 9 $9$abc` in the 1.0.8
+    # chain too, which makes that former example a partial floor; a typed password keeps the floor empty)
+    "difference-empty-floor": (json.dumps({"config": "username admin password 5 $1$abc$def\nhostname r1"}), 2, 2, 2, 2),
     # partial floor: before, the current chain ran to its end only to be compared with the tracked one
     # (verification: one more chain in both, the masked result runs to its fixed point)
     "difference-partial-floor": ("username a secret sha512 synthetic-canary\nhostname r1\n", 4, 4, 4, 3),

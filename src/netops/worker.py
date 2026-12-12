@@ -13,7 +13,7 @@ from .files import MAX_MESSAGE, RUNTIME, STATE, TARGET_LOCK_DIR, TARGET_LOCK_GID
 from .ipc import peer_uid
 from .bootstrap import role_environment
 from .state import AUDITOR_DEFAULTS, admin_devices, auditor_settings
-from .redaction import redact
+from .redaction import placeholder_paths, redact
 
 PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
                             "history_capture", "topology"})
@@ -56,6 +56,10 @@ def _redacted_result(result, secrets, metadata=None, helper_tool=None):
         cleaned = restore(cleaned)
     if restore_log is not None:
         cleaned = restore_log(cleaned)
+    if helper_tool is not None:
+        # The Helper masks device text before this layer (and its logs bypass it): its placeholders are redactions
+        # of this response too.
+        paths += [path for path in placeholder_paths(cleaned) if path not in paths]
     cleaned.setdefault("_meta", {})["netops/redactions"] = paths
     return cleaned
 
@@ -458,6 +462,7 @@ async def _overview_ipc(reader, bridge, server, arguments, sink, name="network_o
 
 
 async def run(role):
+    from . import state_key  # noqa: F401  encrypted vault files open with the runtime state key of this role
     if os.geteuid() != UIDS[role] or os.getegid() != UIDS[role]:
         raise ValueError("Internal workers require their isolated role UID/GID")
     supplementary = set(os.getgroups())

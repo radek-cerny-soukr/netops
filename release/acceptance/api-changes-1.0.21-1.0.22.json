@@ -1,0 +1,26 @@
+{
+ "from": "1.0.21",
+ "to": "1.0.22",
+ "changes": [
+  {
+   "tool": "admin_apply",
+   "kind": "definition",
+   "reason": "The tool description now explains that a person must approve the preview on the Admin host in the default enforce mode, identifies the admin_approval_required refusal and distinguishes hash-only approval in off mode.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "0276d21cabc61965adddb6a57a33de929fc1e270e0c68c36872f2429bfa2cd1e"
+    }
+   }
+  },
+  {
+   "tool": "admin_preview",
+   "kind": "definition",
+   "reason": "The tool description now explains that enforce mode stores a ready preview for host approval and returns the preview ID and approval command, which off mode omits.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "e62e70e5860a13c6ae436c835d8d04244fafe52fcafcabbc1cff44675265704c"
+    }
+   }
+  }
+ ]
+}

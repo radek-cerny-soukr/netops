@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from netops import auditor_delegation, gateway, ipc, operator, worker
+from netops import access_tokens, auditor_delegation, gateway, ipc, operator, worker
 from netops.files import write_private
 from netops_auditor import cli, fortios_audit, inventory, l1_linux, mcp_server, store as store_module
 from netops_auditor.disclosure import COVERAGE_ORDER, NO_DEVICE_TEXT_TOOLS, STRICT_TOOLS
@@ -74,20 +74,41 @@ def _settings(directory):
     }
 
 
+def owner_record():
+    return access_tokens.parse(access_tokens.record(OWNER, os.urandom(32)))
+
+
+def test_delegation_requires_records(tmp_path):
+    settings = _settings(tmp_path)
+    owner = owner_record()
+    for records in ((OWNER, None), (owner, OBSERVER + "-other")):
+        with pytest.raises(ValueError, match="token record"):
+            operator._delegation_document(settings, *records)
+
+
 def test_immutable_profile_and_distinct_tokens(tmp_path):
     settings = _settings(tmp_path)
-    profiles, grants = operator._delegation_document(settings, OWNER)
+    profiles, grants = operator._delegation_document(settings, owner_record())
     directory = tmp_path / "profiles"
     operator._prepare_delegated_profiles(directory, profiles)
     assert len(grants) == 3 and COLLECTOR not in json.dumps(grants)
     settings["callers"]["outsider"]["token"] = COLLECTOR
     with pytest.raises(ValueError, match="distinct"):
-        operator._delegation_document(settings, OWNER)
+        operator._delegation_document(settings, owner_record())
     profiles["collection"]["inventory"]["devices"][0]["address"] = "198.51.100.11"
     with pytest.raises(ValueError, match="new name"):
         operator._prepare_delegated_profiles(directory, profiles)
     saved = json.loads((directory / "collection" / "inventory.json").read_text())
     assert saved["devices"][0]["address"] == "198.51.100.10"
+
+
+@pytest.fixture(autouse=True)
+def runtime_state_key(tmp_path, monkeypatch):
+    """The runtime state key that the privileged start gives the Auditor (profiles hold encrypted vaults)."""
+    key_file = tmp_path / "runtime-state.key"
+    write_private(key_file, os.urandom(32))
+    monkeypatch.setenv("NETOPS_STATE_KEY_FILE", str(key_file))
+    return key_file
 
 
 def test_legacy_grants_migrate_once_and_require_read_only_group_access(tmp_path, monkeypatch):
@@ -96,7 +117,7 @@ def test_legacy_grants_migrate_once_and_require_read_only_group_access(tmp_path,
     monkeypatch.setattr(auditor_delegation, "STATE", tmp_path)
     gateway_dir = tmp_path / "gateway"
     gateway_dir.mkdir()
-    _, grants = operator._delegation_document(_settings(tmp_path), OWNER)
+    _, grants = operator._delegation_document(_settings(tmp_path), owner_record())
     legacy = gateway_dir / auditor_delegation.CONFIG_NAME
     write_private(legacy, json.dumps(grants).encode())
     auditor_delegation.migrate(tmp_path)
@@ -125,7 +146,7 @@ def test_legacy_grants_migrate_once_and_require_read_only_group_access(tmp_path,
                                   "catalog", "complete", "fabric-engine", "linux", "disclosure"))
 def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplog, capsys, case):
     settings = _settings(tmp_path)
-    profiles, grants = operator._delegation_document(settings, OWNER)
+    profiles, grants = operator._delegation_document(settings, owner_record())
     # Derive a fixture that puts the profile password in an ordinary evidence value.
     replies = {command: body.replace(b'"wan1"', b'"' + PROFILE_PASSWORD.encode() + b'"')
                for command, body in {"show": SNAPSHOT, **live_replies()}.items()}
@@ -177,7 +198,11 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
         private.mkdir()
         gateway_dir = state / "gateway"
         gateway_dir.mkdir()
-        write_private(gateway_dir / "token", OWNER.encode())
+        # The owner token record of 1.0.22 and the runtime state key of the (single-process) roles of this test.
+        key_file = state / "state.key"
+        write_private(key_file, os.urandom(32))
+        monkeypatch.setenv("NETOPS_STATE_KEY_FILE", str(key_file))
+        write_private(gateway_dir / "token", access_tokens.record(OWNER, key_file.read_bytes()))
         auditor_delegation.publish(state, json.dumps(grants).encode())
         if case == "catalog":
             write_private(private / "config.json", b'{"tenant":"default","catalog":" exos "}')

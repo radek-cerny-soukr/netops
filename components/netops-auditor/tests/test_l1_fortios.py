@@ -17,6 +17,10 @@ def test_sections_entries_and_paths():
     assert policy.path == ("firewall policy", "1")
     assert policy.value("name") == "lan-to-wan"
     assert root.section("system interface").entries["wan1"].value("role") == "wan"
+    # An unset attribute has no value.
+    assert policy.value("comments") is None
+    assert policy.values("comments") == ()
+    assert policy.line_of("comments") is not None
 
 
 def test_every_attribute_carries_its_line():
@@ -46,14 +50,6 @@ def test_nested_config_inside_entry():
     ntp = root.section("system ntp")
     assert ntp.value("ntpsync") == "enable"
     assert ntp.section("ntpserver").entries["1"].value("server") == "ntp.example.invalid"
-
-
-def test_unset_attribute_has_no_value():
-    root = parse(load("fortios_clean.conf"))
-    policy = root.section("firewall policy").entries["1"]
-    assert policy.value("comments") is None
-    assert policy.values("comments") == ()
-    assert policy.line_of("comments") is not None
 
 
 def test_unterminated_block_is_parse_error():

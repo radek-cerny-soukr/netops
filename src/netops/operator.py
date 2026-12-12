@@ -8,6 +8,7 @@ import signal
 import sys
 import tempfile
 from .bootstrap import demote, role_environment
+from .state_key import provide as provide_state_key
 from .files import MAX_MESSAGE, STATE, TARGET_LOCK_DIR, UIDS, check_regular, read_private, write_private
 from .gateway import strict_pairs
 from .state import read_state_settings, OperatorAccessError, validate_syslog_host
@@ -19,7 +20,7 @@ from .diagnostics import configuration_message as _configuration_message
 from .diagnostics import syslog_configuration_error as _syslog_configuration_error
 from .diagnostics import configuration_json_error as _configuration_json_error
 from .diagnostics import helper_inventory_error as _helper_inventory_error
-from .diagnostics import RoleConfigurationError, SyslogConfigurationError, operation_error
+from .diagnostics import OPERATION_SUFFIX, RoleConfigurationError, SyslogConfigurationError, operation_error
 
 
 def _configuration_document(raw, *, syslog=False):
@@ -78,7 +79,8 @@ RUNNING_ELSEWHERE_MESSAGE = ("Another NetOps instance or operator workflow holds
                              " otherwise stop the instance or wait for the workflow")
 # Auditor commands that may run inside the running instance (`docker compose exec`).
 RUNNING_AUDITOR_COMMANDS = frozenset({"collect", "run", "status"})
-RUNNING_ADMIN_COMMANDS = frozenset({"enroll", "status"})
+# approve and approval-mode: the human approval of an MCP apply is given on the host while the instance serves
+RUNNING_ADMIN_COMMANDS = frozenset({"enroll", "status", "approve", "approval-mode"})
 # Auditor commands with an operator preflight and an operator result record.
 RESULT_AUDITOR_COMMANDS = frozenset({"collect", "run"})
 RESULT_LIMIT = 4096
@@ -92,11 +94,12 @@ class InstanceRunningError(OperatorAccessError):
     pass
 
 
-def _open_instance_lock():
-    descriptor = os.open(STATE / "gateway" / "instance.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+def _open_instance_lock(*, read_only=False):
+    flags = os.O_RDONLY if read_only else os.O_CREAT | os.O_RDWR
+    descriptor = os.open(STATE / "gateway" / "instance.lock", flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         check_regular(descriptor)
-        if os.fstat(descriptor).st_uid == 0:
+        if not read_only and os.fstat(descriptor).st_uid == 0:
             os.fchown(descriptor, UIDS["gateway"], UIDS["gateway"])
         check_regular(descriptor, UIDS["gateway"])
     except BaseException:
@@ -105,16 +108,17 @@ def _open_instance_lock():
     return descriptor
 
 
-def _acquire_store_lock():
-    """Exclusive non-blocking flock of auditor/store.lock; None when no Auditor state directory exists."""
+def _acquire_store_lock(*, read_only=False):
+    """Exclusive non-blocking flock of auditor/store.lock; None when absent in read-only mode or without Auditor."""
     try:
-        descriptor = os.open(STATE / "auditor" / "store.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        flags = os.O_RDONLY if read_only else os.O_CREAT | os.O_RDWR
+        descriptor = os.open(STATE / "auditor" / "store.lock", flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     except FileNotFoundError:
-        # No Auditor directory, so no Auditor store or input exists that a concurrent write could touch.
+        # With the instance locked, no writer can create a missing store lock.
         return None
     try:
         check_regular(descriptor)
-        if os.fstat(descriptor).st_uid == 0:
+        if not read_only and os.fstat(descriptor).st_uid == 0:
             os.fchown(descriptor, UIDS["auditor"], UIDS["auditor"])
         check_regular(descriptor, UIDS["auditor"])
         try:
@@ -127,9 +131,9 @@ def _acquire_store_lock():
     return descriptor
 
 
-def acquire_state():
+def acquire_state(*, read_only=False):
     read_state_settings(STATE, allow_previous=True)
-    descriptor = _open_instance_lock()
+    descriptor = _open_instance_lock(read_only=True) if read_only else _open_instance_lock()
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -137,7 +141,7 @@ def acquire_state():
         raise InstanceRunningError(RUNNING_MESSAGE) from None
     try:
         read_state_settings(STATE)
-        store = _acquire_store_lock()
+        store = _acquire_store_lock(read_only=read_only)
     except BaseException:
         os.close(descriptor)
         raise
@@ -270,7 +274,7 @@ def _running_instance_here(descriptor):
     """True when the instance.lock holder is the gateway `serve` process of this container."""
     pid = _instance_holder_pid(descriptor)
     # compose.yaml has a private PID namespace and no init wrapper. netops-start
-    # execs `python /usr/local/bin/netops serve`, so the gateway remains PID 1.
+    # execs the gateway interpreter, so the gateway remains PID 1.
     # A gateway-UID child can copy argv, but cannot become that namespace's PID 1.
     if pid != 1 or pid == os.getpid():
         return False
@@ -331,7 +335,8 @@ def acquire_auditor_state():
 
 
 def acquire_admin_state():
-    """Allow enrollment and status inside the running instance, with its shared target locks."""
+    """Allow enrollment, status and the approval commands inside the running instance, with its shared target
+    locks."""
     try:
         return acquire_state(), False
     except InstanceRunningError:
@@ -344,7 +349,7 @@ def acquire_admin_state():
         except BlockingIOError:
             if not _running_instance_here(descriptor):
                 raise OperatorAccessError("With NetOps running, use docker compose exec netops netops admin "
-                                          "for enroll or status inside the instance") from None
+                                          "for enroll, status, approve or approval-mode inside the instance") from None
             return descriptor, True
         store = _acquire_store_lock()
         if store is not None:
@@ -436,6 +441,7 @@ def configure_auditor():
     except BaseException:
         release_state(descriptor)
         raise
+    provide_state_key(UIDS["auditor"])
     demote(UIDS["auditor"])
     role_environment("auditor")
     try:
@@ -443,67 +449,85 @@ def configure_auditor():
         if len(raw) > MAX_MESSAGE:
             raise _configuration_message("size")
         settings = _configuration_document(raw)
-        if not isinstance(settings, dict) or not {"tenant", "catalog"} <= set(settings) or set(settings) - {"tenant", "catalog", "inventory", "vault"} or ("inventory" in settings) != ("vault" in settings):
-            raise _configuration_message("auditor-envelope")
-        from netops_auditor.findings import checked_component
-        from netops_auditor.mcp_server import ConfigurationError, _rules
-        from netops_auditor.platforms import PLATFORMS
-        from netops_auditor.findings import FingerprintError
-        if not isinstance(settings["tenant"], str):
-            raise _configuration_error(field="auditor.tenant", code="fingerprint-component")
-        try:
-            checked_component("tenant", settings["tenant"])
-        except FingerprintError:
-            raise _configuration_error(field="auditor.tenant", code="fingerprint-component") from None
-        catalog = settings["catalog"]
-        if not isinstance(catalog, str) or catalog not in PLATFORMS:
-            raise _configuration_error(field="auditor.catalog", code="auditor-platform")
-        try:
-            _rules(catalog)
-        except ConfigurationError as error:
-            raise RoleConfigurationError(f"Invalid role configuration: auditor.catalog: {error}") from None
-        directory = STATE / "auditor"
-        if "inventory" in settings:
-            staging = Path(tempfile.mkdtemp(prefix=".configure-", dir=directory))
-            try:
-                write_private(staging / "inventory.json", json.dumps(settings["inventory"]).encode())
-                write_private(staging / "vault.json", json.dumps(settings["vault"]).encode())
-                from netops_core import inventory, vault
-                from netops_auditor.cli import _inventory_record, _credential, _catalog_platform, Failure
-                try:
-                    entries = inventory.load(staging / "inventory.json")
-                except inventory.InventoryError as error:
-                    raise _configuration_error(error, field="inventory") from None
-                try:
-                    vault.load(staging / "vault.json")
-                except vault.VaultError as error:
-                    raise _configuration_error(error, settings) from None
-                for index, entry in enumerate(entries):
-                    try:
-                        record, section = _inventory_record(staging / "inventory.json", entry.name)
-                    except Failure as error:
-                        raise _configuration_error(error, field="inventory.devices[].auditor", index=index) from None
-                    try:
-                        _catalog_platform(record)
-                    except Failure as error:
-                        raise _configuration_error(error, field="inventory.devices[].platform", code="auditor-platform", index=index) from None
-                    try:
-                        _credential(record, section, staging / "vault.json" if record.credential is not None else None)
-                    except (vault.VaultError, Failure) as error:
-                        raise _configuration_error(error, field="inventory.devices[].credential", code="channel-credential", reference_field="inventory.devices[].credential", index=index) from None
-                for name in ("inventory", "vault"):
-                    write_private(directory / (name + ".json"), json.dumps(settings[name]).encode(), replace=True)
-            finally:
-                shutil.rmtree(staging)
-        write_private(directory / "config.json", json.dumps({name: settings[name] for name in ("tenant", "catalog")}).encode(), replace=True)
+        save_auditor(settings, STATE / "auditor")
         print("Auditor configuration validated; existing store data preserved.")
     finally:
         release_state(descriptor)
     return 0
 
 
+def save_auditor(settings, directory):
+    """Validate and save the Auditor input as its role, keeping the existing store."""
+    if not isinstance(settings, dict) or not {"tenant", "catalog"} <= set(settings) or set(settings) - {"tenant", "catalog", "inventory", "vault"} or ("inventory" in settings) != ("vault" in settings):
+        raise _configuration_message("auditor-envelope")
+    from netops_auditor.findings import checked_component
+    from netops_auditor.mcp_server import ConfigurationError, _rules
+    from netops_auditor.platforms import PLATFORMS
+    from netops_auditor.findings import FingerprintError
+    if not isinstance(settings["tenant"], str):
+        raise _configuration_error(field="auditor.tenant", code="fingerprint-component")
+    try:
+        checked_component("tenant", settings["tenant"])
+    except FingerprintError:
+        raise _configuration_error(field="auditor.tenant", code="fingerprint-component") from None
+    catalog = settings["catalog"]
+    if not isinstance(catalog, str) or catalog not in PLATFORMS:
+        raise _configuration_error(field="auditor.catalog", code="auditor-platform")
+    try:
+        _rules(catalog)
+    except ConfigurationError as error:
+        raise RoleConfigurationError(f"Invalid role configuration: auditor.catalog: {error}") from None
+    if "inventory" in settings:
+        staging = Path(tempfile.mkdtemp(prefix=".configure-", dir=directory))
+        try:
+            write_private(staging / "inventory.json", json.dumps(settings["inventory"]).encode())
+            write_private(staging / "vault.json", _sealed_vault(settings["vault"], "auditor"))
+            from netops_core import inventory, vault
+            from netops_auditor.cli import _inventory_record, _credential, _catalog_platform, Failure
+            try:
+                entries = inventory.load(staging / "inventory.json")
+            except inventory.InventoryError as error:
+                raise _configuration_error(error, field="inventory") from None
+            try:
+                vault.load(staging / "vault.json")
+            except vault.VaultError as error:
+                raise _configuration_error(error, settings) from None
+            for index, entry in enumerate(entries):
+                try:
+                    record, section = _inventory_record(staging / "inventory.json", entry.name)
+                except Failure as error:
+                    raise _configuration_error(error, field="inventory.devices[].auditor", index=index) from None
+                try:
+                    _catalog_platform(record)
+                except Failure as error:
+                    raise _configuration_error(error, field="inventory.devices[].platform", code="auditor-platform", index=index) from None
+                try:
+                    _credential(record, section, staging / "vault.json" if record.credential is not None else None)
+                except (vault.VaultError, Failure) as error:
+                    raise _configuration_error(error, field="inventory.devices[].credential", code="channel-credential", reference_field="inventory.devices[].credential", index=index) from None
+            write_private(directory / "inventory.json", json.dumps(settings["inventory"]).encode(), replace=True)
+            write_private(directory / "vault.json", _sealed_vault(settings["vault"], "auditor"), replace=True)
+        finally:
+            shutil.rmtree(staging)
+    write_private(directory / "config.json", json.dumps({name: settings[name] for name in ("tenant", "catalog")}).encode(), replace=True)
+
+
+def _sealed_vault(document, role, *, sort_keys=False):
+    """The vault document encrypted with the state key of its role (the caller runs as that role)."""
+    from . import state_seal
+    from .state_key import VAULT_PURPOSE, key
+    return state_seal.seal(json.dumps(document, sort_keys=sort_keys).encode(), key(role), VAULT_PURPOSE)
+
+
+def _opened_vault(path):
+    from . import state_seal
+    from .state_key import VAULT_PURPOSE, key
+    raw = read_private(path)
+    return state_seal.unseal(raw, key(), VAULT_PURPOSE) if state_seal.is_sealed(raw) else raw
+
+
 def _prepare_delegated_profiles(directory, profiles):
-    from .auditor_delegation import profile_paths
+    from .auditor_delegation import NAME, profile_paths
     from netops_auditor import inventory
     from netops_auditor.cli import _credential
     from netops_auditor.collect import check_delegated_target
@@ -514,13 +538,14 @@ def _prepare_delegated_profiles(directory, profiles):
     if not directory.is_dir() or directory.is_symlink():
         raise ValueError("Invalid Auditor delegation directory")
     for name, profile in profiles.items():
+        if not NAME.fullmatch(name):
+            raise ValueError("Invalid Auditor profile name")
         destination = directory / name
         staging = Path(tempfile.mkdtemp(prefix=".configure-", dir=directory))
         try:
             inventory_path, vault_path, store_path = profile_paths(staging)
-            for path, key in ((inventory_path, "inventory"), (vault_path, "vault")):
-                data = json.dumps(profile[key], sort_keys=True).encode()
-                write_private(path, data)
+            write_private(inventory_path, json.dumps(profile["inventory"], sort_keys=True).encode())
+            write_private(vault_path, _sealed_vault(profile["vault"], "auditor", sort_keys=True))
             entries = inventory.load(inventory_path)
             if not entries:
                 raise ValueError("A delegated profile must contain devices")
@@ -531,7 +556,7 @@ def _prepare_delegated_profiles(directory, profiles):
             if destination.exists():
                 saved_inventory, saved_vault, _ = profile_paths(destination)
                 if (destination.is_symlink() or read_private(saved_inventory) != read_private(inventory_path)
-                        or read_private(saved_vault) != read_private(vault_path)):
+                        or _opened_vault(saved_vault) != _opened_vault(vault_path)):
                     raise ValueError("Use a new name for a changed Auditor profile")
             else:
                 Store(store_path).close()
@@ -544,7 +569,12 @@ def _prepare_delegated_profiles(directory, profiles):
 
 
 def _delegation_document(settings, owner_token, read_token=None):
+    """Compare caller tokens only against the gateway records."""
+    from .access_tokens import matches
     from .auditor_delegation import Grant, NAME, TOKEN, digest
+
+    if not isinstance(owner_token, dict) or (read_token is not None and not isinstance(read_token, dict)):
+        raise ValueError("Expected a token record")
 
     if not isinstance(settings, dict) or set(settings) != {"profiles", "callers"}:
         raise ValueError("Expected profiles and callers")
@@ -561,13 +591,30 @@ def _delegation_document(settings, owner_token, read_token=None):
         token = caller["token"]
         grant = Grant(name, caller["profile"], caller["collect"])
         if (grant.profile not in profiles or not isinstance(token, str)
-                or not TOKEN.fullmatch(token) or token in (owner_token, read_token)):
+                or not TOKEN.fullmatch(token) or matches(owner_token, token) or matches(read_token, token)):
             raise ValueError("Invalid caller profile or token")
         key = digest(token.encode("ascii"))
         if key in grants:
             raise ValueError("Caller tokens must be distinct")
         grants[key] = {"caller": grant.caller, "profile": grant.profile, "collect": grant.collect}
     return profiles, grants
+
+
+def _validate_delegation(profile_input, grant_output):
+    demote(UIDS["gateway"])
+    role_environment("gateway")
+    raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
+    if len(raw) > MAX_MESSAGE:
+        raise _configuration_message("size")
+    from .access_tokens import owner_record, read_record
+    try:
+        profiles, grants = _delegation_document(_configuration_document(raw), owner_record(STATE), read_record(STATE))
+    except ValueError:
+        raise RoleConfigurationError("Invalid Auditor delegation profiles, grants or tokens") from None
+    for output, value in ((profile_input, profiles), (grant_output, grants)):
+        output.write(json.dumps(value).encode())
+        output.flush()
+        output.seek(0)
 
 
 def configure_auditor_delegation():
@@ -578,33 +625,44 @@ def configure_auditor_delegation():
     descriptor = acquire_auditor_state()
     try:
         _operator_audit_preflight("auditor", "configure")
-        raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
-        if len(raw) > MAX_MESSAGE:
-            raise _configuration_message("size")
-        role = STATE / "gateway"
-        owner_token = read_private(role / "token", 256, UIDS["gateway"]).decode().strip()
-        from .access_tokens import read_token
-        try:
-            profiles, grants = _delegation_document(_configuration_document(raw), owner_token, read_token(STATE))
-        except ValueError:
-            raise RoleConfigurationError("Invalid Auditor delegation profiles, grants or tokens") from None
-        child = os.fork()
-        if child == 0:
-            try:
-                demote(UIDS["auditor"])
-                directory = role_environment("auditor")
-                _prepare_delegated_profiles(directory / PROFILE_DIR, profiles)
-            except BaseException:
-                os._exit(1)
-            os._exit(0)
-        _, status = os.waitpid(child, 0)
-        if status != 0:
-            raise RoleConfigurationError(
-                "Invalid or changed Auditor profile. Check the enrolled SSH host key, inventory and vault, "
-                "and use a new name when changing a profile"
-            )
-        # Publish authentication last. Prepared profile inputs are immutable and can be reused after a failure.
-        publish(STATE, json.dumps(grants).encode())
+        # Keep the operator's document and role credentials out of the root coordinator.
+        with tempfile.TemporaryFile() as profile_input, tempfile.TemporaryFile() as grant_output:
+            validator = os.fork()
+            if validator == 0:
+                try:
+                    _validate_delegation(profile_input, grant_output)
+                except RoleConfigurationError as error:
+                    try:
+                        os.write(2, ("netops: " + str(error) + OPERATION_SUFFIX).encode())
+                    finally:
+                        os._exit(2)
+                except BaseException:
+                    os._exit(1)
+                os._exit(0)
+            _, status = os.waitpid(validator, 0)
+            if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 2:
+                return 2
+            if status != 0:
+                raise RoleConfigurationError("Invalid Auditor delegation profiles, grants or tokens")
+            provide_state_key(UIDS["auditor"])
+            child = os.fork()
+            if child == 0:
+                try:
+                    grant_output.close()
+                    demote(UIDS["auditor"])
+                    directory = role_environment("auditor")
+                    _prepare_delegated_profiles(directory / PROFILE_DIR, json.load(profile_input))
+                except BaseException:
+                    os._exit(1)
+                os._exit(0)
+            _, status = os.waitpid(child, 0)
+            if status != 0:
+                raise RoleConfigurationError(
+                    "Invalid or changed Auditor profile. Check the enrolled SSH host key, inventory and vault, "
+                    "and use a new name when changing a profile"
+                )
+            # Publishing last requires the owner of the state root and both role groups.
+            publish(STATE, grant_output.read())
         print("Auditor delegation configured.")
     finally:
         release_state(descriptor)
@@ -657,25 +715,36 @@ def configure(role):
     except BaseException:
         release_state(descriptor)
         raise
+    provide_state_key(UIDS[role])
     demote(UIDS[role])
     role_environment(role)
     raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
     if len(raw) > MAX_MESSAGE:
         raise _configuration_message("size")
     document = _configuration_document(raw)
+    try:
+        save_role(role, document, STATE / role, target=STATE / role)
+        print("Role configuration validated and saved; start NetOps to use it.")
+    finally:
+        release_state(descriptor)
+    return 0
+
+
+def save_role(role, document, directory, *, target):
+    """Validate and save as the role. During import only paths refer to the final target."""
     required = {"inventory", "vault"} if role == "helper" else {"config", "vault"}
     allowed = required if role == "helper" else required | {"notification_topic"}
     if not isinstance(document, dict) or not required <= set(document) or set(document) - allowed:
         raise _configuration_message("role-envelope")
-    directory = STATE / role
     staging = Path(tempfile.mkdtemp(prefix=".configure-", dir=directory))
     try:
-        write_private(staging / "vault.json", json.dumps(document["vault"]).encode())
+        write_private(staging / "vault.json", _sealed_vault(document["vault"], role))
         from netops_core import vault
         try:
             store = vault.load(staging / "vault.json")
         except vault.VaultError as error:
             raise _configuration_error(error, document) from None
+        validated = None
         if role == "helper":
             write_private(staging / "inventory.json", json.dumps(document["inventory"]).encode())
             for warning in _validate_helper_inventory(staging / "inventory.json", store):
@@ -690,11 +759,11 @@ def configure(role):
                 raise _configuration_error(field="config.devices", code="nonempty-object")
             if any(not isinstance(device, dict) for device in devices.values()):
                 raise _configuration_error(field="config.devices[]", code="object")
-            config["state_dir"] = str(directory / "changes")
-            config["audit_file"] = str(directory / "operations.jsonl")
-            notification = _admin_notification(config, document, directory)
+            config["state_dir"] = str(target / "changes")
+            config["audit_file"] = str(target / "operations.jsonl")
+            notification = _admin_notification(config, document, target)
             for device in config.get("devices", {}).values():
-                device["vault"] = str(directory / "vault.json")
+                device["vault"] = str(target / "vault.json")
             from netops_admin.config import load_config, CONFIG_MAX_BYTES
             serialized = json.dumps(config).encode()
             if len(serialized) > CONFIG_MAX_BYTES:
@@ -715,19 +784,20 @@ def configure(role):
             from netops_admin.audit import AuditLog
             from netops_admin.state import Store
 
-            Store(validated.state_dir).audit_lab_measurement(AuditLog(validated.audit_file), validated.lab_measurement)
+            if directory == target:
+                Store(validated.state_dir).audit_lab_measurement(AuditLog(validated.audit_file), validated.lab_measurement)
             if notification is not None:
                 write_private(directory / "notification.env", notification, replace=True)
         for name, value in values.items():
-            write_private(directory / name, json.dumps(value).encode(), replace=True)
-        print("Role configuration validated and saved; start NetOps to use it.")
+            data = _sealed_vault(value, role) if name == "vault.json" else json.dumps(value).encode()
+            write_private(directory / name, data, replace=True)
+        return validated
     finally:
         shutil.rmtree(staging)
-        release_state(descriptor)
-    return 0
 
 
 PREFLIGHT_WORKFLOWS = frozenset({"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo", "other",
+                                 "approve", "approval-mode",
                                  "configure", "import-snapshot", "import-policy", "collect", "run"})
 
 
@@ -870,7 +940,8 @@ def _latest_run_id(path):
 
 
 def _admin_audit_preflight(arguments=()):
-    workflows = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo"}
+    workflows = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",
+                 "approve", "approval-mode"}
     workflow = arguments[0] if arguments and arguments[0] in workflows else "other"
     # The gateway-UID child appends through Audit's interprocess lock, including during live enrollment.
     return _operator_audit_preflight("admin", workflow)
@@ -966,6 +1037,7 @@ def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
     if role == "admin":
         from netops_admin.gate import ENVIRONMENT
         os.environ[ENVIRONMENT] = admin_security_modes()
+    provide_state_key(UIDS[role])
     if shared_target_lock:
         demote(UIDS[role], target_lock=True)
     else:
@@ -978,7 +1050,7 @@ def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
         state_commands = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",
                           "pool-member", "pool-member-add", "pool-member-remove", "certificate-import",
                           "restore-lab-measurement-state", "exos-restore", "exos-maintenance", "port-bounce", "poe-cycle",
-                          "fortios-restore"}
+                          "fortios-restore", "approve", "approval-mode"}
         if arguments and arguments[0] in state_commands:
             arguments = [arguments[0], "--config", str(STATE / role / "config.json"), *arguments[1:]]
         return main(arguments, require_export=False)
@@ -992,6 +1064,8 @@ def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
     if arguments and arguments[0] in {"run", "collect", "status"}:
         settings = json.loads(read_private(directory / "config.json", owner=UIDS[role]))
         defaults = {"--tenant": settings["tenant"], "--store": str(directory / "store.sqlite")}
+        if arguments[0] in {"run", "collect"} and os.environ.get("NETOPS_AUDITOR_SUPPRESSIONS"):
+            defaults["--suppressions"] = os.environ["NETOPS_AUDITOR_SUPPRESSIONS"]
         if arguments[0] == "collect":
             defaults.update({"--inventory": str(directory / "inventory.json")})
         for option, value in defaults.items():
@@ -1045,6 +1119,7 @@ def _gateway_operator(action):
     if os.geteuid() != 0:
         raise OperatorAccessError("Use the image default container user for this operator command; remove any --user override")
     descriptor = acquire_state()
+    provide_state_key(UIDS["gateway"])
     demote(UIDS["gateway"])
     role_environment("gateway")
     settings = json.loads(read_private(STATE / "gateway" / "config.json", owner=UIDS["gateway"]))

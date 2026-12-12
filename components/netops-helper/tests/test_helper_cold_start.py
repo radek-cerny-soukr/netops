@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from support import child_bytecode
+
 
 LINUX = {"target": "linux"}
 SWITCH = {"target": "switch", "platform": "extreme_exos"}
@@ -161,9 +163,29 @@ async def first_call(name):
                 assert payload["capture_complete"], payload
 
 
+# What the children import first; the parent loads it once so that it can hand them its bytecode.
+CHILD_IMPORTS = (*IMPORTS, "netops.worker", "netops_core.audit", "netops_core.ssh", "netops_helper.audit",
+                 "netops_helper.disclosure", "netops_helper.engine", "netops_helper.proxy",
+                 "netops_helper.history.store")
+
+
 class HelperColdStart(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Each child is still a new interpreter whose first import or call is the checked one; it reads the
+        # bytecode of the parent instead of compiling the whole Helper from source again (the image has none).
+        for module in CHILD_IMPORTS:
+            importlib.import_module(module)
+        cls.bytecode = tempfile.TemporaryDirectory()
+        cls.flags = child_bytecode.flags(Path(cls.bytecode.name))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.bytecode.cleanup()
+
     def child(self, *args):
-        return subprocess.run([sys.executable, "-B", __file__, *args], capture_output=True, text=True, timeout=90)
+        return subprocess.run([sys.executable, "-B", *self.flags, __file__, *args], capture_output=True, text=True,
+                              timeout=90)
 
     def check_child(self, child):
         self.assertEqual(child.returncode, 0, child.stdout + child.stderr)

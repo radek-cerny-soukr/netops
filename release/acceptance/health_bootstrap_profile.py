@@ -3,9 +3,9 @@ import re
 
 CAPS = ("inh", "prm", "eff", "bnd", "amb")
 BOOTSTRAP_CAPS = 0x1CB
-HEALTH = ("/usr/local/bin/python", "/usr/local/bin/netops", "health")
-SERVE = ("/usr/local/bin/python", "/usr/local/bin/netops", "serve")
-WORKER = ("/usr/local/bin/python", "-m", "netops", "worker")
+HEALTH = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health")
+SERVE = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve")
+WORKER = ("/usr/local/bin/python", "-IBu", "-m", "netops", "worker")
 ROLES = {"helper": 51001, "auditor": 51002, "admin": 51003}
 TARGET_LOCK_GID = 51004
 TARGET_LOCK_ROLES = ("helper", "admin")
@@ -27,7 +27,7 @@ def require(condition, reason):
 
 def role_groups(argv):
     cmd = tuple(argv)
-    return [TARGET_LOCK_GID] if len(cmd) == 5 and cmd[:4] == WORKER and cmd[4] in TARGET_LOCK_ROLES else []
+    return [TARGET_LOCK_GID] if cmd[:-1] == WORKER and cmd[-1] in TARGET_LOCK_ROLES else []
 
 
 def identity(value):
@@ -201,8 +201,8 @@ def observed_permissions(value, argv, previous=None):
     cmd = tuple(argv)
     if cmd == SERVE:
         expected = 51000
-    elif len(cmd) == 5 and cmd[:4] == WORKER and cmd[4] in ROLES:
-        expected = ROLES[cmd[4]]
+    elif cmd[:-1] == WORKER and cmd[-1] in ROLES:
+        expected = ROLES[cmd[-1]]
     else:
         require(cmd in (HEALTH, ("runc", "init")), "unknown-observed-command")
         expected = 0
@@ -262,7 +262,7 @@ def verified_exit(proof, previous, cgroup, now, last):
 
 
 def product_or_runtime(argv):
-    return argv == ("runc", "init") or argv in (HEALTH, SERVE) or len(argv) == 5 and argv[:4] == WORKER and argv[4] in ROLES
+    return argv == ("runc", "init") or argv in (HEALTH, SERVE) or argv[:-1] == WORKER and argv[-1] in ROLES
 
 
 def transition_facts(reason, facts, shim_pid):
@@ -359,7 +359,7 @@ def partial_observations(partial, key, trace, previous, facts=None, *, runtime_r
 
 def known_command(argv):
     cmd = tuple(argv)
-    require(cmd in (SERVE, HEALTH, ("runc", "init")) or len(cmd) == 5 and cmd[:4] == WORKER and cmd[4] in ROLES,
+    require(cmd in (SERVE, HEALTH, ("runc", "init")) or cmd[:-1] == WORKER and cmd[-1] in ROLES,
             "unknown-observed-command")
 
 

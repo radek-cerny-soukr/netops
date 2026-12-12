@@ -8,8 +8,11 @@ from unittest.mock import patch
 
 from netops import gateway
 from netops.audit import Audit
+from state_key_support import gateway_record
+from test_admission_uvicorn import capacity_available
 
 TOKEN = "synthetic-delivery-test-token-123456789"
+TOKEN_RECORD = gateway_record(TOKEN)
 
 
 class ResponseSendDeadline(unittest.IsolatedAsyncioTestCase):
@@ -29,7 +32,7 @@ class ResponseSendDeadline(unittest.IsolatedAsyncioTestCase):
                         await send(event)
                 app_finished.set()
             boundary = gateway.AuditBoundary(app, audit)
-            boundary.token = lambda: TOKEN
+            boundary.token = lambda: TOKEN_RECORD
             body = json.dumps({"pad": "a" * 100000}).encode() if large else b"{}"
             async def receive():
                 if app_finished.is_set() and incoming is not None:
@@ -53,8 +56,8 @@ class ResponseSendDeadline(unittest.IsolatedAsyncioTestCase):
                     if caught is not None:
                         caught.append(exc)
             rows = [json.loads(line) for path in audit._files() for line in path.read_bytes().splitlines()]
-            self.assertEqual(boundary.slots._value, gateway.MAX_CONCURRENT_REQUESTS)
-            self.assertEqual(boundary.large_requests._value, 1)
+            self.assertTrue(await capacity_available(boundary.slots, gateway.MAX_CONCURRENT_REQUESTS))
+            self.assertTrue(await capacity_available(boundary.large_requests, 1))
             self.assertNotIn(TOKEN, json.dumps(rows))
             return timely, error, rows
 
@@ -386,7 +389,7 @@ class ResponseSendSocketDeadline(unittest.IsolatedAsyncioTestCase):
                         if (any(r["direction"] == "interrupted" for r in rows)
                                 and rows[-1]["direction"] == "connection_end"
                                 and rows[-1]["payload"] == {"delivery": "interrupted"}
-                                and boundary.slots._value == gateway.MAX_CONCURRENT_REQUESTS):
+                                and await capacity_available(boundary.slots, gateway.MAX_CONCURRENT_REQUESTS)):
                             break
                         await asyncio.sleep(0.05)
                     self.assertEqual(len(accepted), 1)
@@ -395,7 +398,7 @@ class ResponseSendSocketDeadline(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(accepted[0][1], (4096, 16384))
                     self.assertTrue(paused.is_set(), "fixture never observed actual server write backpressure: " + str(accepted))
                     self.assertTrue(any(r["direction"] == "interrupted" for r in rows), "unread TLS response did not expire: " + str([(r["direction"], r.get("payload", {}).get("delivery")) for r in rows]))
-                    self.assertEqual(boundary.slots._value, gateway.MAX_CONCURRENT_REQUESTS)
+                    self.assertTrue(await capacity_available(boundary.slots, gateway.MAX_CONCURRENT_REQUESTS))
                     self.assertEqual(rows[-1]["direction"], "connection_end")
                     self.assertEqual(rows[-1]["payload"], {"delivery": "interrupted"})
             finally:
@@ -529,7 +532,7 @@ class ResponseDisconnectSocket(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(await asyncio.to_thread(remainder), payload)
                         await asyncio.wait_for(response_finished.wait(), 2)
                     async with asyncio.timeout(2):
-                        while boundary.slots._value != gateway.MAX_CONCURRENT_REQUESTS:
+                        while not await capacity_available(boundary.slots, gateway.MAX_CONCURRENT_REQUESTS):
                             await asyncio.sleep(0.01)
                     rows = [json.loads(line) for path in audit._files() for line in path.read_bytes().splitlines()]
                     interruptions = [row for row in rows if row["direction"] == "interrupted"]
@@ -547,7 +550,7 @@ class ResponseDisconnectSocket(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(interruptions[0]["payload"]["automatic_retry"])
                         self.assertTrue(interruptions[0]["payload"]["operation_may_have_completed"])
                         self.assertFalse(response_finished.is_set())
-                    self.assertEqual(boundary.large_requests._value, 1)
+                    self.assertTrue(await capacity_available(boundary.large_requests, 1))
                     self.assertNotIn(SOCKET_TOKEN, json.dumps(rows))
             finally:
                 if peer is not None:

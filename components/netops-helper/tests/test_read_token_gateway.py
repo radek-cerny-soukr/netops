@@ -3,6 +3,7 @@ workers: one policy for tools/list and tools/call, empty prompts and resources, 
 rotation, revocation, token collisions and unchanged owner and delegate access over state written by 1.0.20."""
 
 import asyncio
+import base64
 import contextlib
 import io
 import json
@@ -17,7 +18,7 @@ import httpx
 import pytest
 import uvicorn
 
-from netops import __version__, access_tokens, auditor_delegation, certificates, cli, gateway, init, ipc, operator, worker
+from netops import __version__, access_tokens, auditor_delegation, certificates, cli, gateway, init, ipc, operator, state_key, worker
 from netops.state import STATE_PREDECESSORS, read_state_settings
 from netops.files import write_private
 from netops_auditor import mcp_server as auditor_server
@@ -77,9 +78,29 @@ def operator_cli(state, *arguments):
     return code, output.getvalue(), errors.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def state_key_directory(tmp_path, monkeypatch):
+    """The host key directory outside the state volume (compose mounts it at /etc/netops-key)."""
+    directory = tmp_path / "netops-key"
+    directory.mkdir(mode=0o700)
+    monkeypatch.setattr(state_key, "KEY_DIRECTORY", directory)
+    write_private(directory / state_key.KEY_NAME, base64.b64encode(os.urandom(32)) + b"\n")
+    # The runtime key that the privileged start gives the role processes of this single-process test.
+    runtime = tmp_path / "runtime.key"
+    write_private(runtime, state_key.derive(state_key.master(), state_key.STATE_PURPOSE))
+    monkeypatch.setenv("NETOPS_STATE_KEY_FILE", str(runtime))
+    return directory
+
+
+def read_token(state):
+    """The current read token as the operator displays it (decrypted with the state key)."""
+    return access_tokens.reveal(state, access_tokens.READ_FILE)
+
+
 def prepare_state(state):
     """Restore the files of the 1.0.20 state unchanged, as an upgrade keeps the state volume, and convert it as the
-    first start of a later release does (bootstrap): only the recorded product version changes."""
+    first start of a later release does (bootstrap): the recorded product version changes and the plain token
+    files are converted to records encrypted with the state key outside the volume."""
     (state / "gateway").mkdir(mode=0o700)
     assert set(STATE_1_0_20["files"]) == {"gateway/config.json", "gateway/token", auditor_delegation.CONFIG_NAME}
     for name, text in STATE_1_0_20["files"].items():
@@ -89,10 +110,13 @@ def prepare_state(state):
             write_private(state / name, text.encode())
     config = state / "gateway/config.json"
     settings = json.loads(config.read_bytes())
-    if settings["product_version"] != __version__:
-        # The release that accepts this state on its first start is the direct successor of 1.0.20.
-        assert STATE_PREDECESSORS[__version__] == settings["product_version"]
-        write_private(config, json.dumps(dict(settings, product_version=__version__)).encode(), replace=True)
+    # Reproduce the intermediate 1.0.21 metadata upgrade before migrating the plain token.
+    assert STATE_PREDECESSORS["1.0.21"] == settings["product_version"]
+    write_private(config, json.dumps(dict(settings, product_version="1.0.21")).encode(), replace=True)
+    settings = read_state_settings(state, allow_previous=True)
+    assert STATE_PREDECESSORS[__version__] == settings["product_version"]
+    write_private(config, json.dumps(dict(settings, product_version=__version__)).encode(), replace=True)
+    assert state_key.migrate(state) == ["gateway/token"]
 
 
 def test_token_lifecycle_and_collisions(monkeypatch):
@@ -128,15 +152,16 @@ def test_token_lifecycle_and_collisions(monkeypatch):
         assert operator_cli(state, "token", "rotate", "--scope", "read")[0] == 0
         assert operator_cli(state, "token", "show", "--scope", "read")[1].strip() not in (read, OWNER)
         # The delegation configuration refuses a caller token equal to the read token or the owner token.
-        current = access_tokens.read_token(state)
+        current = read_token(state)
         settings = {"profiles": {"collection": {"inventory": {}, "vault": {}}},
                     "callers": {"reader": {"profile": "collection", "token": current, "collect": False}}}
+        records = access_tokens.owner_record(state), access_tokens.read_record(state)
         for token in (current, OWNER):
             settings["callers"]["reader"]["token"] = token
             with pytest.raises(ValueError, match="Invalid caller"):
-                operator._delegation_document(settings, OWNER, current)
+                operator._delegation_document(settings, *records)
         settings["callers"]["reader"]["token"] = OBSERVER
-        assert operator._delegation_document(settings, OWNER, current)[1]
+        assert operator._delegation_document(settings, *records)[1]
         assert operator_cli(state, "token", "revoke", "--scope", "read")[:2] == (
             0, "Read token revoked; it is no longer accepted.\n")
         assert not path.exists()
@@ -248,7 +273,7 @@ def test_read_token_scope_through_https(monkeypatch, caplog):
                 web.should_exit = True
                 await asyncio.wait_for(serving, 10)
                 await lifespan.aclose()
-            return boundary.audit.current.read_text(), tokens
+            return boundary.audit.current.read_text() + boundary.audit.read_current.read_text(), tokens
         finally:
             for task in workers:
                 task.cancel()
@@ -277,7 +302,7 @@ def test_read_token_scope_through_https(monkeypatch, caplog):
             assert (await post("synthetic-unknown-token-for-the-read-scope-test-0000", "tools/list")).status_code == 401
             code, _, _ = operator_cli(state, "token", "rotate", "--scope", "read")
             assert code == 0
-            read = access_tokens.read_token(state)
+            read = read_token(state)
             handshake = await answer(read, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                                           "clientInfo": {"name": "read-scope-test", "version": "1"}})
             assert handshake["result"]["serverInfo"]["name"] == "NetOps"
@@ -348,7 +373,7 @@ def test_read_token_scope_through_https(monkeypatch, caplog):
             assert withheld.status_code == 401 and withheld.json()["error"] == "token_rotated", withheld.text
             assert not rotate_during_read
             first = read
-            read = access_tokens.read_token(state)
+            read = read_token(state)
             assert read != first and (await post(first, "tools/list")).status_code == 401
 
             # The read token is accepted only on /mcp; rotation and revocation take effect without a restart.
@@ -356,7 +381,7 @@ def test_read_token_scope_through_https(monkeypatch, caplog):
             assert health.status_code == 401
             assert (await client.get("/healthz", headers={"Authorization": "Bearer " + OWNER})).status_code in (200, 503)
             assert operator_cli(state, "token", "rotate", "--scope", "read")[0] == 0
-            rotated = access_tokens.read_token(state)
+            rotated = read_token(state)
             assert (await post(read, "tools/list")).status_code == 401
             assert await names(rotated) == read_names
             # An unreadable optional read token file (a wrong mode or owner after a restore) refuses only the read

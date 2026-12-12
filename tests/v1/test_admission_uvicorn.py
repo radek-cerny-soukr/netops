@@ -13,8 +13,25 @@ from cryptography.x509.oid import NameOID
 
 from netops.audit import Audit
 from netops.gateway import AuditBoundary
+from state_key_support import gateway_record
 
 TOKEN = "synthetic-gateway-token-for-test-only-123456"
+TOKEN_RECORD = gateway_record(TOKEN)
+
+
+async def capacity_available(semaphore, expected):
+    """Can exactly this many callers enter immediately? Return every permit we take."""
+    taken = 0
+    try:
+        for _ in range(expected):
+            if semaphore.locked():
+                return False
+            await semaphore.acquire()
+            taken += 1
+        return semaphore.locked()
+    finally:
+        for _ in range(taken):
+            semaphore.release()
 
 
 def certificate(directory):
@@ -37,7 +54,7 @@ class Probe(AuditBoundary):
     def __init__(self, app, audit, entered):
         super().__init__(app, audit)
         self.entered = entered
-        self.token = lambda: TOKEN
+        self.token = lambda: TOKEN_RECORD
 
     async def handle(self, scope, receive, send, original_token):
         self.entered.append(scope["path"])

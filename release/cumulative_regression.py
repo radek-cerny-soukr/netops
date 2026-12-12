@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the prescribed cumulative suites on a Docker lab host; retain full logs.
 
-Build product, engine-regression and tooling-regression images first. Tooling
-requires the local Docker socket for private fixture containers. Its temporary
+Build product, test (stage test of the Dockerfile on the product image: the
+product image has no tests), engine-regression and tooling-regression images
+first. Tooling requires the local Docker socket for private fixture containers. Its temporary
 files use an identical host/container path, so nested bind mounts are real.
 Only the three release tooling suites use host networking for local fixtures.
 """
@@ -20,11 +21,33 @@ def main():
     parser.add_argument('--image', required=True)
     parser.add_argument('--engine-image', required=True)
     parser.add_argument('--tooling-image', required=True)
+    parser.add_argument('--test-image', help='test image built on --image (docker build --target test '
+                        '--build-context runtime=docker-image://IMAGE .); required by the unit suite')
     parser.add_argument('--commit', required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--suite', action='append', choices=('selftest', 'unit', 'engine-core',
         'engine-helper', 'engine-auditor', 'engine-admin', 'root', 'release', 'acceptance', 'sign', 'replay'))
     args = parser.parse_args()
+
+    def inspect_image(image):
+        result = subprocess.run(
+            ['docker', 'image', 'inspect', '-f', '{{.Id}} {{join .RootFS.Layers " "}}', '--', image],
+            stdout=subprocess.PIPE, text=True)
+        fields = result.stdout.split()
+        if result.returncode or len(fields) < 2:
+            parser.error(f'cannot determine image ID and layers for {image}')
+        return fields[0], fields[1:]
+
+    test_image = None
+    if not args.suite or 'unit' in args.suite:
+        if args.test_image is None:
+            parser.error('the unit suite needs --test-image: the product image carries no tests')
+        _, layers = inspect_image(args.image)
+        # Run the inspected image by ID even if its tag is reassigned before unit starts.
+        test_image, test_layers = inspect_image(args.test_image)
+        if len(test_layers) <= len(layers) or test_layers[:len(layers)] != layers:
+            parser.error('--test-image must start with every layer of --image and add a test layer')
+
     root = Path(__file__).resolve().parents[1]
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -50,7 +73,7 @@ def main():
         print(json.dumps(row), flush=True)
         (output / 'timings.json').write_text(json.dumps({
             'commit': args.commit, 'image': args.image, 'engine_image': args.engine_image,
-            'tooling_image': args.tooling_image, 'suites': results,
+            'tooling_image': args.tooling_image, 'test_image': test_image, 'suites': results,
             'total_seconds': round(time.perf_counter() - started, 3),
             'finished_utc': datetime.now(timezone.utc).isoformat()}, indent=2) + '\n')
         if result.returncode:
@@ -59,7 +82,7 @@ def main():
     # Exactly the candidate Actions flags: no tmpfs or writable root for selftest.
     run('selftest', product + [args.image, 'selftest'])
     run('unit', product + ['--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m',
-                          '--entrypoint', 'python', args.image, '-B', '-m', 'unittest',
+                          '--entrypoint', 'python', test_image, '-B', '-m', 'unittest',
                           'discover', '-s', '/opt/netops/tests', '-v'])
     for role in ('core', 'helper', 'auditor', 'admin'):
         report = output / role

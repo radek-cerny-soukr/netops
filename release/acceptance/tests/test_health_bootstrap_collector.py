@@ -17,7 +17,7 @@ import collect_health_bootstrap_trace as col
 import test_health_bootstrap_profile as base
 
 CID = "a" * 64
-HEALTH = ("/usr/local/bin/python", "/usr/local/bin/netops", "health")
+HEALTH = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health")
 TASK = "/run/containerd/io.containerd.runtime.v2.task/moby/" + CID
 EXEC_ARGV = ["runc", "--root", "/var/run/docker/runtime-runc/moby", "--log", TASK + "/log.json",
              "--log-format", "json", "--systemd-cgroup", "exec", "--process", "/tmp/runc-process484860385",

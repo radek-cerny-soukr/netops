@@ -244,7 +244,7 @@ def test_exos_refusal_text_in_configuration_content_is_content_not_a_refusal(dat
 
 
 @pytest.mark.parametrize('data', [
-    EXOS_REFUSAL,                                      # the live 178 answer (rc 254)
+    EXOS_REFUSAL,                                      # Reconstructed refusal text from scenario 178 (reported exit status 254).
     REFUSAL_LINE,                                      # without the final line feed
     '\r\n  ' + REFUSAL_LINE + ' \t\r\n',               # blank preamble lines, CRLF, surrounding blanks
 ])
@@ -262,14 +262,8 @@ def test_exos_refusal_text_inside_a_quoted_value_keeps_the_snapshot(env):
     assert len(configuration._SNAPSHOTS) == 1
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
-@pytest.mark.parametrize('rc', [254, 0])
-def test_exos_read_only_refusal_with_its_live_exit_status_is_device_refused(env, rc):
-    # Live run: rc 254 and the single refusal line; rc 0 with the exact answer is refused by the parser too.
-    env['wire'].config_rc = rc
-    env['wire'].config = EXOS_REFUSAL
-    assert _error(_read(env)) == DEVICE_REFUSED
-    assert not configuration._SNAPSHOTS
+# The reconstructed refusal with reported status 254 and synthetic status 0 is covered by
+# test_live_scenarios_178.test_exos_read_only_capture_refusal_is_device_refused (same fixture, inputs and asserts).
 
 
 @pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)

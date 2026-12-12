@@ -11,6 +11,11 @@ services:
     pids_limit: 128
     cpus: ${NETOPS_CPUS:-2}
     mem_limit: ${NETOPS_MEMORY:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - target: 8443
         published: "${NETOPS_PORT:?Set NETOPS_PORT}"
@@ -20,14 +25,18 @@ services:
       NETOPS_BIND_IP: ${NETOPS_BIND_IP:?Set NETOPS_BIND_IP}
       NETOPS_PORT: ${NETOPS_PORT:?Set NETOPS_PORT}
       NETOPS_SERVER_NAME: ${NETOPS_SERVER_NAME:?Set NETOPS_SERVER_NAME}
+      NETOPS_TRUSTED_SOURCES: ${NETOPS_TRUSTED_SOURCES:-}
       NETOPS_FORTIADC_BACKUP_KEY_FILE: ${NETOPS_FORTIADC_BACKUP_KEY_FILE:-}
     volumes:
       - netops-state:/var/lib/netops
+      # The state key stays on the host beside this file, outside the state volume and its backups
+      # (z: shared SELinux label, so SELinux hosts let the container use the directory; no effect elsewhere).
+      - ./netops-key:/etc/netops-key:z
     tmpfs:
       - /run/netops:rw,nosuid,nodev,noexec,size=16m,mode=0755
       - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
     healthcheck:
-      test: ["CMD", "netops", "health"]
+      test: ["CMD", "/usr/local/bin/netops", "health"]
       interval: 30s
       timeout: 10s
       start_period: 20s

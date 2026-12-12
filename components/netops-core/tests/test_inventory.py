@@ -248,8 +248,14 @@ def test_valid_device_loads_every_field(tmp_path):
     assert load(str(path)) == loaded
 
 
-def test_loaded_devices_are_immutable_and_keep_file_order(tmp_path):
-    loaded = fleet(tmp_path)
+@pytest.fixture(scope="module")
+def shared_fleet(tmp_path_factory):
+    """One loaded fleet for the tests that only read it."""
+    return fleet(tmp_path_factory.mktemp("fleet"))
+
+
+def test_loaded_devices_are_immutable_and_keep_file_order(shared_fleet):
+    loaded = shared_fleet
     assert isinstance(loaded, tuple)
     assert [one.name for one in loaded] == [NAME, OTHER, "fw-b.example.invalid"]
     with pytest.raises(AttributeError):
@@ -699,8 +705,8 @@ def test_device_entry_must_be_an_object(tmp_path, entry):
         load(path)
 
 
-def test_device_returns_the_named_entry(tmp_path):
-    loaded = fleet(tmp_path)
+def test_device_returns_the_named_entry(shared_fleet):
+    loaded = shared_fleet
     assert device(loaded, NAME) is loaded[0]
     assert device(loaded, OTHER) is loaded[1]
 

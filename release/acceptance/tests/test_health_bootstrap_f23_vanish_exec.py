@@ -71,8 +71,8 @@ class ExecTransitionDuringRetry(unittest.TestCase):
         self.assertIsInstance(caught.exception, col.EvidenceError)
 
     def test_every_known_product_command_is_transition_and_runtime_is_not(self):
-        commands = [base.HEALTH, ["/usr/local/bin/python", "/usr/local/bin/netops", "serve"]]
-        commands += [["/usr/local/bin/python", "-m", "netops", "worker", role] for role in ("helper", "auditor", "admin")]
+        commands = [base.HEALTH, ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"]]
+        commands += [["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", role] for role in ("helper", "auditor", "admin")]
         for argv in commands:
             with self.subTest(argv=argv):
                 self.assertTrue(col.product_command(tuple(argv)))
@@ -81,7 +81,7 @@ class ExecTransitionDuringRetry(unittest.TestCase):
                         self.retry(commands=(("runc", "init"), tuple(argv)))
                 else:
                     self.original_error(commands=(("runc", "init"), tuple(argv)), exe=SAME_EXE)
-        for argv in (("runc", "init"), ("/usr/local/bin/python", "-m", "netops", "worker", "root"),
+        for argv in (("runc", "init"), ("/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "root"),
                      ("sh", "-c", "id"), tuple(base.HEALTH) + ("--x",)):
             with self.subTest(argv=argv):
                 self.assertFalse(col.product_command(argv))

@@ -217,6 +217,14 @@ class Privacy(unittest.TestCase):
             with self.subTest(domain=domain):
                 text = "Use an HTTPS webhook on `" + domain + "` with path `/api/webhooks/ID/TOKEN`.\n"
                 self.assertEqual(not gate.privacy_text(self.rules, "docs/helper-configuration.md", text), accepted)
+    def test_only_the_github_actions_token_issuer_is_public(self):
+        for domain, accepted in (("token.actions.githubusercontent.com", True), ("raw.githubusercontent.com", False),
+                                 ("githubusercontent.com", False), ("token.actions.githubusercontent.com.lab.lan", False),
+                                 ("actions.githubusercontent.com", False)):
+            with self.subTest(domain=domain):
+                text = "--certificate-oidc-issuer https://" + domain + " netops-1.0.22-SHA256SUMS\n"
+                self.assertEqual(not gate.privacy_text(self.rules, "docs/quickstart-1.0.md", text), accepted)
+                self.assertEqual(not gate.privacy_text(self.rules, ".github/workflows/release.yml", text), accepted)
     def test_device_identifiers_and_credential_shapes_are_rejected(self):
         material = "-----BEGIN PRIVATE" + " KEY-----" + chr(10) + "MIIA" + "A" * 120 + chr(10) + "-----END PRIVATE" + " KEY-----"
         for text in ("rpi5" + "-master", "Host 10." + "29.41.55", material):
@@ -621,7 +629,9 @@ class BuildInputs(unittest.TestCase):
                 sections = re.split(r"(?m)^  ([a-z][a-z0-9_-]*):\n", text.split("\njobs:\n", 1)[1])[1:]
                 builders = {}
                 for job, body in zip(sections[::2], sections[1::2]):
-                    calls = [line for line in body.splitlines() if build in line and " -f " not in line]
+                    # The test target reuses the built runtime and does not build a wheel.
+                    calls = [line for line in body.splitlines() if build in line and " -f " not in line
+                             and ' --target test --build-context "runtime=docker-image://' not in line]
                     if calls:
                         builders[job] = calls
                 self.assertEqual(sorted(builders), sorted(jobs))

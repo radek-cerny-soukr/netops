@@ -13,6 +13,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from netops import audit, certificates, files, gateway, init, state
 from netops.files import MAX_MESSAGE, UIDS, write_private
 import test_upgrade_previous_release as previous
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 
 class AdmissionBoundaryReached(Exception):
@@ -215,7 +218,7 @@ class SemanticAdmission(unittest.TestCase):
     def test_renewal_needed_and_possible_with_real_short_leaf_is_admitted(self):
         leaf = x509.load_pem_x509_certificate((self.path.parent / "server.pem").read_bytes())
         ca = x509.load_pem_x509_certificate((self.path.parent / "ca.pem").read_bytes())
-        ca_key = serialization.load_pem_private_key((self.path.parent / "ca.key").read_bytes(), password=None)
+        ca_key = certificates.ca_key()
         now = datetime.now(timezone.utc)
         builder = (x509.CertificateBuilder().subject_name(leaf.subject).issuer_name(ca.subject)
                    .public_key(leaf.public_key()).serial_number(leaf.serial_number)

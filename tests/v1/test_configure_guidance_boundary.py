@@ -17,6 +17,9 @@ from cryptography.x509.oid import NameOID, ExtensionOID
 from netops import __version__, cli, operator
 from netops.files import UIDS, write_private
 import test_configuration_diagnostics as base
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 CANARY = "SYNTHETIC-PRIVATE-INPUT-MUST-NOT-APPEAR"
 SUFFIX = "; operation failed without automatic retry\n"

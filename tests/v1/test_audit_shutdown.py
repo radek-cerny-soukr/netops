@@ -14,10 +14,12 @@ from unittest.mock import patch
 from netops import audit as audit_module
 from netops import gateway
 from netops.audit import Audit
+from state_key_support import gateway_record
 
 
 SHUTDOWN_ERROR = "netops: audit shutdown incomplete; inspect durable audit before any retry"
 TOKEN = "synthetic-shutdown-token-for-test-only-123456"
+TOKEN_RECORD = gateway_record(TOKEN)
 
 
 def shutdown_child(phase, directory):
@@ -122,10 +124,14 @@ def shutdown_child(phase, directory):
             closing = asyncio.create_task(lifetime())
             holder["closer"] = closing
             await asyncio.wait_for(lifespan_ready.wait(), 2)
-            boundary.token = lambda: TOKEN
+            boundary.token = lambda: TOKEN_RECORD
             sent = []
 
+            gate = asyncio.Event()
+
             async def business(scope, receive, send):
+                if phase == "barrier":
+                    await gate.wait()
                 await send({"type": "http.response.start", "status": 200, "headers": []})
                 await send({"type": "http.response.body", "body": b'{"result":"synthetic"}'})
 
@@ -144,10 +150,16 @@ def shutdown_child(phase, directory):
             if phase == "barrier":
                 slots = getattr(gateway, "MAX_CONCURRENT_REQUESTS", 16)
                 assert slots == 16
-                for index in range(slots):
+                # Fifteen slots are held elsewhere; the boundary call takes the last one and waits in the
+                # application (a request over the slots is refused at once, so none can be queued).
+                for index in range(slots - 1):
                     await boundary.slots.acquire()
                 request = asyncio.create_task(boundary(scope, receive, send))
-                await asyncio.sleep(0)
+                for _ in range(100):
+                    if boundary.slots.locked():
+                        break
+                    await asyncio.sleep(0.01)
+                assert boundary.slots.locked(), "The boundary call did not take the last slot"
                 close_requested.set()
                 try:
                     await asyncio.sleep(0.05)
@@ -155,7 +167,8 @@ def shutdown_child(phase, directory):
                     assert not request.done() and not sent
                     assert all(item["direction"] != "instance_stop" for item in records(state))
                 finally:
-                    for index in range(slots):
+                    gate.set()
+                    for index in range(slots - 1):
                         boundary.slots.release()
                     await asyncio.wait_for(asyncio.gather(request, closing), 3)
                 rows = records(state)

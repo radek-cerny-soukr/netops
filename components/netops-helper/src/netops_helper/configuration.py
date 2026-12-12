@@ -2531,9 +2531,8 @@ def _check_baseline_approval(approval, content_sha256):
     raise ValueError()
 
 
-def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, dir_fd=None, history=False):
+def _read_saved_bytes(path, auth, staged, key, dir_fd):
     from netops.files import read_private
-    from .history.store import _strict_json
 
     # Bound allocation by this target's current limits, including JSON escaping.
     maximum = _saved_snapshot_limit(auth)
@@ -2541,7 +2540,14 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
     name = path if dir_fd is None else path.name
     info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     _budget(staged + 8 * min(info.st_size, maximum))
-    raw = read_private(name, maximum, owner=os.getuid(), dir_fd=dir_fd)
+    return read_private(name, maximum, owner=os.getuid(), dir_fd=dir_fd)
+
+
+def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, dir_fd=None, history=False, raw=None):
+    from .history.store import _strict_json
+
+    if raw is None:
+        raw = _read_saved_bytes(path, auth, staged, key, dir_fd)
     if key is not None:
         from cryptography.exceptions import InvalidTag
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -2966,13 +2972,64 @@ def _shared_capacity():
         yield root
 
 
+@dataclass(frozen=True)
+class _RetentionInfo:
+    captured: str
+    origin: str
+    comparison: bytes
+    complete_content: tuple | None
+
+
+# Only publication uses these summaries. Readers always authenticate and decode the archive.
+# Keep neither the text nor credentials, and bound the cache across targets.
+_RETENTION_INFO = OrderedDict()
+
+
+def _retention_comparison(snapshot, platform):
+    identity = (_comparable_identity(snapshot, platform), snapshot.redaction_version)
+    return hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).digest()
+
+
+def _retention_info(auth, platform, directory, fd, path, match, key, context, *, data=None):
+    if data is None:
+        # Check private file permissions and the exact bytes even when timestamps are unchanged.
+        data = _read_saved_bytes(path, auth, 0, key, fd)
+    else:
+        _budget(8 * len(data))
+    cache_key = context, path.name, hashlib.sha256(data).digest()
+    with _LOCK:
+        info = _RETENTION_INFO.get(cache_key)
+        if info is not None:
+            _RETENTION_INFO.move_to_end(cache_key)
+    if info is not None:
+        # The disclosure record can change independently of the archive.
+        if info.origin == 'backup':
+            _read_capture_disclosure(path, match[1], fd)
+        return info
+
+    loaded = _verify_history_file(auth, platform, directory, path, match, key=key, dir_fd=fd, raw=data)
+    complete = dict(loaded.metadata).get('configuration_complete') is True
+    info = _RetentionInfo(loaded.captured_at, loaded.origin, _retention_comparison(loaded, platform),
+                          (loaded.text.total, loaded.text.sha256) if complete else None)
+    with _LOCK:
+        _RETENTION_INFO[cache_key] = info
+        if len(_RETENTION_INFO) > 256:
+            _RETENTION_INFO.popitem(last=False)
+    return info
+
+
 def _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin,
                      disclosure=None):
     from netops.files import write_private
     from .history import store
 
     shape = _history_shape(snapshot)
-    comparable_identity = _comparable_identity(snapshot, platform)
+    require(auth, platform, 'read')
+    # A rotated archive key or a newly protected value requires fresh verification.
+    context = (directory.name, scope(auth, platform),
+               hmac.digest(_KEY, json.dumps(auth.redaction_secrets).encode(), 'sha256'),
+               hmac.digest(_KEY, key, 'sha256') if key is not None else None)
+    comparison = _retention_comparison(snapshot, platform)
     pattern, suffix = (_ADC_HISTORY_NAME, '.aesgcm') if key is not None else (_HISTORY_NAME, '.json')
     entries, unavailable_count, unavailable_bytes = [], 0, 0
     with os.scandir(fd) as files:
@@ -2986,19 +3043,15 @@ def _publish_history(auth, platform, directory, fd, identity, snapshot, captured
             info = item.stat(follow_symlinks=False)
             previous = directory / item.name
             try:
-                loaded, approved = _verify_history_file(auth, platform, directory, previous, match, key=key,
-                                                        dir_fd=fd, with_time=True)
+                summary = _retention_info(auth, platform, directory, fd, previous, match, key, context)
             except (OSError, ValueError, TypeError, KeyError, RuntimeError):
                 unavailable_count += 1
                 unavailable_bytes += info.st_size
                 continue
-            comparable = (_comparable_identity(loaded, platform) == comparable_identity and
-                          loaded.redaction_version == snapshot.redaction_version)
+            comparable = summary.comparison == comparison
             file = store._File(previous, info.st_size, info.st_blocks * 512, identity=store._identity(info))
-            complete = dict(loaded.metadata).get('configuration_complete') is True
-            entries.append((approved, info.st_mtime_ns, file, match[1], comparable, loaded.origin,
-                            complete and comparable and loaded.text == snapshot.text))
-            del loaded
+            entries.append((summary.captured, info.st_mtime_ns, file, match[1], comparable, summary.origin,
+                            comparable and summary.complete_content == (snapshot.text.total, snapshot.text.sha256)))
     entries.sort(key=lambda entry: (entry[0], entry[1], entry[3]), reverse=True)
     backups = [item for item in entries if item[5] == 'backup']
     reads = [item for item in entries if item[5] == 'read']
@@ -3045,10 +3098,12 @@ def _publish_history(auth, platform, directory, fd, identity, snapshot, captured
     else:
         pruned = expired
 
+    record_name = f'{identity}-{shape}{suffix}'
+    _retention_info(auth, platform, directory, fd, directory / record_name, pattern.fullmatch(record_name),
+                    key, context, data=data)
     from .engine import _active_read_budget
     if (budget := _active_read_budget()) is not None:
         budget.remaining()
-    record_name = f'{identity}-{shape}{suffix}'
     if disclosure is not None:
         # Before the record: a published backup of the strict mode always names its mode.
         _write_disclosure(identity, disclosure, fd)
@@ -3095,13 +3150,12 @@ def _remove_orphan_disclosures(fd, pattern):
         pass
 
 
-def _verify_history_file(auth, platform, directory, path, match, *, staged=0, key=None, dir_fd=None,
-                         with_time=False):
+def _verify_history_file(auth, platform, directory, path, match, *, staged=0, key=None, dir_fd=None, raw=None):
     from . import config_fortiadc
 
     require(auth, platform, 'read')
     record, loaded = _decode_saved_snapshot(path, directory.name, auth, platform,
-                                          staged=staged, key=key, dir_fd=dir_fd, history=True)
+                                            staged=staged, key=key, dir_fd=dir_fd, history=True, raw=raw)
     if record['snapshot_id'] != match[1]:
         raise ValueError()
     # The file name carries the shape under the stored profile (a FortiOS predecessor record is loaded with the
@@ -3111,7 +3165,7 @@ def _verify_history_file(auth, platform, directory, path, match, *, staged=0, ke
         raise ValueError()
     if key is not None and not config_fortiadc.full_capture_complete(loaded.text):
         raise ValueError()
-    return (loaded, record['approved_at']) if with_time else loaded
+    return loaded
 
 
 def _read_history_snapshot(auth, platform, directory, identity, *, staged=0, key=None):

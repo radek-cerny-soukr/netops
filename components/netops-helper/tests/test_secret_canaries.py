@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from base64 import b64encode, urlsafe_b64encode
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -29,6 +30,7 @@ for _source in (CORE_SOURCE, ROOT / "src"):
 from netops_core.audit import STATUSES  # noqa: E402
 from netops_core.hostkey import fingerprint_of  # noqa: E402
 from netops_helper.query_catalog import READ_QUERIES  # noqa: E402
+from support import child_bytecode  # noqa: E402
 
 LAUNCHER = ROOT / "tests" / "support" / "remote_mcp_proxy.py"
 SCRIPTS = ROOT / "tests" / "support"
@@ -424,7 +426,7 @@ def run_server():
     environment["SSL_CERT_FILE"] = fixture["tls_trust"]
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     child = subprocess.Popen(
-        [sys.executable, "-B", fixture["bootstrap"]],
+        [sys.executable, "-B", *fixture["bytecode_flags"], fixture["bootstrap"]],
         stdin=sys.stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
     )
     threads = [
@@ -683,9 +685,9 @@ def device_certificate(directory: Path, common_name: str) -> tuple[Path, Path] |
 
 
 class ProxyRun:
-    def __init__(self, environment: dict[str, str], cwd: Path) -> None:
+    def __init__(self, environment: dict[str, str], cwd: Path, bytecode: list[str]) -> None:
         self.process = subprocess.Popen(
-            [sys.executable, "-B", str(LAUNCHER)],
+            [sys.executable, "-B", *bytecode, str(LAUNCHER)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=environment, cwd=cwd,
         )
@@ -798,6 +800,15 @@ class Harness:
         material = device_certificate(self.fixtures, canaries["device_password"])
         self.tls = FakeTls(*material) if material else None
         self.tls_trust = material[0] if material else self.fixtures / "no-trust.pem"
+        # The proxy and server children read the bytecode of this process instead of compiling the Helper again
+        # (outside every directory the leak scan reads).
+        modules = ["netops_helper.proxy"]
+        try:
+            importlib.import_module("netops_helper.server")
+            modules.append("netops_helper.server")
+        except ImportError:
+            pass
+        self.bytecode = child_bytecode.flags(base / "child-bytecode", LAUNCHER, modules=tuple(modules))
 
     def close(self) -> None:
         self.ftp.close()
@@ -914,6 +925,7 @@ class Harness:
             "server_tmp": str(self.server_temporary),
             "tls_trust": str(self.tls_trust),
             "bootstrap": str(self.fixtures / "server_bootstrap.py"),
+            "bytecode_flags": self.bytecode,
             "audit": str(self.output / "audit" / "audit.jsonl"),
             "missing": str(self.fixtures / "absent-tls-pins.json"),
             "server_stdout": str(self.output / ("%s-server-stdout.log" % run)),
@@ -964,7 +976,7 @@ class Harness:
 
     def start(self, run: str, runner_mode: str) -> ProxyRun:
         self.write_fixtures(run, runner_mode)
-        return ProxyRun(self.environment(), self.base)
+        return ProxyRun(self.environment(), self.base, self.bytecode)
 
 
 def _ok(answer: dict) -> bool:

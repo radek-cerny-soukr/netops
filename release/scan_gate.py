@@ -6,7 +6,7 @@ import sys
 from datetime import date, datetime, timezone
 from urllib.parse import urlparse
 
-from assessment_check import DIGEST, PLATFORM, binding_problem, load_assessments
+from assessment_check import DIGEST, PLATFORM, binding_problem, load_assessments, same_fix_versions
 
 BLOCKING = {"Critical", "High"}
 SEVERITIES = {"Critical", "High", "Medium", "Low", "Negligible", "Unknown"}
@@ -127,8 +127,8 @@ def evaluate(report, now, assessments=()):
                  "version": artifact.get("version"), "type": artifact.get("type"),
                  "fix_state": fix.get("state"), "fix_versions": fix.get("versions", [])}
         (fixable if severity in BLOCKING and fix.get("state") == "fixed"
-         and not (finding_identity(entry) in unavailable
-                  and unavailable[finding_identity(entry)] == entry["fix_versions"]) else unfixed).append(entry)
+         and not same_fix_versions(unavailable.get(finding_identity(entry)), entry["fix_versions"])
+         else unfixed).append(entry)
     sort_key = lambda e: (e["severity"], e["id"] or "", e["package"] or "")
     result = {"database_built": built, "database_age_hours": round(age, 1), "counts": counts,
               "fixable_blocking": sorted(fixable, key=sort_key), "assessment_required": sorted(unfixed, key=sort_key)}

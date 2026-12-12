@@ -16,6 +16,9 @@ from netops_auditor.engine import available_platforms
 from netops import __version__, cli, operator
 from netops.diagnostics import REASONS, configuration_error
 from netops.files import UIDS, write_private
+import state_key_support
+
+setUpModule, tearDownModule = state_key_support.module_fixture()
 
 CANARY = "SYNTHETIC-PRIVATE-INPUT-MUST-NOT-APPEAR"
 

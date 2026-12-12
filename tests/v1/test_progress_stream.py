@@ -26,8 +26,11 @@ from netops import gateway
 from netops import ipc
 from netops.audit import Audit
 from netops.gateway import AuditBoundary, RemoteTool
+from state_key_support import gateway_record
 
 TOKEN = "synthetic-gateway-token-for-test-only-123456"
+TOKEN_RECORD = gateway_record(TOKEN)
+ROTATED_RECORD = gateway_record("rotated-" + TOKEN)
 SCHEMA = {"type": "object", "properties": {"target": {"type": "string"}, "virtual_server": {"type": "string"}},
           "required": ["target"], "additionalProperties": False}
 CALL = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
@@ -64,7 +67,7 @@ def certificate(directory):
 class Boundary(AuditBoundary):
     def __init__(self, app, audit):
         super().__init__(app, audit)
-        self.token = lambda: TOKEN
+        self.token = lambda: TOKEN_RECORD
 
 
 def sse_messages(text):
@@ -278,7 +281,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.script = self.reports(1)
         rotated = []
         original = self.boundary.token
-        self.boundary.token = lambda: "rotated-" + TOKEN if rotated else original()
+        self.boundary.token = lambda: ROTATED_RECORD if rotated else original()
         script = self.script
         calls = self.calls
 
@@ -372,7 +375,7 @@ class StreamedFailureAudit(unittest.IsolatedAsyncioTestCase):
                 await send({"type": "http.response.body", "body": json.dumps({"jsonrpc": "2.0", "id": 7, "result": RESULT}).encode()})
 
             boundary = Boundary(app, audit)
-            boundary.token = lambda: "rotated-" + TOKEN if rotated else TOKEN
+            boundary.token = lambda: ROTATED_RECORD if rotated else TOKEN_RECORD
             request = json.loads(json.dumps(CALL))
             request["params"]["name"] = "triage_health"
             scope = {"type": "http", "scheme": "https", "method": "POST", "path": "/mcp",

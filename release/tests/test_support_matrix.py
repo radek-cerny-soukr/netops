@@ -17,7 +17,7 @@ def categories(findings):
     return sorted({category for category, _ in findings})
 
 
-ACCEPTED_RELEASE = "1.0.20"
+ACCEPTED_RELEASE = "1.0.21"
 
 
 class SupportMatrixTest(unittest.TestCase):
@@ -153,7 +153,7 @@ class SupportMatrixTest(unittest.TestCase):
             cells = [cell.strip() for cell in line.split("|")[1:-1]]
             self.assertRegex(cells[2], r"^20[0-9]{2}-[0-9]{2}-[0-9]{2}")
             self.assertEqual(cells[0] == "current release", cells[1] == ACCEPTED_RELEASE, line)
-        self.assertIn("| current release | 1.0.20 | 2026-12-10 | Claude Code | 2.1.341 |", hosts)
+        self.assertIn("| current release | 1.0.21 | 2026-12-11 | Claude Code | 2.1.341 |", hosts)
         self.assertIn("| historical | 1.0.19 | 2026-12-10 | Claude Code | 2.1.337 |", hosts)
         self.assertIn("| historical | 1.0.17 | 2026-12-05 | Claude Code | 2.1.337 |", hosts)
         self.assertIn("| historical | 1.0.16 | 2026-12-03 | Claude Code | 2.1.336 |", hosts)
@@ -165,31 +165,31 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_current_qualification_follows_recorded_evidence(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.21"\n', encoding="utf-8")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.22"\n', encoding="utf-8")
         for name in (sm.README, sm.VERIFIED):
             shutil.copyfile(ROOT / name, root / name)
         self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
-        hosts = sm.render_hosts(self.data, "1.0.21", ACCEPTED_RELEASE)
+        hosts = sm.render_hosts(self.data, "1.0.22", ACCEPTED_RELEASE)
         self.assertNotIn("| current release |", hosts)
-        self.assertEqual(hosts.count("| previous release | 1.0.20 |"), 5)
-        self.assertIn("| previous release | 1.0.20 | 2026-12-10 | Claude Code |", hosts)
+        self.assertEqual(hosts.count("| previous release | 1.0.21 |"), 5)
+        self.assertIn("| previous release | 1.0.21 | 2026-12-11 | Claude Code |", hosts)
         rc, output = self.cli(root, enforce=True)
         self.assertEqual(rc, 0, output)
         self.assertIn("0 finding(s)", output)
         data = copy.deepcopy(self.data)
-        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][0], release="1.0.21"))
-        self.assertEqual(sm.qualification_release(root, data), "1.0.21")
-        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.21"), self.copies(root, data))
+        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][0], release="1.0.22"))
+        self.assertEqual(sm.qualification_release(root, data), "1.0.22")
+        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.22"), self.copies(root, data))
 
     def test_qualification_rejects_a_gap_in_evidence(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.22"\n', encoding="utf-8")
-        self.assertEqual(sm.qualification_release(root, self.data), "1.0.22")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.23"\n', encoding="utf-8")
+        self.assertEqual(sm.qualification_release(root, self.data), "1.0.23")
         rc, output = self.cli(root, enforce=True)
         self.assertEqual(rc, 1, output)
-        self.assertIn("the overview has no host qualification for 1.0.22", output)
+        self.assertIn("the overview has no host qualification for 1.0.23", output)
         for client in ("Codex CLI", "Claude Code"):
-            self.assertIn(f"the overview needs one version of {client} for 1.0.22", output)
+            self.assertIn(f"the overview needs one version of {client} for 1.0.23", output)
 
     def test_helper_qualification_is_generated_and_checked(self):
         root = self.tree()
@@ -231,7 +231,7 @@ class SupportMatrixTest(unittest.TestCase):
         verified.write_text(sm._splice(verified.read_text(encoding="utf-8"), found[1], ""), encoding="utf-8")
         readme = root / sm.README
         text = readme.read_text(encoding="utf-8")
-        readme.write_text(text.replace("Codex CLI 0.175.0 and Claude Code 2.1.341",
+        readme.write_text(text.replace("Codex CLI 0.177.1 and Claude Code 2.1.341",
                                        "Codex CLI 0.173.0 and Claude Code 2.1.336"), encoding="utf-8")
         findings = self.copies(root)
         self.assertTrue(any(category == "hosts" and "not found" in message for category, message in findings))
@@ -578,8 +578,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(rc, 0, output)
         self.assertIn("0 finding(s)", output)
         readme = root / sm.README
-        text = readme.read_text(encoding="utf-8").replace("Codex CLI 0.175.0 and Claude Code 2.1.341",
-                                                         "Codex CLI 2.1.341 and Claude Code 0.175.0")
+        text = readme.read_text(encoding="utf-8").replace("Codex CLI 0.177.1 and Claude Code 2.1.341",
+                                                         "Codex CLI 2.1.341 and Claude Code 0.177.1")
         readme.write_text(text, encoding="utf-8")
         for enforce in (False, True):
             rc, output = self.cli(root, enforce=enforce)

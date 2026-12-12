@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 from netops.audit import Audit
 from netops.gateway import AuditBoundary
+from state_key_support import gateway_record
 
 class PartialBodyOwnership(unittest.IsolatedAsyncioTestCase):
     async def check_cancellation(self,fail_append):
@@ -31,7 +32,8 @@ class PartialBodyOwnership(unittest.IsolatedAsyncioTestCase):
             async def app(scope,receive,send):dispatched.append(True)
             boundary=AuditBoundary(app,audit)
             token="synthetic-partial-body-token-01234567890123456789"
-            boundary.token=lambda:token
+            token_record=gateway_record(token)
+            boundary.token=lambda:token_record
             scope={"type":"http","scheme":"https","http_version":"1.1","method":"POST","path":"/mcp",
                    "headers":[(b"authorization",("Bearer "+token).encode()),(b"content-length",b"60000"),
                               (b"x-synthetic-header",b"synthetic-header-canary")]}

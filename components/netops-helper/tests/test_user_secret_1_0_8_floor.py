@@ -47,13 +47,23 @@ LEAK_INPUTS = {
 }
 
 
+# The mask of the Helper rules and the 1.0.8 floor, or (since 1.0.22, F-07) the mask of the product rule for
+# `secret <value>`: in the complete chain the product redaction runs before the floor is applied, so a value after a
+# Unicode space, which the Helper line rules do not match, is already masked by the product (`secret 9 [REDACTED]`).
+MASKS = ("<REDACTED>", "[REDACTED]")
+
+
+def _masked(text):
+    return any(mask in text for mask in MASKS)
+
+
 @pytest.mark.parametrize("function", FUNCTIONS)
 @pytest.mark.parametrize("name", LEAK_INPUTS)
 def test_value_is_redacted_with_any_whitespace(function, name):
     result = FUNCTIONS[function](LEAK_INPUTS[name])
     assert CANARY not in result
     assert "canary" not in result
-    assert "<REDACTED>" in result
+    assert _masked(result)
     assert "synthetic" in result  # the user name stays visible
 
 
@@ -61,8 +71,8 @@ def test_value_is_redacted_with_any_whitespace(function, name):
 def test_result_examples_from_the_finding(function):
     run = FUNCTIONS[function]
     assert run("\nusername synthetic\nsecret 9 synthetic-canary\n") == "\nusername synthetic\nsecret 9 <REDACTED>\n"
-    assert run("\u00a0 username synthetic secret 9 synthetic-canary\n") == (
-        "\u00a0 username synthetic secret 9 <REDACTED>\n")
+    assert run("\u00a0 username synthetic secret 9 synthetic-canary\n") in tuple(
+        "\u00a0 username synthetic secret 9 %s\n" % mask for mask in MASKS)
 
 
 @pytest.mark.parametrize("function", FUNCTIONS)

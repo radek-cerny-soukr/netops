@@ -1,5 +1,5 @@
 config system interface
-    edit "LTE-OP1"
+    edit "WAN-XX1"
         set vdom "root"
         set mode dhcp
         set type fext-wan

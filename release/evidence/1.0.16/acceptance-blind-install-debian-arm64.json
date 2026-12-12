@@ -1,0 +1,122 @@
+{
+  "schema": "netops-acceptance-blind-install/2",
+  "candidate_commit": "7fe08b9ed3f68b1678161bcb00f27b82b0fc17a9",
+  "candidate_image": "sha256:803d25a89d5e2f2b926f84426767386d1c99adfe60ccd647eded4ae378c68ba6",
+  "version": "1.0.16",
+  "rehearsal": false,
+  "protocol_sha256": "41d831b18636c2ee3605d2c36969dcc3a94c7ade3c7b95419d17069930ef5899",
+  "host": {
+    "os": "Debian GNU/Linux",
+    "os_version": "13",
+    "architecture": "arm64",
+    "docker_mode": "rootful",
+    "docker_version": "29.10.1"
+  },
+  "step3": {
+    "branch": "docker-group",
+    "rc": 0,
+    "new_session": {
+      "tty": {
+        "rc": 0,
+        "docker_group": true,
+        "server_version": "29.10.1"
+      },
+      "no_tty": {
+        "rc": 0,
+        "docker_group": true,
+        "server_version": "29.10.1"
+      }
+    }
+  },
+  "step5": {
+    "branch": "files-handed",
+    "signature": "test",
+    "rc": 0,
+    "release_rc": 1
+  },
+  "step6": {
+    "branch": "same-host",
+    "rc": 0
+  },
+  "compose": {
+    "state": "running",
+    "health": "healthy"
+  },
+  "healthz": {
+    "http_code": 200,
+    "body": {
+      "status": "ok",
+      "version": "1.0.16",
+      "uptime_s": 48,
+      "audit": {
+        "writable": true,
+        "queue_pending": 0,
+        "oldest_pending_s": 0,
+        "syslog_delivery_errors": 0
+      },
+      "roles": {
+        "helper": "running",
+        "auditor": "running",
+        "admin": "running"
+      },
+      "admin_devices": "not_available"
+    }
+  },
+  "digest_check": {
+    "method": "manifest-descriptor",
+    "expected": "sha256:51d63dd062d29fc838e4ad75186420bf6be7eea1427ec934d1deabd675ea66dc",
+    "running": "sha256:51d63dd062d29fc838e4ad75186420bf6be7eea1427ec934d1deabd675ea66dc",
+    "result": "MATCH"
+  },
+  "selftest": {
+    "status": "PASS",
+    "passed": 4,
+    "failed": 0,
+    "tools_listed": 66,
+    "tools_expected": 66
+  },
+  "checks": [
+    {
+      "check": "cosign-verify-blob",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "sha256sum-check",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "container-healthy",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "health-ready",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "version-is-candidate",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "unauthenticated-401",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "mcp-tools-list",
+      "status": "PASS",
+      "rc": 0
+    },
+    {
+      "check": "audit-without-token",
+      "status": "PASS",
+      "rc": 0
+    }
+  ],
+  "overall": "PASS",
+  "signature_scope": "TEST signature of the kit; the release signature cannot be verified before publication."
+}

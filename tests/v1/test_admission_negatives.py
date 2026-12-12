@@ -5,8 +5,10 @@ import unittest
 
 from netops.audit import Audit
 from netops.gateway import AuditBoundary
+from state_key_support import gateway_record
 
 TOKEN = "synthetic-gateway-token-for-test-only-123456"
+TOKEN_RECORD = gateway_record(TOKEN)
 WAIT = 0.3
 
 
@@ -37,7 +39,7 @@ class Admission(unittest.IsolatedAsyncioTestCase):
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
             await send({"type": "http.response.body", "body": b"{}"})
         self.boundary = AuditBoundary(app, self.audit)
-        self.boundary.token = lambda: TOKEN
+        self.boundary.token = lambda: TOKEN_RECORD
         self.requests = []
 
     async def asyncTearDown(self):
@@ -144,17 +146,22 @@ class Admission(unittest.IsolatedAsyncioTestCase):
         self.assert_admission_cancelled(new)
         self.assertNotIn("synthetic-body-canary", json.dumps(new))
 
-    async def test_a_cancelled_small_waiter_for_a_slot_is_audited_as_not_admitted(self):
+    async def test_a_small_request_over_the_slots_is_refused_at_once_without_reading_its_body(self):
         holders = [self.start(self.scope(headers=[("content-length", "20")])) for _ in range(16)]
         for holder in holders:
             self.assertTrue(await self.entered(holder, 3))
         before = self.records()
-        waiter = self.start(self.scope(headers=[("content-length", "20")]))
-        self.assertFalse(await self.entered(waiter))
-        waiter.task.cancel()
-        await asyncio.gather(waiter.task, return_exceptions=True)
-        self.assertFalse(waiter.read.is_set())
-        self.assert_admission_cancelled(self.records()[len(before):])
+        refused = self.start(self.scope(headers=[("content-length", "20")]), body=b'{"synthetic-body-canary":1}')
+        await asyncio.wait_for(refused.task, 1)
+        self.assertEqual(refused.statuses, [503], "a request over the slots waited instead of an immediate 503")
+        self.assertFalse(refused.read.is_set())
+        new = [item for item in self.records()[len(before):] if item["direction"] != "request"]
+        self.assertEqual([item["direction"] for item in new], ["rejection"])
+        self.assertEqual(new[0]["payload"], {"reason": "server_busy", "phase": "admission", "body_read": False,
+                                             "received_bytes": 0, "operation_executed": False})
+        self.assertEqual((new[0].get("method"), new[0].get("path"), new[0].get("authenticated")), ("POST", "/mcp", True))
+        self.assertNotIn("synthetic-body-canary", json.dumps(new))
+        self.assertEqual(self.boundary.waiting, 0)
 
     async def test_the_shutdown_barrier_waits_until_cancelled_waiters_are_recorded(self):
         await self.hold_large()

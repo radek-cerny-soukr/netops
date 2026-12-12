@@ -39,7 +39,7 @@ fi
 printf '%s\n' "$DIGEST" > "$OUT/native-image-id.txt" || exit 1
 . /etc/os-release
 instance="$HOME/netops"
-rm -rf "$instance" && mkdir -p "$instance"
+rm -rf "$instance" && mkdir -p -m 0700 "$instance/netops-key" || exit 1
 cp "$BUNDLE/compose.yaml" "$BUNDLE/env.example" "$instance/"
 cd "$instance"
 cp env.example .env

@@ -168,6 +168,12 @@ What it cannot do:
 - `config_read` needs `config_access: [read]` and a verifiable FortiOS identity. The tested builds are 7.6.8 build3744 and 8.0.2 build0251. An identified untested build can proceed under the read policy with an advisory firmware warning. See [Helper tools](../components/netops-helper/docs/tools.md).
 - Wi-Fi passphrases stay redacted. The Helper cannot disconnect a client or change an SSID.
 
+## Gateway errors
+
+- **HTTP 503 `server_busy`.** Retry after one second and reduce concurrency. There are 16 operation slots. The read token and Auditor delegates share at most eight. A large request can also time out after 10 seconds waiting for its turn before the slot check. With `server_busy` the operation did not start. A 503 `audit_unavailable` can also report `operation_may_have_completed: false`, but forbids automatic retry. Check both flags before retrying.
+- **`netops: connection limit reached`.** Check for a client opening too many connections or a distributed attack. One address can hold 64 connections, the whole instance 256. Clients behind a port proxy can count as one address.
+- **`Instance CA could not be read now (EMFILE: …)` or `netops: certificate or role check failed (EMFILE: …)`.** Check why the process ran out of file descriptors. The instance keeps running and repeats the check. Do not rotate the CA for this error. A missing CA produces `Instance CA is missing`. An unreadable or invalid CA can produce `Instance CA is missing or unreadable`.
+
 ## Building or testing from source
 
 - `docker build` fails with `TLS: server certificate not trusted` from `apk` or with pip `(from versions: none)` behind a proxy or firewall that decrypts TLS: pass the inspection CA as the BuildKit secret `extra_ca`; see [Build behind TLS inspection](testing-1.0.md#build-behind-tls-inspection).

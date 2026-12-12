@@ -16,7 +16,13 @@ OPTION_TOPICS = {
     "NETOPS_CPUS": r"CPU quota",
     "NETOPS_MEMORY": r"memory limit",
     "NETOPS_FORTIADC_BACKUP_KEY_FILE": r"container path.*\bkey\b",
+    "NETOPS_TRUSTED_SOURCES": r"trusted source",
 }
+
+
+def quickstart_version(product_version):
+    # The transition guide is prepared before the product version bump.
+    return '1.0.22' if product_version == '1.0.21' else product_version
 
 
 class DistributionReadmeTest(unittest.TestCase):
@@ -126,25 +132,52 @@ class DistributionReadmeTest(unittest.TestCase):
         self.assertNotIn('not published to PyPI by default', readme)
 
     def test_install_and_upgrade_instructions_follow_product_version(self):
-        root = Path(__file__).resolve().parents[1]
-        version = re.search(r'__version__ = "([^"]+)"', (root / 'src/netops/__init__.py').read_text())[1]
-        readme = (root / 'README.md').read_text()
-        guide = (root / 'docs/quickstart-1.0.md').read_text()
-        for document in (readme, guide):
+        version = re.search(r'__version__ = "([^"]+)"', (ROOT / 'src/netops/__init__.py').read_text())[1]
+        readme = (ROOT / 'README.md').read_text()
+        guide = (ROOT / 'docs/quickstart-1.0.md').read_text()
+        target = quickstart_version(version)
+        for document, release in ((readme, version), (guide, target)):
             downloads = re.findall(r'netops/releases/download/v([^/]+)/', document)
-            self.assertTrue(downloads)
-            self.assertEqual(set(downloads), {version})
-            self.assertIn(f'netops-{version}-SHA256SUMS.sigstore.json', document)
-            self.assertIn(f'netops-{version}-SHA256SUMS', document)
-        self.assertIn('a 1.0.20 instance', readme)
-        self.assertIn('"upgrade":{"from":"1.0.20","to":"1.0.21"}', guide)
-        for document in (readme, guide):
-            self.assertIn('NetOps 1.0.21 accepts Admin enrollments issued by 1.0.20 when only the profile files changed by this release differ and the device configuration, administrator accounts, firmware, `notify` and the export status file stay the same.', document)
-        self.assertIn('/blob/v1.0.20/docs/quickstart-1.0.md#upgrade-from-the-previous-release', guide)
-        self.assertIn('Admin needs no notification channel', guide)
-        self.assertIn('../release/notes-1.0.21.md#upgrade', guide)
-        self.assertIn('(#prepare-the-1021-instance)', guide)
-        self.assertIn('netops-1021', guide)
+            self.assertEqual(set(downloads), {release})
+            self.assertIn(f'netops-{release}-SHA256SUMS.sigstore.json', document)
+            self.assertIn(f'netops-{release}-SHA256SUMS', document)
+        self.assertIn('docs/quickstart-1.0.md#upgrade-from-the-previous-release', readme)
+        series, patch = version.rsplit('.', 1)
+        previous = f'{series}.{int(patch) - 1}'
+        self.assertIn(f'a {previous} instance', readme)
+        self.assertIn(f'Admin enrollments issued by {previous}', readme)
+        self.assertIn('This guide describes NetOps ' + target, guide)
+        self.assertEqual(set(re.findall(r'refs/tags/v([0-9.]+)', guide)), {target})
+        self.assertNotIn('netops-1.0.21-SHA256SUMS', guide)
+        self.assertNotIn('netops-1.0.21-manifest.json', guide)
+        upgrade = guide.split('## Upgrade from the previous release', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('Upgrade from 1.0.20 or older is not supported; install 1.0.22 from scratch.', upgrade)
+        self.assertIn('1.0.22 is the transition release: 1.0.21 upgrades to it in place, '
+                      'later releases are reached from it by export and import.', upgrade)
+        self.assertIn('"upgrade":{"from":"1.0.21","to":"1.0.22"}', upgrade)
+        self.assertNotIn('1.0.20', upgrade.split('from scratch.', 1)[1])
+        self.assertIn('Admin needs no notification channel', upgrade)
+        self.assertIn('Admin enrollments issued by 1.0.21 stay valid after the upgrade to 1.0.22', upgrade)
+        for document in (readme, upgrade):
+            self.assertIn('device configuration, administrator accounts, firmware, `notify` '
+                          'and the export status file stay the same', document)
+        self.assertIn('../release/notes-1.0.22.md#upgrade', upgrade)
+        self.assertIn('(#prepare-the-1022-instance)', guide)
+        self.assertIn('### Prepare the 1.0.22 instance', upgrade)
+        self.assertIn('RESTORED_PROJECT=netops-1022', upgrade)
+
+    def test_documentation_does_not_depend_on_retired_releases(self):
+        retired = r'1\.0\.(?:[0-9]|1[0-9]|2[01])(?!\d)'
+        for name in ('release/support-evidence.json', 'docs/verified-support.md',
+                     'docs/release-history.md', 'docs/quickstart-1.0.md'):
+            text = (ROOT / name).read_text()
+            with self.subTest(name=name):
+                links = re.findall(r'(?:netops/(?:releases/(?:download|tag)|blob)/v|'
+                                   r'ghcr\.io/[^/]+/netops:)' + retired, text)
+                self.assertEqual(links, [])
+        history = (ROOT / 'docs/release-history.md').read_text()
+        self.assertNotIn('ghcr.io/', history)
+        self.assertIn('history of the `main` branch', history.split('##', 1)[0])
 
     def test_current_release_documents_page_boundary_security_fix(self):
         root = Path(__file__).resolve().parents[1]
@@ -186,7 +219,7 @@ class DistributionReadmeTest(unittest.TestCase):
         published_admin = len(api_compare.server_tools(admin_role, admin_source, read_text=tree.text))
         without_admin = helper + auditor
         guide = (root / 'docs/quickstart-1.0.md').read_text()
-        version = tree.version()
+        version = quickstart_version(tree.version())
         documented = re.search(
             rf'NetOps {re.escape(version)} prints `(\d+)`, with {helper} Helper, {auditor} Auditor and (\d+) Admin tools\. '
             rf'On an instance initialized with `init --disable-admin` it prints `{without_admin}`', guide)

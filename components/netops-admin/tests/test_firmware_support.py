@@ -162,6 +162,13 @@ def test_doctor_preserves_the_legacy_platform_operations():
     from netops_admin import cisco_routing, oneshot
     profiles = load_profiles()
     routing = cisco_routing.profile_keys()
+    listed = {}  # the whole platform list of each (platform, firmware) once; every table of it is still checked
+
+    def operations_of(platform, firmware):
+        if (platform, firmware) not in listed:
+            listed[platform, firmware] = readiness._operations(platform, firmware)
+        return listed[platform, firmware]
+
     assert profiles[("ios", "l2-guard")].measured is False
     assert profiles[("iosxe", "vrf")].measured is True
     for (platform, table), profile in sorted(profiles.items()):
@@ -170,7 +177,7 @@ def test_doctor_preserves_the_legacy_platform_operations():
         operations = profile.action or " ".join(profile.ops)
         action = oneshot.kind(profile, platform)
         for firmware in (profile.versions[0], "99.9.9"):
-            shown = readiness._operations(platform, firmware)[table]
+            shown = operations_of(platform, firmware)[table]
             for text in ("untested", "live verification", "automated tests only", "profile_not_measured"):
                 assert text not in shown, (platform, table, shown)
             if action:

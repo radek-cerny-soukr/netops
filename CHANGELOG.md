@@ -1,5 +1,34 @@
 # NetOps changelog
 
+## 1.0.22 - 2026-12-12
+
+### Security
+
+- Role and delegated Auditor vaults, current and retired CA keys and owner and read token values are encrypted at rest with AES-256-GCM. Verification uses salted hashes for owner and read tokens and unsalted hashes for Auditor delegations. The volume holds a key identifier. `token show` requires root at launch and the separate state key (F-15).
+- Helper and gateway redaction cover additional CLI secrets, SNMP communities and service token forms in device logs, including Unicode formatting controls (F-07).
+- The tagged GitHub Actions release workflow signs the checksum list covering installation and MCP acceptance reports, SBOMs and scans. Listed assets and the image index have build provenance attestations (F-09, F-12). [Verify the release](docs/quickstart-1.0.md#5-download-and-verify-the-release)
+
+### Image
+
+- Python 3.15.3, pinned Alpine packages, timestamp normalization for APK layers in candidate builds and stricter checks of vulnerability fix availability (F-08, F-10). The production image omits pip, authlib, websockets, watchfiles, IDLE/Tk, unused scripts and unit tests. CI verifies the separate test image extends every production layer in order (F-11).
+- Isolated Python startup, absolute SSH path, service accounts for health and operator work after setup, and Docker log rotation at three 10 MB files (F-06, F-14, F-17, F-18). CI checks Admin fixture lengths and digests. Engine regression tests share setup and isolate temporary files.
+
+### Admin
+
+- In the default `enforce` mode, covered MCP apply operations, including FortiOS maintenance writes, require [one-time approval on the host](docs/admin-configuration.md#approval-of-mcp-changes-by-a-person) (F-04). Missing approval returns `admin_approval_required`. Opt-in MCP undo and unblock operations use their own one-time preview tickets. The CLI accepts Unicode reasons and identifies unreadable previews without blocking other approvals.
+
+### Gateway
+
+- Connection limits and TLS, head and body deadlines bound resource use (F-01). Owner capacity is reserved and busy callers receive HTTP 503 `server_busy` with `Retry-After: 1` (F-02). Transient descriptor exhaustion during certificate checks no longer stops service or suggests CA rotation (F-05).
+- Local audit reserves half the budget for read token records even when the token is unset (F-03). Owner, Admin and legacy records share the rest. The first write after upgrade can shorten owner history. Read token records are capped at half the shared syslog queue budget.
+- Bearer challenge on 401, no `Server` header, ECDHE AEAD suites for TLS 1.2 and fixed transport errors for invalid JSON-RPC objects (F-13, F-16).
+
+### Upgrade notes
+
+- Restore 1.0.21 into a new project with the new Compose mount `./netops-key:/etc/netops-key:z`. First start encrypts private files. Back up `netops-key/state.key` separately. Without the matching key encrypted state is unusable. Upgrade checks verify encrypted CA key and token formats and continued client access.
+- For covered MCP apply operations, repeat pending previews and run `docker compose exec netops netops admin approve PREVIEW_ID` after review in `enforce` mode. The audited `admin approval-mode off --reason "…"` restores hash-only approval for these operations.
+- Check ownership of capture and check-intent inputs and custom locks for UID 51000. Configuration capture reports limited retained backups as `incomplete` with exit 2. Keep [device backup keys](docs/backup-format.md) separately. See [upgrade notes](release/notes-1.0.22.md#upgrade).
+
 ## 1.0.21 - 2026-12-11
 
 - Helper `ssh_read` query `dhcp_reservations` (FortiOS) lists the DHCP servers of the VDOM with their interface, status, netmask, gateway, IP and exclude ranges, and their MAC reservations (IP, MAC, action, description) as whole JSON records with a completeness flag, without the configuration text; leases and the ARP table remain separate queries. Measured on FortiOS 7.6.9 build3752 with a read-only account.
