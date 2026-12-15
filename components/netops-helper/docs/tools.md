@@ -29,8 +29,8 @@ With Helper enabled, `prompts/list` advertises `internet_or_vpn`, `everything_sl
 | locate_endpoint | IP/MAC location across 1–64 explicitly enrolled aliases, eight concurrent device readers and a shared budget below 60 seconds ([guide](#endpoint-location-locate_endpoint)) |
 | ssh_read | Enabled named query, pinned SSH host key, bounded/paginated output; FortiOS and FortiADC targets are first checked to be the selected product (`product_identity`); empty or whitespace-only device output answers `ok: false` with `error_code: "empty"` unless the catalogue declares that query's empty output legal |
 | config_read | Opt-in running configuration with bounded memory capture and visibility metadata. [FortiOS](#reading-the-whole-fortios-configuration-config_read), [Cisco interfaces and VLANs](#cisco-configuration-sections) and [Ruckus Unleashed](#ruckus-unleashed-configuration-snapshots). |
-| config_diff | Compare two captures for the same authenticated target; no device contact |
-| config_backup | Store a full redacted running capture for one enrolled target. Requires `config_access` with `read` and `compare`. Returns an archive ID and retention metadata. |
+| config_diff | Compare two stored captures without device contact, or use a supported [live comparison](../../../docs/helper-configuration.md#configuration-captures-on-switch-engine-cisco-and-arista). |
+| config_backup | Store a full redacted running capture for one enrolled target. Requires `config_access` with `read` and `compare`. A retained backup returns its `snapshot_id` and `status`. The status is `incomplete` for limited visibility and `complete` otherwise. In `standard` mode, the reply also includes `history_retained: true`, `captured_at`, `bytes` and `retention`. In `strict` mode, it omits these fields and includes `strict_layer` and `strict_coverage`. |
 | config_drift | Compare two durable backups for the current target. Reads private history without contacting the device. Hidden lines are not compared (`hidden_lines_compared: false`): equal redacted text does not mean unchanged secrets. |
 | network_overview | Bounded operational snapshot of enrolled network targets, with per-device read coverage and pagination ([guide](network-overview.md)) |
 | client_inventory | List clients and evidence from the snapshot store ([guide](clients.md)) |
@@ -97,7 +97,7 @@ Public arguments of each tool (required, then optional). `auth_context` and `red
 | snmp_walk | `target`, `subtree` | `port`, `max_rows` |
 | ftp_list | `target`, `remote_path` | `use_tls`, `port`, `acknowledge_unencrypted` |
 
-For `health_check_verify`, pass `health_check` from `adc_health_checks` and an enrolled destination as `address`. `config_read` uses `approve_baseline` to approve an unfiltered snapshot as the baseline. `config_diff` pages secret-change metadata using `secret_offset`. See the [configuration guide](../../../docs/helper-configuration.md) for both.
+For `health_check_verify`, pass `health_check` from `adc_health_checks` and an enrolled destination as `address`. `config_read` uses `approve_baseline` to approve an unfiltered snapshot as the baseline. In `standard` mode, `config_diff` uses `secret_offset` for secret-change metadata. In `strict` mode, the reply omits that metadata. See the [configuration guide](../../../docs/helper-configuration.md) for both.
 
 For backup scheduling, archive limits, restart recovery and drift continuation, see
 [Durable configuration backups and drift](../../../docs/helper-configuration.md#durable-configuration-backups-and-drift).
@@ -216,7 +216,7 @@ Check `isError` and `error_code`; do not parse `-32603`. The codes are new, the 
 
 ### What `content_sha256` and the offsets describe
 
-`ssh_read` applies the Helper engine, proxy and worker redaction rules to the whole output before storing, hashing and splitting it. This canonical redaction includes all known target, session and transport secrets, passed through the private proxy-to-engine handoff before hashing or paging. A secret split across page boundaries is therefore already hidden in the complete output. The proxy and worker retain their response redaction as a second layer. `content_sha256` is the SHA-256 of that complete redacted text in UTF-8; `total_bytes`, `offset`, `next_offset` and `returned_bytes` count bytes of the same text. Concatenating the successful pages' `untrusted_device_output` as UTF-8 produces exactly that length and hash. Take `next_offset` from the previous page.
+`ssh_read` applies the Helper engine, proxy and worker redaction rules to the whole output before storing, hashing and splitting it. This canonical redaction includes all known target, session and transport secrets, passed through the private proxy-to-engine handoff before hashing or paging. A secret split across page boundaries is therefore already hidden in the complete output. The proxy and worker retain their response redaction as a second layer. In `standard` mode, the following masking examples describe the redacted text. In the default `strict` mode, Helper also applies the [query visibility rules](../../../docs/security/disclosure-modes.md) before paging. `content_sha256` is the SHA-256 of the complete text in the effective mode in UTF-8. `total_bytes`, `offset`, `next_offset` and `returned_bytes` count bytes of the same text. Concatenating the successful pages' `untrusted_device_output` as UTF-8 produces exactly that length and hash. Take `next_offset` from the previous page.
 
 - Response redaction masks the values of the [secret classes](../../../docs/security/secret-classes.md) and retains the credential keywords; from 1.0.19 device logs also get [failed-login pseudonyms](../../../docs/security/secret-classes.md#behavior): `set password` and `set passwd` values become `[REDACTED]`, `password: x` becomes `password: [REDACTED]`. A BGP community, route target or extended community (`Community: 65000:100`, `Extcommunity: RT:65000:20`, route-map `set community 65000:100 additive`, the `community` of a JSON BGP path) is returned; `community` is a secret only in SNMP syntax (`snmp-server community`, `snmp community`, `rocommunity`, `SNMP community string is:`, `bad community name (…)`, a `community` key in an SNMP object). Sudoers `NOPASSWD:` and vault references such as `<vault-secret:NAME>` stay visible. A Proxmox `PVEAPIToken=` assignment keeps its token ID and masks its value, including without an authorization header. Canonical, value-free numbered markers such as `set psksecret <REDACTED:credential#1>` and `set community <REDACTED:credential#1>` survive; a marker with trailing credential text does not. In SNMP configuration, `set community` and SNMP `set name` hide the full value through the end of the line, including numeric and unquoted values. A route-map command such as `set community 65000:100 additive` keeps the BGP list and its options. SNMP community strings, including FortiOS/FortiADC `set name` in SNMP community blocks and Switch Engine community commands, are hidden. SNMP context is recorded on the original text (LF, CRLF or CR), including blocks after unmatched outer `config`/`end` lines; the original credential ranges are carried through the helper → proxy → worker chain before masking, so legacy quote or cross-line matches cannot reveal a credential hidden by 1.0.6. A value-less `unset password` deliberately keeps the following line (`next`/`end`); it carries no credential. Terminal controls are removed between complete passes. A JSON output whose string values hold CLI account lines (`username … secret|password …`, `enable secret|password …`) keeps its structure and its other values: the credential values are hidden, together with every secret-class value of a key or a string value that the 1.0.8 rules hid. In `enable secret|password` and `username … secret|password` lines the hidden value is the one after the type: a number (`enable secret 9 …`), an algorithm name (Arista EOS `enable password sha512 …`, also `sha256`, `scrypt`, `pbkdf2`, `md5`, `sha1`), any word directly followed by a `$…` hash, after `level N` (`enable secret level 15 5 …`) and after IOS XE `algorithm-type …` (`enable algorithm-type scrypt secret …`); an `enable` line without a known type hides its first two tokens (an unknown type word and its value, or ASA `enable password <hash> encrypted`). This holds in plain text, after a prompt (`R1(config)#enable …`), inside JSON string values and in the Helper's standalone redaction; a type word that the 1.0.8 rules hid stays hidden, so a plain `enable secret sha512 <hash>` becomes `enable secret <REDACTED> <REDACTED>`. A bare wrapped `secret|password <algorithm> <hash>` line is hidden by the response chain (proxy rule). A JSON string that itself holds a JSON document keeps its structure the same way. The historical credential floor applies to classified string values in JSON. A known secret that crosses JSON tokens masks the affected string parts and scalar values. Colliding keys receive distinct suffixes so every record remains present. The output is withheld (`redaction could not be verified; output withheld`) only when the redaction layers do not settle.
 - `content_sha256`, `total_bytes`, `offset`, `returned_bytes`, `next_offset` and `complete` are typed protocol metadata computed by the engine. The proxy and worker keep them unchanged in both `structuredContent` and the JSON text, even when a known secret equals a byte count or occurs in the hash. Fields of another type or shape remain subject to redaction. This metadata protection applies to both paged tools.
@@ -263,11 +263,15 @@ select `section="interface"`, `"interface NAME"`, `"vlan"` or `"vlan ID"`.
 Use the full interface name from the device. For IOS and IOS XE, leave interface
 qualifiers such as `point-to-point`, `multipoint` or `type tunnel` out of the
 selector. The matching line still displays its qualifier. A matching NX-OS VLAN range or list
-is returned as one stanza. The Helper selects visible stanzas from a redacted
-running capture and returns `section_matches` with the original capture's
-redaction counts. Every line of a selected stanza is returned; only secret values inside
-it are `<REDACTED>`. The next top-level line closes the stanza. Zero matches means
-the requested stanza was not in the capture.
+is returned as one stanza. In `standard` mode, Helper selects stanzas from the
+running capture with secret values masked.
+In the default `strict` mode, Helper applies the platform allowlist before returning
+the text or selecting a Cisco section. It can replace additional lines or values with markers.
+Helper returns the matching header and its indented configuration lines from the
+selected view. It skips blank lines and indented `!` separators. The next top-level
+line closes the stanza, except for a standalone `!` on NX-OS.
+`section_matches` counts matches in the selected view. Zero matches means the
+requested stanza was absent from the view. Redaction counts come from the original capture.
 Snapshot pages repeat the same selector and options. Whole captures remain
 the input for configuration comparison and baseline approval.
 
@@ -288,7 +292,8 @@ With the pinned SSH target, call
 `config_read(target, platform="ruckus_unleashed", section="all", include_all=true, redaction="full")`.
 Keep `include_defaults` at its default `false`. The Helper runs `show config`
 through the Unleashed PTY and stores all sections the account can read, with only
-secret values masked. `capture_complete` describes the CLI capture. Account
+secret values masked. The default `strict` view can hide additional lines or values.
+`capture_complete` describes the CLI capture. Account
 visibility is unverified, so `configuration_complete` is false.
 A missing required block returns `incomplete_output` with no snapshot ID.
 
@@ -301,8 +306,9 @@ New captures use `ruckus_unleashed-full-2` and `redaction_version: 2`.
 Existing version 1 records remain readable under their original profile. To
 resolve `redaction_version_changed`, take two fresh captures before comparing.
 Optional `offset` and `limit` page the line diff. `identical` reports equality of visible redacted text
-and `hidden_lines_compared` is false. These IDs are held in memory for ordinary
-snapshot comparison.
+and `hidden_lines_compared` is false.
+For Ruckus Unleashed, `config_diff` accepts two compatible snapshot IDs, including
+retained backups. Ordinary reads stay in memory. Approved baselines are unavailable.
 
 ### Choose the read mode
 
@@ -316,32 +322,38 @@ snapshot comparison.
 
 `redaction="full"` is the default and the only accepted value (`redaction="minimal"`
 is refused with `-32602`, category `redaction_profile_removed`). Any other `section`/`include_all`
-combination is refused before a device command. The read returns the configuration
-as the device prints it and masks only the value of a secret (secret fields of the
-field policy, the SNMP community, ENC ciphertext with its `ENC` prefix kept, hashes,
-private keys, known secrets of the target and the secret-class values inside free
-text); names, addresses, policies, comments and fields the policy does not list are
-published. It states how much was visible. On a
-multi-VDOM device it reads the global/VDOM structure as visible to the account,
+combination is refused before a device command. In `standard` mode, the read can show
+names, addresses, policies, comments and fields outside the policy after masking
+secret values (secret fields, the SNMP community, ENC ciphertext with its `ENC`
+prefix kept, hashes, private keys, known secrets of the target and secret-class
+values inside free text). In the default `strict` mode, the client sees
+`<UNVERIFIED:unclassified-field>` for unclassified values outside the public field list.
+The read reports how much was visible. On a multi-VDOM device it reads the
+global/VDOM structure as visible to the account,
 with `config_scope: device-account-visible` and the visibility limitation
 `vdom-coverage-not-verified`. It selects no VDOM context and does not assign the
 capture to a single VDOM.
 
 The measured configuration builds are FortiOS 7.6.8 build 3744 and 8.0.2 build 0251.
-For another build, the response reports `firmware_support: untested` and the read
-uses the closest supported field policy: its secret fields and secret names; a field
-it does not list is published. Every reply names `redaction_version` (2 since 1.0.18;
-a retained record of 1.0.17 pages as stored with version 1; a record of the former
-`minimal` profile reports `redaction: "minimal"` and the profile `fortios-minimal-4`).
+For another build, the response reports `firmware_support.status` as `untested`
+and names the selected version in `policy_firmware`. The read uses that policy
+for secret fields and secret names.
+Every successful read reports `redaction_version` (2 since 1.0.18).
+Helper 1.0.23 refuses FortiOS records from 1.0.17 and 1.0.18, including reads
+with the former `minimal` profile.
+`config_read` and `config_diff` by snapshot ID return `config_snapshot_redaction_changed`.
+A comparison against such a baseline returns `config_baseline_unavailable`.
+Take a fresh capture or backup and approve a new baseline as needed.
 
 ### VLAN, switch-port and Wi-Fi relationships
 
 FortiOS read-only accounts use the `wifi_*` read set described in [Wi-Fi reads for a read-only account](#wi-fi-reads-for-a-read-only-account). It supplies no live station list and no client RSSI.
 
-Use `redaction="full"` for all three configuration reads: `system interface`
-resolves interface names to VLAN IDs; `switch-controller managed-switch` exposes
-port native VLAN, allowed VLANs and untagged VLANs; `wireless-controller vap`
-exposes SSID, configured VLAN and local-bridging mode. These are configured
+Use `redaction="full"` for all three configuration reads. In `standard` mode,
+`system interface` maps interface names to VLAN IDs, `switch-controller managed-switch`
+shows native, allowed and untagged VLANs, and `wireless-controller vap` shows
+SSID, configured VLAN and local-bridging mode.
+The default `strict` view can hide additional lines or values. These are configured
 relationships: they do not show that a VLAN currently passes traffic on a port,
 that a port is up, or which VLAN a client is in. Correlate them with the
 managed-switch MAC/LLDP and wireless
@@ -362,13 +374,18 @@ one device read and carry the same scope fields. A different section, option, ta
 account, expired snapshot (24 h) or invalid offset fails explicitly; start again
 with a new capture. The first call must use `offset=0`.
 
-`content_sha256` and `total_bytes` describe the whole stored text, and joining the
-`untrusted_device_output` of all pages in `offset` order gives exactly that text. A page
-that is not the last one ends after its last line feed, so `returned_bytes` can be
-smaller than `limit`; only a page without any line feed is cut at `limit`. Before it
-hashes and pages a snapshot, a filtered view or a diff, the engine applies the proxy and
-worker response redaction (including keyword preservation and numbered credential markers, see above) to the whole text, in their order,
-until it changes nothing more. The stored text is therefore what the client receives:
+In `strict` mode, Helper projects the snapshot before filtering, paging or comparing it.
+Hashes and offsets refer to the projected view. Restart at offset 0 after a mode change.
+
+In `standard` mode, `snapshot_sha256` identifies the whole stored text. For an
+unfiltered read, `content_sha256` and `total_bytes` describe that text. With
+`contains`, they describe the filtered text. Joining the `untrusted_device_output`
+of all pages in `offset` order reconstructs the requested view.
+A page that is not the last one ends after its last line feed, so `returned_bytes`
+can be smaller than `limit`. Only a page without any line feed is cut at `limit`.
+
+Before hashing and paging, the engine applies proxy and worker response redaction
+to the whole text, in order, until it stops changing. In `standard` mode,
 each `set password <value>` line arrives as `set password [REDACTED]` (likewise
 `passwd` and `secret` retain their keywords); a canonical numbered PSK or community
 marker such as `<REDACTED:credential#1>` remains intact, while unmarked community
@@ -397,29 +414,31 @@ text is equal; it says nothing about hidden credentials or parts the account cou
 not see.
 
 `config_diff` also compares two `extreme_exos`, `cisco_ios`, `cisco_xe`, `cisco_nxos` or
-`arista_eos` captures of the same target (call it with that `platform`). The diff follows
-a shortest edit script (Myers, longest common subsequence of lines) over the stored redacted
-text, so it lists only the removed (`-`) and added (`+`) lines in order and one inserted line or
-a device-rewritten header such as `Current configuration : N bytes` does not shift the rest
-(since 1.0.10 FortiOS `config_diff` uses the same line diff, limits and refusal code with its
-own response fields; in its full profile the `<REDACTED:credential#N>` numbers are left out when
-matching lines, so an added or removed hidden line is one line and a changed hidden value is not
-shown, and `secrets_changed` stays empty; records of different redaction versions are refused with
-`error_code: redaction_version_changed`, take a fresh pair of captures); more than 3000 changed lines (also a pure insertion or
-deletion) or a comparison over the configuration memory budget are refused with
-`error_code: config_diff_limit_exceeded`; it reads no device. These responses add `hidden_lines_compared: false`. On Switch Engine,
-Cisco IOS, IOS XE, NX-OS and Arista EOS (redaction version 2) there are no hidden lines: every line
-is returned and compared, and only the values of the secret classes are the constant `<REDACTED>` in
-both captures. So `identical=true` means only that the redacted text is equal, and a change confined to a
-secret value is not visible; an added, removed or moved line shows as the line with its secret value
-masked. The content counts (`unverified_count`,
-`credential_redactions` and related fields, reported per capture in `base_capture` and
-`other_capture`) do not make a pair incomparable. On Cisco IOS and IOS XE the visible `Current configuration :
-N bytes` line can still change when only secret values changed, as it already does in
-`config_read`. A saved snapshot, backup or baseline of the earlier Cisco or Arista allowlist profile
-(redaction version 1) is refused with `config_snapshot_redaction_changed`; a Switch Engine one has another
-redaction profile and is not compared with new captures; take fresh captures. No hashes of hidden lines are kept. `secrets_changed` stays empty for
-these platforms. Captures that differ in section, firmware (EOS includes the image
+`arista_eos` captures of the same target. For these platforms, FortiOS and FortiADC,
+Helper uses a shortest line edit script (Myers) on the stored redacted text in
+`standard` mode and on the projected text in `strict` mode. One insertion produces
+one added line. FortiOS and FortiADC full captures ignore credential marker numbers
+when matching lines.
+The line diff returns `config_diff_limit_exceeded` if it exceeds 3000 edits,
+the work limit or its memory budget. Memory checks outside the line diff,
+including preparation of `strict` views, can instead report a configuration
+memory error. No partial diff is returned. For `redaction_version_changed`, take a fresh pair of captures.
+
+In `standard` mode, these comparisons return an empty `secrets_changed` list with its
+count and paging fields. In `strict` mode, Helper compares the projected views and omits
+`secrets_changed`, `secrets_changed_count`, `secret_offset` and `next_secret_offset`.
+On Switch Engine, Cisco and Arista, `hidden_lines_compared` is false. In `standard`
+mode every line is compared with secret values masked. A change to a masked value
+can still change the IOS or IOS XE `Current configuration : N bytes` header.
+Capture counts such as `unverified_count` and `credential_redactions` in
+`base_capture` and `other_capture` can differ.
+
+For Cisco and Arista redaction version 1 records, `config_read` and `config_diff`
+by snapshot ID return `config_snapshot_redaction_changed`. A comparison against
+an approved baseline of that version returns `config_baseline_unavailable`.
+Take a new capture and approve a new baseline.
+A Switch Engine record of the earlier profile cannot be compared with new captures.
+For Switch Engine, Cisco and Arista, captures that differ in section, firmware (EOS includes the image
 build), redaction profile, `include_defaults` or `config_scope` are refused with the
 unchanged text `configuration snapshot section, firmware or profile mismatch` and
 `error_code: config_snapshot_incomparable` (no `restart_offset`); take a new pair of
@@ -430,7 +449,7 @@ from that snapshot is; take a new pair of captures.
 
 ### What the scope fields mean
 
-A full capture returns these fields on every page and in `config_diff`:
+Each page of a full FortiOS capture and each side of `config_diff` includes the following fields.
 
 | Field | Meaning |
 |---|---|
@@ -439,36 +458,40 @@ A full capture returns these fields on every page and in `config_diff`:
 | `config_scope` | `single-vdom-device`: the status output reported exactly `Virtual domain configuration: disable` and the capture does not declare more than one VDOM. A different status or multiple captured VDOMs gives `device-account-visible` with `vdom-coverage-not-verified`: the result covers only what this account could see |
 | `identity_scope_verified` | `true` only for the single-VDOM case above |
 | `visibility_limitations` | list of reasons why completeness is not claimed; empty when complete |
-| `credential_redactions`, `unverified_count`, `unsupported_format_count`, `unverified_fields`, `unverified_truncated` | counts and up to 32 paths of hidden or unclassified fields, never values |
+| `credential_redactions` | number of credential values masked during capture |
 
-Values of `visibility_limitations` for FortiOS:
+For new FortiOS and FortiADC captures, `unverified_count` and `unsupported_format_count`
+are zero and `unverified_truncated` is false. In `standard` mode, reads and comparisons
+include an empty `unverified_fields` list. In `strict` mode, they omit it.
+Strict markers add neither capture counts nor visibility limitations.
+
+Values of `visibility_limitations` for new FortiOS captures:
 
 | Value | Reason |
 |---|---|
 | `vdom-coverage-not-verified` | the device did not report single-VDOM mode, or the captured `config vdom` block declares more than one VDOM; `config_scope` is `device-account-visible` |
 | `account-rights-not-verified` | the capture does not prove that the enrolled login has exactly one global access profile with `cli-show enable` and `read` or `read-write` in every configuration group, with no profile/VDOM override, wildcard or remote authentication |
 | `requested-section-only` | a section other than `all` was requested |
-| `schema-fields-unverified` | at least one field or object is not classified for this firmware |
-| `formats-not-verified` | a known field holds an embedded format the product cannot interpret |
 
-Values of `visibility_limitations` for FortiADC (FortiADC-KVM 7.6.7 build 0676):
+Values of `visibility_limitations` for new FortiADC captures (FortiADC-KVM 7.6.7 build 0676):
 
 | Value | Reason |
 |---|---|
 | `system`, `networking`, `load-balance`, `log`, `link-load-balance`, `global-load-balance`, `security`, `share-resource`, `user` | the access profile of the enrolled login has `none` for this area |
-| `access-profile-unverified` | the capture does not prove the rights of the enrolled login: its own `system admin` entry must appear exactly once with exactly one `access-profile` whose profile lists all nine areas, or with `is-system-admin yes` and no `access-profile` (a system administrator, whose rights FortiADC does not limit); `accprofile-override` must be absent or `disable` |
-| `vdom-unverified` | the capture does not declare exactly one VDOM |
+| `access-profile-unverified` | the capture does not prove the rights of the enrolled login. Helper needs exactly one matching `system admin` entry with one `access-profile` listing all nine areas and `is-system-admin` absent or `no`, or with `is-system-admin yes` and no `access-profile`. In either case, `accprofile-override` must be absent or `disable`. Object views always report this limitation. |
+| `vdom-unverified` | the whole capture has no VDOM entry, or an object view was requested |
 | `vdom-override-unverified` | the login's entry sets `vdom-override` to anything but `disable` |
-| `requested-section-only`, `schema-fields-unverified`, `formats-not-verified` | as for FortiOS |
+| `requested-section-only` | as for FortiOS |
 
-`configuration_complete` is `true` only when the list is empty and the device is a
-verified single-VDOM device. It is derived from the captured configuration itself:
-the account's own `system admin` entry and the access profile it points to must
-appear in the output. Paging and `config_diff` never re-read rights from the device.
+`configuration_complete` is `true` only when the list is empty. For a complete
+FortiADC capture, Helper requires one VDOM and verified rights for all nine areas.
+A system administrator can meet the rights check without an access profile.
+Multiple VDOM entries cause Helper to refuse a whole capture. Object views
+always have limited visibility. Paging and `config_diff` never re-read rights from the device.
 
 ### Why a restricted account gets an incomplete result
 
-`show` returns what the logged-in account is allowed to read, and a finished,
+On FortiOS, `show` returns what the logged-in account is allowed to read, and a finished,
 well-formed stream does not prove that this was everything. The product therefore
 cannot tell from the output alone that something is missing, for example with a
 profile that is not global-scope, lacks `read` in a configuration group, or hides
@@ -479,9 +502,10 @@ multi-VDOM device additionally gets `vdom-coverage-not-verified`. A profile name
 even a built-in one, is not accepted as proof. If the device refuses `show`, the
 identity probe or the stream fails, the call is refused and no snapshot exists.
 
-For a global/VDOM device the full view keeps the `config global` and `config vdom`
-structure line by line, with only credentials replaced. For example, a global
-account reading a device with two VDOMs returns
+For a global/VDOM device the stored text and the `standard` view keep the
+`config global` and `config vdom` structure with secret values masked.
+The default `strict` view can hide additional lines or values.
+For example, a global account reading a device with two VDOMs returns
 `config_scope="device-account-visible"`, `identity_scope_verified=false`,
 `visibility_limitations=["vdom-coverage-not-verified"]` and
 `configuration_complete=false`, even if the account's own profile checks out.
@@ -492,20 +516,19 @@ incomplete captures covers only what was visible.
 
 ### What stays visible and what is hidden
 
-Visible when the field semantics are verified for the firmware: interface names,
-addresses and masks, routes, object references and names, descriptions, public
-certificates and fingerprints, and SNMP community strings. Showing a community
-keeps SNMP queries SNMPv3 authPriv (SHA256, AES128) only.
+In `standard` mode, the view can include interface names, addresses and masks,
+routes, object references and names, descriptions, public certificates and fingerprints.
+In `standard` mode, unclassified fields can remain visible after secret masking.
+In `strict` mode, Helper replaces unclassified values with markers.
 
-Hidden before storage: passwords, authentication and privacy keys, private keys and
-credential encodings, shown as `<REDACTED:credential#N>` (`N` is an occurrence number
-and carries no information about the value; the same applies inside complete
-commands of auto-scripts, which are never executed). A field or object the product
-cannot classify is shown as `<UNVERIFIED:unclassified-field>`, and a known field
-with an unsupported embedded format as `<UNVERIFIED:unsupported-format>`. These
-markers are counted in the response and also cannot be searched or recovered.
+Helper masks SNMP communities, passwords, authentication and privacy keys, private keys and
+credential encodings before storage. In `<REDACTED:credential#N>`, `N` is an occurrence
+number and carries no information about the value. The same applies inside complete
+commands of auto-scripts, which are never executed. The `strict` markers are
+`<UNVERIFIED:unclassified-field>` for unclassified values and
+`<UNVERIFIED:unsupported-format>` for unsupported embedded formats.
 
-Synthetic example of one page excerpt (`192.0.2.0/24` is documentation space):
+Synthetic example of a `standard` page excerpt (`192.0.2.0/24` is documentation space):
 
 ```text
 config system interface
@@ -530,7 +553,7 @@ with the response fields
 
 A refusal returns `isError` and publishes no snapshot or partial text. The category
 names what failed: `config access is not enabled for this target`,
-`firmware-not-supported`, `device-refused` (capture refused by the device),
+`device-refused` (capture refused by the device),
 `identity-unverifiable`,
 `capture-limit-exceeded` (byte/record limits, never silently truncated),
 `redaction-unverifiable` (consumer or grammar failure), `transport-failed`, and
@@ -545,7 +568,7 @@ including a nested auto-script, and does not appear as `redaction-unverifiable`.
 
 ## Triage budget and progress
 
-Concurrent calls on one Helper instance queue, so set the client timeout for the sum of the queued call durations.
+Helper queues concurrent MCP calls for up to 45 seconds or the shorter `timeout_seconds`. If the wait expires, Helper refuses the call without running it and returns `Role is busy; the request waited too long for capacity and was not executed; retry later`. Multi-target reads count waiting time against their timeout. Set the client timeout to cover both the wait and the call. Retry a refused call later.
 
 The per-target `rate_limit` caps the sum of manual queries and reserved triage reads (default 30 per 60 seconds). Triage also has its own sublimit of the same size. A triage reserves its complete read plan on acceptance; the fixed plans are `triage_health` 10, `triage_routing` 5, `triage_slb` 21, `triage_flow` 5, `triage_port` 16 and `wifi_triage` 7 (15 when the target has an enrolled REST token). FortiOS VPN triage reserves its enrolled base reads (at most four); enabling `ipsec_summary` adds the enrolled detail reads. Cisco IOS/IOS XE `triage_routing`, `triage_flow` and `triage_port` and NX-OS `triage_nxos_path` instead reserve reads according to the enrolled queries of their plan and their identity checks. Both budgets are checked atomically; refusal returns `rate_limit` and `retry_after_seconds` without charging either. One `triage_slb` leaves 9 manual reads in the default window. `target_scope` and `helper_status` expose the total as `rate_limit` and the triage subset as `triage_rate_limit`.
 
@@ -723,7 +746,7 @@ Enroll these query names for the target before calling `ssh_read`.
 | `firmware_image_list` | FortiGuard image offers with version, build, maturity and upgrade or downgrade classification. |
 | `firmware_upgrade_matrix` | Directed FortiGuard transitions with version, build and image IDs when present. |
 | `certificate_inventory` | Visible local certificate names with UTC validity start and expiry. |
-| `dhcp_reservations` | DHCP servers of the session VDOM (ID, interface, status, netmask, gateway, IP and exclude ranges, number of reservations), each followed by its MAC reservations (ID, IP, MAC, action, description); `record` is `server` or `reservation`. The configuration text is not returned. A page ends after a whole record; a reply cut short, an option-82 reservation or an unknown reservation field returns `complete: false` without the affected entry. A reservation does not prove a lease; `dhcp_leases_all` and `arp_table` remain separate reads. The tested FortiOS 7.6.9 build3752 read-only profile accepted the command. |
+| `dhcp_reservations` | DHCP servers of the session VDOM (ID, interface, status, netmask, gateway, IP and exclude ranges, number of reservations), each followed by its MAC reservations (ID, IP, MAC, action, description); `record` is `server` or `reservation`. The configuration text is not returned. A page ends after a whole record: a record longer than `max_bytes` and an `offset` that is not a record boundary are refused with an error (raise `max_bytes`, continue only with `next_offset`). A reply cut short, a repeated `ip-range`, `exclude-range` or `reserved-address` block of a server, an option-82 reservation or an unknown reservation field returns `complete: false` without the affected entry. A reservation does not prove a lease; `dhcp_leases_all` and `arp_table` remain separate reads. The tested FortiOS 7.6.9 build3752 read-only profile accepted the command. |
 | `lldp_details` | Local port, advertised system and port fields and all advertised IP management addresses. `management_ip` is populated when exactly one management address was verified. Multi-VDOM reads require enrolled `interface_vlan_ids` and independently verified ownership of all returned ports. |
 | `dns_proxy_status` | DNS and SDNS upstreams, request, response and timeout counters, and readiness. The `rt` value reported by `diagnose test application dnsproxy 3` is exposed in milliseconds as `rtt_ms`. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. |
 | `local_transceivers` | FortiGate module presence, temperature, voltage, transmit and receive power and device-reported alarm flags. A live FortiGate 80F running FortiOS 8.0.2 build0251 showed empty SFP slots. Populated-module readings are covered by fixtures. |
@@ -731,8 +754,8 @@ Enroll these query names for the target before calling `ssh_read`.
 | `configuration_revisions` | On-device revision IDs and device-local timestamps. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. |
 | `log_pipeline_stats`, `fortianalyzer_delivery_stats`, `syslog_delivery_stats` | Aggregate daemon counters and any recognized send, failure, cache, drop or queue counters. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. Use a receiver-side check to establish end-to-end delivery. |
 | `fortiguard_service_expiries`, `forticare_contract_expiries` | FortiGuard service expiries in device-local time and the FortiCare Firmware & General Updates (`FMWR`) expiry date when reported. Both commands were accepted by the tested FortiOS 7.6.8 read-only profile. |
-| `extender_modem_status` | Modem fields for one FortiExtender selected by its serial number through an enrolled FortiGate, including subscriber identifiers and the USB WAN MAC. The compatibility field `fortiextender_modem.identifiers_redacted` is always `false`. A modem's `index` comes from its heading (0 when absent). Device fields named `index` or `device_fields` appear under `device_fields`. Pass `modem` (`1` or `2`): the measured FortiOS 8.0.3 build0253 refused the serial number alone (`-333`) and a modem ID the unit does not have (`-89`); the error names the cause without relaying the device text. `connection_status` is `connected` or `disconnected` also for the FortiOS 8.0 form `CONN_STATE_CONNECTED`; `rsrp (dbm)`, `rsrq (db)` and `sinr (db)` carry a value and unit, and a field printed without a value is `null`. Measured with modem 1 on two FortiExtender 101F 8.0.1 build058 through a FortiGate-80F with FortiOS 8.0.3 build0253. The result has no device text, so `strict` returns only its metadata; read it with the `standard` disclosure. |
-| `extender_firmware` | Firmware of one FortiExtender selected by its serial number through an enrolled FortiGate, from `get extender sys-info`: `fortiextender_firmware.image` (for example `FXTE11F-v8.0.1-build058`), `version`, `build`, `model_code`, `hardware_version`, `modem_firmware`, `mac`, `ip_address` and all printed `fields`. The output does not print the serial number, so it does not prove which unit answered: the FortiGate selects the unit by the requested serial number. `identity_check` checks only the model: `model-matched` when the model code of the image equals the model code of the requested serial number (another unit of the same model also gives `model-matched`), `model-mismatch` with `error_code: identity_mismatch` for another model, and a missing field or an unrecognized image name returns `complete: false`. A serial number without a FortiGate session is refused (`-56`). Measured on two FortiExtender 101F 8.0.1 build058 through a FortiGate-80F with FortiOS 8.0.3 build0253; `strict` returns the result as in `standard`. |
+| `extender_modem_status` | Modem fields for one FortiExtender selected by its serial number through an enrolled FortiGate, including subscriber identifiers and the USB WAN MAC. The compatibility field `fortiextender_modem.identifiers_redacted` is always `false`. A modem's `index` comes from its heading (0 when absent). Device fields named `index` or `device_fields` appear under `device_fields`. Pass `modem` (`1` or `2`): the measured FortiOS 8.0.3 build0253 refused the serial number alone (`-333`) and a modem ID the unit does not have (`-89`); the error names the cause without relaying the device text. `connection_status` is `connected` or `disconnected` also for the FortiOS 8.0 form `CONN_STATE_CONNECTED`; `rsrp (dbm)`, `rsrq (db)` and `sinr (db)` carry a value and unit, and a field printed without a value is `null`. If `modem` is given, a `Modem N:` heading with a different number returns `complete: false`. FortiOS 8.0 output is complete only with both SIM sections (from `simN status` to `simN next billing date`). Earlier output without the heading and SIM fields cannot be compared and stays complete. Measured with modem 1 on two FortiExtender 101F 8.0.1 build058 through a FortiGate-80F with FortiOS 8.0.3 build0253. The result has no device text, so `strict` returns only its metadata; read it with the `standard` disclosure. |
+| `extender_firmware` | Firmware of one FortiExtender selected by its serial number through an enrolled FortiGate, from `get extender sys-info`: `fortiextender_firmware.image` (for example `FXTE11F-v8.0.1-build058`), `version`, `build`, `model_code`, `hardware_version`, `modem_firmware`, `mac`, `ip_address` and all printed `fields`. The output does not print the serial number, so it does not prove which unit answered: the FortiGate selects the unit by the requested serial number. `identity_check` checks only the model: `model-matched` when the model code of the image equals the model code of the requested serial number (another unit of the same model also gives `model-matched`), `model-mismatch` with `error_code: identity_mismatch` for another model, and a missing field or an unrecognized image name returns `complete: false`. An empty `sw_version` or `hw_version` returns `complete: false`. A serial number without a FortiGate session is refused (`-56`). Measured on two FortiExtender 101F 8.0.1 build058 through a FortiGate-80F with FortiOS 8.0.3 build0253; `strict` returns the result as in `standard`. |
 | `switch_module_dom` | Temperature and lane-level transmit and receive power for an enrolled `managed_switch` and `port`. The tested FortiOS 7.6.8 read-only profile accepted the command. Populated optical measurements are covered by vendor-derived fixtures. |
 | `switch_poe_unit_temperature` | PoE unit temperature when a managed switch reports it. The tested FortiOS 7.6.8 read-only and `super_admin` profiles both reached the command and received device error `-7622`. Populated measurements are covered by a vendor-derived fixture. |
 | `wifi_access_points` | Controller WTP state. The returned WTP count is verified against the controller record headers. An explicit zero-WTP answer returns `status: empty`. Populated FortiAP replies have fixture coverage. |
@@ -928,7 +951,7 @@ Fault rules: F-VS-DISABLED, F-VS-AVAIL, F-MEMBER-DOWN, F-POOL-ALL-DOWN, F-MISMAT
 
 **Pool selected by content routing.** A virtual server with `content-routing enable` chooses the pool per request by its `content-routing-list`. `triage_slb` reads each entry (`content_routing:<entry>`, at most four; further entries are `missing` with `truncated`) and sets `chain.pool.selection: "content_routing"`, `chain.content_routing` (one item per entry: `entry`, `type`, `pool`, `conditions` and `sources`) and in `chain.pool.references` one `configured_candidate` per pool with its `entries`. The informative finding F-POOL-BY-CONTENT names the entries and candidate pools; the device output does not name the pool of a request. With every entry read and exactly one candidate pool, that pool's configuration, members and health checks are read and evaluated like a static pool; otherwise no pool configuration is read and `chain.pool.candidates_complete` is `false` when an entry could not be read. An entry that itself selects its pool by `schedule-list` is `missing` with `reason: unsupported`, and `content-routing enable` without a list is `missing` with `reason: empty`. As with a schedule, `slb_vs_stat` may print the pool stored before content routing was enabled, so its members never stand for a candidate's; with a complete candidate list, a runtime pool outside it is F-POOL-NOT-CANDIDATE. The real-server addresses of DOWN members are not read in this mode. Measured on FortiADC-KVM 7.6.7 build 0676 with two content-routing entries naming one pool.
 
-The `config_read` object views behind these steps are also available directly: `section` `load-balance schedule-pool NAME` and `system schedule-group NAME` (platform `fortiadc`, `redaction="full"`, same object-name grammar and section-only scope as the other FortiADC object views; `include_defaults=true` issues `show full-configuration`). The schedule group keeps its `schedule-member` rows and their fields visible.
+The `config_read` object views behind these steps are also available directly: `section` `load-balance schedule-pool NAME` and `system schedule-group NAME` (platform `fortiadc`, `redaction="full"`, same object-name grammar and section-only scope as the other FortiADC object views; `include_defaults=true` issues `show full-configuration`). In `standard` mode, the schedule group keeps its `schedule-member` rows with secret values masked. The default `strict` view can hide additional lines or values.
 
 `verdict` is `incomplete` when any step is missing (timeout, truncated, empty, unsupported, permission_denied, device_cli_error, unparsed or not_applicable) or one of the required steps (virtual server, pool, `slb_vs_stat`, `system_performance`; for a schedule virtual server every schedule entry and schedule group instead of the pool) did not run, `fault_found` when a fault rule fired, otherwise `no_fault_in_checked_data`; it never claims the service is healthy. Configuration is read with full redaction and the result carries no raw output.
 

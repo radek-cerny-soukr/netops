@@ -44,6 +44,8 @@ def main(args, plugins):
         if nodeid not in selected:
             continue
         plugin.pytest_runtest_logstart(nodeid)
+        plugin.pytest_runtest_logreport(SimpleNamespace(
+            nodeid=nodeid, when="setup", failed=False, skipped=False, passed=True, longrepr=None))
         try:
             function()
             failed = False
@@ -51,6 +53,8 @@ def main(args, plugins):
             failed, rc = True, 1
         plugin.pytest_runtest_logreport(SimpleNamespace(
             nodeid=nodeid, when="call", failed=failed, skipped=False, passed=not failed, longrepr=None))
+        plugin.pytest_runtest_logreport(SimpleNamespace(
+            nodeid=nodeid, when="teardown", failed=False, skipped=False, passed=True, longrepr=None))
         plugin.pytest_runtest_logfinish(nodeid)
     return rc
 '''
@@ -308,6 +312,9 @@ with diagnostics.monitor():
         stub = self.root / "stub"
         stub.mkdir()
         (stub / "pytest.py").write_text(PYTEST_STUB, encoding="utf-8")
+        # The lanes create pytest-<lane> for their TMPDIR under a private root of this run, never under /tmp.
+        lane_tmp = self.root / "lane-tmp"
+        lane_tmp.mkdir()
         tests = self.root / "cases"
         tests.mkdir()
         (tests / "test_a.py").write_text(
@@ -332,12 +339,54 @@ sys.exit(0 if passed else 1)
         result = subprocess.run([sys.executable, "-B", "-c", script], cwd=self.root, timeout=120,
                                 env=dict(os.environ, PYTHONPATH=os.pathsep.join((str(stub), str(SOURCE.parent))),
                                          CASES_TMP=str(basetemp),
+                                         NETOPS_ENGINE_LANE_TMP=str(lane_tmp),
                                          NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("RESULT {'error': 2} False\n", result.stdout)
         self.assertIn("nodeid=cases/test_a.py::test_killed (worker pool terminated abruptly)", result.stdout)
         self.assertIn("memory.current=", result.stdout)
+
+
+    def test_every_lane_runs_with_its_own_private_tmpdir(self):
+        # Standalone target locks and other temporary files use TMPDIR: two lanes of one container must not share it
+        # (TargetBusy across tests). The lanes are real worker processes of run_parallel_pytest.
+        stub = self.root / "stub"
+        stub.mkdir()
+        (stub / "pytest.py").write_text(PYTEST_STUB, encoding="utf-8")
+        tests = self.root / "cases"
+        tests.mkdir()
+        for name in ("a", "b"):
+            (tests / f"test_{name}.py").write_text(
+                "import os\nimport stat\nfrom pathlib import Path\n\ndef test_tmpdir():\n"
+                f"    record = Path(os.environ['CASES_TMP']) / 'tmpdir-{name}'\n"
+                "    record.write_text(os.environ['TMPDIR'] + ' ' + oct(stat.S_IMODE(os.stat(os.environ['TMPDIR']).st_mode)))\n",
+                encoding="utf-8")
+        script = """
+import os
+import sys
+from pathlib import Path
+import engine_regression as engine
+
+results, passed = engine.run_parallel_pytest(['cases'], {}, (), Path(os.environ['CASES_TMP']))
+print('RESULT', dict(results.counts), passed)
+sys.exit(0 if passed else 1)
+"""
+        basetemp = self.root / "pytmp"
+        basetemp.mkdir()
+        result = subprocess.run([sys.executable, "-B", "-c", script], cwd=self.root, timeout=120,
+                                env=dict(os.environ, PYTHONPATH=os.pathsep.join((str(stub), str(SOURCE.parent))),
+                                         CASES_TMP=str(basetemp), NETOPS_ENGINE_LANE_TMP=str(self.root),
+                                         NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("RESULT {'passed': 2} True\n", result.stdout)
+        expected = [self.root / f"pytest-{lane}" for lane in (1, 2)]
+        seen = [(basetemp / f"tmpdir-{name}").read_text().split() for name in ("a", "b")]
+        self.assertEqual(sorted(Path(directory) for directory, _ in seen), expected, seen)
+        for directory, mode in seen:
+            with self.subTest(directory=directory):
+                self.assertEqual(mode, "0o700")
 
 
 class ReportIdentity(unittest.TestCase):

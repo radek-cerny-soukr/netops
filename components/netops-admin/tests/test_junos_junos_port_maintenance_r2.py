@@ -12,6 +12,7 @@ from test_junos import CHANGE, NAME, make_runtime as _make_runtime, request, ste
 from test_junos_junos_port_maintenance import PORT, codes, cycle_request
 
 from netops_admin import engine, execute, junos_cycle
+from netops_admin.errors import Rejected
 from approved_apply import approved_apply
 
 # RFC 2544 benchmarking prefix for a client network outside every connected subnet: the anonymised baseline already
@@ -188,11 +189,10 @@ def test_legacy_description_undo_with_preexisting_mtu(tmp_path):
     plan["rest_sha256"] = hashlib.sha256("\n".join(before).encode()).hexdigest()
     plan["plan_sha256"] = engine.plan_digest(plan)
     runtime.store.save(confirmed)
-    preview = execute.preview_undo(runtime, confirmed["change_id"], "restore description")
-    assert preview["result"] == "ready"
-    assert preview["predicted"]["after"] == {"mtu": "9000"}
-    undone = execute.undo(runtime, confirmed["change_id"], "restore description")
-    assert undone["result"] == "confirmed" and device.interface(PORT) == ["mtu 9000"]
+    current = device.lines[:]
+    with pytest.raises(Rejected, match="new preview"):
+        execute.preview_undo(runtime, confirmed["change_id"], "restore description")
+    assert device.lines == current
 
 
 def test_current_description_undo_refuses_unrecorded_mtu_drift(tmp_path):

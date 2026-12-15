@@ -79,9 +79,12 @@ class StateDirectory:
         for path in self.audit.iterdir():
             path.unlink()
 
-    def cli(self, *arguments):
+    def run_cli(self, *arguments):
         env = dict(os.environ, NETOPS_STATE_DIR=str(self.state))
-        process = subprocess.run([sys.executable, "-B", "-m", "netops", "audit", *arguments], capture_output=True, text=True, env=env, timeout=60)
+        return subprocess.run([sys.executable, "-B", "-m", "netops", "audit", *arguments], capture_output=True, text=True, env=env, timeout=60)
+
+    def cli(self, *arguments):
+        process = self.run_cli(*arguments)
         if process.returncode != 0:
             raise AssertionError("audit %s rc=%s stderr=%s" % (" ".join(arguments), process.returncode, process.stderr[-400:]))
         return [json.loads(line) for line in process.stdout.splitlines() if line.startswith("{")]
@@ -167,6 +170,78 @@ class AuditReadOrder(unittest.TestCase):
         state.put(queue_name(BASE + 900, 0x1), encode(record("response", "same-ns", 2)))
         self.assertEqual(state.cli("pending"), [])
         self.assertEqual(state.sequence(), [("rollback", "response"), ("rollback", "request"), ("same-ns", "response"), ("same-ns", "request")])
+
+    def test_response_withheld_after_connection_end_stays_pending_and_exported(self):
+        state = self.state()
+        records = [
+            record("request", "late", 1),
+            record("response", "late", 1),
+            record("connection_end", "late", 1, {"delivery": "committed-before-send"}),
+            record("response_withheld", "late", 1, {"error": "token_rotated",
+                                                   "operation_may_have_completed": True, "automatic_retry": False}),
+        ]
+        state.put("current.jsonl", encode(*records))
+        self.assertEqual([(row["correlation"], row["outcome"]) for row in state.cli("pending")],
+                         [("late", WITHHELD)])
+        self.assertEqual(state.cli("export"), records)
+
+    def test_missing_direction_reports_incomplete_results_and_keeps_later_records(self):
+        state = self.state()
+        first = record("request", "first", 1)
+        broken = record("response", "first", 1, {"detail": "invalid-row-marker"})
+        del broken["direction"]
+        last = record("request", "last", 2)
+        state.put("current.jsonl", encode(first, broken, last))
+        for action in ("stats", "tail", "pending", "export", "show"):
+            with self.subTest(action=action):
+                result = state.run_cli(action)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("current.jsonl", result.stderr)
+                self.assertIn("incomplete", result.stderr)
+                self.assertNotIn("invalid-row-marker", result.stdout + result.stderr)
+                rows = [json.loads(line) for line in result.stdout.splitlines()]
+                if action == "stats":
+                    stats, = rows
+                    self.assertEqual(stats["records"], 2)
+                    self.assertEqual(stats["bytes"], len(encode(first, last)))
+                    self.assertEqual(stats["directions"], {"request": 2})
+                elif action == "pending":
+                    self.assertEqual([(row["correlation"], row["outcome"]) for row in rows],
+                                     [("first", NO_RESPONSE), ("last", NO_RESPONSE)])
+                else:
+                    self.assertEqual(rows, [first, last])
+
+    def test_invalid_eviction_history_is_skipped_before_merge(self):
+        state = self.state()
+        first = record("request", "first", 1)
+        event = record("audit_segment_evicted", "eviction", 2, {"segment": "removed.jsonl"})
+        last = record("response", "first", 3)
+        state.put("current.jsonl", encode(first, last))
+        journal = {"count": 3, "pending": [],
+                   "events": [dict(event, time=""), dict(event, correlation=""), event]}
+        state.put("segment-evictions.json", encode(journal))
+        result = state.run_cli("export")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("incomplete", result.stderr)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [first, event, last])
+
+    def test_invalid_envelopes_are_skipped_before_merging_segments_and_reading_queue(self):
+        state = self.state()
+        first = record("request", "first", 1)
+        response = record("response", "first", 2)
+        read = record("request", "read", 2)
+        last = record("request", "last", 3)
+        queued = dict(record("response", "empty", 4), payload=None)
+        state.put("current.jsonl", encode(first, dict(response, time=42), last))
+        state.put("current-read.jsonl", encode([], dict(response, direction=[]), dict(response, correlation={}),
+                                               dict(response, time=""), dict(response, direction=" "), dict(response, correlation=""), read))
+        state.put(queue_name(BASE, 1), encode({key: value for key, value in response.items() if key != "payload"}))
+        state.put(queue_name(BASE, 2), encode(queued))
+        result = state.run_cli("export")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for name in ("current.jsonl", "current-read.jsonl", queue_name(BASE, 1)):
+            self.assertIn(name, result.stderr)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [first, read, last, queued])
 
     def test_uncertain_outcomes_stay_pending_in_every_record_order(self):
         cases = {

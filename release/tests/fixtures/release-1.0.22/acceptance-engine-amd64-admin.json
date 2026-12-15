@@ -1,0 +1,91 @@
+{
+  "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+  "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+  "architecture": "amd64",
+  "role": "admin",
+  "counts": {
+    "passed": 12626
+  },
+  "conditional_skips": [],
+  "checks": [
+    {
+      "check": "admin-functional-regression",
+      "status": "PASS",
+      "detail": "{\"passed\": 12626}; installed source and runtime data bytes verified; skipped or deselected tests block acceptance"
+    }
+  ],
+  "admin_shards": [
+    {
+      "shard": 1,
+      "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+      "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+      "architecture": "amd64",
+      "module_count": 92,
+      "modules_sha256": "0e9483d1f9e1b700a7a3f8b212f653f02843f272dc7003efb1d45be4970bc052",
+      "counts": {
+        "passed": 3878
+      },
+      "status": "PASS"
+    },
+    {
+      "shard": 2,
+      "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+      "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+      "architecture": "amd64",
+      "module_count": 46,
+      "modules_sha256": "b0ad83e9f9862a5b9f97219b7b4198b6712dfadba1b58c8c8bf9e116d173f600",
+      "counts": {
+        "passed": 1530
+      },
+      "status": "PASS"
+    },
+    {
+      "shard": 3,
+      "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+      "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+      "architecture": "amd64",
+      "module_count": 47,
+      "modules_sha256": "cf92e4f3e48b1005b0b555297495b55bb6854fb79eb59802e86be5b87733175c",
+      "counts": {
+        "passed": 2170
+      },
+      "status": "PASS"
+    },
+    {
+      "shard": 4,
+      "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+      "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+      "architecture": "amd64",
+      "module_count": 47,
+      "modules_sha256": "9dd325a238aad63f0ca99be65a7157ad93bf9270f6930f205335a9f385494c12",
+      "counts": {
+        "passed": 1889
+      },
+      "status": "PASS"
+    },
+    {
+      "shard": 5,
+      "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+      "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+      "architecture": "amd64",
+      "module_count": 48,
+      "modules_sha256": "844aed0b198fb7bb5c143e0151c696a20f2665e4f2ee17074017a7e60f86623e",
+      "counts": {
+        "passed": 1879
+      },
+      "status": "PASS"
+    },
+    {
+      "shard": 6,
+      "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+      "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+      "architecture": "amd64",
+      "module_count": 47,
+      "modules_sha256": "1f9e275947d8f30c99064cb6b8fc9802a0e6255dc0da685b6961db5693f37068",
+      "counts": {
+        "passed": 1280
+      },
+      "status": "PASS"
+    }
+  ]
+}

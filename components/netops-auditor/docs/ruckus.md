@@ -113,8 +113,8 @@ management ACL. Rules that depend on unavailable SSH evidence record
 Failed reads for supported facts keep their classified reason.
 
 For a file audit, use the same normalized JSON format as the SSH projection.
-New captures use `ruckus-audit-v2`. Ruckus Auditor still accepts
-`ruckus-audit-v1` files. In v2, `ntp.target` carries the Unleashed NTP server.
+Captures use `ruckus-audit-v2`. Ruckus Auditor rejects `ruckus-audit-v1` files;
+collect a new snapshot instead. In v2, `ntp.target` carries the Unleashed NTP server.
 ZoneFlex uses `ntp.active_server` and `ntp.backup_server`. Both variants use
 `syslog.target` for the configured syslog host. The `target_present` flags
 continue to drive the rules. Absent targets have no address field.

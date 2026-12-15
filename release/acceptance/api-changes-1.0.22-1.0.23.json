@@ -1,0 +1,11 @@
+{
+ "from": "1.0.22",
+ "to": "1.0.23",
+ "admin_profiles": {
+  "fortios/legacy-plan": {
+   "removed_reason_codes": ["fortios_legacy_plan_offline"],
+   "reason": "Admin rejects plans from earlier versions with plan_changed. Create and approve a new preview before applying the change."
+  }
+ },
+ "changes": []
+}

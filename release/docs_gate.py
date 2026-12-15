@@ -4,12 +4,13 @@
 Checks one tree (the working tree or --ref) of version X.Y.Z against the release tags of the repository:
 
 upgrade-instruction  README.md, docs/quickstart-1.0.md and release/notes-X.Y.Z.md give the same Admin
-                     re-enrollment instruction for the upgrade from the previous release, and it agrees with
+                     re-enrollment instruction. Imports from 1.0.22 always require a fresh enrollment.
+                     For earlier upgrades the instruction agrees with
                      enrollment_diff recomputed from the previous tag and the checked tree (re-enroll required:
                      every document says so; not required: none says so).
 enrollment-report    with --enrollment: the enrollment_diff result was computed from the same binding inputs
                      (fingerprints of both sides) and gives the same verdict as the recomputation.
-notes-immutable      release/notes-<V>.md of every tagged version V exists and is byte-identical with its approved
+notes-immutable      release/notes-<V>.md of every retained tagged version V exists and is byte-identical with its approved
                      base, the tag vV or, for notes edited before this gate, the redacted content recorded in
                      LEGACY_NOTES; only appended dated sections "## Post-release update (YYYY-MM-DD)" are allowed.
 changelog-released   the CHANGELOG.md and docs/changelog-archive.md sections of every released version are
@@ -71,13 +72,15 @@ RELEASED_CHANGELOG = {
 }
 
 NOT_REQUIRED = re.compile(
-    r"enrollments?\b(?:[^.]|\.(?=\d))*?\b(?:stays?|remains?|are still|is still) valid"
+    r"\b(?:do not|don't|never) re-?enroll\b"
+    r"|enrollments?\b(?:[^.]|\.(?=\d))*?\b(?:stays?|remains?|are still|is still) valid"
     r"|\bno (?:new )?(?:re-?enrollment|enrollment|`admin enroll`) is (?:required|needed)"
     r"|\bwithout (?:a )?re-?enroll"
     r"|\bdoes not require (?:a new )?(?:re-?enrollment|enrollment|`admin enroll`)"
     r"|\bre-?enroll\w* is not (?:required|needed)", re.IGNORECASE)
 REQUIRED = re.compile(
     r"\bre-?enroll\b"
+    r"|\b(?:a )?(?:new |fresh )?(?:re-?)?enrollment is required\b"
     r"|`admin enroll`\W+again"
     r"|\bneeds? (?:a new )?`admin enroll`"
     r"|enrollments?\b(?:[^.]|\.(?=\d))*?\b(?:are|is) (?:not valid|invalid)"
@@ -229,6 +232,9 @@ def check_notes(tree, root, tags):
         current = tree.read(path)
         tagged = Tree(root, tags[version]).read(path)
         legacy = LEGACY_NOTES.get(version)
+        if tagged is None and version_key(version) >= (1, 0, 22):
+            rows.append(("FAIL", "notes-immutable", "%s missing in %s" % (path, tags[version])))
+            continue
         if tagged is None and legacy is None:
             if current is not None:
                 rows.append(("PASS", "notes-immutable", "%s: not part of tag %s" % (path, tags[version])))
@@ -362,13 +368,25 @@ def main(argv=None):
         version = args.version or tree.version()
         version_key(version or "")
         tags = release_tags(args.root)
+        transfer = version_key(version) >= (1, 0, 23)
+        if transfer:
+            # Older local tags may remain after the public history was shortened.
+            tags = {v: tag for v, tag in tags.items() if version_key(v) >= (1, 0, 22)}
+            if args.enrollment:
+                raise ValueError("an enrollment comparison cannot authorize a transfer")
+            if "1.0.22" not in tags or (version == "1.0.23" and args.previous not in (None, "1.0.22")):
+                raise ValueError("transfer requires the release tag v1.0.22")
         previous = args.previous or previous_version(args.root, version)
         if previous is None or previous not in tags:
             raise ValueError("no release tag for the previous version %s; fetch the tags" % previous)
-        report = load_diff(args.enrollment, previous, version) if args.enrollment else None
-        diff = enrollment_diff.compare(enrollment_diff.snapshot(Tree(args.root, tags[previous])),
-                                       enrollment_diff.snapshot(tree))
-        rows = check_report(report, diff) if report is not None else []
+        if transfer:
+            diff = {"re_enroll": True, "reasons": ["import does not transfer Admin enrollment"]}
+            rows = []
+        else:
+            report = load_diff(args.enrollment, previous, version) if args.enrollment else None
+            diff = enrollment_diff.compare(enrollment_diff.snapshot(Tree(args.root, tags[previous])),
+                                           enrollment_diff.snapshot(tree))
+            rows = check_report(report, diff) if report is not None else []
         rows += check_upgrade(tree, version, previous, diff)
         rows += check_notes(tree, args.root, tags)
         rows += check_released_changelog(tree, args.root, tags)

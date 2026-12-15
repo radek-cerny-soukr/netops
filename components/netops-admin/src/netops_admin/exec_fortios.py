@@ -1222,20 +1222,16 @@ TABLES = {"port-bounce": fortios.SWITCH_BOUNCE, "poe-cycle": fortios.SWITCH_POE_
 # FortiGate relays at once (no configuration push); its windows stay.
 BOUNCE_OFF_SECONDS = 60
 BOUNCE_ON_SECONDS = 60
-# the windows (off, on) of bounce plans previewed by NetOps 1.0.18 and earlier builds of 1.0.19: engine._read_plan
-# accepts them, so status and recover read such a record with the windows it ran with
-FORMER_BOUNCE_WINDOWS = ((20, 30),)
 ACTION_CHANGES = {"port-bounce": {"status": "down"}, "poe-cycle": {"poe-status": "disable"}}
 
 
-def oneshot_plan(profile, key, before=None, *, legacy=False):
+def oneshot_plan(profile, key, before=None):
     if profile.action == "poe-cycle":
         off = "zero watts with either zero current or lower current while Searching"
-        if not legacy:
-            off += ", or loss of a previously observed LLDP neighbor"
+        off += ", or loss of a previously observed LLDP neighbor"
         return {
             "action": profile.action, "primitive": "reset",
-            "steps": [{"phase": "reset", "commands": [fortios.switch_poe_reset(key, legacy=legacy)]}],
+            "steps": [{"phase": "reset", "commands": [fortios.switch_poe_reset(key)]}],
             "criteria": {"off": off,
                          "on": "Delivering Power with nonzero watts and current",
                          "outage_estimate": "device-controlled power interruption plus endpoint startup",
@@ -1245,20 +1241,12 @@ def oneshot_plan(profile, key, before=None, *, legacy=False):
         "action": profile.action, "primitive": "off-on",
         "steps": [{"phase": "off", "commands": fortios.render_update(profile, key, {"status": "down"}, [])},
                   {"phase": "on", "commands": fortios.render_update(profile, key, {"status": "up"}, [])}],
-        "criteria": {"off": "admin down and link down" if legacy else "software admin down and link down",
+        "criteria": {"off": "software admin down and link down",
                      "on": "admin up and link up if it was up before the action",
-                     "outage_estimate": ("two-second hold plus link renegotiation" if legacy else
-                                         "FortiLink state propagation, two-second hold and link renegotiation"),
-                     "off_seconds": 10 if legacy else BOUNCE_OFF_SECONDS, "pause_seconds": 2,
-                     "on_seconds": 30 if legacy else BOUNCE_ON_SECONDS},
+                     "outage_estimate": "FortiLink state propagation, two-second hold and link renegotiation",
+                     "off_seconds": BOUNCE_OFF_SECONDS, "pause_seconds": 2,
+                     "on_seconds": BOUNCE_ON_SECONDS},
     }
-
-
-def former_bounce_plans(action_plan):
-    """The bounce action plan with the observation windows of earlier builds (FORMER_BOUNCE_WINDOWS), for reading a
-    stored plan."""
-    return [{**action_plan, "criteria": {**action_plan["criteria"], "off_seconds": off, "on_seconds": on}}
-            for off, on in FORMER_BOUNCE_WINDOWS]
 
 
 SWITCH_INFO = "diagnose switch-controller switch-info"
@@ -2103,8 +2091,7 @@ def oneshot_send(access, commands, spec):
     line = -1
     # The preceding FortiOS lines enter the existing management, switch and port scopes.
     write_line = next(index for index, command in enumerate(commands)
-                      if command.lstrip().startswith(("set status ", fortios.SWITCH_POE_RESET,
-                                                       fortios.LEGACY_SWITCH_POE_RESET)))
+                      if command.lstrip().startswith(("set status ", fortios.SWITCH_POE_RESET)))
 
     def before_line():
         nonlocal line
@@ -2337,27 +2324,6 @@ def run_switch_cycle(runtime, adapter, access, record, plan, device, due):
     if not execute._persist(runtime, adapter, access, record):
         reason = "not persisted"
     return execute._finish(runtime, record, result, reason)
-
-
-LEGACY_RESULTS = ("match", "mismatch", "unreadable")
-
-
-def legacy_match(access, plan, expect, *, allow_legacy_poe_reset=False) -> dict:
-    """a FortiOS record of Admin 1.0.13 (its plan has no snapshot_input) hashed the unredacted snapshot.
-    In the held session the raw show stays in this function; the old comparison runs over it and only the verdict
-    ``{"result": match | mismatch | unreadable}`` with the identity evidence (uuid warnings, the object UUID) leaves -
-    no snapshot_sha256, no difference and no text of an exception. The identity conditions are decided by the
-    callers exactly as for a plan of 1.0.14 (recover, the return check of a policy, the undo)."""
-    from netops_admin import engine
-
-    raw = getattr(access, "raw_snapshot", None)
-    if raw is None:
-        return {"result": "unreadable"}
-    try:
-        text = raw()
-    except Exception:
-        return {"result": "unreadable"}
-    return engine._legacy_compare(plan, text, expect, allow_legacy_poe_reset=allow_legacy_poe_reset)
 
 
 def snapshot_for_audit(access):

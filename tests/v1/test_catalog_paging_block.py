@@ -2,10 +2,48 @@ import asyncio
 import json
 from unittest import TestCase, mock
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from netops_helper import server, proxy, engine
 from netops_helper.read_policy import public_query_catalog, public_query_metadata, normalize_platform
 
 class CatalogPagingBlock(TestCase):
+    # arguments of the exact input schema that are refused, with the parts of the refusal that name the cause
+    BAD_ARGUMENTS=(({'offset':True},('offset','[type=int_type')),({'limit':True},('limit','[type=int_type')),
+                   ({'offset':-1},('offset','[type=greater_than_equal')),({'offset':'1'},('offset','[type=int_type')),
+                   ({'limit':0},('limit','[type=greater_than_equal')),({'limit':101},('limit','[type=less_than_equal')),
+                   ({'query_prefix':'a;execute'},('invalid catalogue page or filter',)),
+                   ({'query_prefix':'x'*65},('invalid catalogue page or filter',)),
+                   ({'platform':3},('platform','[type=string_type')),
+                   ({'target':'fixture'},('target','[type=unexpected_keyword_argument')))
+
+    async def expect_tool_error(self,client,arguments,*fragments,valid=None):
+        """The call is refused by the server with a tool error that names the cause; a failure of the connection or
+        any other exception is not that refusal. The next valid call on the same client must then succeed."""
+        with self.assertRaises(ToolError) as caught:
+            await client.call_tool('read_query_catalog',arguments)
+        for fragment in fragments:
+            self.assertIn(fragment,str(caught.exception))
+        result=await client.call_tool('read_query_catalog',valid or {'limit':3})
+        self.assertFalse(result.is_error)
+        self.assertGreater(result.data['returned'],0)
+        return result.data
+
+    def test_a_communication_failure_or_a_wrong_cause_is_not_accepted_as_the_refusal(self):
+        async def run():
+            with self.assertRaises(RuntimeError) as caught:   # a client that is not connected
+                await self.expect_tool_error(Client(server.mcp),{'offset':True},'offset')
+            self.assertNotIsInstance(caught.exception,ToolError)
+            async with Client(server.mcp) as client:
+                with self.assertRaises(AssertionError):       # a refusal of another argument
+                    await self.expect_tool_error(client,{'offset':True},'limit')
+                with self.assertRaises(AssertionError):       # a valid call is no refusal
+                    await self.expect_tool_error(client,{'limit':3})
+            with mock.patch.object(Client,'call_tool',side_effect=ConnectionError('transport closed')):
+                async with Client(server.mcp) as client:
+                    with self.assertRaises(ConnectionError):
+                        await self.expect_tool_error(client,{'offset':True},'offset')
+        asyncio.run(run())
+
     def test_proxy_mcp_pages_reconstruct_public_catalog_block(self):
         expected=public_query_catalog()
         metadata=public_query_metadata()
@@ -73,17 +111,41 @@ class CatalogPagingBlock(TestCase):
                 self.assertEqual(data['catalog_sha256'],default['catalog_sha256'])
                 empty=(await client.call_tool('read_query_catalog',{'query_prefix':'zzzz_unmatched'})).data
                 self.assertEqual((empty['total'],empty['returned'],empty['queries'],empty['next_offset']),(0,0,{},None))
-                for bad in ({'offset':1000000},{'platform':'unmeasured_platform'}):
-                    with self.assertRaises(Exception):
-                        await client.call_tool('read_query_catalog',bad)
-                for bad in ({'offset':True},{'limit':True},{'offset':-1},{'offset':'1'},
-                            {'limit':0},{'limit':101},{'query_prefix':'a;execute'},
-                            {'query_prefix':'x'*65},{'platform':3},{'target':'fixture'}):
-                    with self.subTest(arguments=bad),self.assertRaises(proxy.ToolArgumentsError):
+                for bad,fragments in ((({'offset':1000000}),('catalogue offset is beyond the filtered result',)),
+                                      ({'platform':'unmeasured_platform'},('unknown catalogue platform',))):
+                    with self.subTest(arguments=bad):
+                        await self.expect_tool_error(client,bad,*fragments)
+                for bad,fragments in self.BAD_ARGUMENTS:
+                    with self.subTest(arguments=bad),self.assertRaises(proxy.ToolArgumentsError) as caught:
                         proxy.Proxy._validate_tool_arguments('read_query_catalog',bad)
-                    with self.subTest(module_arguments=bad),self.assertRaises(Exception):
-                        await client.call_tool('read_query_catalog',bad)
+                    self.assertEqual(caught.exception.code,-32602)
+                    with self.subTest(module_arguments=bad):
+                        await self.expect_tool_error(client,bad,*fragments)
         asyncio.run(run())
+
+    def test_an_oversized_entry_is_refused_with_the_exact_type_and_message_by_the_layer_that_raises_it(self):
+        # The FastMCP client carries no JSON-RPC code of a tool refusal (only ToolError and its text), and the size
+        # refusal is no argument error of the proxy (-32602 belongs to its validator, tested above). The type and the
+        # message are therefore fixed where the refusal is made (ValueError of the payload) and where it is turned
+        # into the tool error (the tool wrapper), without a client.
+        message='one catalogue entry exceeds the page byte limit'
+        catalog={'fortinet':{'query_0000':[],'query_0001':[]}}
+        metadata={'fortinet':{n:{'description':'x'*48000 if n=='query_0000' else 'small','command_template':'get fixture',
+                                 'parameters':{},'high_volume':False} for n in catalog['fortinet']}}
+        with mock.patch.object(server,'public_query_catalog',return_value=catalog),mock.patch.object(
+                server,'public_query_metadata',return_value=metadata):
+            with self.assertRaises(Exception) as raised:
+                server._query_catalog_payload(offset=0,limit=100)
+            self.assertIs(type(raised.exception),ValueError)
+            self.assertEqual(str(raised.exception),message)
+            with self.assertRaises(Exception) as wrapped:
+                getattr(server.read_query_catalog,'fn',server.read_query_catalog)(offset=0,limit=100)
+            self.assertIs(type(wrapped.exception),ToolError)
+            self.assertEqual(str(wrapped.exception),message)
+            self.assertIs(type(wrapped.exception.__cause__),ValueError)
+            # the page after the oversized entry is a valid call on the same layer
+            page=server._query_catalog_payload(offset=1,limit=100)
+            self.assertEqual((page['returned'],page['offset']),(1,1))
 
     def test_large_metadata_byte_budget_preserves_all_rows_block(self):
         catalog={'fortinet':{'query_'+str(i).zfill(4):[] for i in range(200)}}
@@ -105,8 +167,12 @@ class CatalogPagingBlock(TestCase):
             self.assertEqual(seen,metadata['fortinet'],'H5_BYTE_CAP_DROPPED_METADATA')
             metadata['fortinet']['query_0000']['description']='x'*48000
             async with Client(server.mcp) as client:
-                with self.assertRaises(Exception):
-                    await client.call_tool('read_query_catalog',{'offset':0,'limit':100})
+                # the oversized first entry is refused for its size; the page after it is a valid call and passes
+                data=await self.expect_tool_error(client,{'offset':0,'limit':100},
+                                                  'one catalogue entry exceeds the page byte limit',
+                                                  valid={'offset':1,'limit':100})
+                self.assertEqual(data['offset'],1)
+                self.assertLessEqual(len(json.dumps(data,separators=(',',':')).encode()),48000)
         with mock.patch.object(server,'public_query_catalog',return_value=catalog),mock.patch.object(
                 server,'public_query_metadata',return_value=metadata):
             asyncio.run(run())

@@ -979,9 +979,10 @@ class ReleaseSupportText(unittest.TestCase):
         self.version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
         self.live_lines = [line for line in gate.LIVE_LINE.finditer(self.verified) if line.group(1) == self.version]
         if not self.live_lines:
-            major_minor, patch = self.version.rsplit(".", 1)
-            previous = f"{major_minor}.{int(patch) - 1}"
-            self.live_lines = [line for line in gate.LIVE_LINE.finditer(self.verified) if line.group(1) == previous]
+            # the guide names the release whose device verification it carries; that is not always the predecessor
+            named = re.search(r"The NetOps (\S+) device verification results apply to that release", self.verified)
+            evidence = named.group(1) if named else None
+            self.live_lines = [line for line in gate.LIVE_LINE.finditer(self.verified) if line.group(1) == evidence]
         # as check_source.check: the pending-acceptance line is accepted only when the release notes exist
         self.notes_exist = (ROOT / f"release/notes-{self.version}.md").is_file()
     def test_current_support_text_names_the_live_verification(self):
@@ -1007,6 +1008,26 @@ class ReleaseSupportText(unittest.TestCase):
                               readme.replace("build0251.", "build99999.")):
                     self.assertTrue(gate.support_errors(stale, verified, "1.0.15"))
                 self.assertTrue(gate.support_errors(readme, "", "1.0.15"))
+
+    def test_reference_names_the_release_that_holds_the_evidence(self):
+        # The device verification may be older than the predecessor: the text names its real release.
+        reference = ("The NetOps 1.0.13 device verification results apply to that release and to the documented "
+                     "firmware builds and operations. Live device verification of NetOps 1.0.15 is unconfirmed.")
+        measurement = "Live verification of NetOps 1.0.13 on 2026-01-02: FortiOS 8.0.2 build0251."
+        readme = ("## Supported devices and firmware\n\n| Platform | Documented scope |\n|---|---|\n"
+                  "| FortiOS | 8.0.2 build0251 |\n\n" + reference + "\n\n" + measurement + "\n\n"
+                  "## Next\n\n#### Tested MCP clients\n\n" + SIGNED % ("1.0.15", "1.0.15"))
+        verified = "Live verification of NetOps 1.0.13."
+        self.assertEqual(gate.support_errors(readme, verified, "1.0.15"), [])
+        for label, stale in (("no measurement", readme.replace(measurement, "")),
+                             ("the release itself", readme.replace("NetOps 1.0.13 device", "NetOps 1.0.15 device")),
+                             ("a later release", readme.replace("NetOps 1.0.13 device", "NetOps 1.0.16 device")),
+                             ("guide without the release", None)):
+            with self.subTest(label=label):
+                if stale is None:
+                    self.assertTrue(gate.support_errors(readme, "Live verification of NetOps 1.0.14.", "1.0.15"))
+                else:
+                    self.assertTrue(gate.support_errors(stale, verified, "1.0.15"))
 
     def test_stale_or_incomplete_support_text_is_refused(self):
         # A synthetic section, so that the mutations do not depend on how many live lines and platforms

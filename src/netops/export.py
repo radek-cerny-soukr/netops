@@ -10,7 +10,7 @@ import sys
 from . import __version__, access_tokens, auditor_delegation, operator, state_key, state_seal
 from .bootstrap import demote, role_environment
 from .export_format import MAX_BYTES, SCHEMA, check_payload, seal
-from .files import PENDING_UPGRADE, STATE, UIDS, read_private
+from .files import STATE, UIDS, read_private
 from .state import OperatorAccessError, StateCompatibilityError, auditor_settings, read_state_settings
 
 
@@ -22,8 +22,6 @@ BUSY = ("Export refused: NetOps is running or another operator command holds the
         "Stop NetOps with docker compose stop, then run the export again. Nothing was written.")
 TERMINAL = ("Export refused: the export is binary; redirect the output to a file, "
             "for example: docker compose run --rm -T netops export > netops.export")
-VERSION = ("Export refused: this state is NetOps {state_version}; export needs the state of NetOps {version}. "
-           "Start NetOps {version} once with docker compose up -d --wait, stop it with docker compose stop, then export.")
 PROBLEMS = {
     "unfinished": ("Export refused: an Admin change is not finished on {device} (operation {operation}). "
                    "Finish it or resolve it with the Admin recover command, then export again. Nothing was written."),
@@ -46,14 +44,9 @@ def _locked():
         if isinstance(error, operator.InstanceRunningError) or str(error) == operator.STORE_BUSY_MESSAGE:
             raise ExportRefused(BUSY) from None
         raise
-    except (StateCompatibilityError, FileNotFoundError):
-        settings = read_state_settings(STATE, allow_previous=True)
-        if settings["product_version"] != __version__:
-            raise ExportRefused(VERSION.format(state_version=settings["product_version"], version=__version__)) from None
+    except FileNotFoundError:
         raise ExportRefused("Export refused: the instance lock is missing. Start NetOps once, then stop it.") from None
     try:
-        if os.path.lexists(STATE / "gateway" / PENDING_UPGRADE):
-            raise ExportRefused("Export refused: the state upgrade is incomplete. Start NetOps once, then stop it.")
         yield state_key.require()
     finally:
         operator.release_state(descriptor)

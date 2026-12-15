@@ -12,7 +12,6 @@ the artefacts 1.0.17 wrote itself (fixtures/fortios_policy_1_0_17).
 """
 import calendar
 import dataclasses
-import hashlib
 import json
 import time
 
@@ -27,7 +26,7 @@ from strict_diff_support import (HEADER, HIDDEN_LINES, assert_diff_subset, edite
 from test_config_backup import (CAPTURES, archive_paths, backup, call, capture_specs, drift, restart,  # noqa: F401
                                 small_store)
 from test_config_backup import env  # noqa: F401
-from test_config_fortios_policy_upgrade import FIXTURE as FIXTURE_1_0_17, SCENARIOS, baselines, install  # noqa: F401
+from test_config_fortios_policy_upgrade import SCENARIOS, assert_history_refused, baselines, install  # noqa: F401
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_config_strict import (PLATFORMS, STANDARD, STRICT, _backup_record, _disclosure_file, _in, _meta, _ok,
                                 _pages, _sha, _stored, assert_readable_by_1_0_19, fortigate)  # noqa: F401
@@ -279,58 +278,19 @@ def test_strict_diff_against_a_baseline_approved_in_the_standard_mode(env, tmp_p
                        strict["untrusted_device_output"])
 
 
-def _derived_backup(path, identity, text):
-    """DERIVED: a second backup record of 1.0.17, one hour later, with another snapshot ID and text (content hash
-    updated)."""
-    record = json.loads(path.read_bytes())
-    approved_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(
-        calendar.timegm(time.strptime(record["approved_at"], "%Y-%m-%dT%H:%M:%SZ")) + 3600))
-    record.update(snapshot_id=identity, approved_at=approved_at, started_at=approved_at, text=text,
-                  content_sha256=hashlib.sha256(text.encode()).hexdigest())
-    shape = path.name.split("-", 1)[1]
-    target = path.parent / f"{identity}-{shape}"
-    target.write_text(json.dumps(record))
-    target.chmod(0o600)
-    return record
-
-
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
-def test_records_of_1_0_17_compare_in_both_modes(env, archive_paths, baselines, monkeypatch, scenario):
+def test_records_of_1_0_17_are_refused_in_both_modes(env, archive_paths, baselines, monkeypatch, scenario):
     ids, installed = install(scenario, archive_paths, baselines)
     env["wire"].config += SCENARIOS[scenario]
     env["bridge"] = restart(monkeypatch)
     configuration._STRICT_VIEWS.clear()
-    # The ordinary read of 1.0.17 compared with itself from disk: identical in both modes, and the strict view of
-    # the record of version 1 is the stored text.
     for mode in (STANDARD, STRICT):
-        result = _diff(env, mode, ids["read"], ids["read"])
-        assert result["identical"] is True and result["untrusted_device_output"] == ""
-        assert result["redaction_version"] == 1
-    assert result["strict_layer"] == disclosure_strict.strict_layer() and result["hidden_lines_compared"] is False
-    view = configuration._STRICT_VIEWS[ids["read"]]
-    read_path = next(path for path in installed if path.name.startswith(ids["read"]))
-    stored = json.loads(read_path.read_bytes())["text"]
-    assert view.text.page(0, view.text.total)[0] == stored
-    # Two backups of 1.0.17 (the second DERIVED from the first with a changed public value) compared by drift.
-    backup_path = next(path for path in installed if path.name.startswith(ids["backup"]))
-    old_record = json.loads(backup_path.read_bytes())
-    assert "    set snmp-index 2\n" in old_record["text"]
-    text = old_record["text"].replace("    set snmp-index 2\n", "    set snmp-index 3\n", 1)
-    other = "cfg_" + "e" * 32
-    _derived_backup(backup_path, other, text)
-    env["bridge"] = restart(monkeypatch)
-    meta = {"firmware": old_record["firmware"], "origin": "backup"}
-    for mode in (STANDARD, STRICT):
-        result, diff = _drift_text(env, mode)
-        assert (result["base_snapshot"], result["other_snapshot"]) == (ids["backup"], other)
-        assert diff == f"{HEADER}-    set snmp-index 2\n+    set snmp-index 3\n"
-    assert result["strict_coverage"] == "allowlist" and result["redaction_version"] == 1
-    base_side, other_side = _sides("fortios", old_record["text"], meta, text, meta)
-    assert_diff_subset("fortios", base_side, other_side, diff)
-    if scenario == "tlvs":
-        # 1.0.17 hid the two fields with its marker; the strict view keeps the record as stored.
-        assert "set 802.1-tlvs <UNVERIFIED:unclassified-field>" in base_side.view
+        result = _in(mode, call, env, "config_diff", base_snapshot=ids["read"], other_snapshot=ids["read"])
+        assert_history_refused(result)
+        result = _in(mode, drift, env, base_snapshot=ids["backup"], other_snapshot=ids["backup"])
+        assert result["error_code"] == "redaction_changed" and "untrusted_device_output" not in result
+    assert ids["read"] not in configuration._STRICT_VIEWS
     assert all(path.read_bytes() == data for path, data in installed.items())
 
 

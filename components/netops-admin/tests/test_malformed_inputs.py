@@ -1153,6 +1153,8 @@ def _operation_result(name, command, field, mutation):
     if command in ("undo", "recover") and (field == "plan" or field.startswith("plan/")):
         if mutation not in PLAN_SHAPES.get(field.removeprefix("plan/"), ()):
             return STATE_UNREADABLE
+        if field == "plan/admin_version":
+            return "plan_changed"  # The version text of another Admin: undo and recovery require a new preview.
         if command == "undo" and field in ("plan/key", "plan/table"):
             return UNSPECIFIED_REFUSAL
     if command == "undo" and field == "device":

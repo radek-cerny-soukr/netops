@@ -2,11 +2,10 @@ import json
 from unittest import TestCase
 
 from netops_helper import configuration as c, config_fortios
-from test_config_embedded_operational import CHUNKS, FIRMWARES, EmbeddedOperationalCLI
+from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
 
-class EmbeddedOperationalGetAliases(TestCase):
-    render = EmbeddedOperationalCLI.render
+class EmbeddedOperationalGetAliases(RenderMixin, TestCase):
 
     def test_verified_get_shapes_keep_the_stored_abbreviations(self):
         script = ('get system perf stat\nget sys performance status\n'

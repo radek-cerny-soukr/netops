@@ -12,58 +12,61 @@ class StateCompatibility(unittest.TestCase):
     def fixture(self, root, document=None):
         gateway = root / "gateway"
         gateway.mkdir(mode=0o700)
-        data = {"version": 1, "product_version": "1.0.22", "audit": {"mode": "local"}}
+        data = {"version": 1, "product_version": "1.0.23", "audit": {"mode": "local"}}
         if document is not None:
             data = document
         write_private(gateway / "config.json", json.dumps(data).encode())
         return data
 
     def test_only_exact_current_product_and_schema_are_accepted(self):
-        current = {"version": 1, "product_version": "1.0.22"}
+        current = {"version": 1, "product_version": "1.0.23"}
         self.assertIs(state.check_state_version(current), current)
-        for document in ({"version": 1, "product_version": "1.0.23"},
+        for document in ({"version": 1, "product_version": "1.0.24"},
                          {"version": 1, "product_version": "0.3.12"},
                          {"version": 1, "product_version": "CANARY_PRIVATE_VALUE"},
-                         {"version": 2, "product_version": "1.0.22"},
-                         {"version": True, "product_version": "1.0.22"},
+                         {"version": 2, "product_version": "1.0.23"},
+                         {"version": True, "product_version": "1.0.23"},
                          {"version": 1}, [], None):
             with self.subTest(document=document), self.assertRaises(state.StateCompatibilityError) as caught:
                 state.check_state_version(document)
             self.assertNotIn("CANARY_PRIVATE_VALUE", str(caught.exception))
 
-    def test_only_the_previous_release_state_converts_and_only_on_start(self):
-        previous = {"version": 1, "product_version": "1.0.21"}
-        self.assertIs(state.check_state_version(previous, allow_previous=True), previous)
-        with self.assertRaisesRegex(state.StateCompatibilityError,
-                                    "^State belongs to NetOps 1.0.21; start NetOps 1.0.22 to upgrade it before running this command"):
-            state.check_state_version(previous)
-        for older in ("1.0.20", "1.0.19", "1.0.18", "1.0.17", "1.0.16", "1.0.15", "1.0.14", "1.0.13", "1.0.12", "1.0.5", "1.0.4", "1.0.3"):
-            with self.subTest(older=older), self.assertRaisesRegex(state.StateCompatibilityError, "another product version"):
-                state.check_state_version({"version": 1, "product_version": older}, allow_previous=True)
+    def test_transfer_guidance_for_old_volumes(self):
+        for version, hint in (("1.0.20", "clean installation of NetOps 1.0.22"),
+                              ("1.0.21", "restored copy"),
+                              ("1.0.22", "export")):
+            with self.subTest(version=version):
+                with self.assertRaises(state.StateCompatibilityError) as caught:
+                    state.check_state_version({"version": 1, "product_version": version})
+                message = str(caught.exception)
+                for part in (hint, "image 1.0.22", "netops export --check", "import", "empty", "docs/transfer.md"):
+                    self.assertIn(part, message)
 
     def test_invalid_version_refuses_before_creating_lock_or_changing_data(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict(UIDS, {"gateway": os.geteuid()}):
-            root = Path(temp)
-            self.fixture(root, {"version": 1, "product_version": "1.0.23"})
-            before = (root / "gateway/config.json").read_bytes()
-            with patch.object(operator, "STATE", root), self.assertRaises(state.StateCompatibilityError):
-                operator.acquire_state()
-            self.assertEqual((root / "gateway/config.json").read_bytes(), before)
-            self.assertEqual([p.name for p in (root / "gateway").iterdir()], ["config.json"])
+        for version in ("1.0.21", "1.0.22", "1.0.24"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temp, \
+                    patch.dict(UIDS, {"gateway": os.geteuid()}):
+                root = Path(temp)
+                self.fixture(root, {"version": 1, "product_version": version})
+                before = (root / "gateway/config.json").read_bytes()
+                with patch.object(operator, "STATE", root), self.assertRaises(state.StateCompatibilityError):
+                    operator.acquire_state()
+                self.assertEqual((root / "gateway/config.json").read_bytes(), before)
+                self.assertEqual([p.name for p in (root / "gateway").iterdir()], ["config.json"])
 
     def test_state_json_is_private_regular_strict_and_nonfinite_refused(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(UIDS, {"gateway": os.geteuid()}):
             root = Path(temp)
             self.fixture(root)
             path = root / "gateway/config.json"
-            self.assertEqual(state.read_state_settings(root)["product_version"], "1.0.22")
-            for bad in (b'{"version":1,"product_version":"1.0.23","product_version":"1.0.22"}',
-                        b'{"version":1,"product_version":"1.0.22","value":NaN}', b'{'):
+            self.assertEqual(state.read_state_settings(root)["product_version"], "1.0.23")
+            for bad in (b'{"version":1,"product_version":"1.0.24","product_version":"1.0.23"}',
+                        b'{"version":1,"product_version":"1.0.23","value":NaN}', b'{'):
                 with self.subTest(bad=bad):
                     write_private(path, bad, replace=True)
                     with self.assertRaises(state.StateCompatibilityError):
                         state.read_state_settings(root)
-            write_private(path, b'{"version":1,"product_version":"1.0.22"}', replace=True)
+            write_private(path, b'{"version":1,"product_version":"1.0.23"}', replace=True)
             path.chmod(0o644)
             with self.assertRaises(state.StateCompatibilityError):
                 state.read_state_settings(root)
@@ -82,17 +85,19 @@ class StateCompatibility(unittest.TestCase):
                 descriptor = operator.acquire_state()
                 os.close(descriptor)
 
-    def test_serve_refuses_future_state_before_prepare_or_child_start(self):
+    def test_serve_refuses_other_versions_before_prepare_or_child_start(self):
         from netops import bootstrap
-        with tempfile.TemporaryDirectory() as temp, patch.dict(UIDS, {"gateway": os.geteuid()}):
-            root = Path(temp)
-            self.fixture(root, {"version": 1, "product_version": "1.0.23"})
-            with patch.object(bootstrap, "STATE", root), patch.object(bootstrap, "prepare") as prepare, \
-                 patch.object(bootstrap.subprocess, "Popen") as child:
-                with self.assertRaises(state.StateCompatibilityError):
-                    bootstrap.serve()
-            prepare.assert_not_called()
-            child.assert_not_called()
+        for version in ("1.0.21", "1.0.22", "1.0.24"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temp, \
+                    patch.dict(UIDS, {"gateway": os.geteuid()}):
+                root = Path(temp)
+                self.fixture(root, {"version": 1, "product_version": version})
+                with patch.object(bootstrap, "STATE", root), \
+                        patch.object(bootstrap, "prepare", side_effect=AssertionError("unexpected prepare")), \
+                        patch.object(bootstrap.subprocess, "Popen") as child:
+                    with self.assertRaises(state.StateCompatibilityError):
+                        bootstrap.serve()
+                child.assert_not_called()
 
     def test_cli_displays_static_compatibility_reason_for_role_command(self):
         import contextlib

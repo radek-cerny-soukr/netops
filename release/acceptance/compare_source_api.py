@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PREDECESSOR = 'd803ddeaa34dd0470572c7327ddbbc6294649c2f'
 SOURCE_DIRS = ('src', 'components/netops-helper/src', 'components/netops-core/src')
 SERVER = 'components/netops-helper/src/netops_helper/server.py'
+# The same text as NOT_ENROLLED_REFUSAL of verify_state.py (the compared source tree supplies its own copy of that file).
+NOT_ENROLLED_REFUSAL = 'The target alias is not present in the credential vault.'
 
 
 class SourceTree(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -86,8 +88,8 @@ def isolated(tree):
 
 def public_contract(tree):
     with isolated(tree):
-        from netops_helper.read_policy import public_query_catalog, public_query_metadata, normalize_platform
-        from netops_helper.tables import FIELDS
+        from netops_helper import read_policy
+        from netops_helper import tables
 
         # Execute these exact server declarations without loading transport/MCP.
         parsed = ast.parse(tree.read(SERVER))
@@ -98,9 +100,12 @@ def public_contract(tree):
                                                                for target in node.targets)]
         if len(declarations) != 2:
             raise ValueError('expected the real server catalogue function and SwitchTable declaration')
-        namespace = dict(Any=Any, Literal=Literal, SWITCH_TABLE_FIELDS=FIELDS,
-                         public_query_catalog=public_query_catalog, public_query_metadata=public_query_metadata,
-                         normalize_platform=normalize_platform, re=re, json=json, hashlib=hashlib)
+        namespace = dict(Any=Any, Literal=Literal, SWITCH_TABLE_FIELDS=tables.FIELDS,
+                         SWITCH_TABLE_BINDINGS=getattr(tables, 'BINDINGS', None),  # absent in the oldest comparable trees
+                         public_query_catalog=read_policy.public_query_catalog,
+                         public_query_metadata=read_policy.public_query_metadata,
+                         normalize_platform=read_policy.normalize_platform, re=re, json=json, hashlib=hashlib,
+                         CATALOG_PLATFORM_FILTER=getattr(read_policy, 'CATALOG_PLATFORM_FILTER', None))
         exec(compile(ast.Module(body=declarations, type_ignores=[]), SERVER, 'exec'), namespace)
         enum = list(get_args(namespace['SwitchTable']))
         pages, offset = [], 0
@@ -110,19 +115,26 @@ def public_contract(tree):
             offset = page['next_offset']
             if offset is None:
                 break
-        return enum, pages
+        # The call without arguments: the first page of the server default (limit 25), as the capture of verify_state holds it.
+        default = {'reply': {'result': {'structuredContent': namespace['_query_catalog_payload'](offset=0, limit=25), 'isError': False}}}
+        return enum, pages, default
 
 
-def capture(tree):
-    enum, pages = public_contract(tree)
-    # Only this genuine schema field differs in the reviewed definition change.
-    tools = [{'name': 'switch_read', 'inputSchema': {'type': 'object', 'properties': {
-        'table': {'type': 'string', 'enum': enum}}}}]
+def capture(tree, tool_names):
+    enum, pages, default = public_contract(tree)
+    # Only this genuine schema field differs in the reviewed definition change; the other tools of the roles (the
+    # verifier requires them all in tools/list) are held constant.
+    tools = [{'name': name, 'inputSchema': {'type': 'object'}} for name in tool_names if name != 'switch_read']
+    tools.append({'name': 'switch_read', 'inputSchema': {'type': 'object', 'properties': {
+        'table': {'type': 'string', 'enum': enum}}}})
+    # The offline server has no prompts: it carries the explicit "method not found" answer, as a captured server does.
     calls = {'tools/list': {'reply': {'result': {'tools': tools}}},
-             'read_query_catalog_pages': pages}
-    for name in ('helper_status', 'target_scope', 'audit_status', 'admin_status', 'ssh_read_not_enrolled'):
-        calls[name] = {'reply': {'result': {'structuredContent': {'offline_constant': name},
-                                         'isError': name == 'ssh_read_not_enrolled'}}}
+             'prompts/list': {'reply': {'error': {'code': -32601, 'message': 'Method not found'}}},
+             'read_query_catalog': default, 'read_query_catalog_pages': pages}
+    for name in ('helper_status', 'target_scope', 'audit_status', 'admin_status'):
+        calls[name] = {'reply': {'result': {'structuredContent': {'offline_constant': name}, 'isError': False}}}
+    # The refusal both captures of a real upgrade carry (verify_state.NOT_ENROLLED_REFUSAL), held constant like the rest.
+    calls['ssh_read_not_enrolled'] = {'reply': {'result': {'structuredContent': {'error': NOT_ENROLLED_REFUSAL}, 'isError': True}}}
     return {'calls': calls}
 
 
@@ -132,7 +144,8 @@ def compare(root, from_ref, to_ref=None):
     spec.loader.exec_module(verify)
     items, problems, _ = verify.load_api_changes(root / 'release/acceptance/api-changes-1.0.7-1.0.8.json',
                                                 {'FROM_VERSION': '1.0.7', 'TO_VERSION': '1.0.8'})
-    before, after = capture(SourceTree(root, from_ref)), capture(SourceTree(root, to_ref))
+    names = verify.required_tools()
+    before, after = capture(SourceTree(root, from_ref), names), capture(SourceTree(root, to_ref), names)
     tools_ok, tools_detail, responses_ok, responses_detail = verify.compare_mcp(
         before, after, '1.0.7', '1.0.8', items, problems)
     return {'from_ref': from_ref, 'to_ref': to_ref or 'working-tree',

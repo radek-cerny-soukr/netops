@@ -2,7 +2,7 @@
 
 The state is created by the real ``init`` and changed by the real operator commands; the documented backup and
 restore (quickstart blocks B2/R2: ``tar -cpf`` of the state, ``tar -xpf`` into an empty target, manifest comparison)
-copies it; the real start bootstrap (``bootstrap.serve``) converts the state of 1.0.21 and refuses state without its
+copies it; the real start bootstrap (``bootstrap.serve``) refuses older volumes and encrypted state without its
 key. Only root-only steps (ownership, privilege drop, role processes) are replaced. Every secret is a canary that must
 not appear in any file of the state volume or of its backup.
 """
@@ -236,8 +236,7 @@ class StateAtRest(unittest.TestCase):
         (state / "gateway" / state_key.RECORD).unlink()
         config = state / "gateway" / "config.json"
         settings = json.loads(config.read_bytes())
-        previous = state_module.STATE_PREDECESSORS[state_module.__version__]
-        write_private(config, json.dumps(dict(settings, product_version=previous)).encode(), replace=True)
+        write_private(config, json.dumps(dict(settings, product_version="1.0.21")).encode(), replace=True)
         files = self.files(state)
         self.assertIn(CANARY.encode(), files["helper/vault.json"])
         self.assertIn(PEM_PRIVATE, files["gateway/ca.key"])
@@ -290,35 +289,23 @@ class StateAtRest(unittest.TestCase):
                      "gateway/" + state_key.RECORD):
             self.assertEqual(after[name], before[name], name)
 
-    def test_upgrade_of_a_previous_release_state_converts_without_losing_access(self):
-        state = self.previous_release_state("previous")
-        previous = state_module.STATE_PREDECESSORS[state_module.__version__]
-        # The previous release has no key: the first start creates it in the key directory, outside the volume.
-        (self.keys / state_key.KEY_NAME).unlink()
-        restored, _ = self.backup_and_restore(state, "upgraded")
-        serving, errors = self.start(restored)
-        self.assertEqual(serving.call_args.kwargs, {"upgraded_from": previous})
-        self.assertIn("encrypted the private state files of the previous release", errors)
-        self.assertTrue((self.keys / state_key.KEY_NAME).exists())
-        files = self.files(restored)
-        self.assert_no_secret(files, CANARY, TOKEN_CANARY, READ_CANARY)
-        self.assert_no_private_key(files)
-        # The same tokens authenticate; operators can still display them with the key.
-        self.assertTrue(access_tokens.matches(access_tokens.owner_record(restored), TOKEN_CANARY))
-        self.assertTrue(access_tokens.matches(access_tokens.read_record(restored), READ_CANARY))
-        self.assertEqual(self.token(restored, "show")[1], TOKEN_CANARY + "\n")
-        self.assertEqual(self.token(restored, "show", "--scope", "read")[1], READ_CANARY + "\n")
-        for role in ("helper", "admin", "auditor"):
-            self.assertEqual(self.role_vault(restored, role).credential("example-credential").use(), CANARY + "-" + role)
-        self.assertEqual(self.role_vault(restored, "auditor", "delegated/example/vault.json")
-                         .credential("example-credential").use(), CANARY + "-delegated")
-        with self.runtime_key("gateway"), patch.object(certificates, "DIRECTORY", restored / "gateway"):
-            certificates.verify_pairs()
-        # A second start converts nothing more.
-        converted = self.files(restored)
-        _, errors = self.start(restored)
-        self.assertNotIn("encrypted the private state files", errors)
-        self.assertEqual(self.files(restored)["gateway/token"], converted["gateway/token"])
+    def test_start_refuses_plain_and_encrypted_old_volumes_without_modification(self):
+        for version in ("1.0.21", "1.0.22"):
+            with self.subTest(version=version):
+                if version == "1.0.21":
+                    source = self.previous_release_state("plain")
+                    (self.keys / state_key.KEY_NAME).unlink()
+                else:
+                    source = self.initialize("encrypted")
+                    config = source / "gateway/config.json"
+                    settings = dict(json.loads(config.read_bytes()), product_version=version)
+                    write_private(config, json.dumps(settings).encode(), replace=True)
+                restored, _ = self.backup_and_restore(source, "restored-" + version)
+                (restored / "gateway/instance.lock").unlink()
+                before = manifest(restored), manifest(self.keys)
+                with self.assertRaisesRegex(state_module.StateCompatibilityError, "docs/transfer[.]md"):
+                    self.start(restored)
+                self.assertEqual((manifest(restored), manifest(self.keys)), before)
 
     def test_token_rotation_stores_only_a_record_and_invalidates_the_old_token(self):
         state = self.initialize("source")
@@ -395,25 +382,17 @@ class StateAtRest(unittest.TestCase):
         for name in ("NOT_MOUNTED", "MISSING", "MISSING_ENCRYPTED", "INVALID", "MISMATCH", "CREATED"):
             self.assertNotIn("NETOPS_KEY_DIR", getattr(state_key, name), name)
             self.assertNotIn("${", getattr(state_key, name), name)
-        # A restored state of the previous release before its first start has no key and no key backup yet: a
-        # changing command refuses with the upgrade hint, and no message advises a key backup.
         previous = self.previous_release_state("previous")
         (self.keys / state_key.KEY_NAME).unlink()
         before = self.files(previous)
-        result, output, errors = self.token(previous, "rotate")
-        self.assertEqual(result, 2)
-        self.assertIn("to upgrade it before running this command", errors)
-        self.assertNotIn("backed up", errors)
-        # Its token is still displayed: the plain token of the previous release needs no key.
-        self.assertEqual(self.token(previous, "show")[1], TOKEN_CANARY + "\n")
-        # The privileged key lookup of a command on that state names the first start, not a key backup.
-        with patch.object(state_key, "STATE", previous), patch.object(state_key.os, "geteuid", return_value=0):
-            with self.assertRaises(state_key.StateKeyError) as raised:
-                state_key.key(state_key.TOKEN_PURPOSE)
-        self.assertIn("state.key does not exist yet; start NetOps once with docker compose up -d --wait",
-                      str(raised.exception))
-        self.assertNotIn("backed up", str(raised.exception))
-        self.assertEqual(self.files(previous), before)
+        for action in ("rotate", "show"):
+            with self.subTest(action=action):
+                result, output, errors = self.token(previous, action)
+                self.assertEqual(result, 2)
+                self.assertFalse(output)
+                self.assertIn("docs/transfer.md", errors)
+                self.assertNotIn("backed up", errors)
+        self.assertTrue(self.files(previous) == before)
         self.assertEqual(list(self.keys.iterdir()), [])
         # Encrypted state without its key names the key backup.
         result, _, errors = self.token(state, "rotate")

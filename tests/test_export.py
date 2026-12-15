@@ -71,7 +71,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2 if refusal else 0, result.stderr.decode())
         if refusal or "--check" in args:
             self.assertFalse(result.stdout)
-        if refusal:
+        if isinstance(refusal, str):
             self.assertEqual(result.stderr.decode(), refusal + "\n")
         return result
 
@@ -221,14 +221,22 @@ store.block('other', None, 'administrator table')
                 fcntl.flock(stream, fcntl.LOCK_EX)
                 self.export(refusal=BUSY)
 
-    def test_previous_version(self):
-        from netops.state import __version__, STATE_PREDECESSORS
+    def test_old_volumes_refused_before_lock_or_export(self):
         path = self.state / "gateway/config.json"
-        previous = STATE_PREDECESSORS[__version__]
-        path.write_text(json.dumps(dict(json.loads(path.read_bytes()), product_version=previous)))
-        self.export(refusal=f"Export refused: this state is NetOps {previous}; export needs the state of NetOps "
-                    f"{__version__}. Start NetOps {__version__} once with docker compose up -d --wait, "
-                    "stop it with docker compose stop, then export.")
+        settings = json.loads(path.read_bytes())
+        (self.state / "gateway/instance.lock").unlink()
+        for version in ("1.0.21", "1.0.22"):
+            path.write_text(json.dumps(dict(settings, product_version=version)))
+            for args in ((), ("--check",)):
+                with self.subTest(version=version, args=args):
+                    result = self.export(*args, refusal=True)
+                    self.assertIn(b"1.0.22", result.stderr)
+                    self.assertIn(b"docs/transfer.md", result.stderr)
+                    self.assertNotIn(b"Start NetOps", result.stderr)
+
+    def test_current_state_missing_lock(self):
+        (self.state / "gateway/instance.lock").unlink()
+        self.export(refusal="Export refused: the instance lock is missing. Start NetOps once, then stop it.")
 
     def test_bad_keys(self):
         from netops import state_key

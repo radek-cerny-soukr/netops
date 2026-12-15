@@ -1,0 +1,17 @@
+{
+  "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+  "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+  "architecture": "amd64",
+  "role": "auditor",
+  "counts": {
+    "passed": 4010
+  },
+  "conditional_skips": [],
+  "checks": [
+    {
+      "check": "auditor-functional-regression",
+      "status": "PASS",
+      "detail": "{\"passed\": 4010}; installed source and runtime data bytes verified; skipped or deselected tests block acceptance"
+    }
+  ]
+}

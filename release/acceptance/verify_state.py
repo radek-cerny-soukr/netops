@@ -3,6 +3,7 @@ import argparse
 import difflib
 import hashlib
 import http.client
+import importlib.util
 import json
 import os
 import re
@@ -32,8 +33,16 @@ SEALED_FILE = re.compile(r"gateway/(?:retired-ca-[^/]+/)?ca\.key|gateway/token(?
                          r"|(?:helper|admin|auditor)/vault\.json|auditor/delegated/[^/.][^/]*/vault\.json")
 MAY_CHANGE = {"gateway/instance.lock", "gateway/server.pem", "gateway/config.json",
               "gateway/audit/rejections.json", "helper/operations.jsonl", "admin/operations.jsonl"}
-DYNAMIC_KEYS = {"time", "timestamp", "now", "uptime", "uptime_seconds", "started", "started_at",
-                "checked_at", "generated_at", "days_remaining", "expires_in_days", "age_hours"}
+# Values that differ between two captures of the same API are masked only at these approved paths and only when they
+# have the approved JSON type (a list item is "*"); anywhere else, or with another shape, they are compared as they are.
+_ELAPSED = ("number",)
+_MOMENT = ("string", "number")
+DYNAMIC_PATHS = {
+    **{(name,): _MOMENT for name in ("time", "timestamp", "now", "started", "started_at", "checked_at", "generated_at")},
+    **{(name,): _ELAPSED for name in ("uptime", "uptime_seconds", "days_remaining", "expires_in_days", "age_hours")},
+    ("devices", "*", "age_hours"): ("number", "null"),
+}
+PRODUCT_PATH = ("version",)
 API_KINDS = ("added", "definition", "response")
 KEY_FIELDS = ("added_keys", "removed_keys", "changed_keys")
 VALUE_FIELDS = ("added_keys", "changed_keys")
@@ -50,6 +59,11 @@ MCP_FILES = ("from-mcp.json", "to-mcp.json", "rollback-mcp.json")
 PROMPT_PREFIX = "prompt:"
 CAPABILITIES = "mcp:capabilities"
 PLACEHOLDER_REASON = re.compile(r"\bTODO\(")
+# The refusal of ssh_read for an alias that is not enrolled (proxy.py: public_message); both captures must carry it.
+NOT_ENROLLED_REFUSAL = "The target alias is not present in the credential vault."
+# tools/list and prompts/list continue with nextCursor; the captured continuation pages are kept in
+# calls["tools/list_pages"] and calls["prompts/list_pages"] (the first page stays in calls["tools/list"]).
+LIST_MAX_PAGES = 64
 # Optional key of the API change declaration: lines of `netops connection` that the release changes on purpose.
 CONNECTION = "connection"
 # Metadata shared by successful tool replies, including tools outside the upgrade smoke sample.
@@ -57,6 +71,11 @@ SUCCESSFUL_RESPONSES = "successful_responses"
 # Admin write profiles a release adds behind the existing Admin tools (documentation for the review: platform/profile
 # -> object); they change no served tool definition and excuse no difference of tools/list or of a response.
 ADMIN_PROFILES = "admin_profiles"
+# Every optional section of a declaration besides from, to and changes; the generator keeps all of them.
+DECLARATION_SECTIONS = (CONNECTION, "source_registrations", SUCCESSFUL_RESPONSES, ADMIN_PROFILES)
+# Optional key written by the generator: the fingerprints of the two compared API views (definitions and responses
+# without dynamic values) that the reviewed sections were carried for; the generator carries the sections only on a match.
+INPUTS = "inputs"
 # The CA lifetime lines that `netops connection` prints last (`ca_notice` of src/netops/certificates.py, the same
 # text in 1.0.13 and 1.0.14): only these lines carry the remaining days and are left out of the comparison.
 CA_ROTATE_HINT = "stop the instance, run `docker compose run --rm netops ca rotate`, export the new CA and update every client"
@@ -82,16 +101,45 @@ def post(url, body, token=None, session=None, context=None):
         connection.close()
 
 
-def decode(headers, raw):
-    if headers.get("content-type", "").startswith("text/event-stream"):
-        for block in raw.decode().split("\n\n"):
-            data = "\n".join(line[5:].lstrip() for line in block.splitlines() if line.startswith("data:"))
-            if data:
-                message = json.loads(data)
-                if "id" in message:
-                    return message
-        raise ValueError("no JSON-RPC response in event stream")
-    return json.loads(raw)
+_BLACKBOX = []
+
+
+def blackbox():
+    """blackbox.py next to this file: one normalisation of the event stream for both tools."""
+    if not _BLACKBOX:
+        spec = importlib.util.spec_from_file_location("netops_acceptance_blackbox", Path(__file__).with_name("blackbox.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _BLACKBOX.append(module)
+    return _BLACKBOX[0]
+
+
+def decode(headers, raw, request_id):
+    """The reply to the request with this id: any line ending of an event stream, announcements before it skipped, a
+    reply of another id (or none) a ValueError."""
+    return blackbox().decode_rpc(headers, raw, request_id)
+
+
+def exchange(url, body, token, session, context):
+    """One JSON-RPC call as {"http": status, "reply": decoded reply or None}. A failure (transport error, HTTP error,
+    reply that is not the answer to this call) stays in this entry: reply None and, for the first and the last
+    kind, "error"; the other calls of the capture are not affected. Returns the entry and the response headers."""
+    try:
+        status, headers, raw = post(url, body, token=token, session=session, context=context)
+    except (OSError, http.client.HTTPException) as error:
+        return {"http": None, "reply": None, "error": "transport: " + type(error).__name__}, {}
+    entry = {"http": status, "reply": None}
+    if status == 200:
+        try:
+            entry["reply"] = decode(headers, raw, body["id"])
+        except ValueError as error:
+            entry["error"] = "undecodable reply: %s" % error
+    return entry, headers
+
+
+def following_cursor(entry):
+    cursor = (((entry.get("reply") or {}).get("result") or {}).get("nextCursor")) if isinstance(entry, dict) else None
+    return cursor if isinstance(cursor, str) and cursor else None
 
 
 def mcp(args):
@@ -103,33 +151,43 @@ def mcp(args):
                        "clientInfo": {"name": "netops-upgrade-check", "version": "1"}}}
     result["probes"]["no_token"] = post(args.url, init, context=context)[0]
     result["probes"]["wrong_token"] = post(args.url, init, token="x" * len(token), context=context)[0]
-    status, headers, raw = post(args.url, init, token=token, context=context)
-    result["probes"]["token"] = status
-    if status == 200:
-        result["calls"]["initialize"] = {"http": status, "reply": decode(headers, raw)}
+    entry, headers = exchange(args.url, init, token, None, context)
+    result["probes"]["token"] = entry["http"]
+    if entry["http"] == 200:
+        result["calls"]["initialize"] = entry
         session = headers.get("mcp-session-id")
         post(args.url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, token=token, session=session, context=context)
-        calls = [("tools/list", "tools/list", {}), ("prompts/list", "prompts/list", {})] + [
-            (name, "tools/call", {"name": tool, "arguments": arguments}) for name, tool, arguments in (
+        number = 1
+
+        def call(method, params):
+            nonlocal number
+            number += 1
+            return exchange(args.url, {"jsonrpc": "2.0", "id": number, "method": method, "params": params},
+                            token, session, context)[0]
+
+        for method in ("tools/list", "prompts/list"):
+            first = result["calls"][method] = call(method, {})
+            more, requested, cursor = [], set(), following_cursor(first)
+            # A cursor that was asked for before (a cycle) or the page limit ends the capture; the reader reports both.
+            while cursor is not None and cursor not in requested and len(more) < LIST_MAX_PAGES:
+                requested.add(cursor)
+                more.append(call(method, {"cursor": cursor}))
+                cursor = following_cursor(more[-1])
+            if more:
+                result["calls"][method + "_pages"] = more
+        for name, tool, arguments in (
                 ("helper_status", "helper_status", {}),
                 ("audit_status", "audit_status", {}),
                 ("admin_status", "admin_status", {"request_id": "upgrade-check-request"}),
                 ("target_scope", "target_scope", {"target": args.target}),
                 ("read_query_catalog", "read_query_catalog", {}),
-                ("ssh_read_not_enrolled", "ssh_read", {"target": "not-enrolled.example.invalid", "platform": "linux", "query": "kernel"}))]
-        for number, (name, method, params) in enumerate(calls, start=2):
-            status, headers, raw = post(args.url, {"jsonrpc": "2.0", "id": number, "method": method, "params": params},
-                                        token=token, session=session, context=context)
-            result["calls"][name] = {"http": status, "reply": decode(headers, raw) if status == 200 else None}
+                ("ssh_read_not_enrolled", "ssh_read", {"target": "not-enrolled.example.invalid", "platform": "linux", "query": "kernel"})):
+            result["calls"][name] = call("tools/call", {"name": tool, "arguments": arguments})
         pages, offset = [], 0
         while len(pages) < CATALOG_MAX_PAGES:
-            number += 1
-            status, headers, raw = post(args.url, {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {
-                "name": CATALOG, "arguments": {"offset": offset, "limit": CATALOG_PAGE_LIMIT}}},
-                token=token, session=session, context=context)
-            reply = decode(headers, raw) if status == 200 else None
-            pages.append({"http": status, "reply": reply})
-            following = (((reply or {}).get("result") or {}).get("structuredContent") or {}).get("next_offset")
+            page = call("tools/call", {"name": CATALOG, "arguments": {"offset": offset, "limit": CATALOG_PAGE_LIMIT}})
+            pages.append(page)
+            following = (((page["reply"] or {}).get("result") or {}).get("structuredContent") or {}).get("next_offset")
             if type(following) is not int or following <= offset:
                 break
             offset = following
@@ -157,31 +215,75 @@ def json_type(value):
     return {str: "string", list: "array", dict: "object"}.get(type(value), type(value).__name__)
 
 
-def strip_dynamic(value, product):
+def json_equal(a, b):
+    """Equality of two JSON values by type: true is not 1, false is not 0, null is not absent, at any depth.
+    Numbers compare by value, so 1 and 1.0 are the same JSON number."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    return json_type(a) == json_type(b) and a == b
+
+
+def strip_dynamic(value, product, path=()):
+    """The value with its dynamic parts masked: only at the approved paths of DYNAMIC_PATHS and only when they have the
+    approved JSON type, so `<dynamic:number>` keeps the type; the product version is masked at the path `version`."""
     if isinstance(value, dict):
-        return {k: "<product>" if k == "version" and v == product else
-                "<dynamic:%s>" % json_type(v) if k in DYNAMIC_KEYS else strip_dynamic(v, product)
-                for k, v in value.items()}
+        stripped = {}
+        for key, item in value.items():
+            here = path + (key,)
+            if here == PRODUCT_PATH and type(item) is str and item == product:
+                stripped[key] = "<product>"
+            elif json_type(item) in DYNAMIC_PATHS.get(here, ()):
+                stripped[key] = "<dynamic:%s>" % json_type(item)
+            else:
+                stripped[key] = strip_dynamic(item, product, here)
+        return stripped
     if isinstance(value, list):
-        return [strip_dynamic(v, product) for v in value]
+        return [strip_dynamic(item, product, path + ("*",)) for item in value]
     return value
 
 
 def tool_payload(reply, product):
     result = (reply or {}).get("result") or {}
-    content = result.get("structuredContent")
-    is_error = bool(result.get("isError"))
-    if content is None and is_error:
+    is_error = result.get("isError", False)  # kept as sent: true is not 1 and false is not 0
+    blocks = result.get("content")
+    blocks = blocks if isinstance(blocks, list) else []
+    if "structuredContent" in result:
+        content = result["structuredContent"]  # null is a value, not an absent key
+    elif is_error:
         # Index unstructured error blocks so the comparison can pin an added block
         # and still compare the original error text and block type.
-        content = {str(index): block for index, block in enumerate(result.get("content", []))}
-    elif content is None:
-        texts = [c.get("text", "") for c in result.get("content", [])]
+        content = {str(index): block for index, block in enumerate(blocks)}
+    else:
+        texts = [c.get("text", "") if isinstance(c, dict) else "" for c in blocks]
         try:
             content = [json.loads(t) for t in texts]
         except ValueError:
             content = texts
     return {"isError": is_error, "content": strip_dynamic(content, product)}
+
+
+def payload_failed(payload):
+    """True unless isError is the JSON value false (an absent isError reads as false)."""
+    return payload["isError"] is not False
+
+
+def refused_not_enrolled(payload):
+    """True for the concrete refusal of an alias that is not enrolled: an error reply that carries its text."""
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+    return isinstance(payload, dict) and payload.get("isError") is True \
+        and any(NOT_ENROLLED_REFUSAL in text for text in strings(payload.get("content")))
 
 
 def release(version):
@@ -279,13 +381,16 @@ def load_api_changes(path, env):
         doc = json.loads(raw, object_pairs_hook=unique)
     except ValueError as error:
         return [], ["declaration is not JSON: %s" % error], info
-    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {
-            "from", "to", "changes", CONNECTION, "source_registrations", SUCCESSFUL_RESPONSES, ADMIN_PROFILES} \
+    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {"from", "to", "changes", INPUTS, *DECLARATION_SECTIONS} \
             or not isinstance(doc["changes"], list):
         return [], ["declaration requires from, to, changes (list) and permits %s (list), "
                     "source_registrations (object), %s (object) and %s (object)" % (
                         CONNECTION, SUCCESSFUL_RESPONSES, ADMIN_PROFILES)], info
     problems = connection_declaration_problems(doc.get(CONNECTION, []))
+    inputs = doc.get(INPUTS, {"before": "0" * 64, "after": "0" * 64})
+    if not isinstance(inputs, dict) or set(inputs) != {"before", "after"} or not all(
+            isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in inputs.values()):
+        problems.append("%s must be an object with the sha256 fingerprints before and after" % INPUTS)
     if not isinstance(doc.get("source_registrations", {}), dict):
         problems.append("source_registrations must be an object")
     profiles = doc.get(ADMIN_PROFILES, {})
@@ -451,20 +556,138 @@ def value_at(doc, pointer):
 
 def expectation_ok(e, value):
     return e["sha256"] == fingerprint(value) and (
-        e["value"] == value and json_type(e["value"]) == json_type(value) if "value" in e else not short_scalar(value))
+        json_equal(e["value"], value) if "value" in e else not short_scalar(value))
+
+
+METHOD_NOT_FOUND = -32601
+
+
+def unsupported_rpc(page):
+    """True only for the explicit answer of a server that does not implement the method: a JSON-RPC error reply with
+    code -32601 (method not found) to a request that was delivered (HTTP 200). An HTTP error, a transport error, an
+    undecodable reply or a reply of another request id has no such reply and is not this answer."""
+    reply = page.get("reply") if isinstance(page, dict) else None
+    error = reply.get("error") if isinstance(reply, dict) else None
+    return isinstance(page, dict) and page.get("http", 200) == 200 and isinstance(error, dict) \
+        and type(error.get("code")) is int and error["code"] == METHOD_NOT_FOUND
+
+
+def listed(calls, method, key, required):
+    """The objects of tools/list or prompts/list over every captured page and the problems of the page chain. The
+    first page is calls[method]; the continuation follows nextCursor in calls[method + "_pages"]. A capture without the
+    call is a problem. Only a server that answers the first prompts/list with the explicit "method not found" error
+    lists no prompts; any other failure of a page (HTTP or transport error, reply of another id, other error reply) is
+    a problem of the capture."""
+    pages = ([calls[method]] if method in calls else []) + list(calls.get(method + "_pages") or [])
+    if not pages:
+        return [], ["%s was not captured" % method]  # no capture at all is no answer, not even "method not found"
+    items, problems, requested = [], [], {None}
+    for number, page in enumerate(pages, start=1):
+        result = ((page.get("reply") or {}).get("result")) if isinstance(page, dict) and isinstance(page.get("reply"), dict) else None
+        found = result.get(key) if isinstance(result, dict) else None
+        if not isinstance(found, list):
+            if number == 1 and not required and unsupported_rpc(page):
+                return [], []
+            return items, problems + ["%s page %d has no %s list (HTTP error, transport error, foreign reply id or "
+                                      "error reply)" % (method, number, key)]
+        items += found
+        cursor = result.get("nextCursor")
+        if cursor is None:
+            if number < len(pages):
+                problems.append("%s page %d ends the list but page %d follows" % (method, number, number + 1))
+            break
+        if not isinstance(cursor, str) or not cursor:
+            problems.append("%s page %d has an invalid nextCursor" % (method, number))
+            break
+        if cursor in requested:
+            problems.append("%s page %d repeats a cursor (cycle)" % (method, number))
+            break
+        requested.add(cursor)
+        if number == len(pages):
+            problems.append("%s page %d continues with nextCursor but the next page was not captured" % (method, number))
+    return items, problems
+
+
+_REGISTRY = []
+
+
+def product_tools():
+    """The tool names every role registers, read from the product's own registries (the tool tables of Helper, Auditor
+    and Admin, as release/support_matrix.py reads them) in the tree this file belongs to: role -> sorted names."""
+    if not _REGISTRY:
+        root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location("netops_acceptance_support_matrix", root / "release" / "support_matrix.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        by_role = {role: sorted(names) for role, names in module.tool_names_by_role(root).items()}
+        if not by_role or not all(by_role.values()):
+            raise ValueError("a role registers no tool")
+        _REGISTRY.append(by_role)
+    return _REGISTRY[0]
+
+
+def required_tools():
+    """Every tool name that the registries of the roles require in tools/list (the gateway serves all roles)."""
+    return sorted(set().union(*product_tools().values()))
+
+
+def definitions(m, required=None):
+    """Tools, prompts and server capabilities of one capture and the problems that make the capture unusable: a list
+    that is missing, an error or empty, a name that is not a usable string for its role, a name defined twice (a tool
+    named like a prompt object or the capabilities included), a cursor that cycles or whose page is missing, a tool
+    that its role registers (required_tools(), or the names given as `required`) and the list lacks."""
+    calls = m.get("calls", {})
+    found, problems = {}, []
+    tools, tool_issues = listed(calls, "tools/list", "tools", True)
+    problems += tool_issues
+    if not tools and not tool_issues:
+        problems.append("tools/list lists no tool")
+    prompts, issues = listed(calls, "prompts/list", "prompts", False)
+    problems += issues
+
+    def add(method, number, entry, prefix):
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            problems.append("%s entry %d has no usable name" % (method, number))
+        elif prefix == "" and (name.startswith(PROMPT_PREFIX) or name == CAPABILITIES):
+            problems.append("%s: tool name %s is reserved for a prompt or the capabilities" % (method, name))
+        elif prefix + name in found:
+            problems.append("%s: %s is defined more than once" % (method, prefix + name))
+        else:
+            found[prefix + name] = entry
+
+    for number, entry in enumerate(tools, start=1):
+        add("tools/list", number, entry, "")
+    if tools and not tool_issues:
+        try:
+            wanted = required_tools() if required is None else list(required)
+        except (OSError, SyntaxError, ValueError) as error:
+            wanted = []
+            problems.append("the product tool registry cannot be read: %s" % error)
+        absent = [name for name in wanted if name not in found]
+        if absent:
+            problems.append("tools/list lacks the tools of the roles: %s" % ", ".join(absent))
+    for number, entry in enumerate(prompts, start=1):
+        add("prompts/list", number, entry, PROMPT_PREFIX)
+    initialize = calls.get("initialize")
+    if initialize is not None:
+        reply = initialize.get("reply") if isinstance(initialize, dict) else None
+        result = reply.get("result") if isinstance(reply, dict) else None
+        capabilities = result.get("capabilities") if isinstance(result, dict) else None
+        if isinstance(capabilities, dict):
+            found[CAPABILITIES] = capabilities
+        else:
+            problems.append("initialize has no capabilities object")
+    return found, problems
 
 
 def tool_definitions(m):
     """Tools, prompts and server capabilities of one capture; a server without prompts lists none."""
-    calls = m.get("calls", {})
-    reply = (calls.get("tools/list") or {}).get("reply") or {}
-    found = {t["name"]: t for t in reply.get("result", {}).get("tools", [])}
-    prompts = ((calls.get("prompts/list") or {}).get("reply") or {}).get("result") or {}
-    found.update({PROMPT_PREFIX + p["name"]: p for p in prompts.get("prompts", []) if isinstance(p, dict) and "name" in p})
-    capabilities = (((calls.get("initialize") or {}).get("reply") or {}).get("result") or {}).get("capabilities")
-    if isinstance(capabilities, dict):
-        found[CAPABILITIES] = capabilities
-    return found
+    return definitions(m)[0]
+
+
+def definition_problems(m):
+    return definitions(m)[1]
 
 
 def tool_names(m):
@@ -484,28 +707,123 @@ def pointer_diff(a, b, path=""):
                 for f, v in pointer_diff(a[k], b[k], p).items():
                     out[f] += v
         return out
-    return {"added_keys": [], "removed_keys": [], "changed_keys": [] if a == b else [path]}
+    return {"added_keys": [], "removed_keys": [], "changed_keys": [] if json_equal(a, b) else [path]}
+
+
+CATALOG_PAGE_FIELDS = ("queries", "query_metadata", "offset", "returned", "next_offset")
+
+
+def catalog_content(entry, label, problems):
+    """The structured content of one successful catalogue reply with checked types, or None. A boolean is not a
+    number; the entries and the metadata of a page agree with its `returned` count."""
+    if not isinstance(entry, dict) or entry.get("http", 200) != 200 or not isinstance(entry.get("reply"), dict):
+        problems.append("%s: no successful reply" % label)
+        return None
+    result = entry["reply"].get("result")
+    content = result.get("structuredContent") if isinstance(result, dict) else None
+    if not isinstance(content, dict) or result.get("isError", False) is not False:
+        problems.append("%s: error reply or no structured content" % label)
+        return None
+    start = len(problems)
+    for field in ("offset", "returned", "total"):
+        if type(content.get(field)) is not int:
+            problems.append("%s: %s is not an integer" % (label, field))
+    if "next_offset" not in content:
+        problems.append("%s: next_offset is missing" % label)
+    elif content["next_offset"] is not None and type(content["next_offset"]) is not int:
+        problems.append("%s: next_offset is neither an integer nor null" % label)
+    queries = content.get("queries")
+    if not isinstance(queries, dict) or not all(isinstance(names, dict) for names in queries.values()):
+        problems.append("%s: queries is not an object of objects" % label)
+    elif "query_metadata" in content:
+        metadata = content["query_metadata"]
+        if not isinstance(metadata, dict) or not all(isinstance(names, dict) for names in metadata.values()) \
+                or {(p, q) for p, names in metadata.items() for q in names} != {(p, q) for p, names in queries.items() for q in names}:
+            problems.append("%s: query_metadata does not describe exactly the queries of the page" % label)
+    if len(problems) == start and content["returned"] != sum(len(names) for names in queries.values()):
+        problems.append("%s: returned does not equal the number of queries" % label)
+    return content if len(problems) == start else None
+
+
+def catalog_check(m):
+    """The merged catalogue of one capture and its problems. The pages (limit 100) are consecutive: the first starts at
+    offset 0, each continues at the offset and next_offset the previous one announced, the last announces none, no
+    query repeats, `total` equals the entries. The default reply (no arguments) must be a successful first page with
+    offset 0 and the same total, revision and entries, in order, as the first rows of the paged catalogue."""
+    calls = m.get("calls", {})
+    pages = calls.get(CATALOG + "_pages") or []
+    problems, merged, rows, expected, last, fields = [], {}, [], 0, None, None
+    if not pages:
+        problems.append("no catalogue page")
+    for number, entry in enumerate(pages, start=1):
+        content = catalog_content(entry, "page %d" % number, problems)
+        if content is None:
+            break
+        if fields is None:
+            fields = set(content)
+        elif set(content) != fields:
+            problems.append("page %d carries other fields than page 1 (%s)" % (
+                number, ", ".join(sorted(set(content) ^ fields))))
+            break
+        if content["offset"] != expected:
+            problems.append("page %d starts at offset %d, expected %d" % (number, content["offset"], expected))
+        for platform, names in content["queries"].items():
+            for query, value in names.items():
+                if (platform, query) in rows:
+                    problems.append("page %d repeats the query %s/%s" % (number, platform, query))
+                rows.append((platform, query))
+                merged.setdefault("queries", {}).setdefault(platform, {})[query] = value
+                if "query_metadata" in content:
+                    merged.setdefault("query_metadata", {}).setdefault(platform, {})[query] = content["query_metadata"][platform][query]
+        for key, value in content.items():
+            if key not in CATALOG_PAGE_FIELDS and not json_equal(merged.setdefault(key, value), value):
+                problems.append("page %d changes %s" % (number, key))
+        expected += content["returned"]
+        last = content["next_offset"]
+        if number < len(pages) and last != expected:
+            problems.append("page %d announces next_offset %r, expected %d" % (number, last, expected))
+    else:
+        if pages and last is not None:
+            problems.append("the last page announces next_offset %r" % (last,))
+        if pages and not problems and not (merged.get("total") == expected == len(rows)):
+            problems.append("total %r, returned %d and %d queries differ" % (merged.get("total"), expected, len(rows)))
+        default = catalog_content(calls.get(CATALOG), "default reply", problems) if not problems else None
+        if default is not None:
+            first = [(p, q) for p, names in default["queries"].items() for q in names]
+            if default["offset"] != 0:
+                problems.append("default reply starts at offset %d" % default["offset"])
+            if first != rows[:len(first)]:
+                problems.append("default reply is not the first rows of the paged catalogue")
+            elif not all(json_equal(default["queries"][p][q], merged["queries"][p][q]) for p, q in first) or (
+                    "query_metadata" in default and "query_metadata" in merged and not all(
+                        json_equal(default["query_metadata"][p][q], merged["query_metadata"][p][q]) for p, q in first)):
+                problems.append("default reply differs from the paged catalogue in a query or its metadata")
+            if default["next_offset"] != (len(first) if len(first) < len(rows) else None):
+                problems.append("default reply announces next_offset %r for %d of %d queries" % (
+                    default["next_offset"], len(first), len(rows)))
+            other = {k: v for k, v in default.items() if k not in CATALOG_PAGE_FIELDS}
+            wanted = {k: v for k, v in merged.items() if k not in CATALOG_PAGE_FIELDS}
+            if not json_equal(other, wanted):
+                problems.append("default reply differs from the pages in total, revision or another field")
+            if ("query_metadata" in default) != ("query_metadata" in merged):
+                problems.append("default reply and pages differ in carrying query_metadata")
+    return (None if problems else {"isError": False, "content": merged}), problems
 
 
 def catalog_payload(m):
-    pages = m.get("calls", {}).get(CATALOG + "_pages") or []
-    merged, returned, last = {}, 0, None
-    for page in pages:
-        result = (page.get("reply") or {}).get("result") or {}
-        c = result.get("structuredContent")
-        if result.get("isError") or not isinstance(c, dict) or not isinstance(c.get("returned"), int):
-            return None
-        for field in ("queries", "query_metadata"):
-            for platform, entries in (c.get(field) or {}).items():
-                merged.setdefault(field, {}).setdefault(platform, {}).update(entries)
-        for k, v in c.items():
-            if k not in ("queries", "query_metadata", "offset", "returned", "next_offset") and merged.setdefault(k, v) != v:
-                return None
-        returned, last = returned + c["returned"], c.get("next_offset")
-    count = sum(len(v) for v in merged.get("queries", {}).values())
-    if not pages or last is not None or returned != merged.get("total") or count != returned:
-        return None
-    return {"isError": False, "content": merged}
+    return catalog_check(m)[0]
+
+
+def catalog_problems(m):
+    return catalog_check(m)[1]
+
+
+def reply_result(m, name):
+    """The result of a captured call, or None when the call has no usable reply (HTTP error, undecodable reply)."""
+    entry = (m.get("calls") or {}).get(name)
+    reply = entry.get("reply") if isinstance(entry, dict) else None
+    result = reply.get("result") if isinstance(reply, dict) else None
+    return result if isinstance(result, dict) and result else None
 
 
 def compare_mcp(mf, mt, from_version, to_version, items, problems):
@@ -516,7 +834,9 @@ def compare_mcp(mf, mt, from_version, to_version, items, problems):
         else:
             declared |= {(item["tool"], item["kind"], f, p) for f in KEY_FIELDS for p in item.get(f, [])}
             expected.update({(item["tool"], item["kind"], f, p): e for f in VALUE_FIELDS for p, e in item.get(f, {}).items()})
-    df, dt = tool_definitions(mf), tool_definitions(mt)
+    # TO must list every tool the roles register. FROM may lack tools that TO adds: they show up as added and must be
+    # declared, so a tool missing on both sides is still reported (by TO).
+    (df, problems_f), (dt, problems_t) = definitions(mf, ()), definitions(mt)
     observed_t = {(t, "added", "", "") for t in set(dt) - set(df)}
     removed = sorted(set(df) - set(dt))
     for t in sorted(set(df) & set(dt)):
@@ -525,21 +845,26 @@ def compare_mcp(mf, mt, from_version, to_version, items, problems):
                 observed_t.add((t, "definition", f, p))
                 if f in VALUE_FIELDS:
                     new_values[(t, "definition", f, p)] = value_at(dt[t], p)
-    observed_r, errors, incomplete = set(), [], []
+    observed_r, errors, incomplete, gaps = set(), [], [], []
     for name, tool in COMPARED:
         if tool == CATALOG:
-            a, b = catalog_payload(mf), catalog_payload(mt)
+            (a, issues_f), (b, issues_t) = catalog_check(mf), catalog_check(mt)
+            gaps += ["%s FROM: %s" % (name, issue) for issue in issues_f] + ["%s TO: %s" % (name, issue) for issue in issues_t]
             if a is None or b is None:
                 incomplete.append(name)
                 continue
         else:
-            if any(not (m.get("calls", {}).get(name) or {}).get("reply", {}).get("result") for m in (mf, mt)):
+            if any(reply_result(m, name) is None for m in (mf, mt)):
                 incomplete.append(name)
                 continue
             a = tool_payload((mf.get("calls", {}).get(name) or {}).get("reply"), from_version)
             b = tool_payload((mt.get("calls", {}).get(name) or {}).get("reply"), to_version)
-        if (name != "ssh_read_not_enrolled" and b["isError"]) or a["isError"] != b["isError"]:
+        refusal = name == "ssh_read_not_enrolled" and not (refused_not_enrolled(a) and refused_not_enrolled(b))
+        if refusal or (name != "ssh_read_not_enrolled" and payload_failed(b)) or not json_equal(a["isError"], b["isError"]):
             errors.append(name)
+        if refusal:
+            gaps.append("%s: %s without the concrete refusal %r" % (name, " and ".join(
+                side for side, payload in (("FROM", a), ("TO", b)) if not refused_not_enrolled(payload)), NOT_ENROLLED_REFUSAL))
         for f, v in pointer_diff(a["content"], b["content"]).items():
             for p in v:
                 observed_r.add((tool, "response", f, p))
@@ -552,13 +877,18 @@ def compare_mcp(mf, mt, from_version, to_version, items, problems):
     decl_t = {k for k in declared if k[1] != "response"}
     decl_r = {k for k in declared if k[1] == "response"}
     breaking = sorted({i["tool"] for i in items if i.get("breaking")})
-    tools_ok = not problems and bool(df) and bool(dt) and not removed and observed_t == decl_t and not wrong_t
+    tools_ok = not problems and bool(df) and bool(dt) and not problems_f and not problems_t \
+        and not removed and observed_t == decl_t and not wrong_t
     tools_detail = "FROM %d, TO %d tools, prompts and capabilities; declared: %d; undeclared: %s; removed: %s; stale declaration: %s; different value: %s; BREAKING: %s" % (
         len(df), len(dt), len(observed_t & decl_t), show(observed_t - decl_t), removed or "none",
         show(decl_t - observed_t), show(wrong_t), breaking or "none")
     resp_ok = not problems and bool(mt) and bool(mf) and observed_r == decl_r and not wrong_r and not errors and not incomplete
     resp_detail = "declared: %d; undeclared: %s; stale declaration: %s; different value: %s; error or changed isError: %s; incomplete catalogue: %s" % (
         len(observed_r & decl_r), show(observed_r - decl_r), show(decl_r - observed_r), show(wrong_r), errors or "none", incomplete or "none")
+    if problems_f or problems_t:
+        tools_detail += "; capture: " + "; ".join(["FROM " + p for p in problems_f] + ["TO " + p for p in problems_t])
+    if gaps:
+        resp_detail += "; " + "; ".join(gaps)
     if problems:
         tools_detail += "; declaration: " + "; ".join(problems)
         resp_detail += "; declaration: " + "; ".join(problems)
@@ -622,7 +952,7 @@ def report(args):
         (tar_members(w / "after-gw.tar") if (w / "after-gw.tar").exists() else {})
     try:
         c0, c2 = json.loads(before["gateway/config.json"]), json.loads(after["gateway/config.json"])
-        declared = {k for k in set(c0) | set(c2) if c0.get(k) != c2.get(k)}
+        declared = {k for k in set(c0) | set(c2) if not (k in c0 and k in c2 and json_equal(c0[k], c2[k]))}
         ok = declared <= {"product_version"} and c2.get("product_version") == env["TO_VERSION"]
         check("configuration-unchanged", ok, "changed keys: %s" % sorted(declared))
     except (KeyError, ValueError) as error:
@@ -639,12 +969,14 @@ def report(args):
     segments = sorted(p for p in before if p.startswith("gateway/audit/") and p.endswith(".jsonl"))
     bad = [p for p in segments if not after.get(p, b"").startswith(before[p])]
     new_audit = b"".join(after[p][len(before.get(p, b"")):] for p in sorted(after) if p.startswith("gateway/audit/") and p.endswith(".jsonl"))
-    upgrade = [json.loads(line).get("payload", {}) for line in new_audit.splitlines() if b'"upgrade"' in line]
-    want = {"from": env["FROM_VERSION"], "to": env["TO_VERSION"]}
-    upgrade_ok = any(r.get("upgrade") == want for r in upgrade) if env["FROM_VERSION"] != env["TO_VERSION"] else True
+    starts = [event.get("payload") for line in new_audit.splitlines()
+              if (event := json.loads(line)).get("direction") == "instance_start"]
+    start_ok = bool(starts) and all(isinstance(payload, dict) and payload.get("version") == env["TO_VERSION"]
+                                    and "upgrade" not in payload for payload in starts)
     check("audit-prefix", bool(segments) and not bad,
           "%d segments, prefix broken: %s" % (len(segments), bad or "none"))
-    check("audit-record-upgrade", upgrade_ok, "instance_start upgrade=%s found=%s" % (want, upgrade_ok))
+    check("audit-instance-start", start_ok, "%d instance_start records, target version without conversion=%s"
+          % (len(starts), start_ok))
 
     mf, mt = load("from-mcp.json") or {}, load("to-mcp.json") or {}
     if transition == ("1.0.19", "1.0.20"):
@@ -654,9 +986,9 @@ def report(args):
         new_payload = tool_payload(new_scope, transition[1])
         old_modes = old_payload["content"].get("security_modes", {}) if isinstance(old_payload["content"], dict) else {}
         new_modes = new_payload["content"].get("security_modes", {}) if isinstance(new_payload["content"], dict) else {}
-        mode_ok = (not old_payload["isError"] and not new_payload["isError"] and
+        mode_ok = (not payload_failed(old_payload) and not payload_failed(new_payload) and
                    old_modes.keys() == {"admin_gate", "admin_gate_source"} and
-                   new_modes == {**old_modes, "disclosure": "strict", "disclosure_source": "default"})
+                   json_equal(new_modes, {**old_modes, "disclosure": "strict", "disclosure_source": "default"}))
         # A backup capture or baseline approval can publish a sidecar. Starting an
         # upgraded instance leaves stored records and explicit mode settings alone.
         files_ok = bool(m0 and m1 and m2) and disclosure_files(m0) == disclosure_files(m1) == disclosure_files(m2)
@@ -670,7 +1002,7 @@ def report(args):
         admin = tool_payload((m.get("calls", {}).get("admin_status") or {}).get("reply"), product)
         a, d = auditor["content"], admin["content"]
         devices = a.get("devices", []) if isinstance(a, dict) else []
-        return (not auditor["isError"] and not admin["isError"] and
+        return (not payload_failed(auditor) and not payload_failed(admin) and
                 any(row.get("run_id") is not None and row.get("findings_total", 0) > 0 for row in devices) and
                 isinstance(d, dict) and d.get("request_id") == "upgrade-check-request" and
                 d.get("change_id") == "a" * 32 and d.get("status") == "finished" and d.get("result") == "confirmed")
@@ -707,7 +1039,8 @@ def report(args):
 
     rb = load("rollback-mcp.json") or {}
     rb_ok = read("rollback-version.txt") == env["FROM_VERSION"] and read("rollback-health.txt") == "ready" \
-        and rb.get("probes", {}).get("token") == 200 and bool(tf) and tool_definitions(rb) == tool_definitions(mf)
+        and rb.get("probes", {}).get("token") == 200 and bool(tf) and not definitions(rb, ())[1] \
+        and json_equal(tool_definitions(rb), tool_definitions(mf))
     check("rollback-FROM", rb_ok, "version=%r health=%r mcp=%s" % (read("rollback-version.txt"), read("rollback-health.txt"), rb.get("probes")))
     pre_rb = w / "from-before-rollback-manifest.json"
     check("FROM-untouched-until-rollback", pre_rb.exists() and src.exists() and pre_rb.read_bytes() == src.read_bytes(),

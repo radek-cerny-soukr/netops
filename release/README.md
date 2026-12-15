@@ -9,6 +9,12 @@ python3 release/testing_kit.py --version "$VERSION" --candidate candidate/releas
 
 Sign the assembled `testing-kit/netops-$VERSION-SHA256SUMS` with the TEST key and save its bundle as `testing-kit/netops-$VERSION-SHA256SUMS.test-sigstore.json`. Verify the complete signed kit as described in [TESTING-KIT.md](TESTING-KIT.md) before handing it to testers. The output directory has mode 0700. To hand it to testers using another account, transfer the complete kit to a directory they can read, or transfer an archive and have them extract it as their own account. Reassemble and sign again if the set of reports changes.
 
+## Acceptance before signing
+
+Both the Codex CLI and the Claude Code report must exist and pass before signing. The PowerShell gate refuses signing when either report is missing (`NOT RUN`) or has checks that did not run. For 1.0.23, it also requires the two amd64 installations and the completed amd64 transfer from the pinned 1.0.22 release; the earlier amd64 upgrade report is not valid. A supplied Debian arm64 installation must pass as well.
+
+Run the report gate with `--acceptance` and the PowerShell gate with `-CheckOnly` and `-Cosign` on the same assets. Only the release workflow signs the checksum list.
+
 # Vulnerability assessments
 
 `vulnerability-assessments.json` supplies the written assessments shipped with a release. Each record identifies a finding by `id`, `package`, `version` and `type`; coverage requires `exploitable: false` and nonempty `reasoning` and `evidence` strings. These are application applicability assessments, not claims that a vulnerable upstream package was repaired.

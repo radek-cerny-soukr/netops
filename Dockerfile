@@ -1,6 +1,6 @@
 FROM python:3.15.3-alpine3.24@sha256:6947c3eacf26112c4cfe9197abade4e09c985bf27213f8be46a86e0c7a51a71e AS base
 LABEL org.opencontainers.image.title="netops" \
-      org.opencontainers.image.version="1.0.22" \
+      org.opencontainers.image.version="1.0.23" \
       org.opencontainers.image.licenses="MIT"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
@@ -61,7 +61,7 @@ COPY --from=builder /dist /dist
 # rich and pygments stay (fastmcp logs exceptions as rich tracebacks). Kept from the Alpine base: busybox
 # (/bin/sh), ca-certificates, tzdata, openssh-client, and apk-tools and
 # ensurepip: release/engine-regression.Dockerfile builds its tester FROM this exact image (apk add openssh-server, venv).
-RUN umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.22-py3-none-any.whl \
+RUN umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.23-py3-none-any.whl \
     && test -x /usr/bin/ssh \
     && python -m pip check \
     && askpass="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib") + "/netops_core/askpass.py")')" \

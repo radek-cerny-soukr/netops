@@ -10,7 +10,7 @@ from fake_fortios import FakeFortiOS
 
 from netops_admin import engine, execute
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.request import parse_request
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -105,22 +105,23 @@ def legacy(document, version):
     return document
 
 
-def test_a_stored_plan_of_an_earlier_version_stays_readable(monkeypatch):
-    monkeypatch.setattr(engine, "__version__", "1.0.10")
-    document = legacy(engine.build_plan("fortios", SNAPSHOT, body(), device="fw-a"), "1.0.9")
-    assert engine.verify(document, SNAPSHOT, expect="before")["result"] == "match"
-    document["commands"] = document["commands"] + ["execute reboot"]
-    with pytest.raises(Rejected):
-        engine.verify(document, SNAPSHOT, expect="before")
-
-
-@pytest.mark.parametrize("version", ["0.2.12", "1.0.10", "1.1.0", "dev"])
-def test_the_content_only_hash_is_refused_from_this_version_on(monkeypatch, version):
-    monkeypatch.setattr(engine, "__version__", "1.0.10")
+@pytest.mark.parametrize("version", ["0.2.12", "1.0.9", "1.0.10", "1.1.0", "dev"])
+def test_a_stored_plan_of_another_version_requires_a_new_preview(version):
     document = legacy(engine.build_plan("fortios", SNAPSHOT, body(), device="fw-a"), version)
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(Rejected, match="new preview"):
         engine.verify(document, SNAPSHOT, expect="before")
-    assert "plan_sha256" in caught.value.reasons[0]
+
+
+@pytest.mark.parametrize("version", ["missing", None, 1, True, ["1.0.23"], {}])
+def test_a_stored_plan_without_a_valid_version_is_unreadable_not_changed(version):
+    document = engine.build_plan("fortios", SNAPSHOT, body(), device="fw-a")
+    if version == "missing":
+        del document["admin_version"]
+    else:
+        document["admin_version"] = version
+    with pytest.raises(StateUnreadable) as caught:
+        engine.verify(document, SNAPSHOT, expect="before")
+    assert caught.value.reason_codes == ["state_unreadable"]
 
 
 def test_the_content_only_hash_is_refused_for_the_running_version():

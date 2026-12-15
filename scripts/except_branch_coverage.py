@@ -11,7 +11,16 @@ without judging and --write-baseline records the measured floors. --jobs N (or
 NETOPS_EXCEPT_COVERAGE_JOBS) runs the test modules of a component in N pytest processes under
 the same coverage configuration, each with its own TMPDIR and HOME, and combines their data;
 the default of one process runs the suite in a single pytest session. When the suite fails,
-the failed tests of all processes are printed.
+the failed tests of all processes are printed. Recording floors requires a zero exit
+status from every pytest process. Saved data alone cannot prove those statuses.
+
+For a release, retain the .coverage.* files from successful full runs in
+DIR/<component>/ (for example DIR/netops-core/), with source paths as measured.
+Run python3 -B scripts/except_branch_coverage.py --check-coverage-dir DIR --json branches.json
+to check all recorded module and component floors without running pytest or updating
+the baseline. A component name limits the check to that component. The tables go to
+stdout. Exit 0 means all checks passed, 1 means missing data or failed checks, and
+2 indicates invalid arguments or missing coverage.py.
 """
 
 from __future__ import annotations
@@ -31,6 +40,13 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+# The engine runner and its sibling imports live outside the scripts directory.
+sys.path.insert(0, str(ROOT / "release"))
+try:
+    from engine_regression import engine_test_modules as _test_modules
+finally:
+    sys.path.pop(0)
+
 BASELINE = Path(__file__).with_suffix(".json")
 MODULES = {
     "netops-auditor": ("netops_auditor/collect.py", "netops_auditor/store.py", "netops_auditor/cli.py"),
@@ -135,15 +151,11 @@ def failed_tests(output: str) -> list[str]:
     return []
 
 
-def _test_modules(component_root: Path) -> list[str]:
-    return sorted("tests/" + path.name for path in (component_root / "tests").glob("test_*.py"))
-
-
 def _combined_status(statuses: list[int]) -> int:
     failed = [status for status in statuses if status not in (0, 5)]
     if failed:
         return 1 if 1 in failed else failed[0]
-    return 0 if 0 in statuses else 5
+    return 0 if statuses and all(status == 0 for status in statuses) else 5
 
 
 def _run_module(module: str, command: list[str], component_root: Path, environment: dict,
@@ -154,7 +166,8 @@ def _run_module(module: str, command: list[str], component_root: Path, environme
     try:
         for name in ("t", "h"):
             (private / name).mkdir()
-        log = logs / (Path(module).stem + ".log")
+        log = (logs / module).with_suffix(".log")
+        log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("w", encoding="utf-8") as output:
             completed = subprocess.run(
                 [*command, "--basetemp", str(private / "p"), module], cwd=component_root,
@@ -194,10 +207,10 @@ def _run_parallel(component: str, command: list[str], component_root: Path, envi
         done(*_run_module(module, command, component_root, environment, logs, temporary))
     failures = []
     for module in modules:
-        text = (logs / (Path(module).stem + ".log")).read_text(encoding="utf-8", errors="replace")
+        text = (logs / module).with_suffix(".log").read_text(encoding="utf-8", errors="replace")
         if log is not None:
             log.write("==> %s (pytest exit %d)\n%s\n" % (module, statuses[module], text))
-        if statuses[module] not in (0, 5):
+        if statuses[module] != 0:
             failures.extend(failed_tests(text) or ["%s: pytest exit %d" % (module, statuses[module])])
     return _combined_status(list(statuses.values())), failures
 
@@ -223,7 +236,7 @@ def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs:
                 status = subprocess.run(command, cwd=component_root, env=environment, stdout=log,
                                         stderr=subprocess.STDOUT, check=False).returncode
             failures = []
-            if status not in (0, 5):
+            if status != 0:
                 text = output.read_text(encoding="utf-8", errors="replace")
                 failures = failed_tests(text) or text.splitlines()[-SUMMARY_LINES:]
         try:
@@ -296,8 +309,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("components", nargs="*", default=sorted(MODULES), help="components to measure (default: all)")
     parser.add_argument("--min", type=float, default=None, help="component floor in percent (default: the recorded baseline)")
-    parser.add_argument("--report-only", action="store_true", help="print the table, never fail on coverage")
-    parser.add_argument("--write-baseline", action="store_true", help="record the measured floors in the baseline file")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--report-only", action="store_true", help="print the table, never fail on coverage")
+    mode.add_argument("--write-baseline", action="store_true", help="record the measured floors in the baseline file")
+    mode.add_argument("--check-coverage-dir", type=Path, metavar="DIR",
+                      help="check recorded floors using DIR/<component>/.coverage.* without running pytest")
     parser.add_argument("--baseline", type=Path, default=BASELINE, help="baseline file (default: %(default)s)")
     parser.add_argument("--json", type=Path, help="also write the measured branches to this file")
     parser.add_argument("--log-dir", type=Path, help="keep the pytest output of each component here")
@@ -325,6 +341,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("unknown component: " + ", ".join(unknown))
     if arguments.coverage_data_dir and (len(arguments.components) != 1 or arguments.pytest_arg or arguments.log_dir):
         parser.error("--coverage-data-dir requires one component and cannot be combined with pytest arguments or logs")
+    if arguments.coverage_data_dir and arguments.write_baseline:
+        parser.error("--write-baseline requires a successful pytest run")
+    if arguments.check_coverage_dir and (arguments.coverage_data_dir or arguments.pytest_arg or arguments.log_dir
+                                         or arguments.min is not None or arguments.baseline != BASELINE):
+        parser.error("--check-coverage-dir requires the recorded floors and data from its component directories")
+    if arguments.json:
+        for path in (BASELINE, arguments.baseline):
+            if arguments.json.resolve() == path.resolve() or (
+                path.exists() and arguments.json.exists() and arguments.json.samefile(path)
+            ):
+                parser.error("--json must not overwrite a baseline")
     baseline = json.loads(arguments.baseline.read_text(encoding="utf-8")) if arguments.baseline.exists() else {}
     errors: list[str] = []
     measured: dict[str, list[dict]] = {}
@@ -334,20 +361,23 @@ def main(argv: list[str] | None = None) -> int:
             arguments.log_dir.mkdir(parents=True, exist_ok=True)
             log_path = arguments.log_dir / ("except-coverage-%s.log" % component)
         failures: list[str] = []
+        directories = arguments.coverage_data_dir
+        if arguments.check_coverage_dir:
+            directories = [arguments.check_coverage_dir / component]
         try:
-            if arguments.coverage_data_dir:
+            if directories:
                 with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
-                    results = read_parallel_data(component, arguments.coverage_data_dir, Path(directory) / ".coverage")
+                    results = read_parallel_data(component, directories, Path(directory) / ".coverage")
                 status = 0
             else:
                 results, status, failures = measure(component, arguments.pytest_arg, log_path, arguments.jobs)
-        except coverage.exceptions.NoDataError as error:
-            paths = " in " + ", ".join(map(str, arguments.coverage_data_dir)) if arguments.coverage_data_dir else ""
+        except coverage.exceptions.CoverageException as error:
+            paths = " in " + ", ".join(map(str, directories)) if directories else ""
             errors.append("%s: %s%s" % (component, error, paths))
             continue
         print(render(component, results))
         print()
-        if status not in (0, 5):
+        if status != 0:
             shown = failures[:SUMMARY_LINES]
             if len(failures) > len(shown):
                 shown.append("... %d more" % (len(failures) - len(shown)))
@@ -362,8 +392,9 @@ def main(argv: list[str] | None = None) -> int:
              "excluded": [[branch.line, branch.kind] for branch in result.excluded]}
             for result in results
         ]
-        if arguments.write_baseline and status in (0, 5):
-            record(baseline, component, results)
+        if arguments.write_baseline:
+            if status == 0:
+                record(baseline, component, results)
         elif not arguments.report_only:
             errors.extend(judge(component, results, baseline, arguments.min))
     if arguments.write_baseline and not errors:

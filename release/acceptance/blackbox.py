@@ -63,22 +63,35 @@ def post(target, body, token=None, context=None, session=None, path_suffix="", e
         connection.close()
 
 
-def decode_rpc(headers, raw):
+def event_stream_messages(raw):
+    """The JSON messages of an event stream; LF, CRLF and CR end a line alike."""
+    messages = []
+    stream = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    for block in stream.split("\n\n"):
+        data = [line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")]
+        if data:
+            messages.append(json.loads("\n".join(data)))
+    return messages
+
+
+def decode_rpc(headers, raw, request_id=None):
+    """The JSON-RPC reply of one POST. With request_id the reply must answer exactly that request: a notification
+    before it is skipped, a reply of another id is an error (verify_state.py decodes its captures the same way)."""
     kind = headers.get("content-type", "")
     if kind.startswith("application/json"):
-        return json.loads(raw)
-    if kind.startswith("text/event-stream"):
-        messages = []
-        stream = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
-        for block in stream.split("\n\n"):
-            data = [line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")]
-            if data:
-                messages.append(json.loads("\n".join(data)))
-        responses = [m for m in messages if "id" in m and ("result" in m or "error" in m)]
+        reply = json.loads(raw)
+    elif kind.startswith("text/event-stream"):
+        responses = [m for m in event_stream_messages(raw)
+                     if isinstance(m, dict) and "id" in m and ("result" in m or "error" in m)]
         if len(responses) != 1:
             raise ValueError("expected exactly one JSON-RPC response in the event stream, found %d" % len(responses))
-        return responses[0]
-    raise ValueError("unexpected content type %r" % kind)
+        reply = responses[0]
+    else:
+        raise ValueError("unexpected content type %r" % kind)
+    if request_id is not None and not (isinstance(reply, dict) and type(reply.get("id")) is type(request_id)
+                                       and reply.get("id") == request_id):
+        raise ValueError("the reply does not answer request %r" % (request_id,))
+    return reply
 
 
 def initialize_body(request_id=1):

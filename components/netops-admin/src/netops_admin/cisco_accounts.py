@@ -2,6 +2,7 @@
 from dataclasses import replace
 import re
 
+import netops_admin
 from netops_admin import cisco_management_auth as management, cisco_snmp_profile as snmp, eos_identity, fortios_secrets
 
 USER = "local-account"
@@ -260,7 +261,7 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
         binding.update(ref=ref, tag=bundle.tags(tag_key)[slot])
         access.secret_bundle = bundle
     plan = {
-        "format": engine.PLAN_FORMAT, "admin_version": engine.__version__, "platform": platform,
+        "format": engine.PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": platform,
         "firmware": snapshot.firmware, "firmware_support": firmware_support(profile, snapshot.firmware),
         "table": table, "op": op, "key": key, "device": device.name, "request_id": request.request_id,
         "request_sha256": request.fingerprint(), "reason_characters": len(request.reason),

@@ -399,6 +399,53 @@ def test_fortios_maintenance_approval_ignores_the_nested_request_id(maintenance_
     assert approval_actions(audit) == ["approved", "redeemed"]
 
 
+def test_fortios_maintenance_repeat_of_the_same_request_id_needs_no_new_approval_and_writes_nothing(
+        maintenance_enforced, capsys):
+    """g8-r2: only the repeat of the same request_id (the same operation) skips the approval, any number of times."""
+    from test_fortios_maintenance import UPTIME, request
+
+    bench = maintenance_enforced
+    audit = Path(bench.runtime.config.audit_file)
+    preview = maintenance("restart", request())
+    assert operator(capsys, "approve", preview["approval"]["preview_id"])[0] == 0
+    bench.advance(20)
+    bench.device.transcript[UPTIME] = "Uptime: 1 days, 16 hours, 5 minutes\n"
+    sent = maintenance("restart", request(), expected_plan_sha256=preview["plan_sha256"])
+    assert sent["result"] == "restarting", sent
+    writes, actions = list(bench.device.writes), approval_actions(audit)
+    assert writes == ["execute reboot"] and actions == ["approved", "redeemed"]
+    for _ in range(2):
+        again = maintenance("restart", request(), expected_plan_sha256=preview["plan_sha256"])
+        assert again["change_id"] == sent["change_id"] and again["result"] == sent["result"], again
+        assert again["plan_sha256"] == preview["plan_sha256"], again
+        assert bench.device.writes == writes and approval_actions(audit) == actions
+    # the stored operation answers only under the plan it was approved with
+    stale = maintenance("restart", request(), expected_plan_sha256="0" * 64)
+    assert stale["result"] == "rejected" and stale["reason_codes"] == ["plan_changed"], stale
+    assert bench.device.writes == writes
+
+
+def test_fortios_maintenance_another_request_id_spends_the_approval_but_is_refused(maintenance_enforced, capsys):
+    """g8-r2: another request_id under the approved plan is not a repeat. Its attempt consumes the approval and the
+    action is refused without a write; the original request_id then needs a new approval."""
+    from test_fortios_maintenance import request
+
+    bench = maintenance_enforced
+    audit = Path(bench.runtime.config.audit_file)
+    preview = maintenance("restart", request())
+    assert operator(capsys, "approve", preview["approval"]["preview_id"])[0] == 0
+    bench.advance(20)
+    other = maintenance("restart", request(request_id="restart-002"), expected_plan_sha256=preview["plan_sha256"])
+    assert other["result"] == "rejected" and other["reason_codes"] == ["plan_changed"], other
+    assert approval_actions(audit) == ["approved", "redeemed"] and bench.device.writes == []
+    assert bench.runtime.store.operation_for_request("restart-002") is None
+    original = maintenance("restart", request(), expected_plan_sha256=preview["plan_sha256"])
+    assert original["result"] == "rejected" and original["reason_codes"] == [CODE], original
+    assert original["reason_details"][0]["state"] == "missing", original
+    assert bench.device.writes == [] and approval_actions(audit)[-1] == "refused"
+    assert bench.runtime.store.operation_for_request(request()["request_id"]) is None
+
+
 # --- a new run of a recorded changeset ID ---
 
 def test_only_the_repeat_of_the_recorded_changeset_run_skips_the_approval(lab, document, enforced, capsys):  # noqa: F811

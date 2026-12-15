@@ -15,6 +15,7 @@ import pytest
 from fake_ruckus_e23 import FakeRuckusE23
 from test_ruckus_wireless_wlans import request
 
+from netops_admin.errors import Rejected
 from netops_admin import engine, exec_ruckus, ruckus, ruckus_management_profiles as management
 
 LEGACY_1017 = {  # (table, key of the plan, mask_disabled) -> rest digest of 1.0.17
@@ -135,8 +136,8 @@ def test_legacy_management_rows_keep_public_snmp_fields_visible():
 
 
 @pytest.mark.parametrize("masked", [True, False])
-def test_legacy_wlan_plan_without_security_fields_verifies_with_the_1017_digest(masked):
-    """An old WLAN plan without security fields and without ruckus_rest_bound is compared with Disabled masked."""
+def test_legacy_wlan_plan_without_security_fields_is_refused_even_with_the_1017_digest(masked):
+    """The historical digest cannot authorize a comparison with an older Admin plan."""
     target = _legacy_target()
     snapshot = exec_ruckus.with_table(target, target.snapshot(), ruckus.TABLE).encode()
     key = _key(target, "last")
@@ -150,7 +151,5 @@ def test_legacy_wlan_plan_without_security_fields_verifies_with_the_1017_digest(
         for side, state in plan["predicted"].items()}
     legacy["rest_sha256"] = LEGACY_1017["wlan", "last", masked]
     legacy["plan_sha256"] = engine.plan_digest(legacy)
-    verdict = engine.verify(legacy, snapshot, "before")
-    assert verdict["object_matches"] is True
-    assert verdict["rest_matches"] is masked
-    assert verdict["result"] == ("match" if masked else "mismatch")
+    with pytest.raises(Rejected, match="new preview"):
+        engine.verify(legacy, snapshot, "before")

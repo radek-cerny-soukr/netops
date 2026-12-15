@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from netops_helper import configuration as c, config_fortios
 
-from test_config_embedded_operational import CHUNKS, FIRMWARES, EmbeddedOperationalCLI
+from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
 
 ACTUAL_802 = (
@@ -28,8 +28,7 @@ UNSUPPORTED = (
 )
 
 
-class EmbeddedOperationalActual802(TestCase):
-    render = EmbeddedOperationalCLI.render
+class EmbeddedOperationalActual802(RenderMixin, TestCase):
 
     def test_actual_802_forms_are_shown_as_stored(self):
         for firmware in FIRMWARES:

@@ -2,11 +2,7 @@
 
 A newer firmware adds a field named like a credential that the field policy does not list (DERIVED in the syntax of
 the FortiOS 7.6.8 SDN connector, netops-core/tests/fixtures/secret_value_probes.py `fos-sdn-kubernetes-secret-token`):
-1.0.18 and the earlier 1.0.19 builds published it, the capture now masks its value (StreamRedactor._set). A record
-written before holds the value in clear. It is read through the read projection (configuration.project_released,
-docs/security/redaction-versions.md) as the record of the current capture: the same profile identifier for a record
-of an earlier 1.0.19, the projection of 1.0.18 for a record of 1.0.18, no redaction_profile_changed and an identical
-comparison with a new capture. The stored files stay as stored.
+The current reader still masks this value when a record with the current identifier predates this class.
 """
 import hashlib
 import json
@@ -19,7 +15,7 @@ from test_config_diff_ios_family import env  # noqa: F401
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec  # noqa: F401
 from test_config_backup import archive_paths, call, capture_specs, read, restart, small_store  # noqa: F401
-from test_config_fortios_values_upgrade import FIRMWARE, snapshot_text
+from test_config_fortios_values_upgrade import FIRMWARE, recorded, snapshot_text
 
 SECRET = 'PrbAttrKey7Kq2Lw9Xc4Vn8Bz1Hf3Jd6'
 SCENARIO = ('config system sdn-connector\n'
@@ -82,7 +78,7 @@ def test_a_record_written_before_the_class_reads_as_the_current_capture(env, arc
 
     # The record of the same capture as a Helper without the class stored it.
     old_text = _without_class(record['text'])
-    profile = current_profile if origin == '1.0.19' else config_fortios.released_identifier(FIRMWARE['7.6.8'])
+    profile = current_profile if origin == '1.0.19' else recorded()['7.6.8']['read']
     old = dict(record, text=old_text, profile=profile, redacted_count=record['redacted_count'] - 1,
                content_sha256=hashlib.sha256(old_text.encode()).hexdigest(),
                metadata=dict(record['metadata'],
@@ -98,6 +94,10 @@ def test_a_record_written_before_the_class_reads_as_the_current_capture(env, arc
     env['bridge'] = restart(monkeypatch)
 
     page = read(env, snapshot_id=identity)
+    if origin == '1.0.18':
+        assert page['isError'] and SECRET not in json.dumps(page)
+        assert target.read_bytes() == stored
+        return
     assert not page['isError'], page
     content = page['structuredContent']
     assert content['redaction_version'] == 2 and content['redaction_profile'] == current_profile

@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.22-candidate
+      - release/1.0.23-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.22
+  VERSION: 1.0.23
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
@@ -313,8 +313,21 @@ jobs:
             printf "::group::%s\n" "$module"
             cat "test-logs/unit/$module.log"
             printf "::endgroup::\n"
-            ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' "test-logs/unit/$module.log" | tail -n 1)"
-            total=$((total + ${ran:-0}))
+            ran="$(sed -n 's/^Ran \(.*\) tests\{0,1\} in .*/\1/p' "test-logs/unit/$module.log")"
+            case "$ran" in
+              ''|*[!0-9]*)
+                printf "::error::%s: expected exactly one whole non-negative test count in the log, found: %s\n" \
+                  "$module" "$(printf "%s" "${ran:-none}" | tr '\n' ' ')"
+                status=1
+                ;;
+              *)
+                if [ "$((10#$ran))" -eq 0 ]; then
+                  printf "::error::%s: measured 0 tests, the plan of a non-empty unit is not met\n" "$module"
+                  status=1
+                fi
+                total=$((total + 10#$ran))
+                ;;
+            esac
           done < "$RUNNER_TEMP/unit-modules"
           printf "shard %s/%s: %s units (%s alone after the parallel part), %s tests\n" "$SHARD" "$UNIT_SHARDS" \
             "$(wc -l < "$RUNNER_TEMP/unit-modules")" "$(wc -l < "$RUNNER_TEMP/unit-serial")" "$total" | tee test-logs/unit/summary.txt

@@ -6,6 +6,7 @@ The device answers are captures of two FortiExtender 101F 8.0.1 build058 read th
 from dataclasses import replace
 import json
 from pathlib import Path
+import re
 
 import pytest
 
@@ -268,3 +269,102 @@ def test_fortios_session_reads_the_firmware_and_the_modem(wire):
                        capture("modem-status-unit2-modem1.out"))
     assert result["ok"] and result["complete"], result
     assert result["fortiextender_modem"]["modems"][0]["connection_status"] == "connected"
+
+
+# Corrections of the 1.0.22 findings (B4-B6): the requested modem number, the hardware revision and the SIM blocks.
+LEGACY_MODEM = (Path(__file__).parent / "fixtures/real/fortios/fortiextender_modem_extender_modem"
+                / "modem-fortios-54.out").read_text()
+
+
+def _modem(run, text, modem="1", serial=UNIT1):
+    command = f"get extender modem-status {serial} {modem}"
+    return run("extender_modem_status", {"serial": serial, "modem": modem}, {command: text}, mode=STANDARD)
+
+
+@pytest.mark.parametrize(("requested", "heading", "complete"), [
+    ("2", "Modem 1:", False),   # asked for modem 2, the device printed modem 1
+    ("1", "Modem 2:", False),
+    ("2", "Modem 2:", True),
+    ("1", "Modem 1:", True),
+])
+def test_the_modem_that_answered_must_be_the_requested_one(fex, requested, heading, complete):
+    run, _, _ = fex
+    text = capture("modem-status-unit1-modem1.out").replace("Modem 1:", heading, 1)
+    result = _modem(run, text, requested)
+    assert result["complete"] is complete and result["status"] == ("ok" if complete else "incomplete"), result
+    assert result["fortiextender_modem"]["modems"][0]["index"] == int(heading[6])
+
+
+@pytest.mark.parametrize("requested", ["1", "2"])
+def test_an_older_output_without_a_modem_number_is_not_compared(fex, requested):
+    # FortiOS 5.4 prints no `Modem N:` heading and no SIM fields; the number cannot be compared and the result is
+    # complete as before.
+    run, _, _ = fex
+    result = _modem(run, LEGACY_MODEM, requested)
+    assert result["complete"] is True and result["fortiextender_modem"]["modems"][0]["index"] == 0, result
+
+
+@pytest.mark.parametrize("serial", [UNIT1, UNIT2])
+@pytest.mark.parametrize("hardware", ["hw_version:       P26798-01\n", "hw_version:       \n", "hw_version:\n"])
+def test_an_empty_hardware_revision_is_not_complete(fex, serial, hardware):
+    run, _, _ = fex
+    text = capture("sys-info-unit1.out").replace("hw_version:       P26798-01\n", hardware)
+    result = run("extender_firmware", {"serial": serial}, {f"get extender sys-info {serial}": text})
+    empty = hardware.strip().endswith(":")
+    assert result["complete"] is not empty and result["status"] == ("incomplete" if empty else "ok"), result
+    assert result["fortiextender_firmware"]["hardware_version"] == ("" if empty else "P26798-01")
+
+
+def test_an_empty_software_version_is_not_complete(fex):
+    run, _, _ = fex
+    text = capture("sys-info-unit1.out").replace("sw_version:       FXTE11F-v8.0.1-build058\n", "sw_version:\n")
+    result = run("extender_firmware", {"serial": UNIT1}, {f"get extender sys-info {UNIT1}": text})
+    assert result["status"] == "incomplete" and not result["complete"], result
+
+
+@pytest.mark.parametrize("field", ["gateway", "temperature", "mdmfw_version"])
+def test_other_firmware_fields_may_be_printed_empty(fex, field):
+    # Only the image and the hardware revision are required to carry a value; the other fields keep their value
+    # as printed, an empty one stays empty.
+    run, _, _ = fex
+    text = re.sub(rf"(?m)^{field}:.*$", f"{field}:", capture("sys-info-unit1.out"))
+    result = run("extender_firmware", {"serial": UNIT1}, {f"get extender sys-info {UNIT1}": text})
+    assert result["complete"] is True and result["fortiextender_firmware"]["fields"][field] == "", result
+
+
+@pytest.mark.parametrize(("serial", "name"), [(UNIT1, "modem-status-unit1-modem1.out"),
+                                              (UNIT2, "modem-status-unit2-modem1.out")])
+def test_a_modem_status_cut_after_any_line_is_complete_only_with_both_sims_closed(fex, monkeypatch, serial, name):
+    # Simulated connection: the capture cut after each of its 64 lines (the SIM fields are lines 45-64). Each cut
+    # is a read through the proxy; its rate window is emptied between them, the rest of the limiter is real.
+    run, _, _ = fex
+    charge = proxy.Proxy._consume_rate_limits
+
+    def fresh_window(self, *args, **kwargs):
+        self.rate_history.clear()
+        return charge(self, *args, **kwargs)
+
+    monkeypatch.setattr(proxy.Proxy, "_consume_rate_limits", fresh_window)
+    lines = capture(name).splitlines(keepends=True)
+    assert len(lines) == 64
+    complete = {count for count in range(1, 65) if _modem(run, "".join(lines[:count]), serial=serial)["complete"]}
+    assert complete == {64}
+
+
+def test_a_short_modem_format_without_sim_fields_stays_complete(fex):
+    run, _, _ = fex
+    assert _modem(run, LEGACY_MODEM)["complete"] is True
+    # A SIM label that is not closed makes even the older form incomplete.
+    assert _modem(run, LEGACY_MODEM + "sim1 status: enable\n")["complete"] is False
+
+
+def test_the_sim_blocks_of_the_labelled_form_are_both_required(fex):
+    run, _, _ = fex
+    text = capture("modem-status-unit1-modem1.out")
+    both = _modem(run, text)
+    assert both["complete"] is True
+    one_sim = text.split("    sim2 status:")[0]
+    assert _modem(run, one_sim)["complete"] is False
+    # Both SIMs closed but the second printed under another number: not the pair of the unit.
+    renamed = text.replace("sim2 ", "sim3 ")
+    assert _modem(run, renamed)["complete"] is False

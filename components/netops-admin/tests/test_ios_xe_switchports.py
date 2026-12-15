@@ -129,8 +129,18 @@ def test_independent_switchport_refused_or_cut_output(name):
     assert ios.switchport_membership(text,PORT) is not None
     with pytest.raises(Rejected):
         ios.switchport_membership(text.split('Voice VLAN:')[0],PORT)
-    with pytest.raises(Rejected):
-        ios.switchport_membership(fixture('ro-denied.txt'),PORT) or (_ for _ in ()).throw(Rejected(['refused']))
+    # A refused answer is None exactly: False, {} or an exception would each be a different decision upstream.
+    assert ios.switchport_membership(fixture('ro-denied.txt'), PORT) is None
+
+
+def test_refused_switchport_answer_is_rejected_by_the_deciding_layer():
+    target = Transport()
+    target.query_override['show interfaces ' + PORT + ' switchport'] = fixture('ro-denied.txt')
+    p = plan(request({'access-vlan': 3780}, impact=True))
+    with pytest.raises(Rejected) as caught:
+        exec_ios.plan_prechecks(target, SimpleNamespace(platform='iosxe', firmware=FW), p, baseline())
+    assert caught.value.reason_codes == ['port_usage_unreadable']
+    assert 'show interfaces ' + PORT + ' switchport' in target.queries
 
 
 def test_real_command_rejected_is_an_error_even_without_percent_prefix():

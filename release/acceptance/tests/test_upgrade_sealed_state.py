@@ -17,8 +17,6 @@ sys.path.insert(0, str(HERE))
 import verify_state as verify
 
 GATEWAY, HELPER, AUDITOR, ADMIN = 51000, 51001, 51002, 51003
-SEALED_BYTES = b"NETOPS-SEALED\x00\x01" + b"\x07" * 40
-TOKEN_BYTES = b'{"format":"netops-token/2","salt":"' + b"0" * 32 + b'"}\n'
 
 
 def row(path, owner, digest, mode=0o600, size=64):
@@ -127,24 +125,6 @@ class SealedUpgradeReport(unittest.TestCase):
                 checks = self.report(versions, plain_state(), plain_state())
                 self.assertEqual(checks["CA-key-token-unchanged"][0], "OK", checks["CA-key-token-unchanged"])
                 self.assertIn("identical 4/4", checks["CA-key-token-unchanged"][1])
-
-    def test_headers_name_the_format_of_the_encrypted_files_only(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name, data in (("gateway/ca.key", SEALED_BYTES), ("gateway/token", TOKEN_BYTES),
-                               ("gateway/token-read", b"plain-token-value\n"),
-                               ("gateway/retired-ca-1/ca.key", b"-----BEGIN PRIVATE KEY-----\n"),
-                               ("auditor/delegated/ops/vault.json", SEALED_BYTES),
-                               ("helper/vault.json", b'{"version":2}'), ("gateway/ca.pem", b"-----BEGIN CERT")):
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_bytes(data)
-            result = subprocess.run([sys.executable, "-B", "-", "headers", "--root", str(root)],
-                                    input=(HERE / "verify_state.py").read_bytes(), capture_output=True, check=True)
-            self.assertEqual(json.loads(result.stdout), {
-                "gateway/ca.key": verify.SEALED, "gateway/token": verify.TOKEN_RECORD,
-                "gateway/token-read": "plain", "gateway/retired-ca-1/ca.key": "plain",
-                "auditor/delegated/ops/vault.json": verify.SEALED, "helper/vault.json": "plain"})
-            self.assertNotIn(b"plain-token-value", result.stdout)
 
 
 if __name__ == "__main__":

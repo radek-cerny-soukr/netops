@@ -54,6 +54,13 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}
           persist-credentials: false
 
+      - name: Fetch the release tag v1.0.22 for the API comparison
+        if: ${{ matrix.item == 'release' }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin refs/tags/v1.0.22:refs/tags/v1.0.22
+          test "$(git rev-parse --verify 'refs/tags/v1.0.22^{commit}')" = 2256bfc364efd32a8e99df1ed6422cb18dcf36a0
+
       - name: Check for leftover merge conflict markers
         if: ${{ matrix.item == 'root' }}
         run: |
@@ -337,8 +344,21 @@ jobs:
             printf "::group::%s\n" "$module"
             cat "test-logs/unit/$module.log"
             printf "::endgroup::\n"
-            ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' "test-logs/unit/$module.log" | tail -n 1)"
-            total=$((total + ${ran:-0}))
+            ran="$(sed -n 's/^Ran \(.*\) tests\{0,1\} in .*/\1/p' "test-logs/unit/$module.log")"
+            case "$ran" in
+              ''|*[!0-9]*)
+                printf "::error::%s: expected exactly one whole non-negative test count in the log, found: %s\n" \
+                  "$module" "$(printf "%s" "${ran:-none}" | tr '\n' ' ')"
+                status=1
+                ;;
+              *)
+                if [ "$((10#$ran))" -eq 0 ]; then
+                  printf "::error::%s: measured 0 tests, the plan of a non-empty unit is not met\n" "$module"
+                  status=1
+                fi
+                total=$((total + 10#$ran))
+                ;;
+            esac
           done < "$RUNNER_TEMP/unit-modules"
           printf "shard %s/%s: %s units (%s alone after the parallel part), %s tests\n" "$SHARD" "$UNIT_SHARDS" \
             "$(wc -l < "$RUNNER_TEMP/unit-modules")" "$(wc -l < "$RUNNER_TEMP/unit-serial")" "$total" | tee test-logs/unit/summary.txt

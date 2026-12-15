@@ -4,6 +4,7 @@ import base64
 import binascii
 import collections
 import datetime
+import functools
 import hashlib
 import importlib.util
 import ipaddress
@@ -31,11 +32,17 @@ MAC = re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f
 IPV6 = re.compile(r"(?<![0-9A-Fa-f:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%\w+)?(?![0-9A-Fa-f:])")
 
 
-def privacy_rules():
+@functools.cache
+def source_rules():
     spec = importlib.util.spec_from_file_location("source_privacy_rules", os.path.join(HERE, "..", "scripts", "check_release.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return tuple(module.PRIVATE_MARKERS) + tuple(module.CREDENTIAL_MARKERS)
+    return module
+
+
+def privacy_rules():
+    rules = source_rules()
+    return (*rules.PRIVATE_MARKERS, *rules.CREDENTIAL_MARKERS)
 
 
 def strings(value, skip=()):
@@ -269,7 +276,11 @@ def check_file(path, markers, asset_names):
                     strict.append(value)
             found.update(public_text_findings("\n".join(all_variants(strict, found, decode_base64=False)), asset_names))
     else:
-        found.update(public_text_findings("\n".join(all_variants([text], collections.Counter(), decode_base64=False)), asset_names))
+        plain = "\n".join(all_variants([text], collections.Counter(), decode_base64=False))
+        template = name in source_rules().RELEASE_TEMPLATES
+        found.update(public_text_findings(plain, asset_names, hosts=not template))
+        if template and source_rules().template_address_error(plain):
+            found["template address or host name"] += 1
     return {kind: count for kind, count in found.items() if count}
 
 
@@ -302,10 +313,33 @@ CLIENT_IMAGE_NOTE = " (NetOps image "
 CLIENT_CHECK_SETS_FILE = os.path.join(HERE, "client-check-sets.json")
 CLIENT_REQUIRED_CHECKS = ("secret-scan", "secret-scan-report", "session-client-secret-gate", "session-receipts-secret-gate",
                           "client-overall", "session-overall")
+TRANSFER_ROW = "transfer-amd64"
+TRANSFER_RUN_ID = re.compile(r"[0-9a-f]{32}")
+TRANSFER_VERSION = "1.0.23"
+TRANSFER_SOURCE = ("1.0.22", "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+                   "ghcr.io/radek-cerny-soukr/netops@sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9")
+TRANSFER_STEPS = ("source", "export", "import", "start1", "enroll", "roles", "restore", "start2", "artifacts", "cleanup")
+TRANSFER_PROTOCOLS = ("source-instance", "target-instance", "start1", "start2", "steps", "results")
 BLIND_INSTALL_ROW = re.compile(r"blind-install-([a-z0-9]+)-(amd64|arm64)")
 # The checks of a blind installation report, the same eight that the release signing tool requires.
 BLIND_INSTALL_CHECKS = ("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate",
                         "unauthenticated-401", "mcp-tools-list", "audit-without-token")
+# Common minimum for the Actions reports since 1.0.13. Engine and
+# installation requirements are selected separately by the release version.
+ACTION_CHECKS = {
+    "blackbox": ("plain-http-refused", "system-trust-rejects", "hostname-verified",
+                 "legacy-tls-refused-TLSv1.1", "legacy-tls-refused-TLSv1", "auth-no-token",
+                 "auth-wrong-token", "auth-empty-token", "auth-token-in-query", "auth-token-in-query-access_token",
+                 "ca-name-constraints", "ca-pathlen-zero", "leaf-certificate", "mcp-initialize-and-list"),
+    "redteam": ("container-profile", "process-profile", "no-setuid-files", "token-not-leaked", "role-isolation",
+                "audit-redaction-and-escaping", "init-idempotent", "restart-keeps-identity", "token-rotation", "startup-stop"),
+    "device": ("device-configure", "device-read", "device-host-key-pin", "device-query-opt-in", "device-audit", "device-unenroll"),
+    "failclosed": ("audit-fail-closed",),
+    "syslog": ("syslog-untrusted-receiver", "syslog-delivery"),
+    "token-output": ("token-output-bytes",),
+}
+REQUIRED_CHECKS = {"actions-%s-%s" % (arch, suite): names for arch in ARCHES for suite, names in ACTION_CHECKS.items()}
+REQUIRED_CHECKS["code-review"] = ("independent-review-of-diff", "no-critical-or-high-finding")
 PROBE_ROW = re.compile(r"probe-(amd64|arm64)")
 # Every probe records these measurements, including a documented NOT RUN for any architecture exception.
 PROBE_REQUIRED_MEASUREMENTS = ("openssl-library", "site-packages-scan", "openssl-padlock-engine")
@@ -691,6 +725,10 @@ def blind_install_findings(arch, report, version, platform_digests, index_digest
     names = [check.get("check") for check in report["checks"]]
     if sorted(names) != sorted(BLIND_INSTALL_CHECKS):
         found.append("blind installation checks are not the eight checks of a blind installation")
+    for check in report["checks"]:
+        if check["check"] == "audit-without-token" and check["status"] == "PASS":
+            if not integer(check.get("rc")) or check["rc"] != 0:
+                found.append("blind installation: audit-without-token PASS requires audit stats rc 0")
     need("protocol_sha256", lambda v: isinstance(v, str) and HEX64.fullmatch(v) is not None)
     if historical:
         need("version", lambda v: v == version)
@@ -761,7 +799,16 @@ def blind_install_findings(arch, report, version, platform_digests, index_digest
         found.append("blind installation: digest_check.expected is not the signed digest")
     selftest = report.get("selftest")
     if selftest is not None:
-        counts_pass = selftest["failed"] == 0 and selftest["passed"] > 0 and selftest["tools_listed"] == selftest["tools_expected"]
+        # Version and the three image roles are four comparisons. tools/list
+        # omits Admin only for an installation initialized without that role.
+        expected = selftest["tools_expected"]
+        if tuple(map(int, version.split("."))) <= (1, 0, 21):
+            known_count = expected > 0 and selftest["passed"] > 0
+        else:
+            tools = 47 if field(report, "healthz.body.roles.admin") == "disabled" else 66
+            known_count = expected == tools and selftest["passed"] == 4
+        counts_pass = (selftest["failed"] == 0 and known_count
+                       and selftest["tools_listed"] == expected)
         counts_nonzero = any(selftest[key] for key in ("passed", "failed", "tools_listed", "tools_expected"))
         if (selftest["status"] == "PASS" and not counts_pass) or (selftest["status"] == "FAIL" and counts_pass) \
                 or (selftest["status"] == "NOT RUN" and counts_nonzero):
@@ -779,6 +826,40 @@ def blind_install_findings(arch, report, version, platform_digests, index_digest
     if report["overall"] == "FAIL" and success:
         found.append("blind installation: overall FAIL contradicts the recorded steps, which all succeeded")
     return found
+
+
+def transfer_findings(accepted, report):
+    """Match the collector's pins and the ordered UTF-8 transcripts checked by Get-TransferProblem."""
+    origin = tuple(report.get(key) for key in ("from_version", "from_commit", "from_image"))
+    if (origin != TRANSFER_SOURCE or report.get("schema") != "netops-acceptance-transfer/1"
+            or report.get("version") != TRANSFER_VERSION or report.get("overall") != "PASS"
+            or report.get("rehearsal") is not False):
+        return ["invalid transfer origin, schema, version or result"]
+    for key, pattern in (("run_id", TRANSFER_RUN_ID), ("targets_sha256", HEX64), ("protocol_sha256", HEX64)):
+        value = report.get(key)
+        if (not isinstance(value, str) or not pattern.fullmatch(value)
+                or accepted.manifest.get("transfer_" + key) != value):
+            return ["transfer does not match the collected " + key]
+
+    # load_acceptance_set has already matched both candidate fields to the release manifest.
+    run, targets = report["run_id"], report["targets_sha256"]
+    fields = [*origin, TRANSFER_VERSION, accepted.commit, accepted.image, run, targets]
+    for kind, key, names in (("step", "checks", TRANSFER_STEPS), ("protocol", "protocols", TRANSFER_PROTOCOLS)):
+        items = report.get(key)
+        if not isinstance(items, list) or len(items) != len(names):
+            return ["incomplete transfer " + kind + " list"]
+        for name, item in zip(names, items):
+            prefix = f"{kind} {name} {run} {targets}\n"
+            log = item.get("log") if isinstance(item, dict) else None
+            if (not isinstance(log, str) or not log.startswith(prefix) or not log[len(prefix):].strip()
+                    or item.get("check") != name or item.get("status") != "PASS"
+                    or not integer(item.get("rc")) or item["rc"] != 0
+                    or item.get("log_sha256") != hashlib.sha256(log.encode("utf-8")).hexdigest()):
+                return [f"invalid transfer {kind} {name}"]
+            fields.append(item["log_sha256"])
+    if hashlib.sha256("\n".join(fields).encode("utf-8")).hexdigest() != report["protocol_sha256"]:
+        return ["transfer protocol digest mismatch"]
+    return []
 
 
 def probe_findings(arch, report, platform_digests):
@@ -841,6 +922,11 @@ def engine_rows(version):
     return {"actions-%s-engine-%s" % (arch, role): (arch, role) for arch in ARCHES for role in ENGINE_ROLES}
 
 
+def valid_engine_counts(counts):
+    return (isinstance(counts, dict) and not counts.keys() - {"passed", *ENGINE_BLOCKING_COUNTS}
+            and all(integer(value) and value >= 0 for value in counts.values()))
+
+
 def engine_findings(arch, role, report):
     """A local engine report (1.0.18 on): one role on one architecture, and a PASS only with every selected test passed.
 
@@ -855,14 +941,21 @@ def engine_findings(arch, role, report):
         found.append("engine report: checks are not the single check %s-functional-regression" % role)
     counts = report.get("counts")
     skips = report.get("conditional_skips")
-    if not isinstance(counts, dict) or not all(integer(value) and value >= 0 for value in counts.values()):
+    if not valid_engine_counts(counts):
         found.append("engine report: counts are not test counts")
     elif not isinstance(skips, list):
         found.append("engine report: conditional_skips is not a list")
     elif any(check.get("status") == "PASS" for check in checks) and (
             not counts.get("passed") or any(counts.get(name, 0) for name in ENGINE_BLOCKING_COUNTS) or skips):
         found.append("engine report: PASS without every selected test passed")
-    if report.get("shard") is not None or report.get("modules") is not None:
+    if len(checks) == 1 and any(key in report and report[key] != checks[0]["status"] for key in ("overall", "status")):
+        found.append("engine report: result contradicts the role check")
+    if "summary" in report:
+        summary = report["summary"]
+        if (not isinstance(summary, dict) or not all(integer(value) for value in summary.values())
+                or summary != dict(collections.Counter(check["status"] for check in checks))):
+            found.append("engine report: summary contradicts the role check")
+    if "shard" in report or "modules" in report:
         found.append("engine report: a single shard, not the report of the whole role")
     if role == "admin":
         # The proof of shard coverage of a report that is otherwise a whole passed run of the role.
@@ -899,8 +992,7 @@ def admin_shards_findings(report):
     total = 0
     for entry in shards:
         counts = entry["counts"]
-        if (entry["status"] != "PASS" or not isinstance(counts, dict)
-                or not all(integer(value) and value >= 0 for value in counts.values())
+        if (entry["status"] != "PASS" or not valid_engine_counts(counts)
                 or not counts.get("passed") or any(counts.get(name, 0) for name in ENGINE_BLOCKING_COUNTS)):
             found.append("engine report: Admin shard %s did not pass every selected test" % entry["shard"])
             continue
@@ -947,6 +1039,9 @@ def acceptance_findings(accepted, required, historical=False):
         if problems:
             findings.extend((file, kind) for kind in problems)
             continue
+        if row == TRANSFER_ROW and accepted.version == TRANSFER_VERSION:
+            findings.extend((file, kind) for kind in transfer_findings(accepted, report))
+            continue
         install = BLIND_INSTALL_ROW.fullmatch(row)
         if install:
             findings.extend((file, kind) for kind in blind_install_findings(
@@ -966,6 +1061,11 @@ def acceptance_findings(accepted, required, historical=False):
         findings.extend((manifest_name, kind) for kind in client_set_findings(clients))
     rows = {entry["row"] for entry in accepted.manifest["reports"]
             if isinstance(entry, dict) and isinstance(entry.get("row"), str)}
+    if accepted.version == TRANSFER_VERSION:
+        if TRANSFER_ROW not in rows:
+            findings.append((manifest_name, "required transfer report missing: " + TRANSFER_ROW))
+        if "blind-upgrade-amd64" in rows:
+            findings.append((manifest_name, "old upgrade is not valid for " + TRANSFER_ROW))
     for row in CLIENT_ROWS:
         if row not in rows:
             findings.append((manifest_name, "required client report missing: " + row))
@@ -1026,7 +1126,24 @@ def inspect_directory(directory, acceptance=False, historical=False):
 
 def gate(directory, acceptance=False, historical=False):
     """All findings of the report gate for a directory, as output lines without the final verdict."""
-    return inspect_directory(directory, acceptance, historical)[1]
+    accepted, lines = inspect_directory(directory, acceptance, historical)
+    # Inspection and the release addendum can represent an honest failure.
+    # The explicit signing gate also requires a successful result.
+    if acceptance and not historical and not lines:
+        for row, report in accepted.reports.items():
+            result = report_result(report)
+            if result != "PASS":
+                kind = "overall" if "overall" in report else "release result"
+                lines.append("FAIL acceptance-%s.json: %s %s" % (row, kind, result))
+        for row, required in REQUIRED_CHECKS.items():
+            report = accepted.reports.get(row)
+            if report is None:
+                lines.append("FAIL %s: required report missing: %s" % (accepted.manifest_name, row))
+                continue
+            names = {check["check"] for check in report["checks"]}
+            for missing in sorted(set(required) - names):
+                lines.append("FAIL acceptance-%s.json: required check missing: %s" % (row, missing))
+    return lines
 
 
 def main():
@@ -1034,7 +1151,7 @@ def main():
     parser.add_argument("directory")
     parser.add_argument("--acceptance", action="store_true",
                         help="require the signed acceptance set (acceptance manifest, release manifest, checksum list, client, "
-                             "blind installation, image probe and engine reports: engine-amd64-<role> from 1.0.18, the Admin "
+                             "blind installation, transfer-amd64 for 1.0.23, image probe and engine reports: engine-amd64-<role> from 1.0.18, the Admin "
                              "row with the admin_shards of merge_admin_reports.py; actions-<arch>-engine-<role> before); a directory with an acceptance manifest is always "
                              "checked this way. Use it for every set that is signed or published.")
     args = parser.parse_args()

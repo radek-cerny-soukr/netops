@@ -188,16 +188,31 @@ python3() {
 systemctl() { return 0; }
 sudo() { return 0; }
 '''
-        for failclosed, syslog in ((0, 0), (23, 42)):
-            with self.subTest(failclosed=failclosed, syslog=syslog), tempfile.TemporaryDirectory() as work:
+        def run_step(text, failclosed, syslog):
+            with tempfile.TemporaryDirectory() as work:
                 env = dict(os.environ, ARCH="amd64", IMAGE="netops", INDEX_DIGEST="test", GITHUB_SHA="test",
                            RUNNER_TEMP=work, FAILCLOSED_RC=str(failclosed), SYSLOG_RC=str(syslog))
-                run = subprocess.run(["bash", "-c", fixture + step], cwd=work, env=env,
-                                     capture_output=True, text=True, timeout=20)
+                return subprocess.run(["bash", "-c", fixture + text], cwd=work, env=env,
+                                      capture_output=True, text=True, timeout=20)
+
+        # Each background check alone must fail the step: (0,42) and (23,0) as well as both failing.
+        for failclosed, syslog in ((0, 0), (23, 42), (0, 42), (23, 0)):
+            with self.subTest(failclosed=failclosed, syslog=syslog):
+                run = run_step(step, failclosed, syslog)
                 self.assertEqual(run.returncode, int(bool(failclosed or syslog)), run.stdout + run.stderr)
                 for name, code in {"blackbox": 0, "redteam": 0, "device": 0, "failclosed": failclosed,
                                    "syslog": syslog, "report-gate": 0}.items():
                     self.assertIn(f"[{name}] exit={code}\n", run.stdout)
+        # The pairs tell the right condition from the wrong one: a step that fails only when both checks
+        # fail passes (0,0) and (23,42) as the real one does, but not (0,42) and (23,0).
+        waits = 'wait "$failclosed_pid" || rc=1\nwait "$syslog_pid" || rc=1\n'
+        self.assertEqual(step.count(waits), 1)
+        both = step.replace(waits, 'first=0; wait "$failclosed_pid" || first=$?\nsecond=0; wait "$syslog_pid" || second=$?\n'
+                                   'if [ "$first" -ne 0 ] && [ "$second" -ne 0 ]; then rc=1; fi\n')
+        for failclosed, syslog, expected in ((0, 0, 0), (23, 42, 1), (0, 42, 0), (23, 0, 0)):
+            with self.subTest(wrong_condition=(failclosed, syslog)):
+                run = run_step(both, failclosed, syslog)
+                self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
 
     def test_artifact_names_survive_a_rerun_of_a_failed_job(self):
         # Artifact names are unique within a run, across its attempts. Logs and other uploads that can run
@@ -261,9 +276,10 @@ sudo() { return 0; }
             with open(docker, "w", encoding="utf-8") as stream:
                 stream.write("#!/bin/bash\nprintf '%s\\n' \"$@\"\n")
             os.chmod(docker, 0o700)
-            def runner_command(role):
+            def runner_command(role, *spelling):
                 result = subprocess.run(
-                    ["bash", os.path.join(ROOT, "release/run_engine_container.sh"), "image", "--role", role],
+                    ["bash", os.path.join(ROOT, "release/run_engine_container.sh"), "image",
+                     *(spelling or ("--role", role))],
                     env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]),
                     capture_output=True, text=True, check=True,
                 )
@@ -278,6 +294,15 @@ sudo() { return 0; }
             self.assertEqual(command[-3:], ["image", "--role", "admin-1"])
             self.assertEqual(command[command.index("--user") + 1], "51000:51000")
             self.assertNotIn("--user", runner_command("core"))
+            # the attached spelling selects the same account of the role as the separate one
+            for role in ("core", "helper", "auditor", "admin", "admin-3"):
+                with self.subTest(role=role):
+                    separate, attached = runner_command(role), runner_command(role, "--role=" + role)
+                    self.assertEqual(separate[:-2], attached[:-1])
+                    self.assertEqual(attached[-1], "--role=" + role)
+                    self.assertEqual("--user" in attached, role != "core")
+                    if role != "core":
+                        self.assertEqual(attached[attached.index("--user") + 1], "51000:51000")
 
     def test_every_ci_and_candidate_job_calls_the_shared_runner_description(self):
         for workflow in ("ci.yml", "candidate.yml"):
@@ -547,7 +572,8 @@ class ReleaseSigningWorkflow(unittest.TestCase):
         with open(os.path.join(ROOT, "docs", "quickstart-1.0.md"), encoding="utf-8") as stream:
             quickstart = stream.read()
         commands = re.findall(r"--certificate-identity (\S+) \\\n  --certificate-oidc-issuer (\S+) netops-([0-9.]+)-SHA256SUMS", quickstart)
-        self.assertEqual(len(commands), 3)
+        # Step 5 (download and handed-over files); the upgrade is an export and import and verifies nothing itself.
+        self.assertEqual(len(commands), 2)
         for identity, issuer, version in commands:
             self.assertEqual((identity, issuer), (expected % version, self.ISSUER))
         with open(os.path.join(ROOT, "release", "TESTING-KIT.md"), encoding="utf-8") as stream:

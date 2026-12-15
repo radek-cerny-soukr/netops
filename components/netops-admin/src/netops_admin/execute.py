@@ -3097,8 +3097,6 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         sized = [dict(step, inverse=[]) for step in plan["oneshot"]["steps"]]
     if any(len(step[field]) > config.limits["plan_commands"] for step in sized for field in ("commands", "inverse")):
         raise Rejected(["the plan holds more than %d commands" % config.limits["plan_commands"]])
-    if undo_plan is not None and engine.legacy_fortios(undo_plan):
-        _require_legacy_after(access, undo_plan)
     if isinstance(expected_before, BatchUndoIdentity):
         _require_batch_identity(undo_plan, expected_before, before_text)
         expected_before = ANY_STATE
@@ -5103,26 +5101,11 @@ def _raw_batch_prediction(raw_text, plan):
     return text
 
 
-def _require_legacy_after(access, plan) -> None:
-    """the undo of a FortiOS record of Admin 1.0.13 starts only when the
-    device still holds the state after that operation, compared by legacy_match over the raw text of this held session
-    (object and rest, as the record hashed them). A changed identity (a uuid warning), a mismatch or a comparison that
-    cannot run refuses the undo before any write."""
-    outcome = exec_fortios.legacy_match(access, plan, "after")
-    if outcome.get("result") == "match" and not outcome.get("warnings"):
-        return
-    if outcome.get("result") == "mismatch" or outcome.get("warnings"):
-        raise Rejected(["the configuration differs from the state after the operation of Admin 1.0.13 this undo"
-                        " reverts"])
-    raise Rejected(["the configuration could not be compared with the operation of Admin 1.0.13 this undo reverts"],
-                   reason_codes=[fortios_redact.LEGACY_OFFLINE])
-
-
-def _stored_plan(runtime, record, *, allow_legacy_poe_reset=False) -> dict:
+def _stored_plan(runtime, record) -> dict:
     try:
-        return engine._read_plan(record.get("plan"), allow_legacy_poe_reset=allow_legacy_poe_reset)
+        return engine._read_plan(record.get("plan"))
     except Rejected as exc:
-        if exc.reason_codes == ["redaction_version_changed"]:
+        if exc.reason_codes in (["redaction_version_changed"], ["plan_changed"]):
             raise
         unreadable = runtime.store.unreadable(runtime.store.operations / ("%s.json" % record["change_id"]))
         if exc.reason_codes == ["ruckus_smart_roam_unbound"]:
@@ -5177,12 +5160,6 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     if record is None or record.get("status") != "finished" or record.get("result") != "confirmed":
         raise Rejected(["only a confirmed operation can be undone"])
     plan = engine._read_plan(record.get("plan"))
-    if (schema_runtime.legacy(plan) if schema_runtime.is_plan(plan) else
-            "batch_steps" in plan and engine.legacy_fortios(plan)):
-        # A schema transaction or a FortiOS batch of 1.0.13 hashed the unredacted configuration.
-        # It has no live comparison and must be refused before using the profile plan fields.
-        raise Rejected(["this operation was written by Admin 1.0.13 over the unredacted configuration; its undo cannot"
-                        " be compared with the device after the upgrade"], reason_codes=[fortios_redact.LEGACY_OFFLINE])
     if plan.get("platform") == "ruckus" and plan["op"] == "create":
         if plan["table"] == engine.ruckus.management.TRAP_TABLE and "ruckus_community_tag" not in plan:
             raise Rejected(["the original Ruckus trap plan has no approved community tag"],
@@ -5639,7 +5616,7 @@ def recover(runtime, device_name: str) -> list:
                     continue
             if "safeguard" not in record:
                 if (record.get("plan") or {}).get("oneshot"):
-                    plan = _stored_plan(runtime, record, allow_legacy_poe_reset=True)
+                    plan = _stored_plan(runtime, record)
                     adapter = _adapter(plan["platform"], False, plan["table"])
                     settled.append(oneshot.recover(runtime, device, record, plan, adapter))
                     continue
@@ -6071,21 +6048,11 @@ def _unblock_check(runtime, device):
     if (plan.get("oneshot") or cisco_tracking_profiles.ios_vrrp(device.platform, plan["table"])
             or (device.platform == "eos" and plan["table"] in (eos_l2.STP_PORT, eos_l2.STP_VLAN))):
         expected = engine.check_view(plan, expected)
-    if seen != expected and not _released_state(plan, seen, expected):
+    if seen != expected:
         raise Rejected(["the check account sees the object in another state than the write account (%s side of"
                         " operation %s)" % (side, record["change_id"])], reason_codes=["unblock_state_unverified"])
     state = plan["predicted"][side]
     return blocked, record, side, state, unblock_digest(device.name, blocked, record, side, state)
-
-
-def _released_state(plan, seen, expected) -> bool:
-    """A FortiOS plan of Admin 1.0.18 or earlier predicted its object over the public text of 1.0.18, which showed a
-    webhook path token, a JSON integration key and the FortiToken activation code; the check account reads them masked
-    (docs/security/redaction-versions.md, rule 4). engine.observed_side compared the device with the plan (over
-    Public.released too, with the secret tags), so the two states are compared in their public form."""
-    return (plan.get("platform") == "fortios" and "snapshot_input" in plan
-            and (1, 0, 14) <= engine._admin_version(plan.get("admin_version")) < engine.RELEASED_VALUE_RULES_UNTIL
-            and public_output.project(seen) == public_output.project(expected))
 
 
 def _unblock_answer(device, checked) -> dict:
@@ -6099,7 +6066,6 @@ def _unblock_answer(device, checked) -> dict:
         "operation_reason": record.get("reason"),
         "table": plan.get("table"), "op": plan.get("op"), "key": plan.get("key"),
         "observed": side,
-        # the stored state of the plan in its public form: a plan of 1.0.18 can hold a value that 1.0.19 masks
         "object": public_output.project(state),
         "unblock_sha256": digest,
         "effect": ("lifts only the block; the operation stays %s and is not confirmed, the device keeps the %s state,"

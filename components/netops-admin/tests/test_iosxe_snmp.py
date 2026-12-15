@@ -2,12 +2,12 @@
 import asyncio
 import hashlib
 import json
-from pathlib import Path
 import re
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import api_declarations
 
 from netops_admin import cisco_snmp_profile, cisco_snmp_vacm as vacm, engine, execute
 from netops_admin.errors import Rejected
@@ -208,31 +208,44 @@ def test_snmp_mcp_routes_requests_and_declares_tool_changes(equipment, monkeypat
     assert not device.applied_blocks
     assert approved_call(body)["result"] == "confirmed"
 
-    acceptance = Path(__file__).resolve().parents[3] / "release/acceptance"
-    contract = acceptance / "api-changes-1.0.15-1.0.16.json"
-    if not contract.is_file():
-        return
-
+    # Mandatory: an absent declaration fails; it is part of the image and of the source.
     async def descriptions():
         async with fastmcp.Client(mcp_server.mcp) as client:
             return {tool.name: tool.description for tool in await client.list_tools()}
 
-    def release(path):
-        return tuple(int(part) for part in json.loads(path.read_text())["to"].split("."))
+    # 1.0.16 declared the SNMP change of both descriptions: that very declaration is mandatory ...
+    tools = ("admin_preview", "admin_apply")
+    api_declarations.check_declared_description_change(SNMP_DECLARATION, tools)
+    # ... and a later release may declare a newer text, so the current description must match the most
+    # recent declaration of each tool.
+    api_declarations.check_tool_descriptions(asyncio.run(descriptions()), tools)
 
-    # 1.0.16 declared the SNMP change of both descriptions; a later release may declare a newer
-    # text, so the current description must match the most recent declaration of each tool.
-    declared = {item["tool"]: item for item in json.loads(contract.read_text())["changes"]}
-    latest = {}
-    for path in sorted(acceptance.glob("api-changes-*.json"), key=release):
-        for item in json.loads(path.read_text())["changes"]:
-            if "/description" in item.get("changed_keys", {}):
-                latest[item["tool"]] = item["changed_keys"]["/description"]["sha256"]
-    actual = asyncio.run(descriptions())
-    for name in ("admin_preview", "admin_apply"):
-        assert "/description" in declared[name]["changed_keys"]
-        digest = hashlib.sha256(json.dumps(actual[name], ensure_ascii=False).encode()).hexdigest()
-        assert digest == latest[name]
+
+SNMP_DECLARATION = "api-changes-1.0.15-1.0.16.json"
+
+
+def _declared_tool_digest(directory, name, text, to="1.0.16", key="/description"):
+    changes = [{"tool": name, "changed_keys": {key: {"sha256": hashlib.sha256(
+        json.dumps(text, ensure_ascii=False).encode()).hexdigest()}}}]
+    (directory / ("api-changes-1.0.15-%s.json" % to)).write_text(json.dumps({"to": to, "changes": changes}))
+
+
+def test_description_comparison_requires_declaration_and_equal_digest(tmp_path):
+    tools = ("admin_preview", "admin_apply")
+    actual = {"admin_preview": "preview text", "admin_apply": "apply text"}
+    with pytest.raises(AssertionError):
+        api_declarations.check_tool_descriptions(actual, tools, tmp_path)  # no declaration at all
+    _declared_tool_digest(tmp_path, "admin_preview", "preview text")
+    with pytest.raises(AssertionError):
+        api_declarations.check_tool_descriptions(actual, tools, tmp_path)  # admin_apply not declared
+    _declared_tool_digest(tmp_path, "admin_apply", "apply text", to="1.0.17")
+    api_declarations.check_tool_descriptions(actual, tools, tmp_path)
+    with pytest.raises(AssertionError):
+        api_declarations.check_tool_descriptions({**actual, "admin_apply": "changed"}, tools, tmp_path)
+    with pytest.raises(AssertionError):
+        api_declarations.check_tool_descriptions({"admin_preview": "preview text"}, tools, tmp_path)  # not published
+    with pytest.raises(AssertionError):
+        api_declarations.check_tool_descriptions(actual, (), tmp_path)  # empty tool list
 
 
 def test_view_undo_recreates_the_exact_deleted_subtrees(equipment):
@@ -437,3 +450,23 @@ def test_oid_canonical_string_is_accepted_only_for_undo():
     assert engine.canonical_changes(profile, changes, undo=True) == changes
     with pytest.raises(Rejected, match="list of distinct"):
         engine.canonical_changes(profile, changes)
+
+
+def test_the_snmp_declaration_must_declare_the_description_change_of_both_tools(tmp_path):
+    tools = ("admin_preview", "admin_apply")
+    with pytest.raises(AssertionError):
+        api_declarations.check_declared_description_change(SNMP_DECLARATION, tools, tmp_path)  # file absent
+    document = {"to": "1.0.16", "changes": [
+        {"tool": "admin_preview", "changed_keys": {"/description": {"sha256": "0" * 64}}},
+        {"tool": "admin_apply", "changed_keys": {"/description": {"sha256": "0" * 64}}}]}
+    (tmp_path / SNMP_DECLARATION).write_text(json.dumps(document))
+    api_declarations.check_declared_description_change(SNMP_DECLARATION, tools, tmp_path)
+    for dropped in range(2):  # the change of either tool removed from the declaration
+        changes = [item for index, item in enumerate(document["changes"]) if index != dropped]
+        (tmp_path / SNMP_DECLARATION).write_text(json.dumps({"to": "1.0.16", "changes": changes}))
+        with pytest.raises(AssertionError):
+            api_declarations.check_declared_description_change(SNMP_DECLARATION, tools, tmp_path)
+    document["changes"][0]["changed_keys"] = {"/inputSchema": {"sha256": "0" * 64}}  # another key, not the description
+    (tmp_path / SNMP_DECLARATION).write_text(json.dumps(document))
+    with pytest.raises(AssertionError):
+        api_declarations.check_declared_description_change(SNMP_DECLARATION, tools, tmp_path)

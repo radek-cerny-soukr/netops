@@ -18,14 +18,13 @@ def test_the_endpoint_table_is_the_code_allowlist():
     assert "query string above" not in text and "six monitor endpoints" not in text
 
 
-def test_release_notes_and_changelog_include_all_wifi_rounds():
+def test_archived_changelog_includes_all_wifi_rounds():
     root = GUIDE.parents[1]
     changelog = (root / 'docs/changelog-archive.md').read_text()
     assert changelog.index('## 1.0.7') < changelog.index('Wi-Fi triage reads station-filtered')
-    notes = (root / 'release/notes-1.0.7.md').read_text()
-    for text in (changelog, notes):
-        for phrase in ('station-filtered', 'Failed client/AP REST joins', '15-read', 'three times', 'Radio utilization'):
-            assert phrase.lower() in text.lower() or (phrase == 'Radio utilization' and 'shared radio utilization' in text)
+    current = changelog.split('## 1.0.7 - ', 1)[1].split('\n## ', 1)[0]
+    for phrase in ('station-filtered', 'Failed client/AP REST joins', '15-read', 'three times', 'Radio utilization'):
+        assert phrase.lower() in current.lower()
     guide = GUIDE.read_text()
     for phrase in ('client_supplied', 'User & Device', 'heuristics', 'width_unknown', 'findings_max_severity'):
         assert phrase in guide

@@ -169,10 +169,13 @@ class ImportHarness(unittest.TestCase):
         from netops_admin import enrollment, execute
         from netops_admin.errors import Rejected
         device, runtime, request = self.admin_setup(config)
-        with self.assertRaisesRegex(Rejected, "enroll"):
+        self.assertIsNone(runtime.store.enrollment("edge"))
+        with self.assertRaisesRegex(Rejected, "enroll") as refused:
             approved_apply(runtime, "edge", request)
+        self.assertEqual(refused.exception.reason_codes, ["enrollment_required"])
         self.assertFalse(device.applied_blocks)
         self.assertEqual(enrollment.run(runtime, "edge", "192.0.2.254/32")["enrollment"], "valid")
+        self.assertIsNotNone(runtime.store.enrollment("edge"))
         preview = execute.preview(runtime, "edge", request)
         self.assertEqual(preview["result"], "ready")
         record = execute.apply(runtime, "edge", request, expected_plan_sha256=preview["plan_sha256"])
@@ -182,9 +185,14 @@ class ImportHarness(unittest.TestCase):
         self.assertNotIn("new-host", device.addresses)
 
     def helper_read(self):
-        from netops_helper import engine, proxy
+        from netops_core.audit import Recorder
+        from netops_helper import audit, engine, proxy
         from netops_helper.auth import TargetAuth
-        with patch.object(proxy, "INVENTORY", self.state / "helper/inventory.json"):
+        # A prior test may have imported Helper before this fork set the role environment.
+        path = Path(os.environ["NETOPS_HELPER_AUDIT_PATH"])
+        self.assertEqual(path, self.state / "helper/operations.jsonl")
+        with patch.object(audit, "_RECORDER", Recorder(path, "helper")), \
+                patch.object(proxy, "INVENTORY", self.state / "helper/inventory.json"):
             bridge = worker.HelperBridge().proxy
             device, section, vault = bridge._target("edge")
             context = bridge._auth_context(device, section, vault.credential(device.credential), None, "ssh_read")
@@ -195,6 +203,8 @@ class ImportHarness(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(ssh.call_args.args[-1], "uname -a")
             self.assertIn("6.8.0-147-generic", result["untrusted_device_output"])
+            records = [json.loads(line) for line in path.read_bytes().splitlines()]
+            self.assertEqual([row["status"] for row in records if row["event"] == "ssh_read"], ["started", "ok"])
 
 
 class ImportTests(ImportHarness):

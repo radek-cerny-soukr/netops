@@ -3,7 +3,9 @@
 VM 9.3.1.0, image FEGNS3.9.3.1.0.GA, 2026-12-02 UTC. Actual ACLI
 projections omit device prompts, echoed commands and identity of the lab node.
 
-- [Reset and recovery capture](../../../../../ref/pojistka.md). Software
+Source: command output captured from Extreme Fabric Engine (VOSS) devices during NetOps live testing and redacted before inclusion. The original capture records are not part of the repository.
+
+- Reset and recovery capture. Software
   status at 18:41:28–32, cancel receipt at 18:41:32, recovered uptime at
   18:57:01 and boot choices at 18:41:19. The fresh reset response
   had no text after the scheduling question. The replacement receipt
@@ -14,7 +16,7 @@ projections omit device prompts, echoed commands and identity of the lab node.
 - `uptime-live.txt` preserves the framed response to
   `show sys-info | include UpTime` measured on the same VM build on
   2026-12-02 at 20:35:05 UTC. Only the execution timestamp and uptime are present.
-- [Privileged EXEC capture](../../../../../ref/privileged-exec.md).
+- Privileged EXEC capture.
   Refusal, identity, classic mode and pre-change uptime from the
   18:34–35 UTC read. Account rows in tests use fictitious login names
   with the measured ro and rwa roles. Credential columns are omitted.

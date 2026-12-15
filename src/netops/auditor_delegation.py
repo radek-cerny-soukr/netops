@@ -2,12 +2,11 @@
 import hashlib
 import hmac
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .files import STATE, UIDS, read_private, sync_directory, write_private
+from .files import STATE, UIDS, read_private, write_private
 
 CONFIG_NAME = "auditor-delegation.json"
 PROFILE_DIR = "delegated"
@@ -59,21 +58,6 @@ def publish(directory, raw, *, replace=True):
     # Keep interrupted staging files inside the private gateway directory.
     write_private(directory / CONFIG_NAME, raw, UIDS["gateway"], replace=replace,
                   reader_group=UIDS["auditor"], staging_directory=directory / "gateway")
-
-
-def migrate(directory):
-    legacy = directory / "gateway" / CONFIG_NAME
-    try:
-        raw = read_private(legacy, owner=UIDS["gateway"])
-        if os.path.lexists(directory / CONFIG_NAME):
-            read_private(directory / CONFIG_NAME, owner=UIDS["gateway"], reader_group=UIDS["auditor"])
-        else:
-            publish(directory, raw, replace=False)
-        legacy.unlink()
-        sync_directory(legacy.parent)
-    except (OSError, ValueError):
-        # A missing or unreadable legacy grant file leaves delegation disabled.
-        return
 
 
 def profile_paths(directory: Path):

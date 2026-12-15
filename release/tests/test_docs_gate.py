@@ -159,6 +159,58 @@ class Repository(unittest.TestCase):
         files.update(override)
         self.commit(files)
 
+    def transfer_tree(self):
+        # Same Admin sources on both sides. A transfer still requires fresh enrollment.
+        self.commit({"pyproject.toml": self.pyproject("1.0.22"), "release/notes-1.0.22.md": "Bridge release\n",
+                     "CHANGELOG.md": "## 1.0.22 - 2026-12-12\n"}, tag="v1.0.22")
+        self.commit({"pyproject.toml": self.pyproject("1.0.23"), "release/notes-1.0.12.md": None,
+                     "release/notes-1.0.13.md": None, **dict.fromkeys(
+                         ("README.md", "docs/quickstart-1.0.md", "release/notes-1.0.23.md"),
+                         "After import into 1.0.23, run `admin enroll` again.\n")})
+
+    def test_transfer_requires_new_enrollment_in_every_document(self):
+        self.transfer_tree()
+        for path in ("README.md", "docs/quickstart-1.0.md", "release/notes-1.0.23.md"):
+            for sentence in ("Transfer complete.", "No new enrollment is required.", "Do not re-enroll."):
+                with self.subTest(path=path, sentence=sentence):
+                    target = self.repo / path
+                    original = target.read_text()
+                    target.write_text(sentence)
+                    rc, out = self.run_gate("--enforce", enrollment=False)
+                    target.write_text(original)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("FAIL upgrade-instruction " + path, out)
+
+    def test_transfer_ignores_retired_tags_but_protects_bridge_notes(self):
+        self.transfer_tree()
+        for old_tags in (True, False):
+            if not old_tags:
+                self.git("tag", "-d", "v1.0.12", "v1.0.13")
+            rc, out = self.run_gate("--enforce", enrollment=False)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("PASS notes-immutable 1 tagged", out)
+        path = self.repo / "release/notes-1.0.22.md"
+        path.write_text("changed\n")
+        for missing in (False, True):
+            if missing:
+                path.unlink()
+            rc, out = self.run_gate("--enforce", enrollment=False)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("FAIL notes-immutable release/notes-1.0.22.md", out)
+
+    def test_transfer_cannot_fall_back_to_an_older_tag_or_report(self):
+        self.transfer_tree()
+        for args in (("--previous", "1.0.13"), ("--enrollment", str(self.enrollment))):
+            rc, out = self.run_gate("--enforce", *args, enrollment=False)
+            self.assertEqual(rc, 2, out)
+        self.git("tag", "-d", "v1.0.22")
+        for tags in (True, False):
+            if not tags:
+                self.git("tag", "-d", "v1.0.12", "v1.0.13")
+            rc, out = self.run_gate("--enforce", enrollment=False)
+            self.assertEqual(rc, 2, out)
+            self.assertIn("1.0.22", out)
+
     def test_released_1013_fails_on_the_notes_without_re_enroll(self):
         rc, out = self.run_gate("--ref", "v1.0.13")
         self.assertEqual(rc, 0, out)  # report mode before the freeze

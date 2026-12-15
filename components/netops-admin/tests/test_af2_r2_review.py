@@ -16,14 +16,14 @@ from types import SimpleNamespace
 import pytest
 from netops_core.schema import Library
 
-from netops_admin import engine, exec_fortios, exec_schema_fortios, execute, fortios_redact, privileges
+from netops_admin import engine, exec_schema_fortios, execute, fortios_redact, privileges
 from netops_admin import schema_plan, schema_policy, schema_runtime
 from netops_admin.access import DeviceAccess, SchemaAccess
 from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.state import SECRET_TAG_FOUNDED, SECRET_TAG_KEY, Store
 from approved_apply import approved_apply
-from test_af2_fortios_redaction import (HEADER, KEY, SNMP, RawReader, RedactingFortiOS, _keyed_runtime, _legacy_plan,
-                                        _live, _request, _signed, _snapshot, canary_text, leaks)
+from test_af2_fortios_redaction import (HEADER, KEY, SNMP, RedactingFortiOS, _keyed_runtime, _legacy_plan,
+                                        _request, _signed, _snapshot, canary_text, leaks)
 
 ADMIN = ('config system admin\n    edit "netops-rw"\n        set accprofile "super_admin"\n'
          '        set password ENC CANARY-SECRET-201\n    next\nend\n')
@@ -365,7 +365,7 @@ def _undo_preview(runtime, change_id):
         return {"result": "rejected", "reasons": exc.reasons, "reason_codes": exc.reason_codes}
 
 
-def test_the_undo_of_a_1_0_13_record_needs_legacy_match(tmp_path, monkeypatch):
+def test_the_undo_of_a_1_0_13_record_requires_a_new_preview(tmp_path, monkeypatch):
     # check 19: preview_undo of a confirmed 1.0.13 record was ready after a change of an unmanaged SNMP value
     device = RedactingFortiOS()
     runtime = _keyed_runtime(tmp_path, device)
@@ -378,63 +378,12 @@ def test_the_undo_of_a_1_0_13_record_needs_legacy_match(tmp_path, monkeypatch):
     legacy = {name: value for name, value in legacy.items() if name not in ("snapshot_input", "secret_digest")}
     legacy.update(admin_version="1.0.13", device=record["plan"]["device"], safeguard_id=record["plan"]["safeguard_id"])
     legacy["plan_sha256"] = engine.plan_digest(legacy)
-    assert engine.legacy_fortios(legacy)
     runtime.store.update(record["change_id"], lambda stored: stored.update(plan=legacy) or True)
-    calls = []
-    original = exec_fortios.legacy_match
-    monkeypatch.setattr(exec_fortios, "legacy_match", lambda *args: calls.append(args[2]) or original(*args))
-    ready = _undo_preview(runtime, record["change_id"])
-    assert ready["result"] == "ready", ready
-    assert "after" in calls
-    device.snapshot_extra = [line.replace("CANARY-SECRET-05", "CANARY-SECRET-235") for line in device.snapshot_extra]
+    writes = device.applied_blocks[:]
     refused = _undo_preview(runtime, record["change_id"])
-    assert refused["result"] == "rejected" and leaks(json.dumps(refused)) == []
+    assert refused["result"] == "rejected" and refused["reason_codes"] == ["plan_changed"]
+    assert leaks(json.dumps(refused)) == [] and device.applied_blocks == writes
     assert "new-host" in device.addresses
-
-
-def test_legacy_after_refuses_a_mismatch_an_identity_change_and_an_unreadable_comparison(monkeypatch):
-    plan = {"platform": "fortios"}
-    # a mismatch is refused as any undo whose object differs from its plan (no own code)
-    for outcome, code in (({"result": "mismatch"}, ["unspecified_refusal"]),
-                          ({"result": "unreadable"}, ["fortios_legacy_plan_offline"]),
-                          ({"result": "match", "warnings": [{"code": "uuid_changed"}]}, ["unspecified_refusal"])):
-        monkeypatch.setattr(exec_fortios, "legacy_match", lambda access, plan, expect, outcome=outcome: outcome)
-        with pytest.raises(Rejected) as caught:
-            execute._require_legacy_after(None, plan)
-        assert caught.value.reason_codes == code
-    monkeypatch.setattr(exec_fortios, "legacy_match", lambda access, plan, expect: {"result": "match"})
-    execute._require_legacy_after(None, plan)
-
-
-def test_a_1_0_13_batch_or_schema_record_is_refused_before_its_undo(monkeypatch):
-    for plan in ({"format": schema_runtime.FORMAT}, {"batch_steps": []}):
-        record = {"status": "finished", "result": "confirmed", "plan": plan, "device": "lab", "change_id": "0" * 32}
-        monkeypatch.setattr(engine, "_read_plan", lambda value: value)
-        monkeypatch.setattr(engine, "legacy_fortios", lambda value: "batch_steps" in value)
-        with pytest.raises(Rejected) as caught:
-            execute.undo_request(record, "undo")
-        assert caught.value.reason_codes == ["fortios_legacy_plan_offline"]
-
-
-def test_the_legacy_comparison_keeps_the_identity_evidence_and_nothing_else(monkeypatch):
-    # check 20: recover lost warnings and fortios_object_uuid when the legacy verdict became match
-    plan = _legacy_plan(SNMP, monkeypatch)
-    uuid = "0f2a4c6e-1111-4222-8333-944455556666"
-    warning = {"code": "uuid_changed", "original_uuid": uuid, "new_uuid": uuid.replace("0f", "1f")}
-    public = fortios_redact.public_text(HEADER + SNMP, KEY)
-    public.legacy_match = lambda plan, expect: {"result": "match", "fortios_object_uuid": uuid, "warnings": [warning],
-                                                "snapshot_sha256": "0" * 64}
-    verdict = engine.verify(plan, public.encode(), "after")
-    assert verdict["result"] == "match" and verdict["fortios_object_uuid"] == uuid and verdict["warnings"] == [warning]
-    assert "snapshot_sha256" not in verdict
-    public.legacy_match = lambda plan, expect: {"result": "match", "fortios_object_uuid": "CANARY-SECRET-236"}
-    verdict = engine.verify(plan, public.encode(), "after")
-    assert verdict["legacy"] == "unreadable" and verdict["result"] == "mismatch" and leaks(json.dumps(verdict)) == []
-    with pytest.raises(TypeError):
-        engine.verify(plan, (HEADER + SNMP).encode(), "after", legacy=True)
-    reader = RawReader(HEADER + SNMP)
-    assert exec_fortios.legacy_match(reader, plan, "before") == {"result": "match"}
-    assert engine.verify(plan, _live(reader), "before")["result"] == "match"
 
 
 # --- finding 7: controlled refusal of invalid plan forms -------------------------------------------------------------
@@ -451,8 +400,7 @@ def test_an_unmarked_profile_plan_of_1_0_14_requires_a_new_preview(monkeypatch):
     newer = _signed(dict(plan), admin_version="1.0.14")
     with pytest.raises(Rejected, match="new preview") as caught:
         engine.verify(newer, (HEADER + SNMP).encode(), "before", offline=True)
-    assert caught.value.reason_codes == ["redaction_version_changed"]
-    assert not engine.legacy_fortios(newer)
+    assert caught.value.reason_codes == ["plan_changed"]
 
 
 def test_a_batch_whose_steps_name_another_input_form_is_unreadable():
@@ -464,13 +412,19 @@ def test_a_batch_whose_steps_name_another_input_form_is_unreadable():
         {"table": "firewall address", "op": "create", "key": "batch-a", "changes": {"subnet": "192.0.2.40/32"}},
         {"table": "firewall address", "op": "create", "key": "batch-b", "changes": {"subnet": "192.0.2.41/32"}}]))
     plan, _text = engine.build_batch("fortios", snapshot, batch, device="lab")
-    step = {name: value for name, value in plan["batch_steps"][0].items()
-            if name not in ("snapshot_input", "secret_digest")}
-    step["admin_version"] = "1.0.13"
-    step["plan_sha256"] = engine.plan_digest(step)
-    changed = _signed(dict(plan, batch_steps=[step, *plan["batch_steps"][1:]]))
-    with pytest.raises(StateUnreadable):
-        engine._read_plan(changed)
+    assert engine._read_plan(plan) == plan
+    unmarked = {name: value for name, value in plan.items() if name not in ("snapshot_input", "secret_digest")}
+    with pytest.raises(StateUnreadable, match="steps of the batch name another snapshot input form"):
+        engine._read_plan(_signed(unmarked))
+
+    step = _signed(plan["batch_steps"][0], snapshot_input="raw")
+    with pytest.raises(StateUnreadable, match="snapshot input form this Admin does not read"):
+        engine._read_plan(_signed(plan, batch_steps=[step, *plan["batch_steps"][1:]]))
+
+    step = _signed(plan["batch_steps"][0], admin_version="1.0.13")
+    with pytest.raises(Rejected, match="new preview") as caught:
+        engine._read_plan(_signed(plan, batch_steps=[step, *plan["batch_steps"][1:]]))
+    assert caught.value.reason_codes == ["plan_changed"]
 
 
 # --- finding 8: the audit contract for a batch ---------------------------------------------------------------------

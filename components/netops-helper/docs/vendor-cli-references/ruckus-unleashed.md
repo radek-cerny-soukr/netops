@@ -55,7 +55,7 @@ The Ruckus Unleashed 200.15 CLI Reference Guide documents the event and mesh top
 
 ## Excluded families
 
-- Arbitrary configuration displays and exports. The fixed `config_settings` query and `config_read` run `show config`, return every section the account can read and mask only secret values such as pre-shared keys and RADIUS secrets.
+- Arbitrary configuration displays and exports. The fixed `config_settings` query and `config_read` run `show config`. In `standard` mode, both return the sections visible to the account with secrets masked. The default `strict` view can replace entire sections with markers.
 - Everything inside the `debug` context, `remote_ap_cli` first: it is a raw command channel to an access point, which is exactly what Phase 1 must not offer.
 - `show performance` families other than `ap-radio2-4`, `ap-radio5` and `station` (on 200.13 the command answered with its header only; the three accepted forms returned counters on Ruckus Unleashed 200.15.6.212.27).
 - Every `set`, `enable`/`disable`, `reboot`, `upgrade`, `restart` and support-bundle family.

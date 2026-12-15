@@ -28,17 +28,20 @@ def gateway_tokens(env):
 
 class EnvelopeTests(harness.ImportHarness):
     def test_golden(self):
-        # Match the fixture's producer version only while decoding the reference bytes.
-        with patch.object(export_format, "__version__", GOLDEN_VERSION):
-            _, payload = export_format.open_export(GOLDEN, KEY)
+        header, payload = export_format.open_export(GOLDEN, KEY)
+        self.assertEqual(header["product_version"], GOLDEN_VERSION)
+        self.assertNotEqual(header["product_version"], __version__)
         export_format.check_payload(payload)
         self.assertTrue(payload == example())
 
     def test_import_example(self):
         source = FIXTURES / "test-source-state.key"
         payload = example()
-        data = export_format.seal(payload, KEY)
-        harness.command(self.env, "import", "--source-key", str(source), data=data)
+        harness.command(self.env, "import", "--source-key", str(source), data=GOLDEN)
+        settings = json.loads((self.state / "gateway/config.json").read_bytes())
+        self.assertEqual(settings["product_version"], __version__)
+        self.assertNotEqual(settings["product_version"], GOLDEN_VERSION)
+        self.assertTrue(state_key.master() != KEY)
         self.assertTrue(access_tokens.matches(access_tokens.owner_record(self.state), payload["gateway"]["tokens"]["owner"]))
         sealed = (self.state / "gateway/ca.key").read_bytes()
         self.assertTrue(state_seal.is_sealed(sealed))
@@ -172,7 +175,15 @@ class EnvelopeTests(harness.ImportHarness):
         self.as_role("auditor", self.record, self.state / "auditor", False)
         self.assertTrue(gateway_tokens(self.source) == payload["gateway"]["tokens"])
         self.assertEqual((source / "gateway/ca.pem").read_text(), payload["gateway"]["ca"]["certificate_pem"])
+        # A stale marker must neither be consumed nor turn a normal start into an upgrade audit.
+        marker = self.state / "gateway/upgrade-pending.json"
+        files.write_private(marker, json.dumps({"from": "1.0.21", "to": __version__}).encode(),
+                            files.UIDS["gateway"])
         self.check_server()
+        starts = [record["payload"] for path in (self.state / "gateway/audit").glob("*.jsonl")
+                  for line in path.read_bytes().splitlines() if (record := json.loads(line))["direction"] == "instance_start"]
+        self.assertEqual(starts, [{"version": __version__, "roles": ["helper", "auditor", "admin"]}])
+        self.assertTrue(marker.exists())
         self.verify_import()
 
     def check_server(self):

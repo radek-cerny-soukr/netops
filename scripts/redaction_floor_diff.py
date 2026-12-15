@@ -29,7 +29,7 @@ compares, so that every new hit is reviewed before it is accepted.
 
 --check strict-subset reads every output fixture of Helper, Auditor and Core the way the standard read delivers it
 (the configuration read of the platform for a configuration capture, the response chain for any other output, the
-read projection for a stored configuration record of 1.0.17, 1.0.18 or 1.0.19), projects it to strict
+current read projection for retained records and the frozen outputs of 1.0.17 and 1.0.18), projects it to strict
 (netops_core.disclosure_strict) and checks strict ⊆ standard through the provenance, the idempotence and, for a
 stored 1.0.17 text, S(x) == x except where the plan allows a change (a line holding a placeholder of the standard,
 the FortiOS activation-code).  It prints the counts, the refusals by reason and the share of hidden lines per
@@ -781,24 +781,22 @@ def _record_cases(relative, platform, record):
     meta = {"firmware": firmware, "origin": origin}
     kind = "backup" if origin == "backup" else "config"
     if "redaction_version" not in record:
-        # Redaction version 1 (1.0.17): paged as stored; the stored text already is the 1.0.17 strict view.
+        # Keep the frozen strict output as a floor even though the current reader refuses the record.
         return [dict(source="record-v1", platform=platform, kind=kind, meta=meta, standard=text, stored_v1=True)]
+    # Exercise strict disclosure on the original synthetic fixture text, independently of the archive reader.
+    if f"{platform}_values_1_0_18" in Path(relative).parts:
+        return [dict(source="record-1.0.18", platform=platform, kind=kind, meta=meta, standard=text)]
     try:
         if platform == "fortios":
             from netops_helper import config_fortios
             policy = config_fortios.policy_for(firmware, backup=origin == "backup")
-            released = record["profile"] == config_fortios.released_identifier(firmware, backup=origin == "backup")
         else:
             from netops_helper import config_fortiadc
             policy = config_fortiadc.policy_for(firmware)
-            released = record["profile"] == config_fortiadc.released_identifier(firmware)
-        if released:
-            standard = configuration.project_released(text, platform,
-                                                      empty_public_fields=policy.empty_public_fields)[0]
-            source = "record-1.0.18"
-        else:
-            standard = configuration.project_released(text, platform, released=False)[0]
-            source = "record-1.0.19"
+        if record["profile"] != policy.identifier:
+            raise ValueError("unsupported record policy")
+        standard = configuration.project_released(text, platform, released=False)[0]
+        source = "record-1.0.19"
     except ValueError as error:
         return [dict(source="record", platform=platform, kind=kind, meta=meta, standard=None,
                      standard_refused="record-" + type(error).__name__)]

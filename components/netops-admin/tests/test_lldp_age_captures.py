@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from netops_admin import endpoint_neighbors, exec_eos, exec_exos, exec_junos
+from netops_admin.errors import Rejected
 
 ADMIN = Path(__file__).resolve().parent / "fixtures"
 REAL = Path(__file__).resolve().parents[2] / "netops-helper" / "tests" / "fixtures" / "real"
@@ -123,13 +124,56 @@ def test_vjunos_prints_the_neighbor_chassis_under_local_information():
     count, observed = exec_junos.port_neighbors(texts.__getitem__, key)
     assert count == 1 and [row["chassis_id"] for row in observed] == ["00:00:5e:00:53:02"]
     assert "00:00:5e:00:53:02" in texts["show lldp neighbors"]
-    unchanged = junos_vjunos()[1]
-    # Bridge and Router as announced by the lab neighbor: not a confirmed endpoint, the port stays refused
-    with pytest.raises(Exception):
-        exec_junos.port_neighbors(unchanged.__getitem__, key)
     both = dict(texts)
     command = exec_junos.lldp_detail_command(key)
     both[command] = both[command].replace("\nNeighbor Information:\n",
                                           "\nNeighbor Information:\nChassis ID         : 00:00:5e:00:53:a1\n", 1)
     assert both[command] != texts[command]
     assert [row["chassis_id"] for row in exec_junos.port_neighbors(both.__getitem__, key)[1]] == ["00:00:5e:00:53:a1"]
+
+
+class Reader:
+    """The command map of one capture; records what the code under test asked for and what this reader delivered."""
+
+    def __init__(self, texts):
+        self.texts, self.sent, self.delivered = texts, [], []
+
+    def __call__(self, command):
+        self.sent.append(command)
+        text = self.texts[command]  # a command without an answer is a read failure (KeyError)
+        self.delivered.append(command)
+        return text
+
+
+def test_junos_lldp_detail_is_delivered_processed_and_each_outcome_is_told_apart():
+    key, bridge = junos_vjunos(bridge=True)
+    detail = exec_junos.lldp_detail_command(key)
+    reason = ["port_lldp_neighbor"]
+
+    # confirmed neighbor: the detail was asked for, delivered and its Bridge capability and chassis were used
+    reader = Reader(bridge)
+    count, observed = exec_junos.port_neighbors(reader, key)
+    assert count == 1 and [row["chassis_id"] for row in observed] == ["00:00:5e:00:53:02"]
+    assert detail in reader.sent and detail in reader.delivered
+
+    # rejected neighbor: the detail was delivered and read, the capabilities (Bridge Router) are the reason
+    router = junos_vjunos()[1]
+    assert "Enabled  : Bridge Router" in router[detail] and "Enabled  : Bridge Router" not in bridge[detail]
+    reader = Reader(router)
+    with pytest.raises(Rejected) as refused:
+        exec_junos.port_neighbors(reader, key)
+    assert refused.value.reason_codes == reason and detail in reader.delivered
+    assert refused.value.__cause__ is None and not isinstance(refused.value.__context__, KeyError)
+
+    # missing answer: the detail was asked for and not delivered; the rejection carries the same reason code, so
+    # only the delivery record proves that the read failed rather than the neighbor being refused
+    missing = {command: text for command, text in bridge.items() if command != detail}
+    reader = Reader(missing)
+    with pytest.raises(Rejected) as unread:
+        exec_junos.port_neighbors(reader, key)
+    assert unread.value.reason_codes == reason
+    assert detail in reader.sent and detail not in reader.delivered
+
+    # a neighbor list without the port needs no detail at all
+    reader = Reader({command: text for command, text in bridge.items() if command != detail})
+    assert exec_junos.port_neighbors(reader, "ge-0/0/9") == (0, []) and detail not in reader.sent

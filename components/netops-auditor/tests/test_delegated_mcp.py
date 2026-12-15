@@ -111,18 +111,15 @@ def runtime_state_key(tmp_path, monkeypatch):
     return key_file
 
 
-def test_legacy_grants_migrate_once_and_require_read_only_group_access(tmp_path, monkeypatch):
+def test_published_grants_require_read_only_group_access(tmp_path, monkeypatch):
     monkeypatch.setitem(auditor_delegation.UIDS, "gateway", os.getuid())
     monkeypatch.setitem(auditor_delegation.UIDS, "auditor", os.getgid())
     monkeypatch.setattr(auditor_delegation, "STATE", tmp_path)
     gateway_dir = tmp_path / "gateway"
     gateway_dir.mkdir()
     _, grants = operator._delegation_document(_settings(tmp_path), owner_record())
-    legacy = gateway_dir / auditor_delegation.CONFIG_NAME
-    write_private(legacy, json.dumps(grants).encode())
-    auditor_delegation.migrate(tmp_path)
+    auditor_delegation.publish(tmp_path, json.dumps(grants).encode(), replace=False)
     shared = tmp_path / auditor_delegation.CONFIG_NAME
-    assert not legacy.exists()
     assert stat.S_IMODE(shared.stat().st_mode) == 0o440
     key = auditor_delegation.digest(COLLECTOR.encode())
     assert auditor_delegation.lookup(key) == auditor_delegation.Grant("collector", "collection", True)

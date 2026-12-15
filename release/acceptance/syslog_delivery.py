@@ -99,8 +99,25 @@ def main():
              RECEIVER_IMAGE, "python", "/w/syslog_receiver.py", "/w/pki/%s.pem" % cert, "/w/pki/%s.key" % cert, "/w/received.jsonl"])
 
     def queue_bytes():
-        out = compose("exec", "-T", "--user", "0:0", "netops", "sh", "-c", "cat /var/lib/netops/gateway/audit/*.queue 2>/dev/null | wc -c").stdout.strip()
-        return int(out or 0)
+        # A delivered queue file disappears. Only a successful listing of the
+        # audit directory can establish that there are no files left.
+        measurement = compose("exec", "-T", "--user", "0:0", "netops", "python3", "-c", """
+import os
+import stat
+total = 0
+with os.scandir('/var/lib/netops/gateway/audit') as entries:
+    for entry in entries:
+        if entry.name.endswith('.queue'):
+            info = entry.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('unexpected queue entry')
+            total += info.st_size
+print(total)
+""")
+        out = measurement.stdout.strip()
+        if measurement.returncode != 0 or not out.isascii() or not out.isdecimal():
+            raise RuntimeError("syslog queue measurement failed (rc %d)" % measurement.returncode)
+        return int(out)
 
     try:
         os.makedirs(os.path.join(work, "pki"))

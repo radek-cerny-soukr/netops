@@ -1,0 +1,32 @@
+{
+ "schema": "netops-acceptance-probe/1",
+ "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+ "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+ "architecture": "arm64",
+ "platform_digest": "sha256:6a9b022c0afc82ca8cb49222868382452f3860269e5f845e2e9be4fb9b242512",
+ "python": {
+  "version": "3.15.3",
+  "site_packages": "/usr/local/lib/python3.15/site-packages"
+ },
+ "openssl": {
+  "version": "OpenSSL 3.5.10 1 Dec 2026"
+ },
+ "checks": [
+  {
+   "check": "openssl-library",
+   "status": "PASS",
+   "detail": "Python ssl reports OpenSSL 3.5.10 1 Dec 2026; Alpine libssl3 3.5.10-r0, libcrypto3 3.5.10-r0; 15 ELF files link libssl or libcrypto, the Python _ssl module among them; 0 cryptography extension modules link them"
+  },
+  {
+   "check": "site-packages-scan",
+   "status": "PASS",
+   "detail": "9 patterns of the vulnerability assessments searched in the .py files of /usr/local/lib/python3.15/site-packages: aioquic/QUIC 6, DTLS 1, Morsel attribute set 6, pkcs7/cms verify 1, 5 patterns without a match"
+  },
+  {
+   "check": "openssl-padlock-engine",
+   "status": "NOT RUN",
+   "detail": "the PadLock engine is built only for x86 processors; the arm64 image has no PadLock engine module of OpenSSL"
+  }
+ ],
+ "overall": "PASS"
+}

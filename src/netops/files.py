@@ -12,7 +12,6 @@ TARGET_LOCK_GID = 51004
 TARGET_LOCK_ROLES = frozenset({"helper", "admin"})
 TARGET_LOCK_DIR = RUNTIME / "target-locks"
 MAX_MESSAGE = 4 * 1024 * 1024
-PENDING_UPGRADE = "upgrade-pending.json"
 
 def _at(dir_fd, *names):
     """Keyword arguments of a descriptor-relative call; none for plain paths,

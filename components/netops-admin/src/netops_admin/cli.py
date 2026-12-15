@@ -958,7 +958,7 @@ def _main(argv=None, *, require_export=True) -> int:
             _emit(document)
             return 0
         # a file has no live session and no secret tags; a FortiOS plan is compared over the
-        # public text only (secrets: not-compared) and a FortiOS plan of 1.0.13 is refused (fortios_legacy_plan_offline)
+        # public text only (secrets: not-compared)
         result = verify(_read_plan(args.plan, "plan"), _read(args.snapshot), expect=args.expect, offline=True)
         _emit(result)
         return 0 if result["result"] == "match" else EXIT_MISMATCH

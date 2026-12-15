@@ -87,7 +87,8 @@ class ExportFormat(unittest.TestCase):
                     patch.object(os, "urandom", side_effect=[bytes(range(32, 64)), bytes(range(12))]):
                 clock.now.return_value = datetime(2026, 12, 20, 10, 15, tzinfo=timezone.utc)
                 self.assertEqual(self.fmt.seal(self.payload, KEY), GOLDEN)
-            header, payload = self.fmt.open_export(GOLDEN, KEY)
+        header, payload = self.fmt.open_export(GOLDEN, KEY)
+        self.assertEqual(header["product_version"], GOLDEN_VERSION)
         self.assertEqual(header["created"], STAMP)
         self.assertTrue(payload == self.payload)
 

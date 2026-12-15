@@ -5,7 +5,6 @@ import json
 import os
 import stat
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from conftest import request_bytes
@@ -164,13 +163,37 @@ def test_the_reserved_enrollment_namespace_ignores_letter_case(key):
 
 
 @pytest.mark.parametrize("owner", ["NETOPS-ENROLL-0a1b2c", "Netops-Enroll-x"])
-def test_the_reserved_namespace_of_a_schema_transaction_ignores_letter_case(owner):
-    transaction = SimpleNamespace(operations=[{"owners": ["web-01"]}, {"owners": [owner]}])
+def test_the_reserved_namespace_of_a_schema_transaction_ignores_letter_case(owner, tmp_path):
+    from test_schema_reference_conditions import TEXT, live_device, live_request, update
+
+    device = live_device(tmp_path)
     with pytest.raises(Rejected, match="enrollment object namespace is reserved"):
-        schema_runtime.build(None, transaction, "")
-    with pytest.raises(Exception) as caught:
-        schema_runtime.build(None, SimpleNamespace(operations=[{"owners": ["web-01"]}]), "")
-    assert "reserved" not in str(caught.value)
+        schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name=owner)]), TEXT)
+
+
+@pytest.mark.parametrize("owner", ["NETOPS-ENROLL-0a1b2c", "Netops-Enroll-x"])
+def test_the_reserved_namespace_is_refused_in_a_later_operation_of_a_schema_transaction(owner, tmp_path):
+    from test_schema_reference_conditions import TEXT, live_device, live_request, update
+
+    device = live_device(tmp_path)
+    operations = [update({"node-ip-only": "enable"}, name="dyn"), update({"node-ip-only": "enable"}, name=owner)]
+    with pytest.raises(Rejected, match="enrollment object namespace is reserved"):
+        schema_runtime.build(device, live_request(operations), TEXT)
+
+
+def test_a_regular_owner_of_a_schema_transaction_reaches_the_plan(tmp_path):
+    from test_schema_reference_conditions import TEXT, live_device, live_request, update
+
+    device = live_device(tmp_path)
+    plan = schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name="dyn")]), TEXT)
+    assert plan["table"] == "schema" and plan["device"] == "lab" and plan["budget_changes"] == 1
+    assert [step["operation"]["owners"] for step in plan["schema_plan"]["operations"]] == [["dyn"]]
+    assert plan["commands"] and plan["inverse"]
+    # a schema error of a regular owner is refused by the schema, not by the reserved namespace
+    with pytest.raises(Rejected) as broken:
+        schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name="dyn")]),
+                             TEXT.replace('set sdn "k8s"', 'set sdn "ghost"'))
+    assert not any("reserved" in reason for reason in broken.value.reasons)
 
 
 ROOT = Path(__file__).resolve().parents[1]

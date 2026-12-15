@@ -147,6 +147,31 @@ def test_fortios_projected_reads(monkeypatch, query, name, command, count):
         assert records[1]['expires_at'] is None
 
 
+@pytest.mark.parametrize(('query', 'name'), [
+    ('certificate_inventory', 'certs'), ('dns_proxy_status', 'dns_proxy_documented'),
+    ('fortiguard_service_expiries', 'licenses_live'),
+])
+def test_other_fortios_projections_are_paged_in_whole_json_lines(monkeypatch, query, name):
+    # The whole-record paging of the engine applies to every FortiOS projection, not only to the DHCP servers.
+    _fake(monkeypatch, fixture(name))
+    whole = _read(query, max_bytes=48_000)
+    full = whole['untrusted_device_output']
+    assert whole['complete'] and len(full.encode()) > 1_000
+    pages, offset = [], 0
+    while True:
+        page = _read(query, offset=offset, max_bytes=1_000, digest=whole['content_sha256'] if offset else None)
+        pages.append(page)
+        assert page['untrusted_device_output'].endswith('\n') and page['returned_bytes'] <= 1_000
+        assert [json.loads(row) for row in page['untrusted_device_output'].splitlines()]
+        if page['next_offset'] is None:
+            break
+        assert page['complete'] is False and page['next_offset'] == offset + page['returned_bytes']
+        offset = page['next_offset']
+    assert len(pages) > 1 and pages[-1]['complete'] is True
+    assert ''.join(page['untrusted_device_output'] for page in pages) == full
+    assert {page['content_sha256'] for page in pages} == {whole['content_sha256']}
+
+
 def test_certificate_projection_keeps_private_diagnostic_text_out_of_response(monkeypatch):
     body = fixture('certs').replace('Subject: <anonymized>', 'Subject: CN=fixture-private-value', 1)
     body = body + 'unrecognized-field: another-private-value\n'

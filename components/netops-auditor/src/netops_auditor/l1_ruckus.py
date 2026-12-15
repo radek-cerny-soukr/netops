@@ -52,7 +52,6 @@ ACTIONS = ("allow", "deny")
 INCOMPLETE_REASONS = ("pager", "timeout", "output-limit", "truncated", "invalid-utf8",
                       "authentication-failed", "transport-error", "command-rejected",
                       "permission-denied", "unrecognized-output", "visibility-unproven")
-LEGACY_FORMAT = "ruckus-audit-v1"
 FORMAT = "ruckus-audit-v2"
 # Exact Ruckus labels for the credential classes in docs/security/secret-classes.md.
 SECRET_LABELS = frozenset({
@@ -203,13 +202,10 @@ def parse(text):
     except ValueError:
         raise ParseError("invalid Ruckus audit snapshot") from None
     if (not isinstance(document, dict) or set(document) != {"format", "sections", "gaps"}
-            or document["format"] not in (LEGACY_FORMAT, FORMAT)):
+            or document["format"] != FORMAT):
         raise ParseError("invalid Ruckus audit snapshot")
-    current = document["format"] == FORMAT
-    validators = VALIDATE_V2 if current else VALIDATE
-    gap_scopes = GAP_SCOPES_V2 if current else GAP_SCOPES
-    if (not _record(document["sections"], validators)
-            or not _record(document["gaps"], dict.fromkeys(gap_scopes, lambda reason: reason in INCOMPLETE_REASONS))
+    if (not _record(document["sections"], VALIDATE_V2)
+            or not _record(document["gaps"], dict.fromkeys(GAP_SCOPES_V2, lambda reason: reason in INCOMPLETE_REASONS))
             or document["sections"].keys() & document["gaps"].keys()):
         raise ParseError("invalid Ruckus audit snapshot")
     return Snapshot(document["sections"], document["gaps"], document["format"])

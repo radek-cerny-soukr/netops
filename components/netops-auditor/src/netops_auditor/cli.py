@@ -13,6 +13,7 @@ from pathlib import Path
 from netops_core import vault
 from netops_core import firmware_warnings, tested
 from netops_core.firmware_warnings import firmware_result
+from netops_core.terminal_text import terminal_safe
 
 from . import management
 from . import checks_fortiadc
@@ -556,7 +557,7 @@ def _text_report(report: dict) -> str:
         lines.append("state not-evaluated: %d" % len(report["not_evaluated"]))
         for item in report["not_evaluated"]:
             lines.extend(_gone_lines(item, STATE_NOT_EVALUATED))
-    return "\n".join(lines) + "\n"
+    return "\n".join(map(terminal_safe, lines)) + "\n"
 
 
 def _text_status(report: dict) -> str:
@@ -571,7 +572,7 @@ def _text_status(report: dict) -> str:
         "stale-after-hours: %.2f" % report["stale_after_hours"],
     ]
     lines.extend(_text_coverage(report["coverage"]))
-    return "\n".join(lines) + "\n"
+    return "\n".join(map(terminal_safe, lines)) + "\n"
 
 
 def _render(report: dict, as_json: bool, renderer) -> str:
@@ -1163,7 +1164,7 @@ def main(argv=None) -> int:
         _checked_arguments(args)
         return args.handler(args)
     except Failure as error:
-        sys.stderr.write("error: %s\n" % error)
+        sys.stderr.write("error: %s\n" % terminal_safe(error))
         return EXIT_ERROR
 
 

@@ -1,13 +1,11 @@
-"""Disclosure compatibility gate for the previous release and the candidate."""
+"""Disclosure checks for current captures and declared MCP response fields."""
 
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -16,9 +14,6 @@ import verify_state as verify
 
 PROBE = Path(__file__).with_name("upgrade_disclosure_probe.py")
 HELPER = Path("components/netops-helper/tests")
-PREVIOUS = os.environ.get("NETOPS_DISCLOSURE_PREVIOUS_TREE")
-VERSIONS = {"FROM_VERSION": "1.0.19", "TO_VERSION": "1.0.20"}
-DECLARATION = ROOT / "release/acceptance/api-changes-1.0.19-1.0.20.json"
 PROFILES = ("cisco_ios", "arista_eos")
 DECODER = json.JSONDecoder()
 SPACE = re.compile(r"[ \r\n\t]*")
@@ -121,155 +116,16 @@ class StandardComparison(unittest.TestCase):
         self.assertEqual(response_additions("config_read", before, {**after, "isError": True}, [], shared), set())
 
 
-class UpgradeDisclosure(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.previous = Path(PREVIOUS).resolve()
-        if cls.previous == ROOT or not (cls.previous / "src/netops/__init__.py").is_file():
-            raise ValueError("NETOPS_DISCLOSURE_PREVIOUS_TREE must point to a separate NetOps 1.0.19 source tree")
-        cls.declarations, problems, info = verify.load_api_changes(DECLARATION, VERSIONS)
-        if info is None or problems:
-            raise ValueError(f"invalid disclosure API declaration: {problems or 'file missing'}")
-        cls.successful = info.get(verify.SUCCESSFUL_RESPONSES)
-        temp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        cls.work = Path(temp.name)
-        cls.reference = {}
-        for platform in PROFILES:
-            folder = cls.work / platform / "old"
-            approved = cls.probe(cls.previous, folder, "seed", platform)
-            reference = folder.parent / "reference"
-            shutil.copytree(folder / "state", reference / "state")
-            replies = cls.probe(cls.previous, reference, "reference", platform)
-            cls.reference[platform] = {"approved_id": approved, "replies": replies}
-
-    @staticmethod
-    def probe(tree, folder, step, platform):
-        folder.mkdir(parents=True, exist_ok=True)
-        state = folder / "state"
-        sources = [tree / "src", *(tree / "components" / f"netops-{role}" / "src"
-                                  for role in ("core", "helper", "auditor", "admin")), tree / HELPER]
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, sources)),
-                   NETOPS_STATE_DIR=str(state), NETOPS_RUNTIME_DIR=str(folder / "run"),
-                   NETOPS_INVENTORY_PATH=str(state / "helper/inventory.json"),
-                   NETOPS_HELPER_AUDIT_PATH=str(state / "helper/operations.jsonl"),
-                   NETOPS_CONFIG_BASELINE_DIR=str(state / "helper/baselines"),
-                   NETOPS_SERVER_NAME="disclosure-upgrade.example.invalid")
-        process = subprocess.run([sys.executable, "-B", str(PROBE), step, platform, str(ROOT / HELPER / "fixtures/real")],
-                                 cwd=tree, env=env, capture_output=True, text=True, timeout=60)
-        if process.returncode:
-            raise AssertionError(f"{platform} {step}: {process.stderr}")
-        return json.loads(process.stdout)
-
-    def candidate(self, platform, step):
-        old = self.work / platform / "old/state"
-        folder = old.parent.parent / step
-        shutil.copytree(old, folder / "state")
-        return old, folder
-
-    def unchanged_state(self, old, folder):
-        saved = list((old / "helper/baselines").glob("*.json"))
-        self.assertEqual(len(saved), 1)
-        for path in [old / "helper/inventory.json", old / "helper/vault.json", *saved]:
-            relative = path.relative_to(old)
-            self.assertTrue(path.read_bytes() == (folder / "state" / relative).read_bytes(), str(relative))
-
-    def result(self, reply, call):
-        self.assertIs(reply.get("isError"), False, call)
-        data = reply["structuredContent"]
-        self.assertIs(data.get("ok"), True, (call, data.get("error_code")))
-        return data
-
-    def baseline_diff(self, responses, platform):
-        for label in ("unchanged", "changed"):
-            read = self.result(responses[f"read_{label}"], f"read_{label}")
-            self.assertTrue(f"diff_{label}" in responses, f"read_{label} returned no snapshot")
-            diff = self.result(responses[f"diff_{label}"], f"diff_{label}")
-            approved = self.reference[platform]["approved_id"]
-            self.assertNotEqual(read["snapshot_id"], approved)
-            self.assertEqual(diff["baseline_snapshot"], approved)
-            self.assertIs(diff["identical"], label == "unchanged")
-            if label == "unchanged":
-                self.assertFalse(diff["untrusted_device_output"], "unchanged baseline returned a diff")
-            else:
-                self.assertTrue("-hostname host01\n+hostname host02\n" in diff["untrusted_device_output"],
-                                "baseline diff does not show the replayed hostname change")
-
-    def test_upgrade_without_reenrollment(self):
+class CurrentDisclosure(unittest.TestCase):
+    def test_current_reads_and_baseline_diffs(self):
+        sources = [ROOT / "src", *(ROOT / "components" / f"netops-{role}" / "src" for role in ("core", "helper"))]
         for platform in PROFILES:
             with self.subTest(platform=platform):
-                old, folder = self.candidate(platform, "upgrade")
-                result = self.probe(ROOT, folder, "upgrade", platform)
-                self.unchanged_state(old, folder)
-                self.assertEqual(result["state_version"], VERSIONS["TO_VERSION"])
-                self.assertEqual(result["startup"].get("upgraded_from"), VERSIONS["FROM_VERSION"])
-
-    def test_default_strict_diffs_the_previous_baseline(self):
-        for platform in PROFILES:
-            with self.subTest(platform=platform):
-                old, folder = self.candidate(platform, "strict")
-                responses = self.probe(ROOT, folder, "strict", platform)
-                self.unchanged_state(old, folder)
-                for name, response in responses.items():
-                    with self.subTest(call=name):
-                        modes = response["structuredContent"]["security_modes"]
-                        self.assertEqual(modes["disclosure"], "strict")
-                read = self.result(responses["read_unchanged"], "read_unchanged")
-                self.assertEqual(read["strict_coverage"], "allowlist")
-                self.baseline_diff(responses, platform)
-                for label in ("unchanged", "changed"):
-                    diff = self.result(responses[f"diff_{label}"], f"diff_{label}")
-                    self.assertEqual(diff["strict_layer"], read["strict_layer"])
-                    self.assertEqual(diff["strict_coverage"], "allowlist")
-                    self.assertNotIn("fixture-room", standard_bytes(responses[f"diff_{label}"], set()).decode())
-                original = self.reference[platform]["replies"]["read_unchanged"]["structuredContent"]
-                self.assertTrue(read["untrusted_device_output"] != original["untrusted_device_output"],
-                                "strict read preserved the full standard output")
-
-    def test_standard_responses_match_previous_release(self):
-        for platform in PROFILES:
-            with self.subTest(platform=platform):
-                old, folder = self.candidate(platform, "standard")
-                responses = self.probe(ROOT, folder, "standard", platform)
-                self.unchanged_state(old, folder)
-                self.baseline_diff(responses, platform)
-                self.assertIn("snmp-server location fixture-room",
-                              responses["diff_changed"]["structuredContent"]["untrusted_device_output"])
-                previous = self.reference[platform]["replies"]
-                self.baseline_diff(previous, platform)
-                self.assertEqual(set(responses), set(previous))
-                for name, response in responses.items():
-                    with self.subTest(call=name):
-                        tool = {"read": "config_read", "diff": "config_diff", "ssh": "ssh_read"}[name.split("_")[0]]
-                        self.assertIs(previous[name].get("isError"), False, name)
-                        modes = response["structuredContent"]["security_modes"]
-                        self.assertEqual(modes["disclosure"], "standard")
-                        additions = response_additions(tool, previous[name], response, self.declarations, self.successful)
-                        expected = standard_bytes(previous[name], set())
-                        observed = standard_bytes(response, additions)
-                        if expected != observed:
-                            pointers = verify.pointer_diff(json.loads(expected), json.loads(observed))
-                            self.fail(f"{name} bytes differ from 1.0.19 ({pointers})")
-
-    def test_clearing_disclosure_allows_previous_mode_loader(self):
-        platform = "cisco_ios"
-        old, folder = self.candidate(platform, "downgrade")
-        before = self.probe(self.previous, old.parent, "show", platform)
-        self.probe(ROOT, folder, "set-axes", platform)
-        self.assertIn("config_error", self.probe(self.previous, folder, "show", platform))
-        self.probe(ROOT, folder, "clear-axes", platform)
-        restored = self.probe(self.previous, folder, "show", platform)
-        self.assertNotIn("config_error", restored)
-        for key in ("admin_gate", "admin_gate_source", "devices", "admin_gate_accept"):
-            self.assertEqual(restored[key], before[key], key)
-        self.unchanged_state(old, folder)
-
-
-def load_tests(loader, _tests, _pattern):
-    suite = loader.loadTestsFromTestCase(StandardComparison)
-    if PREVIOUS is not None:
-        suite.addTests(loader.loadTestsFromTestCase(UpgradeDisclosure))
-    return suite
+                result = subprocess.run([sys.executable, "-B", str(PROBE), platform, str(ROOT / HELPER / "fixtures/real")],
+                                        env=dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, sources))),
+                                        capture_output=True, timeout=60, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "PASS")
 
 
 if __name__ == "__main__":

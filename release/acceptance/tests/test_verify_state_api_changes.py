@@ -8,19 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from mcp_support import BASE_TOOLS, CATALOG, mcp, tool
+
 VERIFY = Path(__file__).resolve().parents[1] / "verify_state.py"
 TOKEN = "t0ken-" + "q" * 30
 VAULT = "vault-" + "w" * 24
-
-
-def tool(name, props=("target",), description=None):
-    return {"name": name, "description": description or name + " tool",
-            "inputSchema": {"type": "object", "properties": {p: {"type": "string"} for p in props}, "required": ["target"]},
-            "outputSchema": {"type": "object"}}
-
-
-BASE_TOOLS = [tool("helper_status", ()), tool("read_query_catalog", ("offset", "limit")), tool("ssh_read"), tool("target_scope")]
-CATALOG = {"fortios": {"get_status": [], "arp_table": []}, "linux": {"kernel": [], "uptime": []}}
 
 
 def fp(value):
@@ -32,45 +24,6 @@ def fp(value):
 
 def keys(**values):
     return {"/" + k.replace("__", "/"): fp(v) for k, v in values.items()}
-
-
-def reply(content, error=False):
-    return {"jsonrpc": "2.0", "id": 3, "result": {"structuredContent": content, "isError": error}}
-
-
-def pages(catalog, size=2, total=None, sha="a" * 64):
-    rows = [(p, q) for p in sorted(catalog) for q in sorted(catalog[p])]
-    out = []
-    for start in range(0, len(rows), size):
-        part = rows[start:start + size]
-        page = {"ok": True, "queries": {}, "query_metadata": {}, "total": len(rows) if total is None else total,
-                "offset": start, "returned": len(part), "catalog_sha256": sha,
-                "next_offset": start + size if start + size < len(rows) else None}
-        for p, q in part:
-            page["queries"].setdefault(p, {})[q] = catalog[p][q]
-            page["query_metadata"].setdefault(p, {})[q] = {"description": q}
-        out.append({"http": 200, "reply": reply(page)})
-    return out
-
-
-ADC_STATUS = {"device": "upgrade-adc", "run_id": 2, "findings_total": 0, "age_hours": 1.0,
-              "coverage": {"complete": False,
-                           "inherent_gaps": [{"rule_id": "fortiadc.tls.factory-certificate", "reason": "factory-provenance-unproven"}],
-                           "actionable_gaps": [{"rule_id": "fortiadc.lb.pool-no-health-check", "reason": "visibility:networking"}]}}
-
-
-def mcp(tools=None, catalog=None, scope=None, status_error=False, extra="", status=None, **page_args):
-    catalog = CATALOG if catalog is None else catalog
-    first = pages(catalog, 25, **page_args)[0]["reply"]
-    return {"probes": {"no_token": 401, "token": 200, "wrong_token": 401},
-            "calls": {"tools/list": {"http": 200, "reply": {"result": {"tools": copy.deepcopy(tools or BASE_TOOLS)}}},
-                      "audit_status": {"http": 200, "reply": reply({"tenant": "default", "devices": [copy.deepcopy(ADC_STATUS), {"device": "upgrade-fw", "run_id": 1, "findings_total": 1, "age_hours": 1.0}]})},
-                      "admin_status": {"http": 200, "reply": reply({"request_id": "upgrade-check-request", "change_id": "a" * 32, "status": "finished", "result": "confirmed"})},
-                      "helper_status": {"http": 200, "reply": reply(dict({"ok": True, "version": "<v>", "note": extra}, **(status or {})), status_error)},
-                      "target_scope": {"http": 200, "reply": reply(scope or {"target": "linux-a", "egress": "direct", "queries": ["kernel"]})},
-                      "read_query_catalog": {"http": 200, "reply": first},
-                      "read_query_catalog_pages": pages(catalog, **page_args),
-                      "ssh_read_not_enrolled": {"http": 200, "reply": reply({"error": "not enrolled"}, True)}}}
 
 
 def with_tool(name, **changes):
@@ -108,14 +61,15 @@ class ApiChanges(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def run_report(self, from_mcp, to_mcp, changes=None, versions=("1.0.5", "1.0.6"), raw=None, connection=None):
+    def run_report(self, from_mcp, to_mcp, changes=None, versions=("1.0.5", "1.0.6"), raw=None, connection=None, params=None):
         work, out = self.root / "work", self.root / "out"
         work.mkdir(exist_ok=True)
         out.mkdir(exist_ok=True)
         for name, text in zip(("from-connection.txt", "to-connection.txt"), connection or ()):
             (work / name).write_text(text)
-        (work / "params.json").write_text(json.dumps({"FROM_IMAGE": "f", "TO_IMAGE": "t", "FROM_VERSION": "1.0.5",
-                                                      "TO_VERSION": "1.0.6", "SERVER_NAME": "localhost", "PORT": "1", "NONCE": "n"}))
+        (work / "params.json").write_text(json.dumps(dict({"FROM_IMAGE": "f", "TO_IMAGE": "t", "FROM_VERSION": "1.0.5",
+                                                           "TO_VERSION": "1.0.6", "SERVER_NAME": "localhost", "PORT": "1", "NONCE": "n"},
+                                                          **(params or {}))))
         (work / "from-mcp.json").write_text(json.dumps(from_mcp))
         (work / "to-mcp.json").write_text(json.dumps(to_mcp))
         (work / "to-logs.txt").write_text("log\n")
@@ -165,20 +119,20 @@ class ApiChanges(unittest.TestCase):
         self.assertNotIn('"applied"', source)
 
     def test_undeclared_added_tool_fails(self):
-        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]))
+        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_new_read")]))
         self.assertEqual(tools, "FAIL")
-        self.assertIn("undeclared: ['triage_slb added']", detail)
+        self.assertIn("undeclared: ['triage_new_read added']", detail)
 
     def test_declared_added_tool_passes(self):
-        change = [{"tool": "triage_slb", "kind": "added", "reason": "new read-only triage tool"}]
-        (tools, detail), (resp, _) = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), change)
+        change = [{"tool": "triage_new_read", "kind": "added", "reason": "new read-only triage tool"}]
+        (tools, detail), (resp, _) = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_new_read")]), change)
         self.assertEqual((tools, resp), ("OK", "OK"), detail)
 
     def test_stale_added_declaration_fails(self):
-        change = [{"tool": "triage_slb", "kind": "added", "reason": "new read-only triage tool"}]
+        change = [{"tool": "triage_new_read", "kind": "added", "reason": "new read-only triage tool"}]
         (tools, detail), _ = self.results(mcp(), mcp(), change)
         self.assertEqual(tools, "FAIL")
-        self.assertIn("stale declaration: ['triage_slb added']", detail)
+        self.assertIn("stale declaration: ['triage_new_read added']", detail)
 
     def test_removed_tool_always_fails(self):
         for changes in (None, [{"tool": "ssh_read", "kind": "added", "reason": "x"}],
@@ -374,7 +328,7 @@ class ApiChanges(unittest.TestCase):
         self.assertIn("isError: ['helper_status']", detail)
 
     def test_invalid_declarations_fail_both_checks(self):
-        good = {"tool": "triage_slb", "kind": "added", "reason": "new read-only triage tool"}
+        good = {"tool": "triage_new_read", "kind": "added", "reason": "new read-only triage tool"}
         keyed = {"tool": "ssh_read", "kind": "definition", "reason": "x", "added_keys": keys(a=1)}
         cases = {"versions": dict(changes=[good], versions=("1.0.4", "1.0.5")),
                  "kind": dict(changes=[dict(good, kind="renamed")]),
@@ -398,7 +352,7 @@ class ApiChanges(unittest.TestCase):
                  "shape": dict(raw=json.dumps({"from": "1.0.5", "to": "1.0.6", "changes": [good], "extra": 1}))}
         for name, kwargs in cases.items():
             with self.subTest(case=name):
-                (tools, detail), (resp, _) = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), **kwargs)
+                (tools, detail), (resp, _) = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_new_read")]), **kwargs)
                 self.assertEqual((tools, resp), ("FAIL", "FAIL"), detail)
                 self.assertIn("declaration", detail)
 
@@ -407,24 +361,36 @@ class ApiChanges(unittest.TestCase):
                           "source_registrations": {"gateway": "Register role filtering."}})
         (tools, detail), (responses, _) = self.results(mcp(), mcp(), raw=raw)
         self.assertEqual((tools, responses), ("OK", "OK"), detail)
-        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), raw=raw)
+        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_new_read")]), raw=raw)
         self.assertEqual(tools, "FAIL")
-        self.assertIn("triage_slb added", detail)
+        self.assertIn("triage_new_read added", detail)
 
     def test_admin_profiles_document_a_profile_and_excuse_no_served_change(self):
         profiles = {"exos/stpd-vlan-port": {"key": "DOMAIN:VLAN:PORT", "tools": ["admin_preview"]}}
         raw = json.dumps({"from": "1.0.5", "to": "1.0.6", "changes": [], "admin_profiles": profiles})
         (tools, detail), (responses, _) = self.results(mcp(), mcp(), raw=raw)
         self.assertEqual((tools, responses), ("OK", "OK"), detail)
-        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), raw=raw)
+        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_new_read")]), raw=raw)
         self.assertEqual(tools, "FAIL")
-        self.assertIn("triage_slb added", detail)
+        self.assertIn("triage_new_read added", detail)
         for broken in ([], {"exos/stpd-vlan-port": {}}, {"stpd-vlan-port": {"key": "x"}}, {"exos/x": ["key"]}):
             with self.subTest(admin_profiles=broken):
                 raw = json.dumps({"from": "1.0.5", "to": "1.0.6", "changes": [], "admin_profiles": broken})
                 (tools, detail), (responses, _) = self.results(mcp(), mcp(), raw=raw)
                 self.assertEqual((tools, responses), ("FAIL", "FAIL"), detail)
                 self.assertIn("admin_profiles", detail)
+
+    def test_release_declaration_1023_records_the_retired_fortios_reason(self):
+        spec = importlib.util.spec_from_file_location("verify_state_1023", VERIFY)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        path = VERIFY.parent / "api-changes-1.0.22-1.0.23.json"
+        _, problems, info = module.load_api_changes(path, {"FROM_VERSION": "1.0.22", "TO_VERSION": "1.0.23"})
+        self.assertIsNotNone(info)
+        self.assertEqual(problems, [])
+        document = json.loads(path.read_text(encoding="utf-8"))
+        legacy = document["admin_profiles"]["fortios/legacy-plan"]
+        self.assertIn("fortios_legacy_plan_offline", legacy["removed_reason_codes"])
 
     def test_release_declaration_1021_is_valid(self):
         spec = importlib.util.spec_from_file_location("verify_state_1021", VERIFY)

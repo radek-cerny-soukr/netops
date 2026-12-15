@@ -1,10 +1,10 @@
 import contextlib
+import importlib.util
 import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from netops import __version__, cli
 
@@ -20,34 +20,63 @@ HELPER_TOOLS = {
 }
 
 
+# Reviewed image contract. Changes to a server's registry cannot update this list.
+AUDITOR_TOOLS = {
+    "audit_status", "list_rules", "rule_detail", "list_findings", "finding_detail",
+    "compare", "schema_report", "findings_summary",
+}
+ADMIN_TOOLS = {
+    "admin_apply", "admin_status", "admin_preview", "admin_doctor", "admin_schema_apply",
+    "admin_schema_preview", "admin_undo_preview", "admin_undo", "admin_unblock_preview",
+    "admin_unblock", "admin_submit", "admin_poe_status", "admin_fortios_maintenance",
+    "admin_fabric_engine_pair_preview", "admin_fabric_engine_pair_apply",
+}
+CHANGESET_TOOLS = {
+    "admin_changeset_preview",
+    "admin_changeset_apply", "admin_changeset_undo_preview", "admin_changeset_undo",
+}
+
+
 class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        if importlib.util.find_spec("netops_admin") is None:
+            self.skipTest("The image selftest requires the Admin role")
+
     async def manifest(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(await cli.selftest(), 0)
         value = json.loads(output.getvalue())
+        self.check_manifest(value)
+        return value
+
+    def check_manifest(self, value):
+        from netops_admin import changeset
+
         self.assertEqual(value["version"], __version__)
         roles = value["roles"]
+        self.assertIn(value["version"], ("1.0.22", "1.0.23"))
         self.assertEqual(set(roles), {"helper", "auditor", "admin"})
-        self.assertEqual(set(roles["helper"]["names"]), HELPER_TOOLS)
-        from netops_admin import changeset, mcp_server as admin_server
-        admin_names = set(admin_server.TOOL_NAMES)
-        if changeset.implementation() is not None:
-            admin_names.update(changeset.TOOL_NAMES)
-        self.assertEqual(set(roles["admin"]["names"]), admin_names)
-        from netops_auditor import mcp_server as auditor_server
-        self.assertEqual(set(roles["auditor"]["names"]), set(auditor_server.TOOL_NAMES))
-        for role, count in (("helper", 39), ("auditor", 8), ("admin", len(admin_names))):
-            self.assertEqual(roles[role]["tools"], count)
-            self.assertEqual(len(roles[role]["names"]), count)
-            self.assertEqual(len(set(roles[role]["names"])), count)
-        self.assertEqual(sum(role["tools"] for role in roles.values()), 47 + len(admin_names))
-        return value
+        admin = ADMIN_TOOLS if changeset.implementation() is None else ADMIN_TOOLS | CHANGESET_TOOLS
+        for role, expected in (("helper", HELPER_TOOLS), ("auditor", AUDITOR_TOOLS), ("admin", admin)):
+            self.assertEqual(roles[role]["tools"], len(expected))
+            self.assertEqual(len(roles[role]["names"]), len(expected))
+            self.assertEqual(set(roles[role]["names"]), expected)
+
+    async def test_renamed_tool_with_unchanged_count_is_refused(self):
+        for role in ("admin", "auditor"):
+            with self.subTest(role=role):
+                value = await self.manifest()
+                value["roles"][role]["names"][0] = "renamed_tool"
+                with self.assertRaises(AssertionError):
+                    self.check_manifest(value)
 
     async def test_shipped_manifest_matches_documented_helper_tools(self):
         await self.manifest()
 
     async def test_image_selftest_needs_no_instance_state_or_credentials(self):
+        from unittest.mock import patch
+
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
             (state / "gateway").mkdir()

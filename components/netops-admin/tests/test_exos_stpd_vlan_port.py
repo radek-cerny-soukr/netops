@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import api_declarations
 from fastmcp import Client, FastMCP
 
 from netops import gateway, worker
@@ -333,16 +334,63 @@ def test_cli_preview_resolves_the_same_profile(monkeypatch, tmp_path, capsys):
     assert not switch.applied_blocks
 
 
+EXPECTED_TOOLS = ("admin_preview", "admin_apply", "admin_undo_preview", "admin_undo")
+
+
 def test_profile_matches_the_api_change_declaration():
     from netops_admin import exec_exos, profiles
 
     profile = profiles.find_profile("exos", TABLE, "33.7.1.6")
     assert profile.key_pattern.fullmatch(KEY)
     assert TABLE in exec_exos.RUNNING_ONLY
-    # The engine regression image holds no release declarations; the source tree compares them.
-    contract = FIXTURES.parents[4] / "release" / "acceptance" / "api-changes-1.0.20-1.0.21.json"
-    if not contract.is_file():
-        return
-    entry = json.loads(contract.read_text())["admin_profiles"]["exos/stpd-vlan-port"]
-    assert tuple(entry["operations"]) == profile.ops
-    assert set(entry["tools"]) <= set(mcp_server.published_tool_names())
+    # Mandatory: the declarations are part of the image and of the source, an absent one fails.
+    entry = api_declarations.latest_profile_entry("exos/stpd-vlan-port")
+    api_declarations.check_profile_declaration(entry, profile, EXPECTED_TOOLS, mcp_server.published_tool_names())
+
+
+def declared_entry():
+    from netops_admin import profiles
+
+    profile = profiles.find_profile("exos", TABLE, "33.7.1.6")
+    return json.loads(json.dumps(api_declarations.latest_profile_entry("exos/stpd-vlan-port"))), profile
+
+
+def test_declaration_comparison_ignores_key_order():
+    entry, profile = declared_entry()
+    reordered = {key: entry[key] for key in reversed(list(entry))}
+    reordered["operations"] = {op: dict(reversed(list(values.items()))) for op, values in reversed(list(entry["operations"].items()))}
+    reordered["tools"] = list(reversed(entry["tools"]))
+    api_declarations.check_profile_declaration(reordered, profile, EXPECTED_TOOLS, mcp_server.published_tool_names())
+
+
+@pytest.mark.parametrize("damage", ["mode", "value", "operation", "dropped-operation", "empty-tools", "one-tool",
+                                    "foreign-tool", "unpublished-tool"])
+def test_declaration_comparison_fails_on_each_difference(damage):
+    entry, profile = declared_entry()
+    published = mcp_server.published_tool_names()
+    if damage == "mode":
+        entry["operations"]["create"] = {"stp-mode": "dot1d"}
+    elif damage == "value":
+        entry["operations"]["create"]["mode"] = "emistp"
+    elif damage == "operation":
+        entry["operations"]["update"] = {}
+    elif damage == "dropped-operation":
+        del entry["operations"]["delete"]
+    elif damage == "empty-tools":
+        entry["tools"] = []
+    elif damage == "one-tool":
+        entry["tools"] = entry["tools"][:1]
+    elif damage == "foreign-tool":
+        entry["tools"] = entry["tools"] + ["admin_doctor"]
+    else:
+        published = tuple(name for name in published if name != "admin_undo")
+    with pytest.raises(AssertionError):
+        api_declarations.check_profile_declaration(entry, profile, EXPECTED_TOOLS, published)
+
+
+def test_missing_declarations_fail_instead_of_passing(tmp_path):
+    with pytest.raises(AssertionError):
+        api_declarations.latest_profile_entry("exos/stpd-vlan-port", tmp_path)
+    (tmp_path / "api-changes-1.0.1-1.0.2.json").write_text(json.dumps({"to": "1.0.2", "changes": [], "admin_profiles": {}}))
+    with pytest.raises(AssertionError):
+        api_declarations.latest_profile_entry("exos/stpd-vlan-port", tmp_path)

@@ -48,6 +48,18 @@ def main():
         if len(test_layers) <= len(layers) or test_layers[:len(layers)] != layers:
             parser.error('--test-image must start with every layer of --image and add a test layer')
 
+    # Only the suites that mount the local Docker socket need it (and its group); the root suite runs with
+    # --network none and no socket, so it works with a rootless or remote Docker as well.
+    socket_path = Path('/var/run/docker.sock')
+    socket_suites = {'release', 'acceptance', 'sign'}
+    socket_group = None
+    if not args.suite or set(args.suite) & socket_suites:
+        try:
+            socket_group = str(socket_path.stat().st_gid)
+        except OSError as error:
+            parser.error(f'the release, acceptance and sign suites need the local Docker socket '
+                         f'{socket_path}: {error.strerror or error}')
+
     root = Path(__file__).resolve().parents[1]
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -85,6 +97,8 @@ def main():
                           '--entrypoint', 'python', test_image, '-B', '-m', 'unittest',
                           'discover', '-s', '/opt/netops/tests', '-v'])
     for role in ('core', 'helper', 'auditor', 'admin'):
+        if args.suite and 'engine-' + role not in args.suite:
+            continue
         report = output / role
         report.mkdir(mode=0o777)
         report.chmod(0o777)
@@ -92,22 +106,26 @@ def main():
             args.engine_image, '--role', role, '--candidate-commit', args.commit,
             '--candidate-image', args.image, '--output', '/reports/engine-report.json'])
 
-    temporary = output / 'tooling-tmp'
-    temporary.mkdir(mode=0o700)
-    uid = f'{os.getuid()}:{os.getgid()}'
-    tooling = ['docker', 'run', '--rm', '--read-only',
-               '--tmpfs', '/tmp:rw,nosuid,nodev,exec,size=256m,mode=1777', '--user', uid,
-               '--group-add', str(Path('/var/run/docker.sock').stat().st_gid),
-               '--mount', f'type=bind,source={root},target={root},readonly',
-               '--mount', f'type=bind,source={temporary},target={temporary}',
-               '--workdir', str(root), '-e', f'TMPDIR={temporary}', '-e', 'HOME=/tmp',
-               '-e', 'NETOPS_SIGN_TEST_WORKERS=2', '--entrypoint', '/testenv/bin/python']
-    run('root', tooling + ['--network', 'none', args.tooling_image, '-B', '-m',
-                          'unittest', 'discover', '-s', 'tests', '-v'])
-    for name, directory in (('release', 'release/tests'), ('acceptance', 'release/acceptance/tests'),
-                            ('sign', 'release/sign/tests')):
-        # Execute each file as Actions does, avoiding module-name collisions.
-        code = '''import pathlib, subprocess, sys
+    # The tooling parameters (private temporary directory, user) belong to the tooling suites alone: a selection
+    # without them, e.g. --suite unit on a remote Docker context, needs none.
+    if not args.suite or set(args.suite) & {'root', 'release', 'acceptance', 'sign'}:
+        temporary = output / 'tooling-tmp'
+        temporary.mkdir(mode=0o700)
+        uid = f'{os.getuid()}:{os.getgid()}'
+        tooling = ['docker', 'run', '--rm', '--read-only',
+                   '--tmpfs', '/tmp:rw,nosuid,nodev,exec,size=256m,mode=1777', '--user', uid,
+                   '--mount', f'type=bind,source={root},target={root},readonly',
+                   '--mount', f'type=bind,source={temporary},target={temporary}',
+                   '--workdir', str(root), '-e', f'TMPDIR={temporary}', '-e', 'HOME=/tmp',
+                   '-e', 'NETOPS_SIGN_TEST_WORKERS=2', '--entrypoint', '/testenv/bin/python']
+        run('root', tooling + ['--network', 'none', args.tooling_image, '-B', '-m',
+                              'unittest', 'discover', '-s', 'tests', '-v'])
+        for name, directory in (('release', 'release/tests'), ('acceptance', 'release/acceptance/tests'),
+                                ('sign', 'release/sign/tests')):
+            if args.suite and name not in args.suite:
+                continue
+            # Execute each file as Actions does, avoiding module-name collisions.
+            code = '''import pathlib, subprocess, sys
 failed = False
 for test in sorted(pathlib.Path(sys.argv[1]).glob('test_*.py')):
     print('TEST_FILE', test, flush=True)
@@ -115,9 +133,9 @@ for test in sorted(pathlib.Path(sys.argv[1]).glob('test_*.py')):
     failed |= rc != 0
 sys.exit(int(failed))
 '''
-        run(name, tooling + ['--network', 'host', '--mount',
-            'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock',
-            args.tooling_image, '-B', '-c', code, directory])
+            run(name, tooling + ['--group-add', socket_group, '--network', 'host', '--mount',
+                'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock',
+                args.tooling_image, '-B', '-c', code, directory])
     # Existing and unified replays already run within helper. This separate
     # timing makes their contribution visible without excluding them there.
     run('replay', engine + ['--entrypoint', '/testenv/bin/python', args.engine_image,

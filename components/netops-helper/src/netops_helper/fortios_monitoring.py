@@ -765,6 +765,11 @@ def _dhcp_reservations(lines, unparsed):
                 if match[1] in _DHCP_TABLES and match[1] not in server['tables']:
                     server['tables'].add(match[1])
                     table = match[1]
+                elif match[1] in _DHCP_TABLES:
+                    # A repeated projected block is not merged: the server is incomplete.
+                    server['bad'] = True
+                    reject(index)
+                    skip = 1
                 else:
                     skip = 1
             elif match := _DHCP_SET.fullmatch(line):

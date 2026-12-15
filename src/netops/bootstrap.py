@@ -6,9 +6,9 @@ import signal
 import stat
 import subprocess
 import sys
-from .files import PENDING_UPGRADE, RUNTIME, STATE, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS
+from .files import RUNTIME, STATE, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS
 from netops_core.pseudonym import ROOT_BYTES as PSEUDONYM_ROOT_BYTES, ROOT_FILE as PSEUDONYM_ROOT_FILE
-from .auditor_delegation import CONFIG_NAME as AUDITOR_GRANTS, migrate as migrate_auditor_grants
+from .auditor_delegation import CONFIG_NAME as AUDITOR_GRANTS
 from .launcher import stop_requested
 
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -126,7 +126,7 @@ def prepare():
     target_lock_directory(RUNTIME / "target-locks")
 
 def pseudonym_root():
-    """Give a state of a release without it the Helper pseudonym root before any role starts.
+    """Create a missing Helper pseudonym root before any role starts.
 
     The bootstrap writes it as the private file of the Helper (0600, owner helper), as ``init`` does. An
     existing root is kept; when the write fails, the Helper creates the root on first use or uses a key
@@ -142,12 +142,11 @@ def pseudonym_root():
         pass
 
 def serve():
-    from .files import read_private, write_private
-    import json
-    from .state import __version__, admin_devices, auditor_settings, read_state_settings
+    from .state import read_state_settings
+    from .state_key import provide, require
     if stop_requested():
         return
-    read_state_settings(STATE, allow_previous=True)
+    read_state_settings(STATE)
     prepare()
     import fcntl
     from .files import check_regular
@@ -159,42 +158,11 @@ def serve():
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise ValueError("An existing instance is using this state; stop it before starting or upgrading") from None
-    settings = read_state_settings(STATE, allow_previous=True)
-    upgraded_from = None
-    upgrade_resumed = False
-    pending_path = STATE / "gateway" / PENDING_UPGRADE
-    if settings["product_version"] != __version__:
-        from .init import check_start
-        from .certificates import renewal_inputs
-        check_start(settings, STATE)
-        renewal_inputs(settings["server_name"])
-        auditor_settings(STATE / "auditor", read_private)
-        if settings["admin_enabled"]:
-            admin_devices(STATE / "admin", read_private)
-        upgraded_from = settings["product_version"]
-        write_private(pending_path, json.dumps({"from": upgraded_from, "to": __version__}).encode(), UIDS["gateway"], replace=True)
-        settings = dict(settings, product_version=__version__)
-        write_private(STATE / "gateway" / "config.json", json.dumps(settings).encode(), UIDS["gateway"], replace=True)
-    else:
-        try:
-            pending = json.loads(read_private(pending_path, 4096, UIDS["gateway"]))
-        except FileNotFoundError:
-            pending = None
-        if pending is not None:
-            if not isinstance(pending, dict) or pending.get("to") != __version__ or not isinstance(pending.get("from"), str):
-                raise ValueError("Pending upgrade record does not match the state; inspect private state and audit before retrying")
-            upgraded_from = pending["from"]
-            upgrade_resumed = True
-            sys.stderr.write("netops: the converting first start from " + upgraded_from + " stopped before its audit record; this start records the upgrade\n")
-    from .state_key import migrate
-    converted = migrate(STATE)
-    if converted:
-        sys.stderr.write("netops: encrypted the private state files of the previous release with the state key: " + ", ".join(converted) + "\n")
-    migrate_auditor_grants(STATE)
+        raise ValueError("An existing instance is using this state; stop it before starting") from None
+    settings = read_state_settings(STATE)
+    require(STATE)
     pseudonym_root()
     roles = ["helper", "auditor"] + (["admin"] if settings["admin_enabled"] else [])
-    from .state_key import provide
     for role in [*roles, "gateway"]:
         provide(UIDS[role])
     children = []
@@ -216,12 +184,7 @@ def serve():
         role_environment("gateway")
         from .gateway import serve as gateway_serve
         if not stop_requested():
-            if upgraded_from is None:
-                gateway_serve(settings, roles, children)
-            elif upgrade_resumed:
-                gateway_serve(settings, roles, children, upgraded_from=upgraded_from, upgrade_resumed=True)
-            else:
-                gateway_serve(settings, roles, children, upgraded_from=upgraded_from)
+            gateway_serve(settings, roles, children)
     finally:
         for child in children:
             try:

@@ -16,6 +16,12 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 RELEASE = os.path.dirname(HERE)
 FIXTURE = os.path.join(HERE, "fixtures", "release-1.0.13")
+ARCHIVE = os.path.join(HERE, "fixtures", "release-1.0.22")
+with open(os.path.join(ARCHIVE, "netops-1.0.22-manifest.json"), encoding="utf-8") as stream:
+    published = json.load(stream)
+FROM_VERSION = published["version"]
+FROM_COMMIT = published["source"]["commit"]
+FROM_IMAGE = published["image"]["name"] + "@" + published["image"]["index_digest"]
 VERSION = "1.0.13"
 COMMIT = "fa791af30eae5dd732cb26f54139f5e69499d3b7"
 INDEX = "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
@@ -28,6 +34,26 @@ BUNDLE = SUMS + ".sigstore.json"
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+# Synthetic transfer transcript shared by both signing gates.
+STEPS = "source export import start1 enroll roles restore start2 artifacts cleanup".split()
+PROTOCOLS = "source-instance target-instance start1 start2 steps results".split()
+RUN = "1234567890abcdef" * 2
+TARGETS = "4" * 64
+
+
+def transfer(commit, index):
+    def record(kind, name):
+        log = f"{kind} {name} {RUN} {TARGETS}\ncompleted"
+        return dict(check=name, status="PASS", rc=0, log=log, log_sha256=sha256(log.encode()))
+    checks = [record("step", name) for name in STEPS]
+    protocols = [record("protocol", name) for name in PROTOCOLS]
+    fields = [FROM_VERSION, FROM_COMMIT, FROM_IMAGE, "1.0.23", commit, index, RUN, TARGETS]
+    digest = sha256("\n".join(fields + [c["log_sha256"] for c in checks + protocols]).encode())
+    return dict(schema="netops-acceptance-transfer/1", version="1.0.23", from_version=FROM_VERSION, from_commit=FROM_COMMIT,
+                from_image=FROM_IMAGE, run_id=RUN, targets_sha256=TARGETS, protocol_sha256=digest, rehearsal=False,
+                overall="PASS", checks=checks, protocols=protocols)
 
 
 def blind_install(os_name, arch, **changes):
@@ -46,7 +72,7 @@ def blind_install(os_name, arch, **changes):
         "compose": {"state": "running", "health": "healthy"},
         "healthz": {"http_code": 200, "body": {"status": "ok", "version": VERSION, "roles": {"admin": "running"}}},
         "digest_check": {"method": "manifest-descriptor", "expected": PLATFORMS[arch], "running": PLATFORMS[arch], "result": "MATCH"},
-        "selftest": {"status": "PASS", "passed": 50, "failed": 0, "tools_listed": 50, "tools_expected": 50},
+        "selftest": {"status": "PASS", "passed": 4, "failed": 0, "tools_listed": 66, "tools_expected": 66},
     })
     for path, value in changes.items():
         keys = path.split("__")
@@ -58,6 +84,32 @@ def blind_install(os_name, arch, **changes):
         else:
             target[keys[-1]] = value
     return report
+
+
+# Common verdicts for the role, an Admin shard and the input to the merger.
+COUNT_CASES = (
+    ({}, True), ({"xfailed": 0}, True), ({"xfailed": 1}, False), ({"xfailed": None}, False),
+    ({"skipped": None}, False), ({"error": False}, False), ({"unknown": 0}, False),
+    ({"xpassed": 1}, False),
+)
+
+
+def install_cases(version, digest):
+    for changes, rc in (({}, 0), ({"overall": "FAIL", "step6__rc": 1}, 1),
+                        ({"selftest__passed": 1}, 0 if version == "1.0.13" else 1),
+                        ({"selftest__tools_expected": 0, "selftest__tools_listed": 0}, 1)):
+        report = blind_install("Debian GNU/Linux", "amd64", version=version, healthz__body__version=version,
+                               digest_check__expected=digest, digest_check__running=digest, **changes)
+        yield str(changes), report, rc
+    for value in (1, None, False, DELETE):
+        report = blind_install("Debian GNU/Linux", "amd64", version=version, healthz__body__version=version,
+                               digest_check__expected=digest, digest_check__running=digest, selftest=DELETE)
+        audit = next(c for c in report["checks"] if c["check"] == "audit-without-token")
+        if value is DELETE:
+            del audit["rc"]
+        else:
+            audit["rc"] = value
+        yield "audit rc missing" if value is DELETE else f"audit rc {value}", report, 1
 
 
 def probe(arch, **changes):

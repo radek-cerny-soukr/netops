@@ -1,8 +1,9 @@
 # Transfer NetOps settings to a new instance
 
-**NetOps 1.0.22 is the bridge release.** It writes and imports schema 1.
-The release requirements for 1.0.23 and 1.0.24 include importing schema 1.
-Keep your verified release files and use a target at least as new as the exporter.
+**NetOps 1.0.22 is the bridge release.** It writes the schema 1 export that
+NetOps 1.0.23 imports. NetOps 1.0.23 accepts existing state only through this
+transfer and refuses earlier state volumes. Keep your verified release files
+for both versions and use a target at least as new as the exporter.
 
 The export carries the server name and port, audit settings, instance CA
 (including any retired CAs), access tokens, delegation grants and the role
@@ -22,22 +23,22 @@ two files separate and use different transfer channels or media.
 ## Prepare and stop the source
 
 1. Back up the state volume and keep a separate backup of its key directory
-   if present. Choose the procedure for your source version.
+   if present. Export from NetOps 1.0.22 only.
 
-   - **1.0.20 or earlier** — [Install 1.0.22 from scratch](quickstart-1.0.md)
-     and configure it from your original inputs. There is no supported upgrade.
-   - **1.0.21** — Follow the [quickstart upgrade procedure](quickstart-1.0.md#upgrade-from-the-previous-release).
-     First start converts a restored copy in place in a new project with the
-     new Compose file and an empty `netops-key/`. Keep the original for rollback.
-   - **1.0.22 onward** — Use export and import for transfers to later releases.
-     Follow the import instructions for the target release.
+   - **1.0.20 or earlier** — First configure a clean 1.0.22 instance from your
+     original inputs. There is no supported upgrade path.
+   - **1.0.21** — Start a restored copy with 1.0.22 using its release
+     instructions and export from that copy. Keep the original volume.
+   - **1.0.22** — Export from the stopped instance as described below.
 
-2. The commands below assume a 1.0.22 source and target. Start the source
+2. The export commands below run on the 1.0.22 source and the import commands on
+   the 1.0.23 target. Start the source
    with `docker compose up -d --wait` if needed. Back up `netops-key/` separately.
    Record the output of `docker compose exec netops netops mode show` and, if
    Admin is configured, `docker compose exec netops netops admin approval-mode`.
 3. Finish all Admin operations, wait for safeguards to clear and resolve every
-   device block. Review [Admin recovery and enrollment](admin-configuration.md)
+   device block, including operations in the `unknown` and `revert-failed`
+   states. Review [Admin recovery and enrollment](admin-configuration.md)
    before using `admin recover` or `admin unblock`. Check that the audit
    receiver has received any queued records.
 4. In the source directory, stop NetOps and check readiness. Use the original
@@ -96,7 +97,7 @@ transfer. The new instance's `state.key` cannot open these backups.
 
 ## Import before the first start
 
-Prepare a new directory with the verified 1.0.22 `compose.yaml`, pinned image
+Prepare a new directory with the verified 1.0.23 `compose.yaml`, pinned image
 and private `.env` as in the [quickstart](quickstart-1.0.md). Match the source
 server name and external port. Import preserves both. Make any supported
 configuration changes separately after the transfer.
@@ -132,6 +133,13 @@ docker compose -p netops-new run --rm -T \
   --source-key /run/netops-source-key/state.key < netops.export
 ```
 
+The export carries configuration and access credentials, including the
+instance CA with its key, access tokens and Auditor delegations. It does not
+carry snapshots, findings history, undo of earlier changes, the gateway audit
+or the Admin journal. Configuration backups and their keys are not part of the
+export. Transfer older backups separately from the instance export. Keep each
+backup key separate from the archives it protects.
+
 Save the list of Admin devices awaiting enrollment. Import seals the private
 data with the target's own key. If interrupted during initialization, keep
 the source and export intact. Retry in a fresh project with an empty volume
@@ -154,7 +162,8 @@ docker compose -p netops-new up -d --wait &&
 docker compose -p netops-new ps
 ```
 
-Back up the new `netops-key/` separately from the new volume. Verify client
+Back up the new `netops-key/` separately from the new volume. After the first
+start, check the target version in the `instance_start` audit record. Verify client
 access and audit delivery. **Return to the old instance only before the first
 change on the new one.** Stop the target before restarting the source.
 The new instance cannot undo changes made by the old instance.
@@ -185,8 +194,10 @@ The new instance cannot undo changes made by the old instance.
 **Keep the old state volume for the full retention period of the gateway
 audit (`gateway/audit/`) and the Admin journal (`admin/operations.jsonl` and
 `admin/changes/`).** Import does not copy these records. Deleting the volume
-destroys its copies. Keep the original key directory secure and separate for
-emergency access to that volume. Do not run `docker compose down -v` on the
+destroys its copies. With syslog audit, delivered records are no longer in
+`gateway/audit/`: keep the receiver archive for the retention period as well.
+Keep the original key directory secure and separate for emergency access to
+that volume. Do not run `docker compose down -v` on the
 source.
 
 After successful verification, remove the temporary source key copy and the

@@ -15,10 +15,11 @@ from contextlib import contextmanager
 from dataclasses import replace
 from importlib import resources
 
+import netops_admin
 from netops_core import tested
 from netops_core.session import SessionError
 
-from netops_admin import __version__, audit, execute, gate, profiles
+from netops_admin import audit, execute, gate, profiles
 from netops_admin import zoneflex_admin as profile
 from netops_admin import zoneflex_compensation as compensation
 from netops_admin.access import AccessError
@@ -199,7 +200,7 @@ def _prepared(runtime, device, request, *, original=None) -> dict:
     # like every Admin profile: the firmware support of the family (untested until the family is measured)
     support = profiles.firmware_support(profiles.find_profile(profile.PLATFORM, family.table, identity.version),
                                         identity.version)
-    return profile.plan(device, request, identity, support, steps, admin_version=__version__,
+    return profile.plan(device, request, identity, support, steps, admin_version=netops_admin.__version__,
                         undo_of=None if original is None else original["change_id"], profile_text=text)
 
 

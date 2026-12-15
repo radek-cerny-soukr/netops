@@ -38,11 +38,6 @@ def _purpose(name):
     return "owner-token" if name == OWNER_FILE else "read-token"
 
 
-def legacy(raw):
-    """True for the plain token file of NetOps 1.0.21 and earlier."""
-    return not raw.startswith(b"{")
-
-
 def _hash(salt, value):
     return hashlib.sha256(salt + value.encode("ascii")).hexdigest()
 
@@ -80,8 +75,6 @@ def load(state, name):
         raw = read_private(state / "gateway" / name, RECORD_MAX, UIDS["gateway"])
     except FileNotFoundError:
         return None
-    if legacy(raw):
-        raise ValueError("Token file is not a NetOps 1.0.22 record; start NetOps to convert it")
     return parse(raw)
 
 
@@ -102,9 +95,6 @@ def reveal(state, name):
     from .state_key import TOKEN_PURPOSE, key
 
     raw = read_private(state / "gateway" / name, RECORD_MAX, UIDS["gateway"])
-    if legacy(raw):
-        # State of the previous release before its converting first start.
-        return raw.decode("ascii").strip()
     document = parse(raw)
     value = state_seal.unseal(base64.b64decode(document["sealed"], validate=True), key(TOKEN_PURPOSE),
                               _purpose(name)).decode("ascii")

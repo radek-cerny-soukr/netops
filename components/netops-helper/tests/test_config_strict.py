@@ -23,7 +23,7 @@ from netops_helper import config_cisco_projection, config_visibility, configurat
 import test_config_diff_ios_family as family
 from test_config_backup import CAPTURES, archive_paths, backup, call, capture_specs, restart, small_store  # noqa: F401
 from test_config_backup import env  # noqa: F401
-from test_config_fortios_policy_upgrade import install as install_1_0_17
+from test_config_fortios_policy_upgrade import assert_history_refused, install as install_1_0_17
 from test_config_fortios_values_upgrade import install as install_1_0_18
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec  # noqa: F401
@@ -148,6 +148,11 @@ def test_retained_read_pages_in_both_modes(env, fortigate, archive_paths, monkey
     configuration._STRICT_VIEWS.clear()
     env["bridge"] = restart(monkeypatch)
     calls = len(env["wire"].calls)
+    if release != "1.0.19":
+        for mode in (STANDARD, STRICT):
+            assert_history_refused(_in(mode, read, env, snapshot_id=identity))
+        assert path.read_bytes() == original and len(env["wire"].calls) == calls
+        return
     standard, standard_text = _pages(env, STANDARD, limit=256, snapshot_id=identity)
     strict, strict_text = _pages(env, STRICT, limit=256, snapshot_id=identity)
     assert len(env["wire"].calls) == calls
@@ -156,27 +161,18 @@ def test_retained_read_pages_in_both_modes(env, fortigate, archive_paths, monkey
     assert loaded.historical and loaded.disclosure_at_capture == disclosure.STANDARD
     assert standard["next_offset"] is not None and strict["next_offset"] is not None
     assert "strict_layer" not in standard and strict["strict_layer"] == disclosure_strict.strict_layer()
-    assert standard["redaction_version"] == strict["redaction_version"] == (1 if version_one else 2)
-
-    if release == "1.0.18":
-        assert standard_text != record["text"] and "<REDACTED:credential#" in standard_text
-    else:
-        assert standard_text == record["text"] and standard["content_sha256"] == record["content_sha256"]
+    assert standard["redaction_version"] == strict["redaction_version"] == 2
+    assert standard_text == record["text"] and standard["content_sha256"] == record["content_sha256"]
     expected = disclosure_strict.assert_projection("fortios", "config", standard_text,
                                                    meta=_meta(loaded, loaded.origin))
     assert expected.refused is None and strict_text == expected.text
     disclosure_strict.assert_subset(standard_text, strict_text, expected, platform="fortios")
 
-    if release == "v1":
-        assert strict_text == standard_text
-    else:
-        if release == "v1-with-placeholder":
-            assert strict_text == standard_text.replace(masked_field, prefix + markers.FORTI_UNCLASSIFIED, 1)
-        assert strict_text != standard_text and strict["content_sha256"] != standard["content_sha256"]
-        for mode, other in ((STANDARD, strict), (STRICT, standard)):
-            reply = _in(mode, read, env, snapshot_id=identity, offset=other["next_offset"], limit=256,
-                        content_sha256=other["content_sha256"])
-            assert reply["isError"]
+    assert strict_text != standard_text and strict["content_sha256"] != standard["content_sha256"]
+    for mode, other in ((STANDARD, strict), (STRICT, standard)):
+        reply = _in(mode, read, env, snapshot_id=identity, offset=other["next_offset"], limit=256,
+                    content_sha256=other["content_sha256"])
+        assert reply["isError"]
 
 
 @pytest.mark.parametrize("env", PLATFORMS, indirect=True)
@@ -400,10 +396,19 @@ def test_baseline_of_strict_backup_keeps_its_projection_after_restart(env, forti
     baselines = tmp_path / "baselines"
     monkeypatch.setenv("NETOPS_CONFIG_BASELINE_DIR", str(baselines))
     if legacy:
-        identities, _ = install_1_0_17("tlvs", archive_paths, baselines)
+        identities, installed = install_1_0_17("tlvs", archive_paths, baselines)
         identity = identities["backup"]
-    else:
-        identity = _in(STRICT, backup, env)["snapshot_id"]
+        path, = archive_paths[0].glob(f"*/{identity}-*.json")
+        record = json.loads(installed[path])
+        assert record["content_sha256"] == _sha(record["text"])
+        view = disclosure_strict.assert_projection("fortios", "config", record["text"],
+                                                   meta={"firmware": record["firmware"], "origin": "backup"})
+        assert view.refused is None
+        assert_history_refused(_in(STRICT, read, env, snapshot_id=identity, approve_baseline=True,
+                                   content_sha256=_sha(view.text)))
+        assert all(path.read_bytes() == data for path, data in installed.items())
+        return
+    identity = _in(STRICT, backup, env)["snapshot_id"]
     strict, backup_text = _pages(env, STRICT, snapshot_id=identity)
     assert _pages(env, STRICT)[1] != backup_text
     approved = _ok(_in(STRICT, read, env, snapshot_id=identity, content_sha256=strict["content_sha256"],
@@ -421,11 +426,8 @@ def test_baseline_of_strict_backup_keeps_its_projection_after_restart(env, forti
     env["bridge"] = restart(monkeypatch)
     fresh, _ = _pages(env, STANDARD)
     reply = _in(STANDARD, call, env, "config_diff", base_snapshot="baseline", other_snapshot=fresh["snapshot_id"])
-    if legacy:
-        assert reply["isError"] and reply["structuredContent"]["error_code"] == "redaction_version_changed"
-    else:
-        diff = _ok(reply)
-        assert diff["identical"] is True and diff["baseline_snapshot"] == identity
+    diff = _ok(reply)
+    assert diff["identical"] is True and diff["baseline_snapshot"] == identity
     restored, restored_text = _pages(env, STRICT, snapshot_id=identity)
     assert restored["content_sha256"] == approved["baseline_sha256"] and restored_text == backup_text
 

@@ -8,11 +8,34 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from upgrade_1_0_20_support import bounce, fortios_runtime, preview_and_apply, run_cli, scoped_switch, undo
 
 from netops_admin import readiness
 
 PROBE = "192.0.2.254/32"
+
+
+def read_audit(path):
+    """Every line of the audit file as JSON, whatever the spacing of the writer; a damaged line fails here."""
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def check_notification_results(events, expected):
+    """Match the events to the operations by change ID: expected is [(change_id, op, result)], one each.
+
+    A set of notification values cannot tell one valid record from several: every operation needs its own start
+    (op) and exactly one result carrying notification not-required; a missing or duplicate record fails."""
+    assert expected and len({change for change, _, _ in expected}) == len(expected)
+    results = [event for event in events if event["event"] == "result"]
+    assert sorted(event["change_id"] for event in results) == sorted(change for change, _, _ in expected), results
+    for change, op, result in expected:
+        starts = [event for event in events if event["event"] == "start" and event["change_id"] == change]
+        assert [event["op"] for event in starts] == [op], (change, starts)
+        (final,) = [event for event in results if event["change_id"] == change]
+        assert (final["result"], final["status"], final["notification"]) == (result, "finished", "not-required"), final
 
 
 def test_a_clean_installation_without_notify_enrolls_writes_and_undoes(tmp_path, monkeypatch, capsys):
@@ -36,8 +59,12 @@ def test_a_clean_installation_without_notify_enrolls_writes_and_undoes(tmp_path,
     code, returned = undo(monkeypatch, capsys, runtime, applied["change_id"])
     assert code == 0 and returned["result"] == "confirmed" and returned["notification"] == "not-required"
     assert device.snapshot() == before
-    results = [json.loads(line) for line in open(runtime.config.audit_file) if '"event":"result"' in line]
-    assert {event["notification"] for event in results} == {"not-required"}
+    # Enrollment (create of the enrollment object, reverted), the change (create) and its undo (delete): one record each.
+    check_notification_results(read_audit(runtime.config.audit_file), [
+        (enrolled["change_id"], "create", "reverted"),
+        (applied["change_id"], "create", "confirmed"),
+        (returned["change_id"], "delete", "confirmed"),
+    ])
 
 
 def test_a_clean_scoped_enrollment_without_notify_serves_a_port_bounce(tmp_path, monkeypatch, capsys):
@@ -59,3 +86,51 @@ def test_a_configured_channel_still_delivers_before_the_probe(tmp_path, monkeypa
     assert code != 0 and refused["result"] == "rejected" and refused["reason_codes"] == ["notification_unavailable"]
     assert sent == ["enrollment-preflight", "rejected"] and device.applied_blocks == []
     assert runtime.store.enrollment("lab") is None
+
+
+EXPECTED = [("c1", "create", "reverted"), ("c2", "create", "confirmed"), ("c3", "delete", "confirmed")]
+
+
+def audit_events():
+    events = []
+    for change, op, result in EXPECTED:
+        events.append({"event": "start", "change_id": change, "op": op})
+        events.append({"event": "step", "change_id": change, "step": "change_start"})
+        events.append({"event": "result", "change_id": change, "result": result, "status": "finished",
+                       "notification": "not-required"})
+    return events
+
+
+def test_the_notification_check_reads_json_and_matches_each_operation(tmp_path):
+    events = audit_events()
+    check_notification_results(events, EXPECTED)
+    for separators in ((",", ":"), (", ", ": "), (",  ", " :  ")):
+        path = tmp_path / ("audit%d.jsonl" % len(separators[0]))
+        path.write_text("\n".join(json.dumps(event, separators=separators) for event in events) + "\n")
+        check_notification_results(read_audit(path), EXPECTED)
+
+
+def test_the_notification_check_fails_for_a_missing_duplicate_or_wrong_record():
+    def without(kind, change):
+        return [event for event in audit_events() if (event["event"], event["change_id"]) != (kind, change)]
+
+    def changed(kind, change, **fields):
+        return [dict(event, **fields) if (event["event"], event["change_id"]) == (kind, change) else event
+                for event in audit_events()]
+
+    first = next(event for event in audit_events() if event["event"] == "result")
+    damaged = {
+        "only one valid record left": [
+            event for event in audit_events() if event["event"] != "result" or event["change_id"] == "c1"],
+        "no record at all": [event for event in audit_events() if event["event"] != "result"],
+        "one record missing": without("result", "c3"),
+        "duplicated record": audit_events() + [dict(first)],
+        "record of another change": audit_events() + [dict(first, change_id="c9")],
+        "missing start": without("start", "c2"),
+        "wrong operation": changed("start", "c3", op="create"),
+        "wrong notification": changed("result", "c2", notification="sent"),
+        "wrong result": changed("result", "c3", result="failed"),
+    }
+    for name, events in damaged.items():
+        with pytest.raises(AssertionError):
+            check_notification_results(events, EXPECTED)

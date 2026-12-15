@@ -4,13 +4,12 @@ The backup and restore run the commands of the quickstart blocks B2 and R2 on a 
 (manifest program, ``tar -C <state> -cpf - .`` and ``tar -C <target> -xpf -`` into an empty target,
 manifest comparison); only the container path ``/var/lib/netops`` is replaced by the test directory.
 The state is created by the real ``init``; pseudonyms are computed by fresh interpreters, as a restarted
-Helper would. A state of the previous release has no root: the real start bootstrap (``bootstrap.serve``)
+Helper would. If a restored state lacks its root, the real start bootstrap (``bootstrap.serve``)
 creates it before any role process starts and before the bootstrap drops its privileges.
 """
 import argparse
 import contextlib
 import io
-import json
 import os
 from pathlib import Path
 import stat
@@ -20,8 +19,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from netops import bootstrap, certificates, gateway, init, state as state_module
-from netops.files import UIDS, write_private
+from netops import bootstrap, certificates, gateway, init
+from netops.files import UIDS
 from netops_core import pseudonym
 import state_key_support
 
@@ -138,7 +137,7 @@ class PseudonymRootBackup(unittest.TestCase):
     def test_state_without_root_creates_it_on_first_use_and_restore_keeps_it(self):
         source = self.initialize("source")
         root = source / "helper" / pseudonym.ROOT_FILE
-        root.unlink()  # state of a release without the root
+        root.unlink()  # simulate a missing root
         first = child_pseudonym(root)
         self.assertEqual(stat.S_IMODE(root.lstat().st_mode), 0o600)
         self.assertEqual(child_pseudonym(root), first)
@@ -186,19 +185,15 @@ class PseudonymRootBackup(unittest.TestCase):
             bootstrap.serve()
         return events, serving
 
-    def test_start_of_a_previous_release_state_without_root_creates_it_before_the_roles(self):
+    def test_start_of_a_restored_state_without_root_creates_it_before_the_roles(self):
         source = self.initialize("source")
         root_name = Path("helper") / pseudonym.ROOT_FILE
-        (source / root_name).unlink()  # the previous release has no root
-        config = source / "gateway" / "config.json"
-        previous = state_module.STATE_PREDECESSORS[state_module.__version__]
-        settings = json.loads(config.read_bytes())
-        write_private(config, json.dumps(dict(settings, product_version=previous)).encode(), UIDS["gateway"], replace=True)
+        (source / root_name).unlink()
         restored = self.backup_and_restore(source)
         root = restored / root_name
         self.assertFalse(os.path.lexists(root))
         events, serving = self.start(restored)
-        self.assertEqual(serving.call_args.kwargs, {"upgraded_from": previous})
+        self.assertEqual(serving.call_args.kwargs, {})
         # Created by the bootstrap before the Helper and the other roles start and before demote.
         self.assertEqual(events, [("spawn helper", True), ("spawn auditor", True), ("spawn admin", True), ("demote", True)])
         info = root.lstat()

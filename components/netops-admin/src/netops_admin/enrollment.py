@@ -9,7 +9,7 @@ import secrets
 from dataclasses import asdict
 from importlib import resources
 
-from netops_admin import admin_accounts, audit, cisco_accounts, engine, enrollment_1_0_20
+from netops_admin import admin_accounts, audit, cisco_accounts, engine
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
@@ -77,20 +77,7 @@ def _bound_profiles(manifest):
             if not name.startswith(("fabric-engine-", "ruckus-zoneflex-"))}
 
 
-def transferable_profiles():
-    """The 1.0.20 profile manifest when an enrollment it bound may be transferred, otherwise None.
-
-    The profile files bound by an enrollment must equal the 1.0.20 manifest with exactly the changes this release
-    declares (enrollment_1_0_20.PROFILE_CHANGES); any other difference keeps requiring a new enrollment."""
-    frozen = _bound_profiles(enrollment_1_0_20.PROFILES)
-    current = _bound_profiles(profile_manifest())
-    if current == frozen or current != _bound_profiles({**enrollment_1_0_20.PROFILES,
-                                                        **enrollment_1_0_20.PROFILE_CHANGES}):
-        return None
-    return dict(enrollment_1_0_20.PROFILES)
-
-
-def binding(device, accounts, firmware, config, *, legacy_fortios=False, profiles=None):
+def binding(device, accounts, firmware, config, *, legacy_fortios=False):
     fields = asdict(device)
     # The existing fingerprint already binds this public key.
     fields.pop("host_key", None)
@@ -108,8 +95,7 @@ def binding(device, accounts, firmware, config, *, legacy_fortios=False, profile
     fields.pop("junos_reboot_return_seconds", None)
     fields.pop("eos_boot_wait_seconds", None)
     fields.pop("fabric_engine_isolated", None)
-    manifest = profile_manifest() if profiles is None else profiles
-    profile_hashes = {name: digest for name, digest in _bound_profiles(manifest).items()
+    profile_hashes = {name: digest for name, digest in _bound_profiles(profile_manifest()).items()
                       if (device.platform == "fortios" and not legacy_fortios)
                       or name != "fortios-admin-trusthost.json"}
     value = {"protocol": PROTOCOL, "device": fields, "accounts": admin_accounts.account_hash(accounts), "firmware": firmware,
@@ -120,63 +106,38 @@ def binding(device, accounts, firmware, config, *, legacy_fortios=False, profile
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _matched(runtime, device, accounts, firmware, certificate, profiles):
-    """The accounts an enrollment certificate binds with this profile manifest and whether the binding is the legacy
-    FortiOS one, or None when it binds another device, account set, build, configuration or profile manifest."""
-    if certificate.get("binding") == binding(device, accounts, firmware, runtime.config, profiles=profiles):
-        return accounts, False
+def _matched(runtime, device, accounts, firmware, certificate):
+    """Return whether a matching certificate needs a fingerprint update, or None for a mismatch."""
+    if certificate.get("binding") == binding(device, accounts, firmware, runtime.config):
+        return False
     if device.platform in ("ios", "iosxe", "nxos", "eos"):
         baseline = runtime.store.baseline_document(device.name)
         if baseline and (baseline["accounts"] == accounts
                          or cisco_accounts.transition(runtime, device, baseline, accounts) is not None):
             original = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
-            if certificate.get("binding") == binding(device, original, firmware, runtime.config, profiles=profiles):
-                return original, False
+            if certificate.get("binding") == binding(device, original, firmware, runtime.config):
+                return False
     if isinstance(accounts, admin_accounts.Fingerprints) and "fp_version" not in certificate:
         baseline = runtime.store.baseline_document(device.name)
         if (baseline and admin_accounts.match(baseline, accounts)
                 and device.management_sources is None and device.rescue_admin is None
                 and certificate.get("binding") == binding(device, accounts.legacy, firmware, runtime.config,
-                                                           legacy_fortios=True, profiles=profiles)):
-            return accounts, True
+                                                           legacy_fortios=True)):
+            return True
     return None
 
 
-def _transferred(runtime, device, certificate):
-    runtime.audit.event("administrative", device=device.name, action="enrollment_transferred",
-                        reason_characters=0, change_id=certificate.get("change_id"), once=True)
-
-
 def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof=None):
-    """Refuse unless a valid enrollment covers this device, its accounts, build and configuration.
-
-    An enrollment bound to the 1.0.20 profile manifest is valid when the profile files differ from it only by the
-    declared changes (transferable_profiles) and every other part of the binding is unchanged. A write (migrate)
-    under the device lock then rebinds it to the current profiles and keeps its change ID and completion time."""
+    """Require a self-test bound to the current profiles, device, accounts, build and configuration."""
     certificate = runtime.store.enrollment(device.name)
-    frozen = []
-
-    def transferable():
-        if not frozen:
-            frozen.append(transferable_profiles())
-        return frozen[0]
-
     if certificate and certificate.get("protocol") == PROTOCOL:
-        matched = _matched(runtime, device, accounts, firmware, certificate, None)
-        transferred = matched is None and transferable() is not None
-        if transferred:
-            matched = _matched(runtime, device, accounts, firmware, certificate, transferable())
-        if matched is not None:
-            bound, legacy = matched
-            if migrate and (legacy or transferred):
-                if legacy:
-                    runtime.audit.event("administrative", device=device.name, action="enrollment_migrated",
-                                        reason_characters=0, change_id=certificate.get("change_id"), once=True)
-                if transferred:
-                    _transferred(runtime, device, certificate)
-                rebound = binding(device, accounts if legacy else bound, firmware, runtime.config)
-                runtime.store.save_enrollment(device.name, {**certificate, "binding": rebound,
-                                                           **({"fp_version": 2} if legacy else {})})
+        legacy = _matched(runtime, device, accounts, firmware, certificate)
+        if legacy is not None:
+            if migrate and legacy:
+                runtime.audit.event("administrative", device=device.name, action="enrollment_migrated",
+                                    reason_characters=0, change_id=certificate.get("change_id"), once=True)
+                runtime.store.save_enrollment(device.name, {
+                    **certificate, "binding": binding(device, accounts, firmware, runtime.config), "fp_version": 2})
             return
     if oneshot_proof is not None:
         scoped = runtime.store.enrollment(device.name, oneshot=True)
@@ -184,26 +145,19 @@ def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof
             proof = oneshot_proof()
             if scoped.get("binding") == proof():
                 return
-            # the whole scoped digest must match: identity, both logins, management paths and the inner binding
-            if transferable() is not None and scoped.get("binding") == proof(transferable()):
-                if migrate:
-                    _transferred(runtime, device, scoped)
-                    runtime.store.save_enrollment(device.name, {**scoped, "binding": proof()}, oneshot=True)
-                return
     raise Rejected(["a successful enroll self-test is required for this device, build and configuration"],
                    reason_codes=["enrollment_required"])
 
 
 class OneshotProof:
-    """The verified evidence of a scoped FortiSwitch enrollment; calling it returns the digest of that evidence with the
-    enrollment binding of a profile manifest (the current profile files by default)."""
+    """Bind the verified scope and current enrollment inputs to a single digest."""
 
     def __init__(self, runtime, device, accounts, firmware, evidence):
-        self._binding = lambda profiles: binding(device, accounts, firmware, runtime.config, profiles=profiles)
+        self._binding = binding(device, accounts, firmware, runtime.config)
         self._evidence = evidence
 
-    def __call__(self, profiles=None):
-        payload = [ONESHOT_PROTOCOL, self._binding(profiles), *self._evidence]
+    def __call__(self):
+        payload = [ONESHOT_PROTOCOL, self._binding, *self._evidence]
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 

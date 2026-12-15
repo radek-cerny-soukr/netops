@@ -2,8 +2,6 @@ param(
     [Parameter(Mandatory = $true)][string]$CandidateDir,
     [Parameter(Mandatory = $true)][string]$SourceDir,
     [Parameter(Mandatory = $true)][string]$Cosign,
-    [string]$Identity = "325383355+radek-cerny-soukr@users.noreply.github.com",
-    [string]$Issuer = "https://github.com/login/oauth",
     [string]$Repository = "radek-cerny-soukr/netops",
     [string]$Registry = "https://ghcr.io",
     [switch]$CheckOnly
@@ -14,36 +12,42 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Arches = @("amd64", "arm64")
-$Suites = @("blackbox", "redteam", "failclosed", "syslog", "device", "token-output")
-$RequiredRows = New-Object System.Collections.ArrayList
-foreach ($arch in $Arches) { foreach ($suite in $Suites) { [void]$RequiredRows.Add("actions-$arch-$suite") } }
-# Engine regression rows follow the version of the set (Get-EngineRows): up to 1.0.17 one GitHub Actions report per
-# role and architecture, actions-<arch>-engine-<role>; from 1.0.18 one report per role of the run on the exact
-# candidate image index for amd64 outside GitHub Actions, engine-amd64-<role> (Admin merged from its six shards by
-# release/merge_admin_reports.py).
+$TransferVersion = "1.0.23"
+$FromVersion = "1.0.22"
+$FromCommit = "2256bfc364efd32a8e99df1ed6422cb18dcf36a0"
+$FromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9"
+$TransferRow = "transfer-amd64"
+$TransferSteps = @("source", "export", "import", "start1", "enroll", "roles", "restore", "start2", "artifacts", "cleanup")
+$TransferProtocols = @("source-instance", "target-instance", "start1", "start2", "steps", "results")
 $EngineRoles = @("core", "helper", "auditor", "admin")
-$LocalEngineVersion = [version]"1.0.18"
-$LocalEngineArches = @("amd64")
-$EngineBlockingCounts = @("failed", "error", "skipped", "deselected")
-# The merged Admin report (1.0.18 on) proves the coverage of its shards: admin_shards, one entry per shard 1 to 6 with the
-# identity and the result of the shard. A report of a direct run of the whole Admin role has none and is refused.
+$EngineBlockingCounts = @("failed", "error", "skipped", "deselected", "xfailed")
 $AdminShards = 6
 $AdminShardKeys = @("architecture", "candidate_commit", "candidate_image", "counts", "module_count", "modules_sha256", "shard", "status")
 $RequiredChecks = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
-$MinimumVersion = [version]"1.0.13"
-$BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate", "unauthenticated-401", "mcp-tools-list", "audit-without-token")
-$BlindUpgradeChecks = @("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
-$BlindRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64", "blind-upgrade-amd64")
-$UpgradeRow = "blind-upgrade-amd64"
-$UpgradeFromVersion = "1.0.21"
-$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:8126b4e40d9ca59705b6781f990812f1b824ab4d113df0e49fdebc35d3d8fc21"
-foreach ($row in $BlindRows) {
-    [void]$RequiredRows.Add($row)
-    if ($row -clike "blind-install-*") { $RequiredChecks[$row] = $BlindInstallChecks } else { $RequiredChecks[$row] = $BlindUpgradeChecks }
+$SuiteChecks = [ordered]@{
+    blackbox = @("plain-http-refused", "system-trust-rejects", "hostname-verified", "legacy-tls-refused-TLSv1.1",
+                 "legacy-tls-refused-TLSv1", "auth-no-token", "auth-wrong-token", "auth-empty-token", "auth-token-in-query",
+                 "auth-token-in-query-access_token", "ca-name-constraints", "ca-pathlen-zero", "leaf-certificate", "mcp-initialize-and-list")
+    redteam = @("container-profile", "process-profile", "no-setuid-files", "token-not-leaked", "role-isolation",
+                "audit-redaction-and-escaping", "init-idempotent", "restart-keeps-identity", "token-rotation", "startup-stop")
+    failclosed = @("audit-fail-closed")
+    syslog = @("syslog-untrusted-receiver", "syslog-delivery")
+    device = @("device-configure", "device-read", "device-host-key-pin", "device-query-opt-in", "device-audit", "device-unenroll")
+    "token-output" = @("token-output-bytes")
 }
-[void]$RequiredRows.Add("code-review")
-$ProtocolRows = @("code-review") + $BlindRows
-$OptionalRows = @("codex-cli-e2e")
+$RequiredRows = @()
+foreach ($arch in $Arches) {
+    foreach ($suite in $SuiteChecks.Keys) {
+        $RequiredRows += "actions-$arch-$suite"
+        $RequiredChecks["actions-$arch-$suite"] = $SuiteChecks[$suite]
+    }
+}
+$BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate", "unauthenticated-401", "mcp-tools-list", "audit-without-token")
+$InstallRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64")
+foreach ($row in $InstallRows) { $RequiredChecks[$row] = $BlindInstallChecks }
+$RequiredChecks["code-review"] = @("independent-review-of-diff", "no-critical-or-high-finding")
+$ClientRows = @("codex-cli-e2e", "claude-code-e2e")
+$RequiredRows += $InstallRows + @("code-review") + $ClientRows
 $KnownSeverities = @("Critical", "High", "Medium", "Low", "Negligible", "Unknown")
 $BlockingSeverities = @("High", "Critical")
 $ReportStatuses = @("PASS", "FAIL", "NOT RUN")
@@ -51,8 +55,8 @@ $BuildTimeFormats = [string[]]@("yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:
 
 $script:Rows = New-Object System.Collections.ArrayList
 
-function Add-Row([string]$Area, [string]$Status, [string]$Detail, [bool]$Optional = $false) {
-    [void]$script:Rows.Add([pscustomobject]@{ Area = $Area; Status = $Status; Detail = $Detail; Optional = $Optional })
+function Add-Row([string]$Area, [string]$Status, [string]$Detail) {
+    [void]$script:Rows.Add([pscustomobject]@{ Area = $Area; Status = $Status; Detail = $Detail })
 }
 
 function Get-Sha256Hex([byte[]]$Bytes) {
@@ -188,7 +192,7 @@ function Copy-Snapshot([string]$Dir, [string]$Snapshot) {
         Write-NewFile (Join-Path $Snapshot $entry.Name) $bytes
         $count++
     }
-    Add-Row "snapshot" "PASS" ([string]$count + " files copied once into a private snapshot; all checks and the signature use only the snapshot")
+    Add-Row "snapshot" "PASS" ([string]$count + " files copied once into a private snapshot; all checks use only the snapshot")
     return $true
 }
 
@@ -258,12 +262,11 @@ function Read-Sums([string]$Dir, [string]$SumsPath) {
 }
 
 function Test-SupportedVersion($Version) {
-    $parsed = $null
-    return ($Version -is [string]) -and ($Version -cmatch '^1\.0\.[0-9]+\z') -and [version]::TryParse($Version, [ref]$parsed) -and ($parsed -ge $MinimumVersion)
+    return $Version -is [string] -and @($FromVersion, $TransferVersion) -ccontains $Version
 }
 
 function Get-UnsupportedVersionReason($Version) {
-    return ("this signing tool signs the netops 1.0.x series from " + $MinimumVersion + " on, not " + $Version + "; use the tool from the commit of that release")
+    return "unsupported release; use the verified archive and checker of that release"
 }
 
 # $null when the platform descriptor and its sbom/scan/gate files are complete and each file is in the
@@ -584,16 +587,73 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
     }
 }
 
-# The engine rows that the set of this (supported) version requires, in a fixed order.
-function Get-EngineRows([string]$Version) {
-    $rows = New-Object System.Collections.ArrayList
-    if ([version]$Version -ge $LocalEngineVersion) {
-        foreach ($arch in $LocalEngineArches) { foreach ($role in $EngineRoles) { [void]$rows.Add([pscustomobject]@{ Row = "engine-$arch-$role"; Arch = $arch; Role = $role; Local = $true }) } }
+function Get-TransferProblem($Report, $Acceptance) {
+    $expected = @{
+        schema = "netops-acceptance-transfer/1"
+        from_version = $FromVersion
+        from_commit = $FromCommit
+        from_image = $FromImage
+        version = $TransferVersion
+        overall = "PASS"
     }
-    else {
-        foreach ($arch in $Arches) { foreach ($role in $EngineRoles) { [void]$rows.Add([pscustomobject]@{ Row = "actions-$arch-engine-$role"; Arch = $arch; Role = $role; Local = $false }) } }
+    foreach ($key in $expected.Keys) {
+        $value = Get-ManifestValue $Report @($key)
+        if ($value -isnot [string] -or $value -cne $expected[$key]) { return "invalid transfer field: $key" }
     }
-    return , $rows
+    foreach ($key in @("run_id", "targets_sha256", "protocol_sha256")) {
+        $value = Get-ManifestValue $Report @($key)
+        $pin = Get-ManifestValue $Acceptance @("transfer_$key")
+        $pattern = if ($key -ceq "run_id") { '\A[0-9a-f]{32}\z' } else { '\A[0-9a-f]{64}\z' }
+        if ($value -isnot [string] -or $value -cnotmatch $pattern -or $pin -isnot [string] -or $pin -cne $value) {
+            return "transfer does not match the collected $key"
+        }
+    }
+    # The collector closes this digest after cleanup. Bind each redacted
+    # transcript to its kind, step, run and target set before hashing it.
+    $fields = @($FromVersion, $FromCommit, $FromImage, $TransferVersion, $Report.candidate_commit,
+                $Report.candidate_image, $Report.run_id, $Report.targets_sha256)
+    foreach ($kind in @("step", "protocol")) {
+        if ($kind -ceq "step") { $ids = $TransferSteps; $items = $Report.checks }
+        else { $ids = $TransferProtocols; $items = Get-ManifestValue $Report @("protocols") }
+        if ($items -isnot [array] -or $items.Count -ne $ids.Count) { return "incomplete transfer $kind list" }
+        for ($i = 0; $i -lt $ids.Count; $i++) {
+            $item = $items[$i]
+            $id = $ids[$i]
+            $prefix = "$kind $id $($Report.run_id) $($Report.targets_sha256)`n"
+            if ($item.check -isnot [string] -or $item.check -cne $id -or
+                $item.status -isnot [string] -or $item.status -cne "PASS" -or
+                -not (Test-Count $item.rc) -or $item.rc -ne 0 -or
+                $item.log -isnot [string] -or -not $item.log.StartsWith($prefix, [StringComparison]::Ordinal) -or
+                [string]::IsNullOrWhiteSpace($item.log.Substring($prefix.Length)) -or
+                $item.log_sha256 -isnot [string] -or $item.log_sha256 -cne (Get-Sha256Hex ([Text.Encoding]::UTF8.GetBytes($item.log)))) {
+                return "invalid transfer $kind $id"
+            }
+            $fields += $item.log_sha256
+        }
+    }
+    $digest = Get-Sha256Hex ([Text.Encoding]::UTF8.GetBytes(($fields -join "`n")))
+    if ($digest -cne $Report.protocol_sha256) { return "transfer protocol digest mismatch" }
+    return $null
+}
+
+function Get-InstallProblem($Report) {
+    $audit = $Report.checks | Where-Object { $_.check -ceq "audit-without-token" }
+    $rc = Get-ManifestValue $audit @("rc")
+    if (-not (Test-Count $rc) -or $rc -ne 0) { return "audit-without-token PASS requires audit stats rc 0" }
+    if (Has-Property $Report "selftest") {
+        $test = $Report.selftest
+        foreach ($key in @("passed", "failed", "tools_listed", "tools_expected")) {
+            if (-not (Test-Count (Get-ManifestValue $test @($key)))) { return "invalid selftest counts" }
+        }
+        $admin = Get-ManifestValue $Report @("healthz", "body", "roles", "admin")
+        $tools = if ($admin -is [string] -and $admin -ceq "disabled") { 47 } else { 66 }
+        if ($test.status -isnot [string] -or $test.failed -ne 0 -or $test.tools_listed -ne $test.tools_expected -or
+            -not (($test.status -ceq "PASS" -and $test.passed -eq 4 -and $test.tools_expected -eq $tools) -or
+                  ($test.status -ceq "NOT RUN" -and $test.passed -eq 0 -and $test.tools_expected -eq 0))) {
+            return "selftest did not match the image roles"
+        }
+    }
+    return $null
 }
 
 function Test-Count($Value) {
@@ -612,9 +672,17 @@ function Get-EngineReportProblem($Report, [string]$Arch, [string]$Role) {
     if ($counts -isnot [System.Management.Automation.PSCustomObject]) { return "engine report has no test counts" }
     $passed = Get-ManifestValue $counts @("passed")
     if (-not (Test-Count $passed) -or $passed -le 0) { return "engine report has no passed test" }
-    foreach ($name in $EngineBlockingCounts) {
-        $value = Get-ManifestValue $counts @($name)
-        if ($null -ne $value -and (-not (Test-Count $value) -or $value -ne 0)) { return ("engine report counts " + $name + " tests") }
+    foreach ($property in $counts.PSObject.Properties) {
+        if ($property.Name -ceq "passed") { continue }
+        if ($EngineBlockingCounts -cnotcontains $property.Name -or -not (Test-Count $property.Value) -or $property.Value -ne 0) {
+            return ("engine report counts " + $property.Name + " tests")
+        }
+    }
+    if (Has-Property $Report "summary") {
+        $summary = $Report.summary
+        if ($summary -isnot [System.Management.Automation.PSCustomObject] -or
+            (@($summary.PSObject.Properties.Name) -join ",") -cne "PASS" -or
+            -not (Test-Count $summary.PASS) -or $summary.PASS -ne 1) { return "engine summary contradicts the role check" }
     }
     $skips = Get-ManifestValue $Report @("conditional_skips")
     if ($skips -isnot [array] -or $skips.Count -ne 0) { return "engine report has conditional skips" }
@@ -648,7 +716,7 @@ function Get-AdminShardsProblem($Report, $Passed) {
         $shardPassed = Get-ManifestValue $counts @("passed")
         if (-not (Test-Count $shardPassed) -or $shardPassed -le 0) { return ("engine report Admin shard " + $number + " did not pass every selected test") }
         foreach ($property in $counts.PSObject.Properties) {
-            if (-not (Test-Count $property.Value) -or $property.Value -lt 0 -or ($EngineBlockingCounts -ccontains $property.Name -and $property.Value -ne 0)) { return ("engine report Admin shard " + $number + " did not pass every selected test") }
+            if ($property.Name -cne "passed" -and ($EngineBlockingCounts -cnotcontains $property.Name -or -not (Test-Count $property.Value) -or $property.Value -ne 0)) { return ("engine report Admin shard " + $number + " did not pass every selected test") }
         }
         $total += $shardPassed
     }
@@ -669,20 +737,43 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     if ($acceptance.schema -isnot [string] -or $acceptance.candidate_commit -isnot [string] -or $acceptance.candidate_image -isnot [string] -or $acceptance.schema -cne "netops-acceptance-manifest/1" -or $acceptance.candidate_commit -cne $commit -or $acceptance.candidate_image -cne $index) {
         Add-Row "acceptance" "FAIL" "acceptance manifest is for another candidate or has an unknown schema"; return
     }
+    if ($acceptance.reports -isnot [array]) { Add-Row "acceptance" "FAIL" "reports must be an array"; return }
     $declared = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
-    foreach ($entry in $acceptance.reports) { $declared[$entry.row] = $entry }
-    $engineRows = Get-EngineRows $version
+    foreach ($entry in $acceptance.reports) {
+        if ($entry.row -isnot [string] -or $declared.ContainsKey($entry.row)) {
+            Add-Row "acceptance" "FAIL" "invalid or duplicate acceptance row"; return
+        }
+        $declared.Add($entry.row, $entry)
+    }
+    $migration = $TransferRow
+    if ($version -ceq $FromVersion) {
+        if ($commit -cne $FromCommit -or ("ghcr.io/radek-cerny-soukr/netops@" + $index) -cne $FromImage) {
+            Add-Row "acceptance" "FAIL" "not the published 1.0.22 commit and image"; return
+        }
+        $migration = "blind-upgrade-amd64"
+        $RequiredChecks[$migration] = @("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
+    }
+    elseif ($declared.ContainsKey("blind-upgrade-amd64")) {
+        Add-Row "acceptance" "FAIL" "old upgrade is not valid for transfer-amd64"
+    }
+    # A supplementary Debian installation has the same success conditions.
+    # Probes and client check sets have their own validator in report_gate.py.
+    $additional = @()
+    if ($declared.ContainsKey("blind-install-debian-arm64")) {
+        $additional += "blind-install-debian-arm64"
+        $InstallRows += $additional
+        $RequiredChecks["blind-install-debian-arm64"] = $BlindInstallChecks
+    }
+    $BlindRows = $InstallRows + @($migration)
+    $ProtocolRows = @("code-review") + $BlindRows
     $engines = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
-    foreach ($engine in $engineRows) { $engines[$engine.Row] = $engine }
+    foreach ($role in $EngineRoles) { $engines["engine-amd64-$role"] = $role }
     foreach ($row in @($declared.Keys | Where-Object { $_ -is [string] -and $_ -cmatch '\A(actions-[a-z0-9]+-engine|engine-[a-z0-9]+)-(core|helper|auditor|admin)\z' -and -not $engines.ContainsKey($_) } | Sort-Object)) {
         Add-Row ("acceptance " + $row) "FAIL" ("engine row of another release scheme than netops " + $version)
     }
-    foreach ($row in (@($RequiredRows) + @($engineRows | ForEach-Object { $_.Row }) + $OptionalRows)) {
+    foreach ($row in ($RequiredRows + $additional + @($migration) + @($engines.Keys | Sort-Object))) {
         $label = "acceptance " + $row
-        $optional = $OptionalRows -ccontains $row
-        $prefix = ""
-        if ($optional) { $prefix = "optional, does not block: " }
-        if (-not $declared.ContainsKey($row)) { Add-Row $label "NOT RUN" ($prefix + "no report") $optional; continue }
+        if (-not $declared.ContainsKey($row)) { Add-Row $label "NOT RUN" "no report"; continue }
         $entry = $declared[$row]
         if ($entry.file -cne ("acceptance-" + $row + ".json") -or -not $Listed.ContainsKey($entry.file) -or $Listed[$entry.file] -cne $entry.sha256) {
             Add-Row $label "FAIL" "report file is not the signed one"; continue
@@ -692,10 +783,15 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         if (-not (Has-Property $report "candidate_image") -or $report.candidate_image -isnot [string] -or $report.candidate_image -cne $index) { Add-Row $label "FAIL" "report is not for this image index"; continue }
         if ($BlindRows -ccontains $row -and (-not (Has-Property $report "rehearsal") -or $report.rehearsal -isnot [bool] -or $report.rehearsal)) { Add-Row $label "FAIL" "rehearsal report: rehearsal must be JSON false"; continue }
         if ($BlindRows -ccontains $row -and (-not (Has-Property $report "version") -or $report.version -isnot [string] -or $report.version -cne $version)) { Add-Row $label "FAIL" ("report does not name version " + $version); continue }
-        if ($row -ceq $UpgradeRow -and (-not (Has-Property $report "from_version") -or $report.from_version -isnot [string] -or $report.from_version -cne $UpgradeFromVersion -or -not (Has-Property $report "from_image") -or $report.from_image -isnot [string] -or $report.from_image -cne $UpgradeFromImage)) { Add-Row $label "FAIL" ("upgrade report does not start from NetOps " + $UpgradeFromVersion + " (" + $UpgradeFromImage + ")"); continue }
+        if ($row -ceq "blind-upgrade-amd64" -and
+            ($report.from_version -isnot [string] -or $report.from_version -cne "1.0.21" -or
+             $report.from_image -isnot [string] -or $report.from_image -cne "ghcr.io/radek-cerny-soukr/netops@sha256:8126b4e40d9ca59705b6781f990812f1b824ab4d113df0e49fdebc35d3d8fc21")) {
+            Add-Row $label "FAIL" "wrong upgrade origin in archived 1.0.22"; continue
+        }
+        if ($report.checks -isnot [array]) { Add-Row $label "FAIL" "report checks must be an array"; continue }
         $checks = @($report.checks)
         if ($checks.Count -eq 0) { Add-Row $label "FAIL" "report has no checks"; continue }
-        $unknown = @($checks | Where-Object { $ReportStatuses -cnotcontains $_.status })
+        $unknown = @($checks | Where-Object { $_.status -isnot [string] -or $ReportStatuses -cnotcontains $_.status })
         $failed = @($checks | Where-Object { $_.status -ceq "FAIL" })
         $notRun = @($checks | Where-Object { $_.status -ceq "NOT RUN" })
         $required = @()
@@ -703,19 +799,31 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         $names = @($checks | Where-Object { (Has-Property $_ "check") -and $_.check -is [string] } | ForEach-Object { $_.check })
         $absent = @($required | Where-Object { $name = $_; @($names | Where-Object { $_ -ceq $name }).Count -ne 1 })
         $engineProblem = $null
-        if ($engines.ContainsKey($row) -and $engines[$row].Local) { $engineProblem = Get-EngineReportProblem $report $engines[$row].Arch $engines[$row].Role }
+        if ($engines.ContainsKey($row)) { $engineProblem = Get-EngineReportProblem $report "amd64" $engines[$row] }
+        $overall = Get-ManifestValue $report @("overall")
+        $needsOverall = $ClientRows -ccontains $row -or $InstallRows -ccontains $row -or (Has-Property $report "overall")
         if ($unknown.Count -gt 0) { Add-Row $label "FAIL" ("unknown status " + $unknown[0].status) }
         elseif ($failed.Count -gt 0) { Add-Row $label "FAIL" ([string]$failed.Count + " of " + $checks.Count + " checks failed: " + $failed[0].check) }
         elseif ($absent.Count -gt 0) { Add-Row $label "FAIL" ("required check missing or repeated: " + $absent[0]) }
-        elseif ($BlindRows -ccontains $row -and $checks.Count -ne $required.Count) { Add-Row $label "FAIL" ("blind report must have exactly " + $required.Count + " checks") }
+        elseif ($row -cne $TransferRow -and $BlindRows -ccontains $row -and $checks.Count -ne $required.Count) { Add-Row $label "FAIL" ("blind report must have exactly " + $required.Count + " checks") }
+        elseif ($names.Count -ne $checks.Count -or @($names | Sort-Object -CaseSensitive -Unique).Count -ne $checks.Count) { Add-Row $label "FAIL" "invalid or repeated check name" }
+        elseif ($ClientRows -ccontains $row -and $notRun.Count -gt 0) { Add-Row $label "FAIL" "required client checks not run" }
+        elseif ($needsOverall -and ($overall -isnot [string] -or $overall -cne "PASS")) { Add-Row $label "FAIL" "overall is not PASS" }
+        elseif ((Has-Property $report "status") -and ($report.status -isnot [string] -or $report.status -cne "PASS")) { Add-Row $label "FAIL" "status is not PASS" }
         elseif ($null -ne $engineProblem) { Add-Row $label "FAIL" $engineProblem }
         elseif ($ProtocolRows -ccontains $row -and (-not (Has-Property $report "protocol_sha256") -or $report.protocol_sha256 -isnot [string] -or $report.protocol_sha256 -cnotmatch '^[0-9a-f]{64}\z')) { Add-Row $label "FAIL" "no protocol SHA-256 (protocol_sha256)" }
         elseif ($notRun.Count -gt 0) {
             $why = ""
             if ((Has-Property $notRun[0] "detail") -and $notRun[0].detail -is [string]) { $why = ": " + $notRun[0].detail }
-            Add-Row $label "NOT RUN" ($prefix + [string]$notRun.Count + " of " + $checks.Count + " checks not run" + $why) $optional
+            Add-Row $label "NOT RUN" ([string]$notRun.Count + " of " + $checks.Count + " checks not run" + $why)
         }
-        else { Add-Row $label "PASS" ([string]$checks.Count + " checks") }
+        else {
+            $problem = $null
+            if ($row -ceq $TransferRow) { $problem = Get-TransferProblem $report $acceptance }
+            if ($InstallRows -ccontains $row) { $problem = Get-InstallProblem $report }
+            if ($null -ne $problem) { Add-Row $label "FAIL" $problem }
+            else { Add-Row $label "PASS" ([string]$checks.Count + " checks") }
+        }
     }
 }
 
@@ -775,34 +883,16 @@ try {
 
     $script:Rows | Format-Table Area, Status, Detail -AutoSize -Wrap | Out-String -Width 220 | Write-Host
     $failed = @($script:Rows | Where-Object { $_.Status -ceq "FAIL" -or @("PASS", "NOT RUN") -cnotcontains $_.Status })
-    $notRun = @($script:Rows | Where-Object { $_.Status -ceq "NOT RUN" -and -not $_.Optional })
+    $notRun = @($script:Rows | Where-Object { $_.Status -ceq "NOT RUN" })
     $overall = "PASS"
     if ($failed.Count -gt 0 -or $script:Rows.Count -eq 0) { $overall = "FAIL" } elseif ($notRun.Count -gt 0) { $overall = "NOT RUN" }
     if ($null -eq $sumsPath) { $overall = "FAIL"; Write-Host "OVERALL: FAIL" }
     else { Write-Host ("OVERALL: " + $overall + "   checksum list SHA-256 " + (Get-FileSha256 $sumsPath)) }
     if ($overall -ne "PASS") { Write-Host "Signing refused: every row must be PASS."; exit 1 }
-    if ($CheckOnly) { exit 0 }
-
-    $answer = Read-Host ("Sign " + (Split-Path -Leaf $sumsPath) + " with your GitHub identity now? Type SIGN to continue")
-    if ($answer -cne "SIGN") { Write-Host "Not signed."; exit 1 }
-    $bundle = $sumsPath + ".sigstore.json"
-    $published = Join-Path $OriginalDir (Split-Path -Leaf $bundle)
-    if (Test-Path -LiteralPath $bundle) { Write-Host ("Not signed: " + $published + " already exists. Remove it to sign again."); exit 1 }
-    & $Cosign sign-blob --yes --fulcio-auth-flow=normal --bundle $bundle $sumsPath
-    if ($LASTEXITCODE -ne 0) { Write-Host "cosign sign-blob failed."; exit 1 }
-    & $Cosign verify-blob --bundle $bundle --certificate-identity $Identity --certificate-oidc-issuer $Issuer $sumsPath
-    if ($LASTEXITCODE -ne 0) { Write-Host "Verification of the new signature failed."; exit 1 }
-    $signedSums = Get-FileSha256 $sumsPath
-    $originalSums = Join-Path $OriginalDir (Split-Path -Leaf $sumsPath)
-    if (-not (Test-Path -LiteralPath $originalSums -PathType Leaf) -or (Get-FileSha256 $originalSums) -cne $signedSums) {
-        Write-Host ("Signed the validated snapshot of " + (Split-Path -Leaf $sumsPath) + " (SHA-256 " + $signedSums + "), but " + $originalSums + " no longer matches it. The bundle was not copied to the candidate directory.")
+    if (-not $CheckOnly) {
+        Write-Host "Use -CheckOnly. Only the release workflow signs the checksum list."
         exit 1
     }
-    if (Test-Path -LiteralPath $published) { Write-Host ("Not copied: " + $published + " already exists and was not overwritten."); exit 1 }
-    $bundleBytes = [IO.File]::ReadAllBytes($bundle)
-    Write-NewFile $published $bundleBytes
-    if ((Get-FileSha256 $published) -cne (Get-Sha256Hex $bundleBytes)) { Write-Host ("Copy of the bundle differs from the signed one: " + $published); exit 1 }
-    Write-Host ("Signed and verified the validated snapshot of " + (Split-Path -Leaf $sumsPath) + " (SHA-256 " + $signedSums + "). Bundle: " + $published + "  SHA-256 " + (Get-Sha256Hex $bundleBytes))
     exit 0
 }
 finally { Remove-Item -LiteralPath $Snapshot -Recurse -Force }

@@ -1,24 +1,4 @@
-"""Upgrade from 1.0.18: FortiOS and FortiADC records of the value rules `secret-class-values-2`.
-
-1.0.19 masks the token in the path of an incoming webhook URL, FortiToken activation codes and PagerDuty integration
-keys (docs/security/secret-classes.md). The value rules and the field policy are part of the policy identifier, so the
-identifier of 1.0.18 records differs from the current one. The stored artefacts in fixtures/fortios_values_1_0_18 were
-written by the Helper of 1.0.18 itself (make_fixture.py, PROVENANCE.md): a retained ordinary read, its approved
-baseline and a backup of one configuration per scenario, and the identifiers that 1.0.18 computed. They are installed
-unchanged into the private stores and read by the current bridge, proxy, engine and stores.
-
-A record of 1.0.18 is read through the projection of the current value rules (configuration.project_released,
-docs/security/redaction-versions.md rule 1): it is the record that 1.0.19 writes for the same capture, byte for byte,
-with the placeholders numbered as a capture numbers them. The baseline and the backups of 1.0.18 stay usable, no value
-that 1.0.19 masks reaches an answer, and the files stay as stored.
-
-A full record keeps no digest of a hidden value: configuration.store refuses hidden records for a full profile, the
-stored metadata has a closed set of keys (configuration._capture_metadata) and a comparison with a retained record never
-compares hidden records. The scenario `visible` proves it for an account with full visibility (drift `complete`,
-`identical`, no `secrets_changed`); the scenario `vdom` places the activation codes inside `config vdom` / `edit <vdom>`
-and a webhook inside `config global` (the shape of the multi-VDOM captures in
-fixtures/real/fortinet/fortigate60f_7.6.8_multivdom).
-"""
+"""Only current Fortinet policies may be used for retained reads and archives."""
 import hashlib
 import json
 from pathlib import Path
@@ -27,6 +7,7 @@ import pytest
 
 from netops_helper import config_fortiadc, config_fortios, configuration
 from test_config_diff_ios_family import env  # noqa: F401
+from test_config_fortios_policy_upgrade import assert_baseline_refused, assert_history_refused
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec  # noqa: F401
 from test_config_backup import (archive_paths, backup, call, capture_specs, drift, read, restart,  # noqa: F401
@@ -135,12 +116,6 @@ def recorded():
     return json.loads((FIXTURE / 'identifiers.json').read_text())
 
 
-def project(text, platform='fortios', firmware=FIRMWARE['7.6.8']):
-    """configuration.project_released with the moved fields of the current policy of this firmware."""
-    policy = (config_fortios.policy_for(firmware) if platform == 'fortios' else config_fortiadc.policy_for(firmware))
-    return configuration.project_released(text, platform, empty_public_fields=policy.empty_public_fields)
-
-
 @pytest.fixture
 def baselines(tmp_path, monkeypatch):
     directory = tmp_path / 'baselines'
@@ -174,46 +149,9 @@ def snapshot_text(identity):
     return snapshot.text.page(0, snapshot.text.total)[0]
 
 
-def test_the_released_identifiers_are_those_of_the_1_0_18_policies():
-    identifiers = recorded()
-    for version, firmware in FIRMWARE.items():
-        for origin, backup_policy in (('read', False), ('backup', True)):
-            released = config_fortios.released_identifier(firmware, backup=backup_policy)
-            assert released == identifiers[version][origin]
-            assert released != config_fortios.policy_for(firmware, backup=backup_policy).identifier
-            assert released.startswith('fortios-full-3:')
-
-
-def test_the_released_fortiadc_identifiers_are_those_that_1_0_18_computed():
-    identifiers = recorded()['fortiadc']
-    assert set(identifiers) == {config_fortiadc.SUPPORTED[1]}
-    for firmware in ADC_FIRMWARE:
-        version = config_fortiadc.policy_firmware(firmware)
-        released = config_fortiadc.released_identifier(firmware)
-        assert released == identifiers[version]['archive']
-        assert released != config_fortiadc.policy_for(firmware).identifier and released.startswith('fortiadc-full-3:')
-        # the 1.0.17 identifier that 1.0.18 read is still read
-        assert identifiers[version]['version_1'] in config_fortiadc.readable_identifiers(firmware)
-
-
-@pytest.mark.parametrize('scenario', sorted(SCENARIOS))
-def test_the_projection_is_idempotent_and_keeps_a_record_of_the_current_rules(scenario):
-    for path in sorted(path for path in (FIXTURE / scenario).rglob('*.json') if path.name != 'ids.json'):
-        stored = json.loads(path.read_text())['text']
-        projected, withheld, masks = project(stored)
-        assert (projected == stored) is (masks == 0) is (scenario == 'plain')
-        assert project(projected) == (projected, 0, 0)
-        assert all(value not in projected for value in HIDDEN[scenario])
-        assert all(fact in projected for fact in KEPT[scenario])
-    # an empty value and the placeholders of the current rules stay
-    current = '    set activation-code ""\n    set http-body "{\\"routing_key\\": \\"<REDACTED:credential#2>\\"}"\n'
-    assert project('config user fortitoken\n' + current) == ('config user fortitoken\n' + current, 0, 0)
-
-
 @pytest.mark.parametrize('env', ['fortios'], indirect=True)
 @pytest.mark.parametrize('scenario', sorted(SCENARIOS))
-def test_records_of_1_0_18_are_read_as_the_records_of_the_current_rules(env, archive_paths, baselines, monkeypatch,
-                                                                        scenario):
+def test_old_records_refused_and_current_capture_readable(env, archive_paths, baselines, monkeypatch, scenario):
     ids, installed = install(scenario, archive_paths, baselines)
     assert all(any(value.encode() in data for data in installed.values()) for value in HIDDEN[scenario]
                if value not in (JSON_TOKEN, PASSWORD))
@@ -223,7 +161,7 @@ def test_records_of_1_0_18_are_read_as_the_records_of_the_current_rules(env, arc
     assert ids['read_profile'] == recorded()['7.6.8']['read'] != current_profile
     answers = []
 
-    # a fresh capture of the same configuration: the record that 1.0.19 writes
+    # Capture the same configuration with the current policy.
     current = read(env)
     answers.append(current)
     assert not current['isError'], current
@@ -234,65 +172,21 @@ def test_records_of_1_0_18_are_read_as_the_records_of_the_current_rules(env, arc
     for fact in KEPT[scenario]:
         assert fact in fresh_text
 
-    # the projection of every stored 1.0.18 record is that record, byte for byte, with its counts
-    for path, data in installed.items():
-        stored = json.loads(data)
-        projected, withheld, masks = project(stored['text'])
-        assert projected == fresh_text == fresh_record['text'], path
-        assert stored['redacted_count'] + withheld == fresh_record['redacted_count']
-        assert (stored['metadata']['credential_redactions'] + masks ==
-                fresh_record['metadata']['credential_redactions'])
-        assert {key: value for key, value in stored['metadata'].items() if key != 'credential_redactions'} == {
-            key: value for key, value in fresh_record['metadata'].items() if key != 'credential_redactions'}
-
-    # the stored read and backup are paged as the projected text under the current profile
+    assert all(value not in fresh_text for value in HIDDEN[scenario])
+    assert fresh_record['text'] == fresh_text
     for origin in ('backup', 'read'):
         page = read(env, snapshot_id=ids[origin])
+        assert_history_refused(page)
         answers.append(page)
-        assert not page['isError'], page
-        content = page['structuredContent']
-        assert content['redaction_version'] == 2 and content['redaction_profile'] == current_profile
-        assert content['untrusted_device_output'] == current['untrusted_device_output']
-        assert content['snapshot_sha256'] == current['snapshot_sha256']
-        assert content['redacted_count'] == current['redacted_count']
-
-    # the approved baseline of 1.0.18 is compared with the new capture: the same configuration, no change
-    compared = baseline_diff(env, current['snapshot_id'])
-    answers.append(compared)
-    assert not compared['isError'], compared
-    assert compared['structuredContent']['ok'] and compared['structuredContent']['identical'] is True
-
-    # drift pairs the backup of 1.0.18 with a new backup of the same configuration
-    fresh = backup(env)
-    result = drift(env)
-    answers.extend((fresh, result))
-    assert 'error_code' not in result and 'unreadable' not in result, result
-    assert (result['base_snapshot'], result['other_snapshot']) == (ids['backup'], fresh['snapshot_id']), result
-    # the same configuration: no line differs, both captures under the current policy
-    assert result['untrusted_device_output'] == '' and result['secrets_changed'] == [], result
-    assert result['secrets_changed_count'] == 0 and result['hidden_lines_compared'] is False, result
-    assert result['base_capture']['redaction_profile'] == result['other_capture']['redaction_profile'] == current_profile
-    if scenario == 'visible':
-        # An account with full visibility; the record of 1.0.18 and the new one are complete and identical, and
-        # no digest of a hidden value (webhook token, activation code) reports a changed secret
-        assert all(json.loads(data)['metadata']['configuration_complete'] is True for data in installed.values())
-        assert fresh_record['metadata']['configuration_complete'] is True
-        assert result['status'] == 'complete' and result['identical'] is True and 'reason' not in result, result
-    else:
-        # the fixture account proves no full visibility: drift reports the status incomplete and no `identical`
-        assert result['status'] == 'incomplete' and 'identical' not in result, result
-
-    # no value that 1.0.19 masks reaches an answer, and nothing was rewritten
-    published = json.dumps(answers)
-    assert all(value not in published for value in HIDDEN[scenario])
+    assert_baseline_refused(baseline_diff(env, current['snapshot_id']))
+    env['bridge'] = restart(monkeypatch)
+    assert not read(env, snapshot_id=current['snapshot_id'])['isError']
+    assert all(value not in json.dumps(answers) for value in HIDDEN[scenario])
     assert all(path.read_bytes() == data for path, data in installed.items())
 
 
 @pytest.mark.parametrize('env', ['fortiadc'], indirect=True)
 def test_fortiadc_archives_of_1_0_18(env, archive_paths, monkeypatch):
-    """A FortiADC archive of 1.0.18: the text of a capture as 1.0.18 stored it, under the identifier that 1.0.18
-    computed (identifiers.json). Without a value that 1.0.19 masks it is the current text; with a webhook URL its token
-    is in clear and the archive is read through the projection."""
     import os
 
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -306,7 +200,6 @@ def test_fortiadc_archives_of_1_0_18(env, archive_paths, monkeypatch):
     record = json.loads(AESGCM(key).decrypt(raw[len(magic):len(magic) + 12], raw[len(magic) + 12:], magic))
     firmware = tuple(record['firmware'])
     released = recorded()['fortiadc'][config_fortiadc.policy_firmware(firmware)]['archive']
-    assert config_fortiadc.released_identifier(firmware) == released
     current = config_fortiadc.policy_for(firmware).identifier
     assert record['profile'] == current != released
     shape = configuration._history_shape(configuration._SNAPSHOTS[identity], profile=released)
@@ -323,65 +216,30 @@ def test_fortiadc_archives_of_1_0_18(env, archive_paths, monkeypatch):
         return restart(monkeypatch), path
 
     env['bridge'], _ = install(record['text'])
-    second = read(env)
-    assert not second['isError'], second
-    other = second['structuredContent']['snapshot_id']
-    compared = call(env, 'config_diff', base_snapshot=identity, other_snapshot=other)
-    assert not compared['isError'], compared
-    assert compared['structuredContent']['identical'] is True
-    assert compared['structuredContent']['base_capture']['redaction_profile'] == current
-
-    # the same configuration with a webhook URL: 1.0.18 stored its token in clear
-    url = 'https://' + HOOK_PATH + HOOK_TOKEN
-    head = 'config system global\n'
-    assert record['text'].startswith(head) and env['wire'].config.count('# config system global\n') == 1
-    stored = record['text'].replace(head, head + '    set comments ' + url + '\n', 1)
-    env['wire'].config = env['wire'].config.replace('# config system global\n',
-                                                    '# config system global\n    set comments "%s"\n' % url, 1)
-    env['bridge'], path = install(stored)
-    before = path.read_bytes()
-    third = read(env)
-    assert not third['isError'], third
-    fresh = third['structuredContent']['snapshot_id']
-    fresh_text = snapshot_text(fresh)
-    assert HOOK_PATH + '<REDACTED:credential#' in fresh_text and HOOK_TOKEN not in fresh_text
-    projected, withheld, masks = project(stored, 'fortiadc', firmware)
-    assert projected == fresh_text and (withheld, masks) == (1, 1)
-    assert project(projected, 'fortiadc', firmware) == (projected, 0, 0)
-    compared = call(env, 'config_diff', base_snapshot=identity, other_snapshot=fresh)
-    assert not compared['isError'], compared
-    assert compared['structuredContent']['identical'] is True
-    assert compared['structuredContent']['base_capture']['redaction_profile'] == current
-    assert HOOK_TOKEN not in json.dumps([third, compared])
-    assert path.read_bytes() == before
+    assert_history_refused(read(env, snapshot_id=identity))
+    assert not read(env)['isError']
 
 
-def test_a_capture_refuses_the_policy_of_the_1_0_18_value_rules():
-    """The value rules of 1.0.18 (RELEASED_VALUE_RULES) only name an identifier in the Helper. A capture never
-    accepts a policy of those rules (it would publish webhook path tokens and integration keys); only an explicit
-    request for the public text of 1.0.18 (StreamRedactor(released=True), Admin netops_admin.fortios_redact) does,
-    and that request with no other policy."""
-    import dataclasses
+@pytest.mark.parametrize('env', ['fortiadc'], indirect=True)
+def test_fortiadc_baseline_requires_the_current_policy(env, archive_paths, baselines):
+    from test_config_diff_ios_family import _engine_auth
 
-    current = config_fortios.policy_for(FIRMWARE['7.6.8'])
-    released = dataclasses.replace(current, value_rules=configuration.RELEASED_VALUE_RULES)
-    assert released.identifier != current.identifier
-    raw = SCENARIOS['webhook'] + SCENARIOS['values']
-    for policy, flag in ((released, False), (current, True), (released, 1)):
-        with pytest.raises(ValueError, match='invalid full configuration policy'):
-            configuration.StreamRedactor((), 'all', policy=policy, released=flag)
-    with pytest.raises(ValueError, match='invalid full configuration policy'):
-        configuration.redact(raw, (), 'all', policy=released)
-    # the capture of the current policy masks every value; the explicit request gives the text of 1.0.18
-    text = configuration.redact(raw, (), 'all', policy=current)[0]
-    published = text.page(0, text.total)[0]
-    assert all(value not in published for value in (TOKEN, HOOK_TOKEN, ROUTING_KEY, JSON_TOKEN, PASSWORD))
-    capture = configuration.StreamRedactor((), 'all', policy=released, released=True)
-    try:
-        capture.feed(raw.encode())
-        earlier = capture.finish()[0]
-    finally:
-        capture.close()
-    earlier = earlier.page(0, earlier.total)[0]
-    assert all(value in earlier for value in (TOKEN, HOOK_TOKEN, ROUTING_KEY))
-    assert all(value not in earlier for value in (JSON_TOKEN, PASSWORD))
+    first = read(env)['structuredContent']
+    identity = first['snapshot_id']
+    approved = read(env, snapshot_id=identity, content_sha256=first['content_sha256'], approve_baseline=True)
+    assert approved['structuredContent']['baseline_approved']
+    path, = baselines.glob('*.json')
+    auth = _engine_auth(env)
+    _, current = configuration._decode_saved_snapshot(path, path.stem, auth, 'fortiadc')
+    assert current.profile == first['redaction_profile']
+    version = config_fortiadc.policy_firmware(current.firmware)
+    old = json.loads(path.read_bytes())
+    # Two fields pass the generic firmware check. FortiADC policy_firmware requires the third.
+    path.write_text(json.dumps(dict(old, firmware=old['firmware'][:2])))
+    with pytest.raises(ValueError, match='configuration identity could not be verified'):
+        configuration._decode_saved_snapshot(path, path.stem, auth, 'fortiadc')
+    old['profile'] = recorded()['fortiadc'][version]['archive']
+    assert old['profile'] != current.profile
+    path.write_text(json.dumps(old))
+    with pytest.raises(configuration.HistoryRedactionChanged, match="redaction policy"):
+        configuration._decode_saved_snapshot(path, path.stem, auth, 'fortiadc')

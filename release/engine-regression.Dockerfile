@@ -18,6 +18,7 @@ COPY scripts /repo/scripts
 COPY src /repo/src
 COPY tests /repo/tests
 COPY release/engine_regression.py release/unit_shards.py release/notes-*.md /repo/release/
+COPY release/acceptance/api-changes-*.json /repo/release/acceptance/
 COPY README.md CHANGELOG.md SECURITY.md LICENSE pyproject.toml requirements.lock requirements.in /repo/
 RUN mkdir -p /run/sshd \
     && addgroup -S -g 51999 netops-ssh-test \

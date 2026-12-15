@@ -42,6 +42,8 @@
 !release/engine_regression.py
 !release/unit_shards.py
 !release/notes-*.md
+!release/acceptance/
+!release/acceptance/api-changes-*.json
 **/__pycache__
 **/*.pyc
 **/.pytest_cache

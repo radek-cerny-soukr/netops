@@ -8,7 +8,7 @@ import os
 import sys
 from . import __version__
 from .files import STATE, UIDS, read_private
-from .state import StateCompatibilityError, OperatorAccessError, require_initialized
+from .state import StateCompatibilityError, OperatorAccessError, read_state_settings, require_initialized
 from .diagnostics import RoleConfigurationError, SyslogConfigurationError, operation_message, OPERATION_FAILURE, OPERATION_PERMISSION, OPERATION_SUFFIX, GENERAL_OPERATION_FAILURE, GENERAL_OPERATION_PERMISSION
 
 async def selftest():
@@ -32,6 +32,12 @@ def admin_outcome(payload):
             value = value.get("result")
         return value if isinstance(value, str) else None
     return None
+
+def valid_audit_record(item):
+    # Empty HTTP bodies can produce a null payload. Only the envelope is common to all events.
+    return (isinstance(item, dict) and "payload" in item
+            and all(isinstance(item.get(key), str) and item[key].strip()
+                    for key in ("time", "direction", "correlation")))
 
 def note_pending(chains, item):
     chain = chains.setdefault(item["correlation"], {"request": None, "interrupted": None, "admin": None, "response": False, "withheld": False, "left": False})
@@ -221,20 +227,19 @@ def main(*, container=False):
         if args.command == "token":
             if os.geteuid() != 0:
                 raise OperatorAccessError("Use the image default container user for token display or rotation; remove any --user override")
+            require_initialized(STATE)
+            read_state_settings(STATE)
             if container:
                 from .bootstrap import demote_gateway
                 if args.action in {"show", "rotate"}:
                     from .state_key import provide
                     provide(UIDS["gateway"])
                 demote_gateway()
-            require_initialized(STATE)
             from . import access_tokens
             if args.scope == "read":
                 if args.action == "show":
                     sys.stdout.write(access_tokens.show_read(STATE))
                     return 0
-                from .state import read_state_settings
-                read_state_settings(STATE)
                 if args.action == "rotate":
                     access_tokens.rotate_read(STATE)
                     print("Read token rotated; the previous read token is invalid.")
@@ -246,8 +251,6 @@ def main(*, container=False):
             if args.action == "show":
                 sys.stdout.write(access_tokens.show_owner(STATE))
             else:
-                from .state import read_state_settings
-                read_state_settings(STATE)
                 access_tokens.rotate_owner(STATE)
                 print("Token rotated; existing authorization is invalid.")
             return 0
@@ -325,13 +328,23 @@ def main(*, container=False):
                         except ValueError:
                             problems.append(path.name + " holds a complete record that is not valid JSON and was not shown; keep the segment and inspect it, `audit recover` does not change complete records")
                             continue
+                        if not valid_audit_record(item):
+                            problems.append(path.name + " contains an invalid audit record. Results are incomplete because this record was skipped. Keep the file for inspection. `audit recover` does not change complete records")
+                            continue
                         yield item, len(line) + 1
+
+            def eviction_records(history):
+                for item in history:
+                    if not valid_audit_record(item):
+                        problems.append("Eviction history contains an invalid audit record. Results are incomplete because this record was skipped.")
+                        continue
+                    yield item, 0
 
             evicted, history = eviction_snapshot(directory, UIDS["gateway"])
             segments = sorted(directory.glob("*.jsonl"), key=file_order)
             local = merge(records(path for path in segments if not READ_SEGMENT.fullmatch(path.name)),
                           records(path for path in segments if READ_SEGMENT.fullmatch(path.name)),
-                          ((item, 0) for item in history), key=lambda row: row[0].get("time", ""))
+                          eviction_records(history), key=lambda row: row[0]["time"])
             queue = records(sorted(directory.glob("*.queue"), key=file_order))
             for item, size in chain(local, queue):
                 if args.action == "tail":

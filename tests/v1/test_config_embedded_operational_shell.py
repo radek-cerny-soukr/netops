@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from netops_helper import configuration as c, config_fortios
 
-from test_config_embedded_operational import CHUNKS, FIRMWARES, EmbeddedOperationalCLI
+from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
 
 LIVE_SHELL = (
@@ -46,8 +46,7 @@ UNSUPPORTED = (
 )
 
 
-class EmbeddedOperationalShell(TestCase):
-    render = EmbeddedOperationalCLI.render
+class EmbeddedOperationalShell(RenderMixin, TestCase):
 
     def test_live_shell_and_hasync_are_shown_with_real_arguments(self):
         for firmware in FIRMWARES:

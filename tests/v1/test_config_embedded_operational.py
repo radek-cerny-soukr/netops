@@ -3,22 +3,10 @@ from unittest import TestCase
 
 from netops_helper import configuration as c, config_fortios
 
+from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
-FIRMWARES = (('FortiGate-60F', '7.6.8', '3744'), ('FortiGate-VM64', '8.0.2', '0251'))
-CHUNKS = (1, 7, 65536)
-class EmbeddedOperationalCLI(TestCase):
-    def render(self, script, chunk=7, firmware=FIRMWARES[0], forbidden=()):
-        raw = 'config system auto-script\nedit diagnostic\nset script ' + shlex.quote(script) + '\nnext\nend\n'
-        stream = c.StreamRedactor(forbidden, 'all', policy=config_fortios.policy_for(firmware))
-        try:
-            data = raw.encode()
-            for index in range(0, len(data), chunk):
-                stream.feed(data[index:index + chunk])
-            content, hidden, count = stream.finish()
-            return content.page(0, content.total)[0], stream.summary()
-        finally:
-            stream.close()
 
+class EmbeddedOperationalCLI(RenderMixin, TestCase):
     def test_operational_script_is_also_shown_in_automation_action(self):
         raw = ('config system automation-action\nedit run-diag\nset action-type cli-script\n'
                'set script ' + shlex.quote(CODEX_PAYLOAD) + '\nnext\nend\n')
@@ -109,9 +97,7 @@ CODEX_PAYLOAD = (
     'diag sys process pidof sshd\n')
 
 
-class EmbeddedOperationalPayloadAndTopLevel(TestCase):
-    render = EmbeddedOperationalCLI.render
-
+class EmbeddedOperationalPayloadAndTopLevel(RenderMixin, TestCase):
     def test_pure_operational_payload_is_shown_with_real_arguments(self):
         for firmware in FIRMWARES:
             for chunk in CHUNKS:

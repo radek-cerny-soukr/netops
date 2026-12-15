@@ -1,12 +1,14 @@
 import asyncio
 from collections import defaultdict
 import contextvars
+import contextlib
 from contextlib import nullcontext
 import importlib
 import json
 import os
 import sys
 import threading
+import time
 import uuid
 from . import __version__
 from .files import MAX_MESSAGE, RUNTIME, STATE, TARGET_LOCK_DIR, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS, read_private
@@ -21,6 +23,51 @@ PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "tr
 # request: the multi-target reads (netops_helper.registry.MULTI_TARGET) and the device-wide configuration backup.
 OWNED_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
 CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
+# Helper waits at most 45 seconds for the shared slot, or less if timeout_seconds is shorter.
+# A request whose wait expires is refused with ROLE_BUSY and never runs.
+# The worker subtracts the wait only from an integer overview_plan.remaining_ms.
+QUEUE_WAIT_SECONDS = 45
+ROLE_BUSY = "Role is busy; the request waited too long for capacity and was not executed; retry later"
+
+class _Dropped(Exception):
+    """The queued request is not run: its wait ran out (refused) or the gateway closed the connection (not refused)."""
+    def __init__(self, refused):
+        super().__init__()
+        self.refused = refused
+
+def _queue_wait(message):
+    arguments = message.get("arguments") if message.get("action") == "call" else None
+    limit = arguments.get("timeout_seconds") if isinstance(arguments, dict) else None
+    if type(limit) in (int, float) and 0 < limit < QUEUE_WAIT_SECONDS:
+        return limit
+    return QUEUE_WAIT_SECONDS
+
+@contextlib.asynccontextmanager
+async def _slot(lock, reader, wait):
+    """Hold lock for the body after waiting at most wait seconds; a closed gateway connection ends the wait too."""
+    waiting = asyncio.create_task(lock.acquire())
+    disconnect = asyncio.create_task(reader.read(1))
+    def held():
+        # a cancelled acquire never holds the lock
+        return waiting.done() and not waiting.cancelled() and waiting.exception() is None
+    # one protected block: whatever ends the wait or the body (a cancelled handler too), a held lock is released
+    try:
+        try:
+            await asyncio.wait((waiting, disconnect), timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (waiting, disconnect):
+                task.cancel()
+            await asyncio.gather(waiting, disconnect, return_exceptions=True)
+        # a read that was still pending when cancelled means the gateway connection is open
+        connected = disconnect.cancelled()
+        if not held():
+            raise _Dropped(refused=connected)
+        if not connected:
+            raise _Dropped(refused=False)
+        yield
+    finally:
+        if held():
+            lock.release()
 
 def progress_line(done, total, text):
     return json.dumps({"progress": {"progress": done, "total": total, "message": text}}, separators=(",", ":")).encode() + b"\n"
@@ -226,7 +273,7 @@ class HelperBridge:
         descriptors.append(self.proxy._target_scope_tool())
         return descriptors
 
-    async def call(self, server, name, arguments, sink=None):
+    async def call(self, server, name, arguments, sink=None, waited=0.0):
         from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, page_metadata
         from netops_helper.strict_tools import strict_result
         if name == "ftp_list":
@@ -250,6 +297,9 @@ class HelperBridge:
         else:
             params = json.loads(forwarded)["params"]
             plan = params["arguments"].get("overview_plan")
+            if waited > 0 and isinstance(plan, dict) and type(plan.get("remaining_ms")) is int:
+                # the time spent queued for the role slot is part of the request limit: the run gets what is left
+                plan["remaining_ms"] = max(0, plan["remaining_ms"] - int(waited * 1000))
             if isinstance(plan, dict) and (rows := plan.get("rows")):
                 selection_targets = [row["target"] for row in rows]
             from netops_helper import progress
@@ -445,9 +495,9 @@ async def _worker_result(output, directory):
     return await _owned_thread(_redacted_result, result, _role_secrets(directory))
 
 
-async def _overview_ipc(reader, bridge, server, arguments, sink, name="network_overview"):
+async def _overview_ipc(reader, bridge, server, arguments, sink, name="network_overview", waited=0.0):
     """Run a multi-target call; a closed gateway connection cancels it."""
-    operation = asyncio.create_task(bridge.call(server, name, arguments, sink))
+    operation = asyncio.create_task(bridge.call(server, name, arguments, sink, waited))
     disconnect = asyncio.create_task(reader.read(1))
     try:
         await asyncio.wait((disconnect, operation), return_when=asyncio.FIRST_COMPLETED)
@@ -505,7 +555,11 @@ async def run(role):
                 return
             # Auditor queries use independent SQLite connections while a
             # collection runs under its profile's lock.
-            async with (nullcontext() if role == "auditor" else lock):
+            # Admin keeps the plain shared lock and Auditor none; only the Helper queue is bounded by the request limit.
+            received = time.monotonic()
+            async with (_slot(lock, reader, _queue_wait(message)) if role == "helper"
+                        else nullcontext() if role == "auditor" else lock):
+                waited = time.monotonic() - received if role == "helper" else 0.0
                 if message.get("action") == "list":
                     tools = await bridge.tools(module.mcp) if bridge else [tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True) for tool in await module.mcp.list_tools()]
                     if role == "auditor":
@@ -529,9 +583,9 @@ async def run(role):
                         from netops_helper import disclosure
                         with disclosure.use(disclosure.parse(message.get("security_modes"))):
                             if name in CANCELLABLE_TOOLS:
-                                result = await _overview_ipc(reader, bridge, module.mcp, arguments, sink, name)
+                                result = await _overview_ipc(reader, bridge, module.mcp, arguments, sink, name, waited)
                             else:
-                                result = await bridge.call(module.mcp, name, arguments, sink)
+                                result = await bridge.call(module.mcp, name, arguments, sink, waited)
                         if result is None:
                             return
                     elif role == "auditor":
@@ -557,6 +611,14 @@ async def run(role):
                 raise ValueError("Role response exceeds supported message size")
             writer.write(encoded)
             await writer.drain()
+        except _Dropped as dropped:
+            # Never run later: the request was refused unexecuted (no capacity in time) or its caller is gone.
+            if dropped.refused:
+                try:
+                    writer.write(json.dumps({"error": ROLE_BUSY}).encode() + b"\n")
+                    await writer.drain()
+                except (OSError, ConnectionError):
+                    pass
         except (Exception, asyncio.CancelledError) as error:
             print("Role operation failed: " + type(error).__name__, file=sys.stderr, flush=True)
             try:

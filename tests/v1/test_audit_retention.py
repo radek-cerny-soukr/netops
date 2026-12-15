@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from fastmcp import FastMCP
 import httpx
+from starlette.responses import JSONResponse
 
 from netops import audit as audit_module, gateway
 from netops.audit import Audit, AuditUnavailable
@@ -50,27 +51,78 @@ class AuditRetention(unittest.IsolatedAsyncioTestCase):
         os.utime(path, (timestamp, timestamp))
         return path
 
-    async def test_catalog_response_audit_holds_digest_of_delivered_bytes(self):
+    async def catalog_response(self, app, method):
+        response = await self.request(gateway.AuditBoundary(app, self.audit), method)
+        rows = [json.loads(line) for line in (self.directory / "current.jsonl").read_bytes().splitlines()]
+        request, = [row for row in rows if row["direction"] == "request"]
+        entry, = [row for row in rows if row["direction"] == "response"]
+        self.assertEqual(request["payload"]["method"], method)
+        self.assertTrue(request["correlation"])
+        self.assertEqual(entry["correlation"], request["correlation"])
+        self.assertTrue(entry["time"])
+        self.assertEqual(entry["status"], response.status_code)
+        self.assertEqual(entry["response_headers"],
+                         {name: response.headers.get_list(name) for name in response.headers})
+        return response, entry
+
+    async def check_catalog_digest(self, server, method, collection):
+        app = server.http_app(path="/mcp", json_response=True, stateless_http=True)
+        async with app.router.lifespan_context(app):
+            response, entry = await self.catalog_response(app, method)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"][collection][0]["name"], "sample")
+        self.assertEqual(set(entry["payload"]), {"sha256", "bytes"})
+        self.assertEqual(entry["payload"], {"sha256": hashlib.sha256(response.content).hexdigest(),
+                                            "bytes": len(response.content)})
+        self.assertEqual(entry["redaction"]["representation"], "sha256")
+        self.assertFalse(entry["redaction"]["complete_content"])
+        return response
+
+    async def test_tools_list_audit_digest(self):
         server = FastMCP("catalog test")
 
         @server.tool(description="synthetic-schema-description" * 3000)
         def sample() -> str:
             return "unused"
 
-        app = server.http_app(path="/mcp", json_response=True, stateless_http=True)
-        boundary = gateway.AuditBoundary(app, self.audit)
-        async with app.router.lifespan_context(app):
-            response = await self.request(boundary)
-        self.assertEqual(response.status_code, 200)
+        response = await self.check_catalog_digest(server, "tools/list", "tools")
         self.assertGreater(len(response.content), 65536)
-        self.assertEqual(response.json()["result"]["tools"][0]["name"], "sample")
-        rows = [json.loads(line) for line in (self.directory / "current.jsonl").read_bytes().splitlines()]
-        entry = next(row for row in rows if row["direction"] == "response")
-        self.assertTrue(set(entry["payload"]) == {"sha256", "bytes"}, "catalog body was retained in the audit")
-        self.assertEqual(entry["payload"], {"sha256": hashlib.sha256(response.content).hexdigest(),
-                                            "bytes": len(response.content)})
-        self.assertEqual(entry["redaction"]["representation"], "sha256")
-        self.assertFalse(entry["redaction"]["complete_content"])
+
+    async def test_prompts_list_audit_digest(self):
+        server = FastMCP("catalog test")
+
+        @server.prompt()
+        def sample() -> str:
+            return "unused"
+
+        await self.check_catalog_digest(server, "prompts/list", "prompts")
+
+    async def test_resources_list_audit_digest(self):
+        server = FastMCP("catalog test")
+
+        @server.resource("catalog://sample", name="sample")
+        def sample() -> str:
+            return "unused"
+
+        await self.check_catalog_digest(server, "resources/list", "resources")
+
+    async def test_resource_templates_list_audit_digest(self):
+        server = FastMCP("catalog test")
+
+        @server.resource("catalog://sample/{item}", name="sample")
+        def sample(item: str) -> str:
+            return item
+
+        await self.check_catalog_digest(server, "resources/templates/list", "resourceTemplates")
+
+    async def test_catalog_non_200_audits_parsed_response(self):
+        app = JSONResponse({"error": "catalog unavailable"}, status_code=503)
+        response, entry = await self.catalog_response(app, "tools/list")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"error": "catalog unavailable"})
+        self.assertEqual(entry["payload"], response.json())
+        self.assertEqual(entry["redaction"]["representation"], "parsed-json")
+        self.assertTrue(entry["redaction"]["complete_content"])
 
     async def test_catalog_fingerprint_does_not_decode_the_body(self):
         body = b"\xff\xfe not UTF-8 and not JSON"

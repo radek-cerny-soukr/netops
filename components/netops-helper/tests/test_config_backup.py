@@ -323,16 +323,16 @@ def test_old_fortios_backup_using_the_read_profile_is_withheld(env, archive_path
     firmware = tuple(old["firmware"])
     assert old["profile"] == config_fortios.policy_for(firmware).identifier == config_fortios.policy_for(
         firmware, backup=True).identifier
-    read_profile = config_fortios.legacy_identifier(firmware)
-    assert read_profile != config_fortios.legacy_identifier(firmware, backup=True)
-    old["profile"] = read_profile
+    from test_config_fortios_policy_upgrade import RECORDED, assert_history_refused
+    old["profile"] = RECORDED["7.6.8"]["read"]
     del old["redaction_version"]
     path.write_text(json.dumps(old))
     env["bridge"] = restart(monkeypatch)
 
-    assert read(env, snapshot_id=captured["snapshot_id"])["isError"]
-    assert drift(env)["unreadable"] == [{"snapshot_id": captured["snapshot_id"], "reason": "store_unreadable"}]
-    assert path.exists()
+    saved = path.read_bytes()
+    assert_history_refused(read(env, snapshot_id=captured["snapshot_id"]))
+    assert drift(env)["unreadable"] == [{"snapshot_id": captured["snapshot_id"], "reason": "redaction_changed"}]
+    assert path.read_bytes() == saved
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)

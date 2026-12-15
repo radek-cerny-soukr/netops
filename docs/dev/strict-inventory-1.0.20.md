@@ -151,7 +151,7 @@ Akce na řádku `set <attr> <hodnota>` (`configuration.py:864-893`):
 - Řádky zachovaných sekcí prošly `redact_ruckus_secrets` (:983-1010, `RUCKUS_SECRET_LINE` :975). Štítek se slovy key/passphrase/psk/secret/password/community/token skrývá celý zbytek řádku jako `<REDACTED>`. Stav `Dynamic PSK = Enabled|Disabled` zůstává.
 - Allowlist se použije v `config_read` pro Unleashed a v `ssh_read` dotazu `config_settings` (`engine.py:2824-2826`). Ostatní dotazy Unleashed (`show aaa all`, `show wlan` …) mají jen `redact_ruckus_secrets` bez allowlistu sekcí.
 - **ZoneFlex** allowlist nemá (jen SNMP komunita `[REDACTED]`, `C17/ruckus_zoneflex_ssh.py:190`).
-- Auditor má vlastní formát `ruckus-audit-v1` (a 1.0.18 `ruckus-audit-v2`). Nejde o allowlist řádků.
+- Auditor má vlastní formát `ruckus-audit-v2` (zapisuje ho už od 1.0.18, od 1.0.23 se `ruckus-audit-v1` odmítá). Nejde o allowlist řádků.
 
 ### 1.8 Fabric Engine / VOSS – měl tabulku
 

@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from release import api_compare
+from release import api_compare, check_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,26 +145,29 @@ class DistributionReadmeTest(unittest.TestCase):
         series, patch = version.rsplit('.', 1)
         previous = f'{series}.{int(patch) - 1}'
         self.assertIn(f'a {previous} instance', readme)
-        self.assertIn(f'Admin enrollments issued by {previous}', readme)
+        self.assertIn(f'NetOps {version} refuses earlier state volumes', readme)
+        self.assertIn('Admin enrollments do not carry over', readme)
         self.assertIn('This guide describes NetOps ' + target, guide)
         self.assertEqual(set(re.findall(r'refs/tags/v([0-9.]+)', guide)), {target})
-        self.assertNotIn('netops-1.0.21-SHA256SUMS', guide)
-        self.assertNotIn('netops-1.0.21-manifest.json', guide)
+        for earlier in ('1.0.21', previous):
+            self.assertNotIn(f'netops-{earlier}-SHA256SUMS', guide)
+            self.assertNotIn(f'netops-{earlier}-manifest.json', guide)
         upgrade = guide.split('## Upgrade from the previous release', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('Upgrade from 1.0.20 or older is not supported; install 1.0.22 from scratch.', upgrade)
-        self.assertIn('1.0.22 is the transition release: 1.0.21 upgrades to it in place, '
-                      'later releases are reached from it by export and import.', upgrade)
-        self.assertIn('"upgrade":{"from":"1.0.21","to":"1.0.22"}', upgrade)
-        self.assertNotIn('1.0.20', upgrade.split('from scratch.', 1)[1])
-        self.assertIn('Admin needs no notification channel', upgrade)
-        self.assertIn('Admin enrollments issued by 1.0.21 stay valid after the upgrade to 1.0.22', upgrade)
-        for document in (readme, upgrade):
-            self.assertIn('device configuration, administrator accounts, firmware, `notify` '
-                          'and the export status file stay the same', document)
-        self.assertIn('../release/notes-1.0.22.md#upgrade', upgrade)
-        self.assertIn('(#prepare-the-1022-instance)', guide)
-        self.assertIn('### Prepare the 1.0.22 instance', upgrade)
-        self.assertIn('RESTORED_PROJECT=netops-1022', upgrade)
+        self.assertIn(f'NetOps {version} refuses earlier state volumes. Move a {previous} instance with '
+                      '[export and import](transfer.md).', upgrade)
+        self.assertIn('From 1.0.20 or earlier, configure a clean 1.0.22 instance from your original inputs. '
+                      'For 1.0.21, start a restored copy with 1.0.22 using its release instructions.', upgrade)
+        self.assertIn('After the first start, check the target version in the `instance_start` audit record. '
+                      'Re-enroll each listed Admin device with `admin enroll` before making changes', upgrade)
+        self.assertIn('admin-configuration.md#enrollment-after-the-import-into-1023', upgrade)
+        # With syslog audit the delivered records leave the volume: the receiver archive is kept as well.
+        for text in (readme, upgrade, (ROOT / 'docs/transfer.md').read_text(),
+                     (ROOT / 'CHANGELOG.md').read_text(), (ROOT / f'release/notes-{version}.md').read_text()):
+            self.assertIn('receiver archive', text)
+        # The conversion of the previous release no longer exists: no converting start, no upgrade field.
+        for retired in ('"upgrade":{"from"', 'converting start', 'converts the restored state', 'netops-1022'):
+            self.assertNotIn(retired, upgrade)
+        self.assertIn('### Rollback', upgrade)
 
     def test_documentation_does_not_depend_on_retired_releases(self):
         retired = r'1\.0\.(?:[0-9]|1[0-9]|2[01])(?!\d)'
@@ -179,18 +182,37 @@ class DistributionReadmeTest(unittest.TestCase):
         self.assertNotIn('ghcr.io/', history)
         self.assertIn('history of the `main` branch', history.split('##', 1)[0])
 
-    def test_current_release_documents_page_boundary_security_fix(self):
-        root = Path(__file__).resolve().parents[1]
-        notes = (root / 'release/notes-1.0.7.md').read_text()
-        security = notes.split('## Security\n', 1)[1].split('\n## ', 1)[0]
+    def test_no_local_references_to_retired_release_notes(self):
+        archive = 'https://github.com/radek-cerny-soukr/netops/blob/v1.0.22/release/'
+        retired = re.compile(rf'(?<!{re.escape(archive)})(?<![\w.-])notes-1\.0\.(?:[0-9]|1[0-9]|2[01])\.md\b')
+        # These tests construct historical repositories with their own release notes.
+        historical = {'release/tests/test_' + name + '.py' for name in
+                      ('attempt_docs_check', 'docs_gate', 'placeholder_gate', 'source_gate')}
+        broken = []
+        fixtures = ('release/tests/fixtures/docs-gate/', 'release/tests/fixtures/post-release-1.0.13/')
+        for name in check_source.source_files(ROOT)[0]:
+            if name in historical or name.startswith(fixtures):
+                continue
+            if name in ('TASK.md', 'RESULT.md') or name.split('/', 1)[0] in ('ref', 'task-evidence'):
+                continue
+            path = ROOT / name
+            if not path.is_file() or path.is_symlink():
+                continue
+            raw = path.read_bytes()
+            if b'notes-1.0.' not in raw or b'\0' in raw:
+                continue
+            for number, line in enumerate(raw.decode('utf-8', errors='replace').splitlines(), 1):
+                if retired.search(line):
+                    broken.append(f'{name}:{number}')
+        self.assertEqual(broken, [])
+
+    def test_archived_changelog_documents_page_boundary_security_fix(self):
+        changelog = (ROOT / 'docs/changelog-archive.md').read_text()
+        current = changelog.split('## 1.0.7 - ', 1)[1].split('\n## ', 1)[0]
+        security = current.split('### Security\n', 1)[1].split('\n### ', 1)[0]
         for phrase in ('1.0.6', 'ssh_read', 'schema_read', 'session', 'transport',
                        'page boundary', 'two pages', 'before hashing and pagination', 'Upgrade to 1.0.7'):
             self.assertIn(phrase, security)
-        changelog = (root / 'docs/changelog-archive.md').read_text()
-        heading = re.search(r'(?m)^## 1\.0\.7 - (?:TODO\(release-date\)|\d{4}-\d{2}-\d{2})$', changelog)
-        current = changelog[heading.end():].split('\n## ', 1)[0]
-        self.assertIn('### Security', current)
-        self.assertIn('page boundary', current)
 
     def test_documented_tool_counts_follow_the_source(self):
         root = Path(__file__).resolve().parents[1]
@@ -266,10 +288,10 @@ class DistributionReadmeTest(unittest.TestCase):
 
     def test_canonical_value_release_links_resolve_to_the_contract(self):
         root = Path(__file__).resolve().parents[1]
-        for name in ('docs/changelog-archive.md', 'release/notes-1.0.7.md'):
-            text = (root / name).read_text()
-            matches = re.findall(r'\[[^\]]+\]\(([^)]+#operational-value-names)\)', text)
-            self.assertEqual(len(matches), 1, name)
-            path, anchor = matches[0].split('#')
-            target = (root / name).parent / path
-            self.assertIn('## Operational value names', target.read_text())
+        name = 'docs/changelog-archive.md'
+        text = (root / name).read_text()
+        matches = re.findall(r'\[[^\]]+\]\(([^)]+#operational-value-names)\)', text)
+        self.assertEqual(len(matches), 1, name)
+        path, anchor = matches[0].split('#')
+        target = (root / name).parent / path
+        self.assertIn('## Operational value names', target.read_text())

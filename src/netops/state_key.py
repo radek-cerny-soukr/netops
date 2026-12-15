@@ -36,10 +36,8 @@ DELEGATED_PROFILES = "delegated"
 
 NOT_MOUNTED = ("The state key directory {directory} is not mounted; start NetOps with the compose.yaml of this "
                "release, which mounts the key directory netops-key beside compose.yaml outside the state volume")
-# The state is not encrypted yet: a restored state of the previous release before its first start of this release.
-MISSING = ("The state key {path} does not exist yet; start NetOps once with docker compose up -d --wait, which creates "
-           "it in the key directory netops-key beside compose.yaml and encrypts the state of the previous release, "
-           "then run the command again")
+MISSING = ("The state key {path} is missing. Check the key directory netops-key beside compose.yaml "
+           "and the matching instance before retrying. See docs/transfer.md")
 MISSING_ENCRYPTED = ("The state key {path} is missing, but this state is encrypted; copy the state.key file that was "
                      "backed up with this instance into the key directory (netops-key beside compose.yaml) and start "
                      "again or run the command again. NetOps never creates a new key for encrypted state")
@@ -174,7 +172,7 @@ def _token_files(state):
 
 
 def _current(path):
-    """The bytes of a private file or None; the owner is checked when a conversion replaces it."""
+    """The bytes of a private file or None if absent."""
     try:
         return read_private(path)
     except FileNotFoundError:
@@ -211,34 +209,6 @@ def ensure(state=None):
     return value
 
 
-def migrate(state=None, value=None):
-    """Encrypt the plain private files of a previous release in place; return the relative names it changed."""
-    from . import access_tokens
-
-    state = STATE if state is None else state
-    value = ensure(state) if value is None else value
-    changed = []
-    derived = derive(value, STATE_PURPOSE)
-    for role, path in _vault_files(state):
-        raw = _current(path)
-        if raw is not None and not state_seal.is_sealed(raw):
-            write_private(path, state_seal.seal(raw, derived, VAULT_PURPOSE), UIDS[role], replace=True)
-            changed.append(path.relative_to(state).as_posix())
-    for path in _ca_keys(state):
-        raw = _current(path)
-        if raw is not None and not state_seal.is_sealed(raw):
-            write_private(path, state_seal.seal(raw, derived, CA_KEY_PURPOSE), UIDS["gateway"], replace=True)
-            changed.append(path.relative_to(state).as_posix())
-    token_key = derived
-    for path in _token_files(state):
-        raw = _current(path)
-        if raw is not None and access_tokens.legacy(raw):
-            plain = raw.decode("ascii").strip()
-            write_private(path, access_tokens.record(plain, token_key, path.name), UIDS["gateway"], replace=True)
-            changed.append(path.relative_to(state).as_posix())
-    return changed
-
-
 def seal_file(path, data, role, purpose, *, replace=False, value=None):
     """Write data encrypted for a role (privileged writer, for example init)."""
     derived = derive(master() if value is None else value, STATE_PURPOSE)
@@ -258,7 +228,7 @@ def require(state=None):
 def provide(uid):
     """Give the role process of uid the state key as its private file in the runtime tmpfs.
 
-    A legacy state may still lack its key. Once the key is recorded, never let a command fall back to a
+    Before initialization there may be no key. Once the key is recorded, never let a command fall back to a
     runtime key left by a previous process when the host key is missing."""
     if uid not in UIDS.values() or os.geteuid() != 0:
         return

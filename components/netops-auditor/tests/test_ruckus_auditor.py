@@ -502,7 +502,8 @@ def test_live_capture_replays_with_public_values_and_live_rule_outcomes(tmp_path
     legacy_text = json.dumps({"format": "ruckus-audit-v1", "sections": legacy, "gaps": tree.gaps},
                              sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
     assert hashlib.sha256(legacy_text.encode()).hexdigest() == LIVE_SNAPSHOT_SHA256
-    assert l1_ruckus.parse(legacy_text).text() == legacy_text
+    with pytest.raises(l1_ruckus.ParseError):
+        l1_ruckus.parse(legacy_text)
     coverage_report = report["coverage"]
     unavailable = {
         "ruckus.aaa.admin-policy-missing", "ruckus.aaa.unauthorized-admin",

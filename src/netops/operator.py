@@ -132,7 +132,7 @@ def _acquire_store_lock(*, read_only=False):
 
 
 def acquire_state(*, read_only=False):
-    read_state_settings(STATE, allow_previous=True)
+    read_state_settings(STATE)
     descriptor = _open_instance_lock(read_only=True) if read_only else _open_instance_lock()
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)

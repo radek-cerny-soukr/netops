@@ -12,7 +12,7 @@ from netops_core.disclosure_strict.reporting import disclosure_report
 from netops_core.firmware_warnings import catalog_platform
 
 from .files import STATE, UIDS
-from .state import OperatorAccessError, read_state_settings, require_initialized
+from .state import OperatorAccessError, read_state_settings
 
 HELP = ("show or change the security modes (operator only, not an MCP tool); "
         "run on the running instance: docker compose exec netops netops mode ...")
@@ -252,13 +252,12 @@ def accept_firmware(args):
 def main(args, *, container=False):
     if euid() != 0:
         raise OperatorAccessError("Use the image default container user for netops mode; remove any --user override")
-    require_initialized(STATE)
+    read_state_settings(STATE)
     if args.mode_action == "show":
         return show(container=container)
     if container:
         from .bootstrap import demote_gateway
         demote_gateway()
-    read_state_settings(STATE)
     record = set_mode(args) if args.mode_action == "set" else accept_firmware(args)
     if record is None:
         print("Security modes unchanged; nothing recorded.")

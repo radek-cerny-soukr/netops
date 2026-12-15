@@ -2,6 +2,7 @@
 from ipaddress import IPv4Address
 import re
 
+import netops_admin
 from netops_admin import cisco_snmp_vacm as vacm
 from netops_admin.errors import Rejected
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
@@ -280,7 +281,7 @@ def user_plan(platform, snapshot_text, device, access, request, tag_key):
         prechecks = ["no configured notification host references the selected SNMP user"]
     rest = user_config_digest(snapshot_text, platform, key, device.firmware)
     plan = {
-        "format": engine.PLAN_FORMAT, "admin_version": engine.__version__, "platform": platform,
+        "format": engine.PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": platform,
         "firmware": snapshot.firmware, "firmware_support": firmware_support(profile, snapshot.firmware),
         "table": USER, "op": request.op, "key": key, "device": device.name, "request_id": request.request_id,
         "request_sha256": request.fingerprint(), "reason_characters": len(request.reason),

@@ -12,7 +12,7 @@ RELEASED_CAPTURE_COUNTS = {"1.0.13": 1102}
 class ClassificationDocumentation(unittest.TestCase):
     def test_fixed_boundaries_are_documented(self):
         current = ('components/netops-helper/docs/tools.md', 'components/netops-helper/docs/normalization.md')
-        historical = ('docs/changelog-archive.md', 'release/notes-1.0.7.md')
+        historical = ('docs/changelog-archive.md',)
         catalog = ROOT / 'components/netops-helper/src/netops_helper/query_catalog/junos.py'
         commands = dict(re.findall(
             r'"(log_messages|log_interactive_commands)": Query\("show log [\w-]+ (\| last \d+ \| no-more)"',
@@ -61,7 +61,7 @@ class ClassificationDocumentation(unittest.TestCase):
 
     def test_record_paging_has_a_distinct_continuation_name(self):
         for document in ('components/netops-helper/docs/tools.md',
-                         'docs/changelog-archive.md', 'release/notes-1.0.7.md'):
+                         'docs/changelog-archive.md',):
             text = (ROOT / document).read_text()
             with self.subTest(document=document):
                 for term in ('has_more', 'next', 'status: "truncated"', '1.0.6'):

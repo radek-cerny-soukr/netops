@@ -15,9 +15,16 @@ _MODEM_SIGNAL_FIELDS = frozenset({"signal_strength", "rssi", "signal_rsrq", "sig
 _MODEM_LABELLED_UNITS = {"rsrp (dbm)": "dBm", "rsrq (db)": "dB", "sinr (db)": "dB"}
 _SIM_STATUS = re.compile(r"sim([0-9]) status")
 _SIM_LAST = re.compile(r"sim([0-9]) next billing date")
+_SIM_LABEL = re.compile(r"sim[0-9] .+")
+# The FortiOS 8.0 form lists both SIMs, each from `simN status` to `simN next billing date`, after usb_wan_mac; an
+# output of that form (SIM or unit-labelled LTE fields) is complete only with both SIMs closed. The older form
+# (FortiOS 5.4) prints no SIM fields.
+_SIM_SLOTS = frozenset({"1", "2"})
 # Fields of `get extender sys-info <serial>` (measured on FortiOS 8.0.3 build0253 with FortiExtender 101F 8.0.1).
 _SYS_INFO_FIELDS = ("cpu_usage", "mem_usage", "ip_address", "netmask", "ext_mac", "gateway", "sw_version",
                     "hw_version", "mdmfw_version", "temperature")
+# Fields that must carry a value for a complete result.
+_SYS_INFO_REQUIRED = ("sw_version", "hw_version")
 # Firmware image name such as FXTE11F-v8.0.1-build058: FXT, the model code, the version and the build.
 _FIRMWARE_IMAGE = re.compile(r"FXT([A-Z0-9]{4})-v([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2})-build([0-9]{1,5})")
 _REFUSAL_HINTS = (
@@ -35,14 +42,17 @@ def refusal_hint(text):
     return next((hint for marker, hint in _REFUSAL_HINTS if marker in lowered), None)
 
 
-def fortiextender_modem_status(output):
+def fortiextender_modem_status(output, requested=None):
     """Return all modem fields, with typed connection and signal measurements where available.
 
-    A field printed without a value is None (FortiOS 8.0 prints many modem fields empty).
+    A field printed without a value is None (FortiOS 8.0 prints many modem fields empty). `requested` is the modem
+    number asked for ("1" or "2"); a heading that names another modem makes the result incomplete. An output
+    without a heading (index 0) cannot be compared and is kept as before.
     """
     modems = {}
     started, ended = set(), set()
     sims_started, sims_ended = set(), set()
+    sim_form = set()
     current = 0
     incomplete = False
     for line in redact_operational_credentials(output).splitlines():
@@ -66,6 +76,9 @@ def fortiextender_modem_status(output):
             incomplete = True
             continue
         destination[label] = value or None
+        if _SIM_LABEL.fullmatch(label) or label in _MODEM_LABELLED_UNITS or label == "connection_status" and (
+                value.upper().startswith("CONN_STATE_")):
+            sim_form.add(current)
         if sim := _SIM_STATUS.fullmatch(label):
             sims_started.add((current, sim[1]))
         elif sim := _SIM_LAST.fullmatch(label):
@@ -106,7 +119,11 @@ def fortiextender_modem_status(output):
                 fields[label] = None if value in {"N/A", ""} else value.upper()
             else:
                 incomplete = True
+    if requested is not None and any(index and str(index) != str(requested) for index in modems):
+        incomplete = True
+    sims_closed = all({(index, slot) for slot in _SIM_SLOTS} <= sims_started & sims_ended for index in sim_form)
     complete = (not incomplete and bool(modems) and set(modems) == started == ended and sims_started == sims_ended
+                and sims_closed
                 and all({"connection_status", "signal_strength", "rssi"} <= fields.keys() for fields in modems.values()))
     return {
         "status": "ok" if complete else "incomplete",
@@ -138,7 +155,10 @@ def fortiextender_firmware(output, serial):
         fields[label] = value
     image = _FIRMWARE_IMAGE.fullmatch(fields.get("sw_version", ""))
     identity = None if image is None else "model-matched" if image[1] == serial[2:6] else "model-mismatch"
-    complete = not incomplete and set(_SYS_INFO_FIELDS) <= fields.keys() and identity == "model-matched"
+    # sw_version is checked through the image name and must carry a value as hw_version must. The other fields are
+    # required to be printed but may be empty (only the 101F 8.0.1 form is measured, with every field filled).
+    complete = (not incomplete and set(_SYS_INFO_FIELDS) <= fields.keys() and identity == "model-matched"
+                and all(fields[name] for name in _SYS_INFO_REQUIRED))
     return {
         "status": "ok" if complete else "incomplete",
         "complete": complete,

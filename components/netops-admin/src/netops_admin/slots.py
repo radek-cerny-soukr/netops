@@ -47,7 +47,6 @@ REASON_CODES = {
     "snapshot_secret_unredacted": "AF2",
     "fortios_unknown_table": "AF2",
     "fortios_redacted_in_plan": "AF2",
-    "fortios_legacy_plan_offline": "AF2",
     # Vault-backed IPsec and VAP profiles
     "secret_ref_unusable": "AF3",
     "secret_value_unsupported": "AF3",

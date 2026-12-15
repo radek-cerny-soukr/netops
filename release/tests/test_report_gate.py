@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 DOT, COLON = ".", ":"
 PRIVATE_V4 = DOT.join(("10", "20", "30", "40"))
@@ -778,9 +779,38 @@ class ReportGate(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("host name", out)
 
+    def test_source_and_release_templates_reject_the_same_addresses(self):
+        with patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import check_source
+        root = pathlib.Path(GATE).resolve().parents[1]
+        rules = check_source.legacy(root)
+        for name in ("env.example", "compose.yaml"):
+            template = (root / name).read_text(encoding="utf-8")
+            for address in ("127.0.0.1", "::1", "0.0.0.0", "::", "192.0.2.3", "2001:db8::1", PRIVATE_V4):
+                with self.subTest(name=name, address=address):
+                    content = template + "# " + address + "\n"
+                    allowed = address in ("127.0.0.1", "::1")
+                    self.assertEqual(self.run_gate({name: content})[0] == 0, allowed)
+                    self.assertEqual(not check_source.privacy_text(rules, name, content), allowed)
+
+    def test_template_documentation_filenames_are_not_hosts(self):
+        with patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import check_source
+        root = pathlib.Path(GATE).resolve().parents[1]
+        rules = check_source.legacy(root)
+        for name in ("env.example", "compose.yaml"):
+            for line, allowed in (("# See quickstart-1.0.md", True), ("# docs/architecture-1.0.md", True),
+                                  ("# See notes-1.0.22.md.", True), ("# quickstart-1.0.md.local", False),
+                                  ("# peer router." + "internal", False), ("# https://quickstart-1.0.md", False),
+                                  ("HOST=quickstart-1.0.md", False)):
+                with self.subTest(name=name, line=line):
+                    content = (root / name).read_text() + "#\n" + line + "\n"
+                    self.assertEqual(not check_source.privacy_text(rules, name, content), allowed)
+                    self.assertEqual(self.run_gate({name: content})[0] == 0, allowed)
+
     def test_actual_env_example_as_rendered_for_the_release_passes(self):
-        sys.path.insert(0, os.path.dirname(GATE))
-        import candidate_manifest
+        with patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import candidate_manifest
         image, digest = "ghcr.io/radek-cerny-soukr/netops", "sha256:" + "1" * 64
         source = pathlib.Path(GATE).resolve().parents[1] / "env.example"
         rendered = candidate_manifest.pinned_env(str(source), image, digest)
@@ -788,6 +818,7 @@ class ReportGate(unittest.TestCase):
         self.assertIn("# NETOPS_TRUSTED_SOURCES=\n", rendered)
         files = self.clean()
         files["env.example"] = rendered
+        files["compose.yaml"] = source.with_name("compose.yaml").read_text(encoding="utf-8")
         rc, out = self.run_gate(files)
         self.assertNotIn("FAIL env.example", out)
         self.assertEqual(rc, 0, out)

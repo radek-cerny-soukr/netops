@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import re
 import tomllib
@@ -21,10 +22,14 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_signing_gate_requires_the_current_predecessor(self):
         tool = (ROOT / 'release/sign/netops-release-sign.ps1').read_text()
-        self.assertIn('$MinimumVersion = [version]"1.0.13"', tool)
-        self.assertIn('$UpgradeFromVersion = "1.0.21"', tool)
-        image = re.search(r'(?m)^FROM_IMAGE=(.+)$', (ROOT / 'release/acceptance/release.env').read_text())[1]
-        self.assertIn(f'$UpgradeFromImage = "{image}"', tool)
+        self.assertIn('$TransferVersion = "1.0.23"', tool)
+        self.assertIn('$FromVersion = "1.0.22"', tool)
+        # Public tag and index, see fixtures/release-1.0.22-PROVENANCE.md.
+        archive = Path(__file__).parent / "fixtures/release-1.0.22"
+        release = json.loads((archive / "netops-1.0.22-manifest.json").read_text())
+        image = release["image"]
+        self.assertIn('$FromCommit = "%s"' % release["source"]["commit"], tool)
+        self.assertIn('$FromImage = "%s@%s"' % (image["name"], image["index_digest"]), tool)
 
     def test_historical_upgrade_declaration_retains_the_captured_changes(self):
         here = ROOT / 'release/acceptance'
@@ -160,20 +165,21 @@ class ReleaseVersion(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(info['file'], path.name)
 
-    def test_upgrade_environment_pins_published_predecessor(self):
+    def test_transfer_environment_selects_the_candidate_without_a_source_volume(self):
         env = (ROOT / 'release/acceptance/release.env').read_text()
-        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.21 -> 1.0.22.', env)
-        self.assertIn('TO_IMAGE=netops-candidate:1.0.22', env)
-        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:8126b4e40d9ca59705b6781f990812f1b824ab4d113df0e49fdebc35d3d8fc21', env)
+        version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
+        self.assertIn(f'TO_IMAGE=netops-candidate:{version}', env.splitlines())
+        self.assertEqual(set(re.findall(r'(?m)^(\w+)=', env)), {'TO_IMAGE', 'DOCKER'})
 
-    def test_upgrade_declaration_is_valid_for_configured_release(self):
+    def test_api_declaration_is_valid_for_configured_transfer(self):
         here = ROOT / 'release/acceptance'
         spec = importlib.util.spec_from_file_location('release_verify_version', here / 'verify_state.py')
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
-        path = here / 'api-changes-1.0.21-1.0.22.json'
-        self.assertTrue(path.is_file(), f'{path.name} is missing: capture and declare the 1.0.21 -> 1.0.22 MCP API changes')
-        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.21', 'TO_VERSION': '1.0.22'})
+        version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
+        path = here / f'api-changes-1.0.22-{version}.json'
+        self.assertTrue(path.is_file(), path.name)
+        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.22', 'TO_VERSION': version})
         self.assertEqual(problems, [])
         self.assertEqual(info['file'], path.name)
 

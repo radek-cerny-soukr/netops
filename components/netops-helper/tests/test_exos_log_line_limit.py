@@ -74,3 +74,51 @@ def test_real_junos_pager_artifact_preserves_all_200_messages(monkeypatch, profi
     assert answer['untrusted_device_output'].splitlines() == expected
     assert answer['ok']
     assert answer['normalized']['status'] == 'unparsed'  # Raw log queries have no structured adapter.
+
+
+def _walk_pages(monkeypatch, query, body, max_bytes):
+    answer = first = _read(monkeypatch, query, body, max_bytes=max_bytes)
+    pages = [answer]
+    while answer["next_offset"] is not None:
+        answer = _read(monkeypatch, query, body, answer["next_offset"], max_bytes, first["content_sha256"])
+        pages.append(answer)
+    return pages
+
+
+@pytest.mark.parametrize("text", ["x", "ž"])
+def test_a_line_longer_than_a_page_is_cut_with_a_marked_continuation_and_nothing_is_lost(monkeypatch, text):
+    # One log line of 2500 bytes (UTF-8: the cut is moved to a character boundary) between two short lines.
+    # Plain text is paged by bytes: a cut inside a line is marked by complete=false and next_offset, the next page
+    # starts exactly there, and all pages together are the original text. Only JSON-record texts are refused instead.
+    long_line = STAMP.format(minute=0, second=1, number=1) + " " + text * (1250 if text == "ž" else 2400) + "\n"
+    body = _log(1) + long_line + _log(1)
+    pages = _walk_pages(monkeypatch, "log_messages", body, 1_000)
+    assert len(pages) >= 3 and "".join(page["untrusted_device_output"] for page in pages) == body
+    offset = 0
+    for page in pages[:-1]:
+        assert page["complete"] is False and page["next_offset"] == page["offset"] + page["returned_bytes"] > offset
+        assert page["returned_bytes"] == len(page["untrusted_device_output"].encode()) <= 1_000
+        offset = page["next_offset"]
+    last = pages[-1]
+    assert last["complete"] is True and last["next_offset"] is None
+    assert {page["content_sha256"] for page in pages} == {pages[0]["content_sha256"]}
+    # An offset inside a multibyte character is refused, so a client cannot read a damaged character.
+    inside = body.encode().index("ž".encode()) + 1 if text == "ž" else None
+    if inside is not None:
+        first = _read(monkeypatch, "log_messages", body, max_bytes=1_000)  # the snapshot of a new read
+        with pytest.raises(ValueError, match="UTF-8 boundary"):
+            _read(monkeypatch, "log_messages", body, inside, 1_000, first["content_sha256"])
+
+
+def test_the_strict_and_schema_views_use_the_same_page_function_and_mark_the_cut_the_same_way():
+    # read_visibility and tool_visibility page their text with engine._page_text(whole_lines=True), as the engine does.
+    text = "short\n" + "y" * 2500 + "\nlast\n"
+    pages, offset = [], 0
+    while True:
+        page = engine._page_text(text, offset, 1_000, whole_lines=True)
+        pages.append(page)
+        if page["next_offset"] is None:
+            break
+        assert page["complete"] is False and page["next_offset"] > offset
+        offset = page["next_offset"]
+    assert "".join(page["untrusted_device_output"] for page in pages) == text and pages[-1]["complete"] is True

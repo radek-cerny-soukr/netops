@@ -83,9 +83,9 @@ def test_l5_a_1_0_13_state_founds_its_key_once_and_its_plans_bind_no_key(tmp_pat
     (tmp_path / SECRET_TAG_KEY).unlink()
     with pytest.raises(StateUnreadable):
         Store(tmp_path).secret_tag_key()
-    # a plan of 1.0.13 holds no secret_digest: it is compared by legacy_match over the raw text, without the key
     plan = _legacy_plan(SNMP, monkeypatch)
-    assert "secret_digest" not in plan and engine.legacy_fortios(plan)
+    with pytest.raises(Rejected, match="new preview"):
+        engine._read_plan(plan)
 
 
 # --- a composed schema snapshot checks every whole answer -------------------------------------------------------

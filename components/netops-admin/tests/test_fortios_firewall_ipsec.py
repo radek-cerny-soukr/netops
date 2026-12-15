@@ -337,7 +337,8 @@ def test_mcp_preview_and_apply_keep_warnings_outside_the_approved_plan(wired, mo
         unbound = {name: value for name, value in plan.items() if name != engine.SECURITY_MODES}
         assert engine.plan_digest(unbound) == "228da12b5a3e64c374a726ee9697466cd33db4edb1d018e40f48cc8424c31d1c"
     legacy = dict(plan, admin_version="1.0.16")
-    assert engine._read_plan(legacy) is legacy
+    with pytest.raises(Rejected, match="new preview"):
+        engine._read_plan(legacy)
     opens = len(wire.opens)
     assert "warnings" not in call("admin_status", {"change_id": record["change_id"]})
     assert len(wire.opens) == opens

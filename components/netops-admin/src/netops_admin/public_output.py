@@ -1,16 +1,8 @@
 """The public form of an Admin document on output: the CLI, the answers of the MCP tools (also the stored answer of a
 submission), the unblock answer and the notification.
 
-A journal record or a plan of Admin 1.0.18 holds in plain text the values that the value rules of 1.0.19 mask and those
-of 1.0.18 published: the token in the path of an incoming webhook URL, the JSON integration keys routing_key and
-service_key and the FortiToken activation code (docs/security/redaction-versions.md, rule 4). The journal keeps them
-until its retention ends; it is never rewritten, since plan_sha256 binds the stored plan. Every output projects them
-here when it reads the journal, with the rules of Core that the gateway applies too (netops.redaction
-.redact_secret_class_values) and the placeholder of the FortiOS public text. The engine reads the stored plan as it is
-(_read_plan, verify, recover, the undo and the comparison with Public.released), never this projection.
-
-A document of Admin 1.0.19 holds no such value (the planner refuses it, fortios_redact.plan_refusal), so the projection
-leaves it as it is."""
+Always apply the current redaction rules to stored values before publication. This projection does not
+change journal contents or the inputs of plan verification."""
 from __future__ import annotations
 
 from netops.redaction import SECRET_CLASS_FIELDS, VAULT_REFERENCE, redact_secret_class_values

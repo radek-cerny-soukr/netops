@@ -258,7 +258,34 @@ def _exos_process_versions(relative: str, text: str) -> set[tuple[int, int, int]
             for match in [EXOS_PROCESS_ROW.match(line)] if match is not None}
 
 
+# These two source templates ship as public release assets. Documentation
+# addresses, masks and wildcard binds are not exceptions in either copy.
+RELEASE_TEMPLATES = ("env.example", "compose.yaml")
+TEMPLATE_HOST = re.compile(r"(?<![\w.-])(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)+[A-Za-z][A-Za-z0-9-]{1,62}(?![\w-])")
+# Only documentation references in comments, never host values or URL authorities.
+TEMPLATE_DOC = re.compile(r"(?<![\w./:=@-])(?:docs/)?[A-Za-z0-9_-]+-\d+(?:\.\d+)+\.md(?![\w/:-]|\.\w)")
+
+
+def template_address_error(text: str) -> bool:
+    for pattern in (IPV4_PATTERN, IPV6_PATTERN):
+        for match in pattern.finditer(text):
+            try:
+                address = ipaddress.ip_address(match.group(1))
+            except ValueError:
+                continue
+            if not address.is_loopback:
+                return True
+    for line in text.splitlines():
+        content, marker, comment = line.partition("#")
+        for match in TEMPLATE_HOST.finditer(content + marker + TEMPLATE_DOC.sub("", comment)):
+            if match.group().lower() not in ("ghcr.io", "github.com", *RELEASE_TEMPLATES):
+                return True
+    return MAC_PATTERN.search(text) is not None
+
+
 def _address_errors(relative: str, text: str, domains: bool) -> list[str]:
+    if relative in RELEASE_TEMPLATES:
+        return [f"{relative} holds a non-public address or host"] if template_address_error(text) else []
     errors: list[str] = []
     negative_literals = _negative_diagnostic_literals(relative, text) | _exos_process_versions(relative, text)
     exos_events = EXOS_REAL_FIXTURES.match(relative) is not None

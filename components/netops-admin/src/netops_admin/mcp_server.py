@@ -33,7 +33,7 @@ from netops_admin import (__version__, approval, changeset, eos_cycle, exec_fort
                           fortios_maintenance, fortios_scoped_actions, gate, ios, ios_cycle, junos_cycle, public_output)
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
-from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable
+from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable, require_current_plan
 from netops_admin.request import parse_request
 from netops_admin.schema_request import parse as parse_schema_request
 from netops_admin.slots import SECRET_REMOVE
@@ -1145,6 +1145,9 @@ _SUBMIT_HANDLERS = {handler.__name__: handler for handler in (
 
 
 def _status_summary(runtime, record, refresh):
+    plan = record.get("plan") or {}
+    if plan.get("platform") == "fortios" and (plan.get("oneshot") or record.get("kind") in execute.CYCLE_KINDS):
+        require_current_plan(plan)
     return summary(execute.status_record(runtime, record) if refresh else record)
 
 

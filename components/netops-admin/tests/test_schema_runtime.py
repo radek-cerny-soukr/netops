@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+import netops_admin
 from netops_core import schema, fortios
 from netops_admin import engine, schema_runtime, schema_policy, schema_request
 from netops_admin.config import Device
@@ -241,3 +242,14 @@ def test_valid_but_modified_operator_document_is_refused(tmp_path,file):
     path.write_text(json.dumps(document))
     with pytest.raises(Rejected):
         schema_runtime.build(device,request([op()]),TEXT)
+
+
+def test_schema_refuses_a_prior_admin_even_with_a_current_digest(tmp_path, monkeypatch):
+    monkeypatch.setattr(netops_admin, "__version__", "1.0.99")
+    _, device = setup(tmp_path)
+    plan = schema_runtime.build(device, request([op()]), TEXT)
+    assert schema_runtime.read_plan(plan) is plan
+    plan["admin_version"] = "1.0.22"
+    plan["plan_sha256"] = schema_runtime.digest(plan)
+    with pytest.raises(Rejected, match="new preview"):
+        schema_runtime.read_plan(plan)

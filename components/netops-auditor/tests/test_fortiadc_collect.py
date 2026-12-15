@@ -183,6 +183,35 @@ TAIL = "config security web-vulnerability-scanner integration\nend\n"
 ANCHOR = "config load-balance pool\n"
 
 
+def fortiadc_rule_ids():
+    """The rule identifiers of the shipped FortiADC rule set: the expected keys of every rule_status."""
+    return {rule.id for rule in cli._load_rules(collect.PLATFORM_FORTIADC)[0]}
+
+
+def check_all_not_evaluated(rule_status, expected_ids):
+    """First the identifiers, then their states: all() over an empty or short mapping proves nothing."""
+    assert expected_ids, "the rule set must not be empty"
+    assert set(rule_status) == expected_ids, (sorted(expected_ids - set(rule_status)), sorted(set(rule_status) - expected_ids))
+    assert {rule_id: item["status"] for rule_id, item in rule_status.items() if item["status"] != "not-evaluated"} == {}
+
+
+def test_rule_status_check_needs_every_identifier_and_every_state():
+    ids = fortiadc_rule_ids()
+    assert len(ids) > 1
+    complete = {rule_id: {"status": "not-evaluated"} for rule_id in sorted(ids)}
+    check_all_not_evaluated(complete, ids)
+    check_all_not_evaluated(dict(reversed(list(complete.items()))), ids)
+    one_missing = dict(complete)
+    one_missing.pop(sorted(ids)[0])
+    one_wrong = {**complete, sorted(ids)[0]: {"status": "pass"}}
+    one_extra = {**complete, "fortiadc.unknown": {"status": "not-evaluated"}}
+    for damaged in ({}, one_missing, one_wrong, one_extra):
+        with pytest.raises(AssertionError):
+            check_all_not_evaluated(damaged, ids)
+    with pytest.raises(AssertionError):
+        check_all_not_evaluated({}, set())
+
+
 @pytest.mark.parametrize(("body", "reason"), [
     (b"", "truncated"),
     (EXPORT.encode().replace(b"set default-certificate Factory", b"set default-certificate \xff"), "invalid-utf8"),
@@ -202,7 +231,7 @@ def test_invalid_body_keeps_a_marker_run_even_with_required_sections(tmp_path, m
     marker = [item for item in report["findings"] if item["rule_id"] == "fortiadc.snapshot.incomplete"]
     assert len(marker) == 1 and marker[0]["evidence"]["reason"] == reason
     assert "unterminated_line" not in marker[0]["evidence"]
-    assert all(state["status"] == "not-evaluated" for state in report["rule_status"].values())
+    check_all_not_evaluated(report["rule_status"], fortiadc_rule_ids())
     assert len(runs) == 1
     assert events[-1][1] == "failed"
     if reason == "invalid-utf8":

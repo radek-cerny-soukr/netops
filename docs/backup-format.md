@@ -8,11 +8,11 @@ and all applicable identity, firmware, completeness and authorization checks.
 
 This release requirement excludes instance state, change journals, undo, snapshots and
 history migration. Helper's encrypted FortiADC `config_backup` is a redacted
-record. Helper 1.0.22 can read it with `config_read` given its original target
+record. Helper 1.0.23 can read a 1.0.22 backup with `config_read` given its original target
 directory, filename, matching target settings and key. It cannot restore
 secrets or apply this record to a device.
 
-## Keys and format in 1.0.22
+## Keys and format in 1.0.22 and 1.0.23
 
 Admin takes a 32-byte key as 64 hex digits in `NETOPS_BACKUP_KEY`. Helper reads
 32 raw bytes from the private file named by `NETOPS_FORTIADC_BACKUP_KEY_FILE`.

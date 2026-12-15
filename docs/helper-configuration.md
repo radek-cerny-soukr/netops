@@ -259,15 +259,17 @@ It has no schema-registry dependency and does not add arbitrary CLI execution.
 `redaction="full"` is the default and the only accepted value. Since 1.0.19 a FortiOS
 call with `redaction="minimal"` is refused with `-32602`, category
 `redaction_profile_removed`: use `full`.
-The read returns the configuration as the device prints it and masks only the value
-of a secret (see [secret classes](security/secret-classes.md)): the secret fields of
+The stored text and the `standard` view mask the values of
+[secret classes](security/secret-classes.md), including the secret fields of
 the field policy, the SNMP community (`set name` in an SNMP community block; the
 number after `edit` stays), ENC ciphertext (`set password ENC <REDACTED:credential#N>`,
 the `ENC` prefix stays), crypt hashes, private keys, known secrets of the target, and a
 field the policy does not list whose exact name is a secret name (`password`,
 `psksecret`, `api-key`, never a part of a name such as `key-chain` or `public-key`).
-Object names, addresses, interfaces, policies, comments and fields the policy does not
-list are published.
+Object names, addresses, interfaces, policies and comments can remain visible.
+In `standard` mode, unclassified fields can remain visible after secret masking.
+In `strict` mode, Helper replaces unclassified values with markers.
+The default `strict` view uses `<UNVERIFIED:unclassified-field>` for these values.
 
 The parser accepts balanced FortiOS config/edit/set/unset/next/end syntax. Unknown
 grammar, unbalanced quotes or safety limits exceeded are refused entirely. Known
@@ -290,10 +292,11 @@ firmware model/version/build, selected section/command, redaction profile and
 `redaction_version` (2 for FortiOS and FortiADC captures from 1.0.18 on). Diff
 refuses different sections, firmware identities or profiles, and refuses records of
 different redaction versions with `redaction_version_changed`. The diff text and its
-hash describe redacted content. The full view keeps no fingerprints of secret values:
-`secrets_changed` stays empty and a change of a secret value alone is not reported
-(the masked line is the same in both captures); an added or removed secret line is one
-`+` or `-` line.
+hash describe the view being compared. Full captures keep no fingerprints of
+secret values. Changing only a masked value leaves the line unchanged.
+In `standard` mode, these comparisons return an empty `secrets_changed` list with its
+count and paging fields. In `strict` mode, Helper compares the projected views and omits
+`secrets_changed`, `secrets_changed_count`, `secret_offset` and `next_secret_offset`.
 
 ### Durable configuration backups and drift
 
@@ -301,17 +304,21 @@ hash describe redacted content. The full view keeps no fingerprints of secret va
 capture with all sections. FortiADC captures include defaults. Both
 `config_backup` and `config_drift` require the enrolled `read` and `compare`
 permissions. Ruckus Unleashed also needs `system_info` to verify firmware
-before retaining a backup. A backup returns `status: complete` and `history_retained: true`
-after its private archive is durable. The response carries an archive ID,
-timestamp, byte count and retention metadata. It carries no `firmware` or
-`firmware_support`; `config_read` with the backup's `snapshot_id` reports the
-firmware and its support status. `capture_busy` supplies a
-30-second retry interval. Storage failures include `history_not_retained`
-and `history_capacity`. A saved archive with limited visibility returns
-`status: incomplete`, `history_retained: true` and no `identical_to`.
-FortiOS backups and ordinary reads use the same field policy; aliases, comments,
-descriptions, contact information and locations are published in both in `standard`.
-In `strict` a backup hides them with `<UNVERIFIED:unclassified-field>`, as 1.0.17 did
+before retaining a backup.
+A retained backup returns its `snapshot_id` and `status`. The status is `incomplete`
+for limited visibility and `complete` otherwise. In `standard` mode, the reply
+also includes `history_retained: true`, `captured_at`, `bytes` and `retention`.
+In `strict` mode, it omits these fields and includes `strict_layer` and `strict_coverage`.
+Only a complete backup in `standard` mode can also return `identical_to`.
+Neither mode returns `firmware` or `firmware_support` in the backup reply.
+Use `config_read` with the backup's `snapshot_id` to see the firmware.
+For Switch Engine, Cisco, Arista and Junos, tested identities omit `firmware_support`.
+`capture_busy` supplies a 30-second retry interval. Storage failures include
+`history_not_retained` and `history_capacity`.
+
+FortiOS backups and ordinary reads use the same field policy. When reading a backup,
+`standard` can show aliases, comments, descriptions, contact information and locations.
+The `strict` view can replace them with `<UNVERIFIED:unclassified-field>`
 ([Disclosure modes](security/disclosure-modes.md#fortios-and-fortiadc)).
 
 Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory.
@@ -327,8 +334,8 @@ plus the latest three). Ordinary reads and unreadable archives share a
 separate limit of 16 records, so reads never push backups out. Both kinds
 share the 128 MiB target limit and the common history budget; when those
 are exhausted, ordinary reads are pruned first and then the oldest
-unprotected backups, which can shorten the daily history. The response
-reports `daily_days`, `minimum_backups`, `max_backups`, `max_reads`,
+unprotected backups, which can shorten the daily history. In `standard` mode,
+`retention` reports `daily_days`, `minimum_backups`, `max_backups`, `max_reads`,
 `max_bytes` and the number of pruned records. The storage format accepts legacy version 1 captures as
 ordinary reads. Version 2 records identify a backup or ordinary read explicitly.
 
@@ -340,24 +347,22 @@ A backup captured in the `strict` disclosure mode also has a
 and keeps the 1.0.19 format. This does not make an upgraded state volume readable by 1.0.19
 (see [Return to 1.0.19](security/security-modes.md#return-to-1019)). A backup without the file was captured in
 `standard`.
-Records of FortiOS and FortiADC written by 1.0.17 (backups, ordinary reads and
-approved baselines, including FortiOS records of the field policy before the LLDP
-TLV fields, and FortiOS reads of the former `minimal` profile `fortios-minimal-4`)
-stay readable: they page as stored, under their own profile and
-`redaction_version: 1`; a record of the `minimal` profile reports `redaction: "minimal"`. They are never compared with records of version 2:
-`config_diff` and a baseline comparison are refused with `redaction_version_changed`,
-and `config_drift` does not pair them (`recent_backups` names the reason
-`redaction_version_changed`; an explicit pair returns that error code). Take a fresh
-backup or capture, or approve a fresh baseline, to compare again. Stored records are
-never rewritten or redacted again; other earlier FortiOS profiles are still
-`store_unreadable`.
+
+Helper 1.0.23 refuses FortiOS and FortiADC records written by 1.0.17 and 1.0.18.
+This includes FortiOS records from before the LLDP TLV fields were added to
+the field policy and reads with the former `minimal` profile (`fortios-minimal-4`).
+`config_read` and `config_diff` by snapshot ID return `config_snapshot_redaction_changed`.
+A comparison against such a baseline returns `config_baseline_unavailable`.
+Take a fresh capture or backup and approve a new baseline as needed.
+Helper leaves the stored files untouched. When listing backups, it reports
+unrecognized profile formats as `store_unreadable`.
 
 After restart, use `config_read` with the backup's `snapshot_id` and the
 original full capture options to page the redacted text. `config_diff`
 also accepts retained snapshot IDs. Disk reads check the currently enrolled
 target, permissions and redaction secrets.
 
-In `standard`, `config_drift` selects the newest backup and the newest earlier compatible
+In both modes, `config_drift` selects the newest backup and the newest earlier compatible
 backup. A specific comparison takes both snapshot IDs. Repeat both IDs
 with `next_offset` when paging. If there is no pair, the response includes
 `no_comparable_pair` and up to three recent backups with reasons.
@@ -376,21 +381,25 @@ An automatic comparison that skips an unreadable archive returns
 Comparisons with limited visibility return `incomplete` with
 `configuration_visibility_incomplete`. Both cases omit `identical` when the
 redacted text matches. An explicit pair of readable IDs can still be compared.
-Archives do not keep hidden (secret) lines, so `config_drift` always
-returns `hidden_lines_compared: false` with an empty `secrets_changed`.
+Archives keep no hidden records. A drift comparison reports `hidden_lines_compared: false`.
+In `standard` mode it returns an empty `secrets_changed` list.
 Equal redacted text, including `identical: true`, does not mean that
 passwords, keys or other hidden values are unchanged.
 
-In the `strict` disclosure mode `config_diff` and `config_drift` compare
-the strict views of both sides (the views `config_read` returns for them),
-also for backups, baselines and records written by 1.0.19 and earlier. The
-diff compares the projected text, including the positions and counts of the
+Strict projection and comparison apply only to records that Helper can load.
+Helper 1.0.23 rejects FortiOS and FortiADC configuration records from 1.0.17 and
+1.0.18 and Cisco and Arista records of redaction version 1 before projection
+(see [Redaction versions](security/redaction-versions.md#rules), rule 1).
+
+In `strict` mode, `config_diff` and `config_drift` compare the strict views of both
+sides (the views `config_read` returns for them), including backups and baselines.
+The diff compares the projected text, including the positions and counts of the
 markers, so adding or removing a hidden line can add or remove a marker line.
-A hidden value change that leaves the projection identical is absent from the
-diff: the views are equal and `identical` is `true` when nothing visible
-changed. `hidden_lines_compared: false` concerns the hidden (secret) records:
-they are not compared in this mode, so the answer has no `secrets_changed`, `secret_offset`,
-`next_secret_offset` or `secrets_changed_count`. A Junos comparison read from
+Equal strict views produce an empty diff. For stored captures, `config_diff` then
+reports `identical: true`. For equal views, `config_drift` reports `identical: true`
+only with complete coverage and omits `identical` when coverage is incomplete.
+Strict comparisons omit `secrets_changed`, `secrets_changed_count`, `secret_offset`
+and `next_secret_offset`. A Junos comparison read from
 the device (`rollback:<n>`, `candidate`) is projected with the Junos comparison
 rules. A successful comparison projection keeps the `+` or `-` sign of a
 hidden line, and its `added_lines`, `removed_lines`, `hidden_added_lines`,
@@ -431,27 +440,23 @@ completed immutable capture without another device command. For section all, kee
 Scope changes, expired/evicted captures and invalid offsets fail explicitly.
 This does not extend snapshot TTL.
 
-Both config_read and config_diff return content_sha256 and total_bytes for the
-whole completed redacted content (for a filtered config_read, for the filtered
-content), returned_bytes/offset for the current page,
-and next_offset(null at the end). Config_diff accepts offset/limit for the same
-explicit pair of captures; it never rereads the device. Reconstruct text in
-page order before comparing its digest. FortiADC keeps a bounded, positional
-line comparison, so insertions may produce several line changes. Since 1.0.10
-FortiOS uses the line comparison described below, with the same limits and
-`config_diff_limit_exceeded` refusal, so for a comparable pair of captures one
-inserted line is one `+` line. In the full profile hidden values are numbered
-`<REDACTED:credential#N>` markers; lines are matched with that number left out, so
-an added or removed hidden line is one `+`/`-` line and later unchanged hidden lines
-are not reported, while the listed lines keep the numbers of their own capture. The
-full profile does not show a changed hidden value (it keeps no `secrets_changed`
-records, so a pair differing only in a hidden value is `identical`). Since 1.0.18
-every new FortiOS read uses the full profile, so this applies to every FortiOS
-read; the five additional platforms use the line comparison described below.
-The separate secret_offset cursor starts at zero; next_secret_offset advances
-through secrets_changed, while secrets_changed_count gives its complete count.
+In `strict` mode, Helper projects the snapshot before filtering, paging or comparing it.
+Hashes and offsets refer to the projected view. Restart at offset 0 after a mode change.
 
-Configuration capture passes SSH stdout bytes directly to a strict incremental UTF-8 redactor. Chunk boundaries may split characters or quoted multiline values. No complete raw stdout is retained. A capture is published only after a successful transport result and complete configuration grammar; errors discard staged state. Redacted content uses bounded ASCII chunks and comparison tokens use packed keyed records. Captures and cached diffs share a fixed 512 MiB process budget, further constrained by available host/container memory with a 64 MiB admission reserve. Only one configuration capture, page or comparison runs at a time; concurrent calls are refused. Each target may lower these limits through its optional helper.configuration_limits policy; the process ceiling and available-memory reserve remain in force. A memory refusal publishes no new capture. Other device read transports retain their existing behavior.
+`config_read` and stored `config_diff` replies give `content_sha256` and `total_bytes`
+for the requested view, including any `contains` filter on a read. Each page gives
+`returned_bytes`, `offset` and `next_offset` (`null` at the end). Repeat the same
+snapshot IDs with `offset` and `limit` to page a diff without contacting the device.
+Reconstruct text in page order before comparing its digest.
+
+FortiADC and FortiOS use the bounded shortest line edit script described below.
+A single inserted line produces one added line. Full captures ignore credential
+marker numbers when matching lines. The diff keeps the original numbers on
+added and removed lines, so renumbering alone does not list later lines as changed.
+In `standard` mode, `secret_offset` starts at zero and `next_secret_offset` is
+`null` for the empty `secrets_changed` list (`secrets_changed_count: 0`).
+
+Configuration capture passes SSH stdout bytes directly to a strict incremental UTF-8 redactor. Chunk boundaries may split characters or quoted multiline values. No complete raw stdout is retained. A capture is published only after a successful transport result and complete configuration grammar; errors discard staged state. Redacted content uses bounded ASCII chunks and comparison tokens use packed keyed records. Captures and cached diffs share a fixed 512 MiB process budget, further constrained by available host/container memory with a 64 MiB admission reserve. Helper queues concurrent MCP calls for up to 45 seconds or the shorter `timeout_seconds`. The engine allows one configuration capture, page or comparison at a time and refuses an overlapping operation if its configuration lock is still busy. Each target may lower its capture limits through `helper.configuration_limits`. The process ceiling and available-memory reserve remain in force. A memory refusal publishes no new capture. Other device read transports retain their existing behavior.
 
 Configuration SSH reads default to a 30-second idle timeout, reset only by received stdout or stderr bytes. The configuration SSH command defaults to a 600-second timeout; this is not a deadline for the complete API call. The proxy allows 670 seconds for configuration tools, including the identity probe and connection pacing; other tools keep their existing pending-response timeout. After the configuration command starts, failures withhold the output and publish no snapshot. Consumer/redaction failures report `redaction-unverifiable` with the failing line where it can be verified, and no partial output; capture limit failures report `capture-limit-exceeded`; a per-target or process memory refusal keeps its own `configuration memory budget exhausted` category, also inside a nested auto-script. A consumer or capture-limit failure does not invalidate the pinned host-key cache. Transport failures remain separate, and raw device error details are withheld.
 
@@ -459,7 +464,7 @@ Configuration SSH reads default to a 30-second idle timeout, reset only by recei
 
 ## Configuration captures on Switch Engine, Cisco and Arista
 
-The same `config_access` opt-in supports `extreme_exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`,
+The same `config_access` opt-in supports `extreme_exos`, `cisco_ios`, `cisco_xe`,
 `cisco_nxos`, `arista_eos`, `juniper_junos` and `juniper_junos_els`. For a whole capture use
 `section="all", include_all=true, redaction="full", include_defaults=false`; `redaction` may be
 omitted (`full` is the default, other values are refused; before 1.0.18 an omitted `redaction` was refused
@@ -467,31 +472,38 @@ with `-32602`). Cisco also supports
 [structured interface and VLAN reads](../components/netops-helper/docs/tools.md#cisco-configuration-sections)
 under the same access grant. The command for a whole capture is `show configuration`
 on Switch Engine, `show configuration | display set | no-more` on Junos and `show running-config` on the other four platforms. Identities are
-read before capture; these are the tested identities:
+read before capture. The table lists tested identities for ordinary reads.
 
 | Platform | Tested identity |
 |---|---|
 | `extreme_exos` | X440G2-12p-10G4, 33.7.1.6-patch1-11; EXOS-VM, 33.6.1.14 |
+| `extreme_exos` | 5320-48T-8XE-SwitchEngine and 4220-12P-4X-SwitchEngine, both on 33.7.1.6 patch1-32 |
 | `cisco_ios` | IOSv 15.9(3)M12, fc1 |
 | `cisco_xe` | IOL-XE 17.18.2, fc3 (the image's identity reports model `Linux`) |
 | `cisco_nxos` | Nexus9000 C9300v, 9.3(12) |
 | `arista_eos` | cEOSLab, 4.36.1F; the full image build is retained in the snapshot identity |
 | `juniper_junos`, `juniper_junos_els` | ex9214, 26.2R1.7 (vJunos-switch) |
 
-Another model or release is captured with the same redactor and the answer carries
-`firmware_support.status: "untested"`; an identity
-that cannot be read or another product is still refused. The tested identities are
-not a claim of complete configuration visibility or qualification of every hardware model. All seven
-platforms return every line (redaction version 2). The Cisco IOS, IOS XE, NX-OS and Arista EOS captures return
-every line as the device printed it, banners and descriptions included; only the values of the
+For the 5320 and 4220 on 33.7.1.6 patch1-32, reading a backup returns
+`firmware_support.status: "untested"`. Ordinary reads of models or releases
+outside the table use the same redactor and also report `untested`.
+Helper refuses an unreadable identity or a different product. The tested identities are
+not a claim of complete configuration visibility or qualification of every hardware model.
+
+These examples describe the stored text and `standard` disclosure (redaction version 2).
+In the default `strict` mode, Helper applies the platform allowlist before returning
+the text or selecting a Cisco section. It can replace additional lines or values with markers.
+
+Cisco IOS, IOS XE, NX-OS and Arista EOS captures keep
+every line as the device printed it, banners and descriptions included. Only the values of the
 [secret classes](security/secret-classes.md) and the known secrets of the target are replaced by
 `<REDACTED>` before storage, paging and comparison (`snmp-server community <REDACTED> RO`,
-`ntp authentication-key 1 md5 <REDACTED> 7`). The Switch Engine redactor also returns every
+`ntp authentication-key 1 md5 <REDACTED> 7`). The Switch Engine redactor also keeps every
 line, including comments, banners, descriptions and unknown commands, and replaces only the value of a secret
 with `<REDACTED>`: account passwords and hashes, SNMP communities (also the `snmpv3 add community` index),
 SNMPv3 authentication and privacy keys, RADIUS and TACACS+ shared secrets, NTP, OSPF, VRRP, BGP and MACsec
 keys, `configure ssh2 key`, private keys and the known secrets of the target; a non-ASCII character is shown
-as its backslash escape. Junos returns every line and masks only the values of the secret classes as
+as its backslash escape. Junos keeps every line and masks only the values of the secret classes as
 `<REDACTED>` (password hashes, protocol, NTP and SNMPv3 keys, RADIUS and TACACS+ secrets, pre-shared keys, SNMP
 community and trap-group names, `## SECRET-DATA` values, private keys and known target secrets), also in a live
 comparison. Account rights and format coverage remain unverified. Captures never prove complete
@@ -527,22 +539,29 @@ escalate its privilege. A device refusal during the identity read also returns
 `device-refused`; unsupported or unverifiable identity returns
 `config_platform_not_supported`, without a capture.
 
-**Comparison.** `config_diff` of these five platforms uses a shortest line edit
-script (Myers) over stored redacted text. More than 3000 added/removed lines,
-the bounded comparison work limit or exhausted configuration memory budget
-returns `config_diff_limit_exceeded` without a partial diff. No device is read.
-`hidden_lines_compared:false` and an empty `secrets_changed` mean hidden content
-is never compared or hashed; insertion/removal/movement of a hidden line can only
-show the line with its secret value masked (Switch Engine, Cisco, Arista and Junos). On these version 2
-platforms every line is compared; a changed secret value is not visible, because
-both captures show `<REDACTED>` in its place. An IOS/IOS XE `Current configuration : N bytes` header can
-still reveal that the device-reported size changed. A saved snapshot, backup or baseline of
-the earlier Cisco or Arista allowlist profile (redaction version 1) is refused with
-`config_snapshot_redaction_changed` (`redaction_changed` in `config_drift`); Switch Engine snapshots, backups and
-baselines written by 1.0.17 (redaction version 1) have another redaction profile and are not compared with new
-captures; a Junos baseline of the earlier allowlist profile is not used (`config_baseline_unavailable`).
-Take fresh captures or backups and approve a new baseline. `identical:true` means equal
-visible redacted content, not equal secrets or complete configuration.
+**Comparison.** For stored captures on these platforms, `config_diff` uses a shortest
+line edit script (Myers) on the stored redacted text in `standard` mode and on the
+projected text in `strict` mode.
+The line diff returns `config_diff_limit_exceeded` if it exceeds 3000 edits,
+the work limit or its memory budget. Memory checks outside the line diff,
+including preparation of `strict` views, can instead report a configuration
+memory error. No partial diff is returned. No device is read.
+`hidden_lines_compared: false` means hidden records are excluded.
+In `standard` mode, these comparisons return an empty `secrets_changed` list with its
+count and paging fields. In `strict` mode, Helper compares the projected views and omits
+`secrets_changed`, `secrets_changed_count`, `secret_offset` and `next_secret_offset`.
+A change confined to a masked value is invisible, though an IOS or IOS XE
+`Current configuration : N bytes` header can still reveal a size change.
+`identical: true` establishes only that the visible text matches.
+
+For Cisco and Arista redaction version 1 records, `config_read` and `config_diff`
+by snapshot ID return `config_snapshot_redaction_changed`. A comparison against
+an approved baseline of that version returns `config_baseline_unavailable`.
+Take a new capture and approve a new baseline.
+For an explicit pair of backups of that earlier profile, `config_drift` reports
+`redaction_changed`. Switch Engine records written by 1.0.17 have another profile
+and cannot be compared with new captures. A Junos baseline of the earlier
+allowlist profile gives `config_baseline_unavailable`.
 
 Section, firmware, redaction profile, `include_defaults` and `config_scope` must
 match; otherwise `config_snapshot_incomparable` refuses the pair. Per-capture
@@ -550,11 +569,10 @@ counts of hidden or unverified lines can differ without making the pair
 incomparable. Each capture retains its own counts in `base_capture` and
 `other_capture`. A newly learned session secret that would change stored response
 text instead gives `config_snapshot_redaction_changed`; take fresh captures.
-FortiOS (line comparison since 1.0.10) and FortiADC (positional comparison)
-retain their earlier metadata comparability rules, except that a FortiOS
-full-profile pair may differ in `credential_redactions`.
+For both FortiOS and FortiADC full captures, `credential_redactions` can differ.
+Each side reports its own count.
 
-**Approved baselines and live comparisons.** With `read` and `compare`, `config_read(..., snapshot_id=<id>, content_sha256=<hash>, approve_baseline=true)` approves an existing completed, unfiltered capture (offset 0, no `contains`/`filter_sha256`) as the target's baseline using the `content_sha256` from the view delivered in the effective mode. The approval records that hash, mode and strict layer in a `.disclosure` file beside the record, which keeps the 1.0.19 format. No device is contacted. The redacted text, never hidden lines, is stored privately in `config-baselines` beside the Helper audit log and survives cache eviction and restart; the latest approval replaces the baseline of the same target, section and defaults option. `config_diff(..., base_snapshot="baseline", other_snapshot=<id>)` compares a fresh capture with it. Ruckus Unleashed keeps in-memory comparison only. For `cisco_ios`, `cisco_xe`, `cisco_nxos` and `arista_eos`, `base_snapshot="startup"` with `other_snapshot="running"` captures both configurations live (first page only; continue with the returned snapshot IDs). On Switch Engine, `other_snapshot="running"` with `base_snapshot` `saved`, `booted` or `saved:<name>` reads the switch's change counts and unsaved-change indicator. The comparison is read as `show configuration difference <file> context 256 | count` and counts only with its last line `Total lines: N` matching the lines before it (`Total lines: 0` = no change); an empty or uncounted answer, which X440-G2 with Switch Engine 33.7.1.6-patch1-11 gives without the filter whenever the comparison is longer than about 8 KB, is `difference_unverified` (`comparison_complete: false`), never no change. Before 1.0.18 such an answer was reported as `content_changed: false`. Exception: a changed line that only moved within module `exsshd` (an identical `create sshd2 user-key <name> <key>` or `configure sshd2 user-key <name> add user <user>` line removed in one place and added in another) is not counted as a change, because Switch Engine prints the user keys in another order after a reboot (X435-8P-4S with 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines). The switch's `| count` then reports lines while `config_diff` reports `content_changed: false`; a changed key, key name or bound user is a change. The exception holds only when the comparison shows the module header, which the `context 256` read does for the keys near the top of the configuration. Admin and Auditor use the same rule. Junos compares the shared candidate with running in either order (`candidate`/`running`), or a rollback selector `rollback:<1-49>` with `running`.
+**Approved baselines and live comparisons.** With `read` and `compare`, `config_read(..., snapshot_id=<id>, content_sha256=<hash>, approve_baseline=true)` approves an existing completed, unfiltered capture (offset 0, no `contains`/`filter_sha256`) as the target's baseline using the `content_sha256` from the view delivered in the effective mode. The approval records that hash, mode and strict layer in a `.disclosure` file beside the record, which keeps the 1.0.19 format. No device is contacted. The redacted text, never hidden lines, is stored privately in `config-baselines` beside the Helper audit log and survives cache eviction and restart; the latest approval replaces the baseline of the same target, section and defaults option. `config_diff(..., base_snapshot="baseline", other_snapshot=<id>)` compares a fresh capture with it. For Ruckus Unleashed, `config_diff` accepts two compatible snapshot IDs, including retained backups. Ordinary reads stay in memory. Approved baselines are unavailable. For `cisco_ios`, `cisco_xe`, `cisco_nxos` and `arista_eos`, `base_snapshot="startup"` with `other_snapshot="running"` captures both configurations live (first page only; continue with the returned snapshot IDs). On Switch Engine, `other_snapshot="running"` with `base_snapshot` `saved`, `booted` or `saved:<name>` reads the switch's change counts and unsaved-change indicator. The comparison is read as `show configuration difference <file> context 256 | count` and counts only with its last line `Total lines: N` matching the lines before it (`Total lines: 0` = no change); an empty or uncounted answer, which X440-G2 with Switch Engine 33.7.1.6-patch1-11 gives without the filter whenever the comparison is longer than about 8 KB, is `difference_unverified` (`comparison_complete: false`), never no change. Before 1.0.18 such an answer was reported as `content_changed: false`. Exception: a changed line that only moved within module `exsshd` (an identical `create sshd2 user-key <name> <key>` or `configure sshd2 user-key <name> add user <user>` line removed in one place and added in another) is not counted as a change, because Switch Engine prints the user keys in another order after a reboot (X435-8P-4S with 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines). The switch's `| count` then reports lines while `config_diff` reports `content_changed: false`; a changed key, key name or bound user is a change. The exception holds only when the comparison shows the module header, which the `context 256` read does for the keys near the top of the configuration. Admin and Auditor use the same rule. Junos compares the shared candidate with running in either order (`candidate`/`running`), or a rollback selector `rollback:<1-49>` with `running`.
 
 ## Privileged Cisco and Junos reads
 
@@ -888,17 +906,17 @@ and device query authorization are unchanged. See the
 
 ### Semantic full configuration redaction
 
-The full view (the default) masks only the
-value of a secret class ([secret classes](security/secret-classes.md)). The field
-policy of the exact platform and firmware names the secret fields; a credential
+The following field and script examples describe the stored text and `standard`
+disclosure. The `full` profile masks the values of
+[secret classes](security/secret-classes.md). The selected firmware policy names the secret fields. A credential
 classification takes priority over a public one. Passwords, authentication and
 privacy keys, private keys, ENC ciphertext and crypt hashes are removed before
 snapshots, comparison and output; the field name and the `ENC` prefix stay. A field
-the policy does not list (a newer firmware) is published unless its exact name is
+the policy does not list can remain visible in `standard` mode unless its exact name is
 one of the policy's secret names (`password`, `psksecret`, `api-key`, `auth-pwd`
 and the like). A field name merely containing words such as key, private, password,
 custom or community is not a credential. Object names, public certificates,
-fingerprints, references, comments and descriptions are published. SNMP community
+fingerprints, references, comments and descriptions can appear in the stored text. SNMP community
 strings (the value of `set name` in an SNMP community block) and SNMPv3 auth/priv
 passwords are credentials. SNMP queries stay SNMPv3 authPriv (SHA256, AES128) only.
 
@@ -922,20 +940,23 @@ collection errors use the same rule and mask the same whole userinfo
 placeholder (`https://<redacted-secret>@host` from a public text of Admin) is not
 masked again.
 
-Known credentials use occurrence labels such as <REDACTED:credential#1>; these
-labels contain no fingerprint of the hidden value. The response reports
-credential_redactions; unverified_count, unsupported_format_count,
-unverified_fields and unverified_truncated stay in the reply and are 0, [] and
-false since 1.0.18, because no field is hidden as unverified any more. This
-summary contains no original values.
+Known credentials use occurrence labels such as `<REDACTED:credential#1>`.
+These labels contain no fingerprint of the hidden value. `credential_redactions`
+counts the values masked during capture.
+For new FortiOS and FortiADC captures, `unverified_count` and `unsupported_format_count`
+are zero and `unverified_truncated` is false. In `standard` mode, reads and comparisons
+include an empty `unverified_fields` list. In `strict` mode, they omit it.
+Strict markers add neither capture counts nor visibility limitations.
 
-FortiOS auto-script and automation-action script values containing complete
-configuration commands are rendered using the same firmware-specific field
-classifications. Interface names, routes and peers remain visible; credentials
+In the default `strict` mode, Helper checks embedded scripts against the platform
+allowlist and can replace a script with `<UNVERIFIED:unsupported-format>`.
+In `standard` mode, FortiOS auto-script and automation-action script values containing
+complete configuration commands use the same firmware-specific field classifications.
+Interface names, routes and peers can remain visible. Credentials
 inside those commands are removed. Scripts are never executed. A script or other
 free-format value that the configuration grammar does not read (unknown commands,
 scripts nested beyond two levels, custom-command lists, HTTP bodies and header
-values) is published as stored, with the secret values inside it masked: the value
+values) is stored with secret values masked. These include the value
 after a secret name (`set password X`, `execute ssh-options password X`, an `ENC`
 value), the value of a secret field of the configuration context that the lines
 open and close (`config …` to `end`): `set name` in an SNMP community block and
@@ -948,7 +969,7 @@ counts credential removals inside a script along with other configuration
 credentials. A header value whose header name is missing, repeated or itself masked
 is masked, because it may be a credential.
 
-The FortiOS script view also recognizes these stored operational commands:
+The FortiOS `standard` script view also recognizes these stored operational commands:
 `get system status`, `get system performance status`, `get system arp` and
 `get system ha status`;
 `diagnose sys session stat`, `diagnose sys session6 stat`,
@@ -989,7 +1010,7 @@ The `app` spelling is recognized only in `diagnose test app hasync`. Other
 operational script shapes, including additional arguments, abbreviated words,
 `diagnose sys profile step`, other `fnsysctl` programs and arguments with spaces,
 quotes, pipes, redirections, command substitution or other shell metacharacters,
-make the script a free-format value (published as stored, secret values masked).
+make the script a free-format value (stored with secret values masked).
 These FortiOS rules do not establish support for identically named FortiADC
 commands; platform-specific syntax and argument meanings must be verified
 separately.
@@ -1001,31 +1022,26 @@ a line can be identified does not claim a line number.
 
 Full snapshots bind the semantic policy, including credential classifications
 and secret names, to their full-3 profile (redaction version 2; the full-2 profiles
-of 1.0.17 are version 1). Comparison uses the already redacted content, including
-public certificate changes, without password comparison tokens.
+of 1.0.17 are version 1). Comparison uses the visible text in the effective mode,
+including any visible public certificate changes, without password comparison tokens.
 
-A config_diff of two FortiOS or FortiADC full captures also returns base_capture and other_capture.
-Each lists the fields that config_read returned for that capture: firmware
-(model, version, build), section, redaction_profile, redaction_version, include_defaults,
-capture_complete, configuration_complete, config_scope, visibility_limitations,
-credential_redactions, unverified_count, unsupported_format_count,
-unverified_fields and unverified_truncated; FortiOS captures also report
-identity_scope_verified. config_diff refuses captures whose section, firmware,
-redaction_profile, include_defaults or capture metadata differ, so both objects
-carry the same values, with one exception: for a FortiOS full pair the
-credential_redactions count may differ, because adding or removing a secret line
-changes it and the diff shows that line as one -/+ line; each object reports the
-count of its own capture. The diff reads no device: the values are the ones
-recorded at capture time, and a repeated diff returns them until either capture
-expires after 24 hours or is evicted (at most 4 captures per target and 16 in
-total are retained). identical=true means only that the visible redacted
-content is equal. Redacted credentials are not
-compared, even when configuration_complete is true; a change limited to a
-password still returns identical=true. identical=true also does not establish
-that the account could see the whole configuration: when configuration_complete
-is false, changes outside the reported visibility are not compared.
-The reply also names the common redaction_version of both captures; captures of
-different redaction versions are refused with `redaction_version_changed`.
+A `config_diff` of two FortiOS or FortiADC full captures returns `base_capture` and
+`other_capture`. Each includes `firmware` (model, version, build), `section`,
+`redaction_profile`, `redaction_version`, `include_defaults`, `capture_complete`,
+`configuration_complete`, `config_scope`, `visibility_limitations` and the capture
+counts described above. Only `standard` includes `unverified_fields`.
+FortiOS also reports `identity_scope_verified`.
+
+Section, firmware, redaction profile and `include_defaults` must match.
+For both FortiOS and FortiADC full captures, `credential_redactions` can differ.
+Each side reports its own count. FortiOS requires the remaining capture metadata
+to match. FortiADC checks `config_scope`, `identity_scope_verified` when present,
+and account visibility limitations.
+The diff uses the recorded metadata without contacting the device. It reports
+the common `redaction_version` and refuses readable records of different versions
+with `redaction_version_changed`. Even with `configuration_complete: true`,
+`identical: true` establishes only that the visible text matches. Changes to masked
+credentials or outside the account's visibility can go undetected.
 
 FortiOS completeness requires a verified single-VDOM identity and a unique
 binding from the enrolled account to a visible global access profile with
@@ -1042,6 +1058,9 @@ usable when rights or coverage cannot be proved.
 On the verified FortiADC-KVM 7.6.7 build0676, config_read accepts
 section="load-balance virtual-server NAME", "load-balance pool NAME",
 "load-balance real-server NAME", "load-balance schedule-pool NAME",
+"load-balance content-routing NAME", "load-balance persistence NAME",
+"load-balance profile NAME", "load-balance real-server-ssl-profile NAME",
+"system interface NAME", "system certificate local NAME",
 "system schedule-group NAME", "system health-check NAME", "security waf profile NAME" or
 "system certificate local_cert_group NAME", with platform="fortiadc"
 and redaction="full". By default each issues exactly show followed by that section.
@@ -1053,11 +1072,13 @@ Set include_defaults=true to read a default object with exactly
 show full-configuration followed by the same section; include_defaults=false
 keeps the ordinary show command. Explicit whole captures retain their existing options.
 The same semantic redaction removes credentials before caching and paging.
-Only the requested object may be returned; nested pool members remain visible.
-An absent or different object is refused. A successful capture is section-only,
-never proof of complete device configuration. Unclassified fields remain hidden
-and reported. Continue pages using the same section and snapshot_id.
+Only the requested object may be returned. The stored text can include nested pool members.
+An absent or different object is refused. A successful capture covers only the requested section.
+Continue pages using the same section and snapshot_id.
 
+The same disclosure rules apply to SHOW and the normalized GET below.
+In `standard` mode, unclassified fields can remain visible after secret masking.
+In `strict` mode, Helper replaces unclassified values with markers.
 
 For the FortiADC TLS profile view, use section="load-balance client-ssl-profile NAME"
 with the same full redaction and configuration read grant. This executes exactly
@@ -1065,15 +1086,14 @@ get load-balance client-ssl-profile NAME, which includes the displayed defaults.
 Leave include_all and include_defaults false for this named view. The response
 marks normalized_from_get=true on every page. Its config/edit/set wrapper is a
 normalized representation of the returned colon fields, not raw or replayable
-configuration. Values retain TLS versions, cipher lists and certificate references;
-the same semantic policy removes secrets and hides unclassified fields.
+configuration. The stored text can include TLS versions, cipher lists and certificate
+references after secret masking.
 
 The wrapper's edit name comes from the typed command selector. The measured GET
 response has no independent object-name field, so the wrapper does not prove the
 returned object's identity. The existing device-account-visible, incomplete and
 requested-section-only metadata still applies. Empty or malformed responses are
-refused; unknown fields use the existing redaction metadata. No referenced
-certificate or private-key material is fetched.
+refused. No referenced certificate or private-key material is fetched.
 
 For a virtual server with `schedule-list enable`, `triage_slb` follows its
 `schedule-pool-list` (at most four entries) to `load-balance schedule-pool` and
@@ -1084,7 +1104,9 @@ stored pool or, when no pool is stored, print `no rs for this vs`; this does not
 backend health. Schedule groups preserve their `schedule-member` rows and fields;
 the tool does not calculate the active window from the device clock. It does not
 read candidate pools/members/health checks in this schedule path. Missing entries
-or groups make the triage incomplete; `content-routing enable` remains unsupported.
+or groups make the triage incomplete. With `content-routing enable`, Helper reads
+the content-routing entries instead. An entry that selects a pool by schedule
+is reported as `unsupported`.
 See the [SLB read plan](../components/netops-helper/docs/tools.md#fortiadc-load-balancing-triage-triage_slb).
 
 ## Find lines in a redacted configuration
@@ -1099,26 +1121,27 @@ recovered.
 
 For example, use contains="set status" and context=1 with the existing target,
 platform, section and capture options. matched_lines counts matching lines;
-total_lines counts all lines in the redacted snapshot. Overlapping context
+total_lines counts all lines in the unfiltered view for the effective mode. Overlapping context
 appears once. No match returns an empty successful result.
 
 Follow next_offset with the same snapshot_id, platform, section, redaction,
 include_defaults, contains, context, content_sha256 and filter_sha256. Both
 fingerprints are required for a filtered continuation. content_sha256 describes
-the filtered bytes, while snapshot_sha256 describes the complete redacted
-snapshot. filter_sha256 is an opaque keyed fingerprint binding the snapshot and
-exact filter settings. A different filter, context, fingerprint, capture option
+the filtered bytes, while snapshot_sha256 describes the unfiltered view in the
+effective mode. filter_sha256 is an opaque keyed fingerprint binding the snapshot,
+disclosure mode and exact filter settings. A different filter, context, fingerprint, capture option
 or expired view is refused; restart at offset 0. content_sha256 or
 filter_sha256 without snapshot_id is refused before any device command.
 
-Each snapshot retains at most one filtered view within the shared memory
-budget, the target memory limit and the snapshot lifetime. Starting a different filter at offset 0 releases
-that view before the new view is built, so a previous filtered continuation
-must restart; if building fails, repeat a filter at offset 0 with the same
-snapshot_id. Pages of an active
-view do not reread the device or rescan the snapshot. Unfiltered pages retain
+Helper caches at most one filter per snapshot per disclosure mode, subject to
+the shared and per-target memory limits and the snapshot lifetime. In `standard`
+mode, Helper clears the previous filter before building another. In `strict` mode,
+Helper builds the replacement first and caches it if the view is still in memory.
+Restart at offset 0 if the filtered view expires. Pages of an active filtered
+view reuse the filter result without contacting the device. Helper may recheck
+the full snapshot for secrets before returning a page. Unfiltered pages retain
 their existing interface and behavior. Configuration comparison always uses the
-whole snapshot and remains independent of a filtered view.
+unfiltered views in the effective mode.
 
 ## Optional FortiOS Wi-Fi REST access
 
@@ -1272,7 +1295,7 @@ webhook); no real webhook was called.
 
 ## Helper capability overview
 
-Named queries against enrolled targets, using a catalogue of **1,301 query templates across 13 platform profiles** (`linux`, `fortinet`, `extreme_exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`, `juniper_junos`, `juniper_junos_els`, `ruckus_unleashed`, `ruckus_zoneflex`, `fortiadc`). The `ssh_read` catalogue excludes running/startup/full configuration (except Ruckus Unleashed `config_settings`, which returns every section of the fixed `show config` output with secret values masked, and Fabric Engine `snapshot` and `snapshot_vlan`, which run fixed commands and return every configuration line as typed JSON Lines with only secret values masked. Fabric Engine snapshots require `config_access: [read]`, an `admin-bounded` catalogue enrollment, verified classic mode and a local `rw` or `rwa` role), arbitrary CLI, debug activation, packet capture, shells, configuration writes and software installation. The NX-OS installer precheck `upgrade_impact` is available by explicit target opt-in. Selected FortiSwitch queries read enrolled managed-switch state and configuration. Separately, `fortios_diagnostics` offers bounded sniffer and flow diagnostics, and `config_read` offers opt-in configuration capture. Each query accepts its documented parameter types and enrollment scope. See the [query catalogue](../components/netops-helper/docs/query-catalog.md) and [parameter exceptions](helper-configuration.md#optional-helper-fields).
+Named queries against enrolled targets, using a catalogue of **1,301 query templates across 13 platform profiles** (`linux`, `fortinet`, `extreme_exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`, `juniper_junos`, `juniper_junos_els`, `ruckus_unleashed`, `ruckus_zoneflex`, `fortiadc`). The `ssh_read` catalogue excludes arbitrary CLI, debug activation, packet capture, shells, configuration writes and software installation. Its only running, startup or full configuration reads are Ruckus Unleashed `config_settings` and Fabric Engine `snapshot` and `snapshot_vlan`. In `standard` mode, these return all sections of `show config` on Unleashed or typed JSON Lines on Fabric Engine, with secret values masked. The default `strict` view can hide additional lines or values. Fabric Engine snapshots require `config_access: [read]`, an `admin-bounded` catalogue enrollment, verified classic mode and a local `rw` or `rwa` role. The NX-OS installer precheck `upgrade_impact` is available by explicit target opt-in. Selected FortiSwitch queries read enrolled managed-switch state and configuration. Separately, `fortios_diagnostics` offers bounded sniffer and flow diagnostics, and `config_read` offers opt-in configuration capture. Each query accepts its documented parameter types and enrollment scope. See the [query catalogue](../components/netops-helper/docs/query-catalog.md) and [parameter exceptions](helper-configuration.md#optional-helper-fields).
 
 | Tool | Behavior |
 |---|---|
@@ -1291,7 +1314,7 @@ Named queries against enrolled targets, using a catalogue of **1,301 query templ
 | `sftp_stat` | Metadata within enrolled roots; no file content |
 | `schema_read` | Not a supported workflow in 1.0 (see [Known limitations](compatibility-boundaries.md#known-limitations)) |
 | `fortios_diagnostics` | Opt-in bounded FortiOS and FortiADC recipes. Identity, VDOM, account and recipe permissions apply. See [Helper tools](../components/netops-helper/docs/tools.md). |
-| `config_read` / `config_diff` | Opt-in redacted configuration capture and comparison for FortiOS, FortiADC, Switch Engine, Cisco IOS, IOS XE, NX-OS, Arista EOS, Junos, Ruckus and Fabric Engine. See [Helper tools](../components/netops-helper/docs/tools.md). |
+| `config_read` / `config_diff` | Opt-in redacted configuration capture and comparison for FortiOS, FortiADC, Switch Engine, Cisco IOS, IOS XE, NX-OS, Arista EOS, Junos and Ruckus Unleashed. See [Helper tools](../components/netops-helper/docs/tools.md). |
 | `snmp_get` | SNMPv3 authPriv GET (SHA256, AES128) with the target's `snmp_credential`, 1 to 20 OIDs, and a UDP port within the target egress scope. |
 | `snmp_walk` | Bounded GETBULK for one supported IF-MIB or LLDP-MIB table or a subtree within it, using the same SNMPv3 credential and egress scope. [SNMP table reads](../components/netops-helper/docs/tools.md#snmp-table-reads) |
 | `ftp_list` | FTP and FTPS refused in the shipped profile |

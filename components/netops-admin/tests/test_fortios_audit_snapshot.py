@@ -25,18 +25,12 @@ class FirewallLab(Lab):
 
 @pytest.fixture
 def changing_reread(monkeypatch):
-    """The extra show returns a different value or configuration header."""
-    real = DeviceAccess.raw_snapshot
-
+    """Fail if the audit attempts a second, independent raw read."""
     def arrange(kind):
         def raw(access):
-            text = real(access)
-            if kind == "public configuration":
-                return text.replace("config system global\n", (CAPTURES / "header.out").read_text()
-                                    + "config system global\n", 1)
-            return text.replace(FIXTURE_SECRET, "fixture-only-other-audit-value", 1)
+            pytest.fail("unexpected reread of " + kind)
 
-        monkeypatch.setattr(DeviceAccess, "raw_snapshot", raw)
+        monkeypatch.setattr(DeviceAccess, "raw_snapshot", raw, raising=False)
 
     return arrange
 
@@ -57,8 +51,8 @@ def test_port_bounce_audits_the_same_show_on_ha(tmp_path, changing_reread):
     switch.secret_tag_key = wire.secret_tag_key
     switch.fortios_redaction_values = wire.fortios_redaction_values
     switch.snapshot = wire.snapshot
-    switch.snapshot_for_audit = getattr(wire, "snapshot_for_audit", None)
-    switch.raw_snapshot = lambda: wire.raw_snapshot()
+    switch.snapshot_for_audit = wire.snapshot_for_audit
+    switch.raw_snapshot = lambda: pytest.fail("unexpected independent raw read")
     certify(runtime, switch, "lab")
     req, preview = prepare(runtime, switch, "port-bounce")
     changing_reread("secret attributes")

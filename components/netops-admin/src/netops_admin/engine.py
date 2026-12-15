@@ -4,10 +4,11 @@ import hashlib
 import json
 import re
 
+import netops_admin
 from netops_admin import fortiadc_counter_actions as adc_counters
 from netops_admin import fortiadc_ha_action as adc_ha, fortiadc_maintenance as adc_maintenance
 from netops_admin import (
-    __version__, cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_edge_gateway, cisco_identity,
+    cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_edge_gateway, cisco_identity,
     cisco_maintenance, cisco_management_auth, cisco_port_auth, cisco_port_settings, cisco_restore, cisco_routing, cisco_snmp_profile,
     cisco_snmp_vacm, cisco_tracking_profiles,
     endpoint_neighbors, eos, eos_maintenance, eos_save, eos_snmp_user, exos, exos_acl, exos_g44, exos_save, exos_services,
@@ -17,7 +18,7 @@ from netops_admin import (
 from netops_admin import eos_clear, exec_fortios, fortios_ap, fortios_lease, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin, fortios_tab_snmp, fortios_tab_wifi, fortios_tables, gate, nxos_clear, oneshot
 from netops_admin.config import PIN
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
-from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed
+from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed, require_current_plan
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, PLATFORM_NAMES, RUNTIME_TABLES, find_profile, firmware_support
 from netops_core import firmware_warnings, tested
 from netops_admin import fortios_write_scope, public_output
@@ -243,8 +244,7 @@ def observed_side(plan, snapshot_raw: bytes):
 
 
 def _difference(name, wanted, actual) -> str:
-    """One attribute that differs from the plan, with both values in their public form: a stored plan of Admin 1.0.18
-    can hold a value that 1.0.19 masks (public_output), which the new journal record must not copy."""
+    """Report differences using only the public form of both values."""
     return "%s: expected %s, found %s" % (name, public_output.public_value(wanted.get(name)),
                                           public_output.public_value(actual.get(name)))
 
@@ -420,14 +420,6 @@ def _digest(value) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-# plan_sha256 binds the plan to its target - the configured device alias, the platform and the
-# firmware - besides the commands, the inverse and the predicted states, so an identical change previewed for
-# another device or another firmware has another plan_sha256. FortiOS and EOS read the firmware from the fresh
-# snapshot; ExtremeXOS, IOS and IOS XE have no full version in their snapshot and use the configured version, which
-# the prechecks verify against the live `show version` before any write.
-PLAN_DIGEST_SINCE = (1, 0, 10)
-
-
 # the save mode of an ExtremeXOS change, bound when the plan has it (execute.EXOS_SAVE_MODE)
 EXOS_SAVE_MODE = "exos_save_mode"
 EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
@@ -444,6 +436,7 @@ SECURITY_MODES = "security_modes"
 # For firmware outside the tested versions, the digest binds the firmware_support status (without a message).
 # Plans for tested firmware retain the digest format used in 1.0.10 and 1.0.11.
 def plan_digest(plan, *, legacy_adc_tls=False) -> str:
+    """Bind the plan to the device alias, platform and firmware as well as the change and predicted states."""
     if "batch_steps" in plan:
         return _digest({
             "device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
@@ -661,12 +654,6 @@ def _ruckus_wlan_without_security(plan) -> bool:
     )
 
 
-def _ruckus_rest_options(plan) -> dict:
-    if "snapshot_input" in plan:
-        return {}
-    return {"legacy": True, "mask_disabled": _ruckus_wlan_without_security(plan)}
-
-
 def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
     """Recognize a v1 preview hash so it can be refused with the re-preview reason."""
     if plan.get("platform") != "ruckus" or expected is None or expected == plan["plan_sha256"]:
@@ -676,23 +663,6 @@ def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
     legacy = {key: value for key, value in plan.items() if key not in ("snapshot_input", SECURITY_MODES)}
     legacy["rest_sha256"] = snapshot.rest_digest(plan["table"], plan["key"], legacy=True)
     return expected == plan_digest(legacy)
-
-
-def _legacy_plan_digest(plan) -> str | None:
-    if ("vdom" in plan or (plan["platform"], plan["table"]) == ("fortios", fortios_tab_admin.TABLE)
-            or plan["platform"] == "eos" and plan["table"] in eos_maintenance.TABLES | {eos_snmp_user.TABLE}):
-        return None
-    # Journal records written by Admin 1.0.x before 1.0.10 carry the content-only digest; they stay readable for
-    # verify, recovery and undo. A preview hash of such a version never matches a fresh plan of this one.
-    # A plan stamped with the running version always needs the bound digest.
-    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:[^0-9].*)?", plan["admin_version"])
-    if (plan["admin_version"] == __version__ or {"policy_order", "oneshot", cisco_edge_gateway.NAT_VFR_FIELD} & plan.keys()
-            or match is None
-            or tuple(int(part) for part in match.groups()[:2]) != (1, 0)
-            or tuple(int(part) for part in match.groups()) >= PLAN_DIGEST_SINCE):
-        return None
-    return _digest({"commands": plan["commands"], "inverse": plan["inverse"],
-                    "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]})
 
 
 def _fortios_plan_input(raw, vdom):
@@ -917,12 +887,6 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if exos_routing:
         exos.exos_g46.require_module(snapshot, profile.table, key)
     checks.append("key is valid and not protected")
-    if platform == "ruckus" and undo_plan is not None and "snapshot_input" not in undo_plan:
-        # A legacy record must match the listing format that produced its original digest.
-        # A fresh undo plan binds the current listing and the operator's endpoint impact.
-        rest_digest = snapshot.rest_digest(profile.table, key, **_ruckus_rest_options(undo_plan))
-        if rest_digest != undo_plan["rest_sha256"]:
-            raise Rejected(["configuration outside the planned object changed"], reason_codes=["plan_changed"])
     snmp_group = (platform, profile.table) == ("iosxe", cisco_snmp_vacm.GROUP)
     if cisco_snmp_vacm.manages(platform, profile.table) and not undo:
         cisco_snmp_vacm.check_name(profile.table, key, snapshot.lines)
@@ -1673,11 +1637,6 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                    if op == "create" and registered.explicit_create else after)
         exact = bool(undo and undo_plan and snapshot.rest_digest(
             profile.table, key, **_fortios_rest_scope(profile, before, after), **admin_rest) == undo_plan.get("rest_sha256"))
-        earlier = _released_snapshot(snapshot_raw, firmware, vdom, undo_plan) if undo and not exact else None
-        if earlier is not None:
-            # the undo of a plan of Admin 1.0.18 or earlier: its rest hash is over the public text of its value rules
-            exact = earlier.rest_digest(profile.table, key, **_fortios_rest_scope(profile, before, after),
-                                        **admin_rest) == undo_plan.get("rest_sha256")
         reasons.extend(fortios_tables.plan_prechecks(registered, snapshot, profile, op, key, before, checked, protected,
                                                      getattr(request, "endpoint_impact", None),
                                                      fortios_tables.EXACT_UNDO if exact else undo))
@@ -1716,7 +1675,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     document = {
         "format": PLAN_FORMAT,
         "safeguard_id": None,
-        "admin_version": __version__,
+        "admin_version": netops_admin.__version__,
         "platform": platform,
         "firmware": snapshot.firmware,
         "firmware_support": support,
@@ -1915,7 +1874,6 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         document["snapshot_input"] = fortios_redact.SNAPSHOT_INPUT
         document["secret_digest"] = getattr(snapshot_raw, "secret_digest", None)
     if platform == "ruckus":
-        # Old journaled plans omit this marker and keep their original digest when read.
         document["ruckus_rest_bound"] = True
         document["snapshot_input"] = ruckus.SNAPSHOT_INPUT
     document["plan_sha256"] = plan_digest(document)
@@ -2096,10 +2054,6 @@ def _batch_commands(platform, steps, field):
 
 def _batch_step_restored(platform, step, text, side):
     # Batch predictions preserve the secrets from the initial read, so this check compares the public state.
-    # execute.undo_request rejects legacy FortiOS batches before this check.
-    if platform == "fortios" and legacy_fortios(step):
-        raise Rejected(["a FortiOS batch of Admin 1.0.13 cannot be compared after the upgrade"],
-                       reason_codes=[fortios_redact.LEGACY_OFFLINE])
     result = _verify(step, text.encode("utf-8"), side)
     if platform == "fortios" and "policy_uuid_generated" in step and result["result"] != "match":
         # the device gives a recreated firewall policy a new UUID that the predicted configuration cannot hold
@@ -2123,7 +2077,7 @@ def build_save_plan(device, snapshot_text, request, before):
     checks = ["Approve the plan_sha256 for the entire running/startup diff" if before["diff"]
               else "Running and startup configuration are identical"]
     plan = {
-        "format": PLAN_FORMAT, "admin_version": __version__, "platform": platform, "firmware": snapshot.firmware,
+        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": platform, "firmware": snapshot.firmware,
         "firmware_support": support, "table": save.TABLE, "op": "save", "key": save.TABLE,
         "device": device.name, "request_id": request.request_id, "request_sha256": request.fingerprint(),
         "reason_characters": len(request.reason), "user_request_characters": len(request.user_request),
@@ -2147,7 +2101,7 @@ def build_cisco_action_plan(device, firmware, request, before, after, checks, co
     else:
         evidence = "The upgrade commands form a manual plan."
     plan = {
-        "format": PLAN_FORMAT, "admin_version": __version__, "platform": device.platform, "firmware": firmware,
+        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": device.platform, "firmware": firmware,
         "firmware_support": support, "table": request.table, "op": request.op, "key": request.key,
         "device": device.name, "request_id": request.request_id, "request_sha256": request.fingerprint(),
         "reason_characters": len(request.reason), "user_request_characters": len(request.user_request),
@@ -2178,7 +2132,7 @@ def build_fortios_runtime_plan(device, request, prepared, *, firmware, model, ch
         else:
             rollback = "Admin undo removes the exact ban created by this operation."
     plan = {
-        "format": PLAN_FORMAT, "admin_version": __version__, "platform": "fortios", "firmware": firmware,
+        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": "fortios", "firmware": firmware,
         "firmware_support": support,
         "table": request.table, "op": request.op, "key": request.key, "device": device.name,
         "request_id": request.request_id, "request_sha256": request.fingerprint(),
@@ -2392,7 +2346,7 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
         checks = ["target read with the check account"]
         rollback = "Cleared counters and cache entries cannot be restored by Admin."
     plan = {
-        "format": PLAN_FORMAT, "admin_version": __version__, "platform": device.platform, "firmware": firmware,
+        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": device.platform, "firmware": firmware,
         "firmware_support": support, "table": request.table, "op": request.op, "key": request.key if device.platform == "fortios" else target.key,
         "device": device.name,
         "request_id": request.request_id, "request_sha256": request.fingerprint(),
@@ -2553,25 +2507,20 @@ def _fortios_rule_7(profile, snapshot, request) -> None:
         fortios_redact.refuse_in_plan(found)
 
 
-def _admin_version(value) -> tuple:
-    parts = value.split(".") if isinstance(value, str) else []
-    return tuple(int(part) for part in parts) if len(parts) == 3 and all(part.isdigit() for part in parts) else ()
-
-
 def _read_snapshot_input(plan) -> None:
-    """Validate the public snapshot form, with support for journal records from older Admin versions.
-
-    FortiOS plans that use a configuration snapshot must carry the current public form."""
+    """Require the current public form for plans that use a configuration snapshot."""
     marked = "snapshot_input" in plan or "secret_digest" in plan
     if plan.get("platform") == "ruckus":
-        if marked and (plan.get("snapshot_input") != ruckus.SNAPSHOT_INPUT or "secret_digest" in plan):
+        if not marked:
+            raise redaction_changed()
+        if plan.get("snapshot_input") != ruckus.SNAPSHOT_INPUT or "secret_digest" in plan:
             raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
         return
     has_snapshot = (plan.get("platform") == "fortios" and plan.get("op") not in ("clear", "save")
                     and plan.get("table") not in RUNTIME_TABLES["fortios"])
     # Any FortiOS plan that names redaction version 1 (1.0.14-1.0.17) needs a new preview, whatever its operation.
     if (plan.get("platform") == "fortios" and plan.get("snapshot_input") == "redacted-v1") or (
-            has_snapshot and not marked and _admin_version(plan.get("admin_version")) >= SNAPSHOT_INPUT_SINCE):
+            has_snapshot and not marked):
         raise redaction_changed()
     if marked:
         digest = plan.get("secret_digest")
@@ -2579,17 +2528,6 @@ def _read_snapshot_input(plan) -> None:
                 or plan["snapshot_input"] != fortios_redact.SNAPSHOT_INPUT
                 or not (digest is None or (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)))):
             raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
-
-
-# the first Admin version whose FortiOS plans carry snapshot_input
-SNAPSHOT_INPUT_SINCE = (1, 0, 14)
-
-
-def legacy_fortios(plan) -> bool:
-    """A FortiOS profile plan of Admin 1.0.13 or older: its hashes are over the unredacted snapshot."""
-    return (isinstance(plan, dict) and plan.get("platform") == "fortios" and plan.get("op") not in ("clear", "save")
-            and "snapshot_input" not in plan and "secret_digest" not in plan and plan.get("format") == PLAN_FORMAT
-            and _admin_version(plan.get("admin_version")) < SNAPSHOT_INPUT_SINCE)
 
 
 def _predicted_subnet_change(plan) -> bool:
@@ -2601,11 +2539,11 @@ def _predicted_subnet_change(plan) -> bool:
     return isinstance(before, dict) and isinstance(after, dict) and before.get("subnet") != after.get("subnet")
 
 
-def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
+def _read_plan(plan) -> dict:
     from netops_admin import schema_runtime
     if schema_runtime.is_plan(plan):
         return schema_runtime.read_plan(plan)
-    # Older plans may omit firmware_support. FortiADC virtual-server prechecks set service_outage.
+    require_current_plan(plan)
     if (not isinstance(plan, dict)
             or set(plan) - {"ports", "firmware_support", "endpoint_impact", "port_impact", "cycle_action", "member_digests",
                             "service_outage", "cycle_state", "state_schema", "acl_attachment_links", "link_before",
@@ -2637,8 +2575,7 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
         raise Rejected(["plan holds an invalid IOS XE generated notification binding"])
     if "ruckus_rest_bound" in plan and (plan["platform"] != "ruckus" or plan["ruckus_rest_bound"] is not True):
         raise Rejected(["plan holds an invalid Ruckus rest digest marker"])
-    if (plan["platform"] == "ruckus" and _admin_version(plan["admin_version"]) >= (1, 0, 16)
-            and "ruckus_rest_bound" not in plan):
+    if plan["platform"] == "ruckus" and "ruckus_rest_bound" not in plan:
         raise Rejected(["the Ruckus plan must bind the rest digest"])
     roaming = plan["platform"] == "ruckus" and plan["table"] == ruckus.radio.ROAMING_TABLE
     if "ruckus_smart_roam_bound" in plan and (not roaming or plan["ruckus_smart_roam_bound"] is not True):
@@ -2993,25 +2930,6 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
         expected_action = (oneshot.action_adapter(plan["platform"]).oneshot_plan(
             profile, plan["key"], predicted["before"]) if action and profile.key_pattern.fullmatch(plan["key"])
             and predicted["before"] is not None else None)
-        if expected_action and plan["platform"] == "fortios":
-            # The former PoE reset command needs an explicit opt-in from status or recovery.
-            # Both earlier bounce criteria can be read with the same off/on commands.
-            former_reset = (allow_legacy_poe_reset and action == "poe-cycle"
-                            and plan["commands"] == [fortios.switch_poe_reset(plan["key"], legacy=True)])
-            former_bounce = action == "port-bounce" and action_plan != expected_action
-            previous_bounce = {**expected_action, "criteria": {
-                **expected_action["criteria"], "off": "software admin down and link down if it was up before the action",
-            }} if former_bounce else None
-            # a bounce previewed with the observation windows of an earlier build (exec_fortios.FORMER_BOUNCE_WINDOWS)
-            earlier = [candidate for base in (expected_action, previous_bounce) if former_bounce
-                       for candidate in exec_fortios.former_bounce_plans(base)
-                       if oneshot.with_neighbor_return(candidate, plan) == action_plan]
-            if former_bounce and action_plan == previous_bounce:
-                expected_action = previous_bounce
-            elif earlier:
-                expected_action = earlier[0]
-            elif former_reset or former_bounce:
-                expected_action = exec_fortios.oneshot_plan(profile, plan["key"], predicted["before"], legacy=True)
         if expected_action:
             expected_action = oneshot.with_neighbor_return(expected_action, plan)
         if (not action or plan["op"] != "update" or plan["inverse"]
@@ -3088,7 +3006,7 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
         raise Rejected(["plan holds invalid FortiADC SNMPv3 credential references"])
     legacy_adc_tls = (plan["platform"] == "fortiadc" and plan["table"] in adc_counters.TLS
                       and plan["plan_sha256"] == plan_digest(plan, legacy_adc_tls=True))
-    if plan["plan_sha256"] not in (plan_digest(plan), _legacy_plan_digest(plan)) and not legacy_adc_tls:
+    if plan["plan_sha256"] != plan_digest(plan) and not legacy_adc_tls:
         raise Rejected(["plan content does not match its plan_sha256"])
     _read_snapshot_input(plan)
     return plan
@@ -3184,41 +3102,14 @@ def secret_plan_check(profile, plan) -> None:
                         % ", ".join(sorted(set(misplaced)))], reason_codes=[fortios_secrets.REF_UNUSABLE])
 
 
-def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = False, trusthost_key=None,
-           allow_legacy_poe_reset=False) -> dict:
+def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = False, trusthost_key=None) -> dict:
     """Compare a snapshot with the prediction of a plan. A FortiOS plan is compared over the public
     text and, besides, by the hash of its secret tags: a live read carries it, a file of the CLI (``offline``) has none
-    and the result says so. A FortiOS plan of 1.0.13 is compared only by the live read that carries
-    ``legacy_match`` (exec_fortios.legacy_match over the raw text of its held session); any other input refuses it
-    (fortios_legacy_plan_offline)."""
+    and the result says so."""
     from netops_admin import schema_runtime
     if schema_runtime.is_plan(plan):
         return schema_runtime.verify(plan, snapshot_raw, expect, offline=offline)
-    allow_legacy_poe_reset = allow_legacy_poe_reset and not offline
-    if legacy_fortios(plan):
-        # the form and the version are validated before the legacy path is chosen: an
-        # unmarked plan of 1.0.14 is state_unreadable, never a plan of 1.0.13
-        _read_plan(plan, allow_legacy_poe_reset=allow_legacy_poe_reset)
-        matcher = getattr(snapshot_raw, "legacy_match", None)
-        if offline:
-            raise redaction_changed()
-        if matcher is None:
-            raise Rejected(["this FortiOS plan was written before 1.0.14 and hashes the unredacted configuration; it"
-                            " is compared only on the device (admin recover or the undo preview)"],
-                           reason_codes=[fortios_redact.LEGACY_OFFLINE])
-        if expect not in ("before", "after"):
-            raise Rejected(["expect must be before or after"])
-        # the held session of the live read compares the old hashes over its raw text: the verdict and the identity
-        # evidence (uuid warnings, the object UUID) come back, never a hash of the raw text or a difference
-        options = {"allow_legacy_poe_reset": True} if allow_legacy_poe_reset else {}
-        outcome = _legacy_outcome(matcher(plan, expect, **options))
-        same = outcome["result"] == "match"
-        identity = {name: outcome[name] for name in LEGACY_IDENTITY if name in outcome}
-        return {"result": "match" if same else "mismatch", "object_matches": same, "rest_matches": same,
-                "expect": expect, "key": plan["key"], "plan_sha256": plan["plan_sha256"], "legacy": outcome["result"],
-                "differences": [] if same else [
-                    "the configuration differs from this plan of Admin 1.0.13" if outcome["result"] == "mismatch"
-                    else "the configuration could not be compared with this plan of Admin 1.0.13"], **identity}
+    require_current_plan(plan)
     if isinstance(plan, dict) and plan.get("table") == eos_maintenance.RESTORE_TABLE:
         raise Rejected(["a configuration alone cannot verify the EOS restore and its confirmation"],
                        reason_codes=[eos_maintenance.RESTORE_READ_CODE])
@@ -3233,41 +3124,9 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
         raise Rejected(["a running configuration alone cannot verify a Cisco SNMPv3 user"],
                        reason_codes=["secret_readback_unverified"])
     if not (isinstance(plan, dict) and plan.get("platform") == "fortios" and "snapshot_input" in plan):
-        return _verify(plan, snapshot_raw, expect, trusthost_key=trusthost_key,
-                       allow_legacy_poe_reset=allow_legacy_poe_reset)
+        return _verify(plan, snapshot_raw, expect, trusthost_key=trusthost_key)
     public = _fortios_plan_input(snapshot_raw, plan.get("vdom"))
-    verdict = _fortios_verdict(plan, public, expect, offline, trusthost_key, allow_legacy_poe_reset)
-    released = getattr(public, "released", None)
-    if (verdict["result"] != "match" and released is not None
-            and (1, 0, 14) <= _admin_version(plan.get("admin_version")) < RELEASED_VALUE_RULES_UNTIL):
-        # A plan of Admin 1.0.18 or earlier hashed the public text of its value rules, which showed a webhook path
-        # token, a JSON integration key, the FortiToken activation code and the values of class credential-attribute
-        # (docs/security/redaction-versions.md, rule 4): the same read under those rules is compared with it. A change of such a value still changes that
-        # text or its secret tags.
-        earlier = _fortios_verdict(plan, released.encode("utf-8"), expect, offline, trusthost_key,
-                                   allow_legacy_poe_reset)
-        if earlier["result"] == "match":
-            return earlier
-    return verdict
-
-
-# The first Admin version whose FortiOS plans hash the public text of the value rules of 1.0.19 (Public.released).
-RELEASED_VALUE_RULES_UNTIL = (1, 0, 19)
-
-
-def _released_snapshot(snapshot_raw, firmware, vdom, plan):
-    """The FortiOS snapshot of the released public text of a read (fortios_redact.Public.released) for a plan of Admin
-    1.0.18 or earlier; None when the read has none or the plan is newer."""
-    released = getattr(snapshot_raw, "released", None)
-    if (released is None or not isinstance(plan, dict) or
-            not (1, 0, 14) <= _admin_version(plan.get("admin_version")) < RELEASED_VALUE_RULES_UNTIL):
-        return None
-    return fortios.load(decode_snapshot(released.encode("utf-8")), firmware, vdom=vdom)
-
-
-def _fortios_verdict(plan, public, expect, offline, trusthost_key, allow_legacy_poe_reset) -> dict:
-    verdict = _verify(plan, public, expect, trusthost_key=trusthost_key,
-                      allow_legacy_poe_reset=allow_legacy_poe_reset)
+    verdict = _verify(plan, public, expect, trusthost_key=trusthost_key)
     # the safeguard of this operation may be on the device after its write: only its exact objects stay out
     observed = fortios_redact.observed_digest(public, plan.get("safeguard_id"))
     if offline and getattr(public, "secret_digest", None) is None:
@@ -3280,57 +3139,8 @@ def _fortios_verdict(plan, public, expect, offline, trusthost_key, allow_legacy_
     return dict(verdict, secrets="unchanged")
 
 
-# the identity evidence a comparison of a 1.0.13 record keeps: recover and the
-# return check of a firewall policy decide by it as for a plan of 1.0.14; nothing else of the raw comparison leaves
-LEGACY_IDENTITY = ("warnings", "fortios_object_uuid")
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-
-
-def _legacy_identity(verdict) -> dict:
-    """The identity fields of a raw verdict, each checked to be a UUID or a known warning code; anything else is no
-    identity evidence and makes the comparison unreadable."""
-    kept = {}
-    uuid = verdict.get("fortios_object_uuid")
-    if uuid is not None:
-        if not isinstance(uuid, str) or _UUID.fullmatch(uuid) is None:
-            raise ValueError("unexpected object identity")
-        kept["fortios_object_uuid"] = uuid
-    warnings = verdict.get("warnings")
-    if warnings:
-        if not isinstance(warnings, list) or not all(
-                isinstance(item, dict) and set(item) == {"code", "original_uuid", "new_uuid"}
-                and item["code"] == "uuid_changed" and all(isinstance(item[name], str) and _UUID.fullmatch(item[name])
-                                                           for name in ("original_uuid", "new_uuid"))
-                for item in warnings):
-            raise ValueError("unexpected identity warning")
-        kept["warnings"] = [dict(item) for item in warnings]
-    return kept
-
-
-def _legacy_outcome(outcome) -> dict:
-    if isinstance(outcome, dict) and outcome.get("result") in ("match", "mismatch", "unreadable"):
-        try:
-            return {"result": outcome["result"], **_legacy_identity(outcome)}
-        except ValueError:
-            return {"result": "unreadable"}
-    return {"result": "unreadable"}
-
-
-def _legacy_compare(plan, raw_text: str, expect: str, *, allow_legacy_poe_reset=False) -> dict:
-    """Only for exec_fortios.legacy_match inside its held session: the comparison of a FortiOS plan of 1.0.13 over the
-    raw text, reduced to the verdict and the identity evidence (no hash, no difference, no text)."""
-    if not legacy_fortios(plan) or not isinstance(raw_text, str) or expect not in ("before", "after"):
-        return {"result": "unreadable"}
-    try:
-        verdict = _verify(plan, raw_text.encode("utf-8"), expect, allow_legacy_poe_reset=allow_legacy_poe_reset)
-        return {"result": "match" if verdict.get("result") == "match" else "mismatch", **_legacy_identity(verdict)}
-    except Exception:
-        return {"result": "unreadable"}
-
-
-def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=None,
-            allow_legacy_poe_reset=False) -> dict:
-    plan = _read_plan(plan, allow_legacy_poe_reset=allow_legacy_poe_reset)
+def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=None) -> dict:
+    plan = _read_plan(plan)
     admin_slots = plan["platform"] == "fortios" and plan["table"] == fortios_tab_admin.TABLE
     if admin_slots and trusthost_key is None:
         raise fortios_tab_admin.refuse("trusthost verification requires the local fingerprint key and live readback")
@@ -3482,8 +3292,6 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         differences.append("the IOS NAT virtual reassembly state differs from the planned state")
     object_matches = not differences
     rest_options = {"port_description": False} if legacy_exos_port else {}
-    if plan["platform"] == "ruckus":
-        rest_options.update(_ruckus_rest_options(plan))
     if plan.get("state_schema") == fortios.SWITCH_PORT_STATE_SCHEMA:
         rest_options["switch_port_g18"] = True
     if plan.get(REST_SCOPE) == fortios.ONESHOT_REST_SCOPE:

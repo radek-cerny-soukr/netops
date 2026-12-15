@@ -3247,13 +3247,11 @@ def _switch_vlan_names(state, field):
 
 
 SWITCH_POE_RESET = "execute switch-controller switch-action poe reset "
-LEGACY_SWITCH_POE_RESET = "execute switch-controller poe-reset "
 
 
-def switch_poe_reset(key, *, legacy=False):
+def switch_poe_reset(key):
     serial, port = key.split(":")
-    command = LEGACY_SWITCH_POE_RESET if legacy else SWITCH_POE_RESET
-    return f"{command}{serial} {port}"
+    return f"{SWITCH_POE_RESET}{serial} {port}"
 
 
 def shown_registered(text: str, table: str, key: str):

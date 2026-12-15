@@ -1,18 +1,25 @@
+import asyncio
+import contextlib
 import copy
+import fcntl
+import io
+import stat
+import sys
 from datetime import datetime, timedelta, timezone
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import AsyncMock, patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from netops import audit, certificates, files, gateway, init, state
+from starlette.applications import Starlette
+
+from netops import access_tokens, audit, certificates, cli, files, gateway, init, operator, state, state_seal
 from netops.files import MAX_MESSAGE, UIDS, write_private
-import test_upgrade_previous_release as previous
+from start_support import StartFixture
 import state_key_support
 
 setUpModule, tearDownModule = state_key_support.module_fixture()
@@ -22,14 +29,10 @@ class AdmissionBoundaryReached(Exception):
     pass
 
 
-class SemanticAdmission(unittest.TestCase):
-    store = previous.PreviousReleaseUpgrade.store
-    snapshot = previous.PreviousReleaseUpgrade.snapshot
-    start = previous.PreviousReleaseUpgrade.start
-    renewal_views = previous.PreviousReleaseUpgrade.renewal_views
-
+class SemanticAdmission(StartFixture):
     def setUp(self):
-        previous.PreviousReleaseUpgrade.setUp(self)
+        super().setUp()
+        write_private(self.root / "helper/pseudonym.key", os.urandom(32))
         self.audit_directory = self.path.parent / "audit"
         self.audit_directory.mkdir(mode=0o700)
         self.rejections = self.audit_directory / "rejections.json"
@@ -174,7 +177,7 @@ class SemanticAdmission(unittest.TestCase):
             self.assertTrue(self.rejections.is_symlink())
             self.assertEqual(os.readlink(self.rejections), str(self.audit_directory / "missing-snapshot-target"))
 
-    def test_bootstrap_refuses_semantics_before_metadata_children_or_gateway(self):
+    def test_gateway_refuses_invalid_audit_settings_before_renewal(self):
         for mode in ("local", "syslog"):
             for fault in ("budget", "rejections"):
                 with self.subTest(mode=mode, fault=fault):
@@ -183,12 +186,12 @@ class SemanticAdmission(unittest.TestCase):
                         settings["audit"]["budget_bytes"] = 1
                     self.put_rejections(self.snapshot_counts(authentication_required=True) if fault == "rejections" else self.snapshot_counts())
                     self.store(settings)
-                    self.children.reset_mock()
-                    self.gateway_start.reset_mock()
-                    with self.assertRaisesRegex(ValueError, "Invalid audit disk budget or retention|Invalid rejection summary"):
-                        self.readonly(self.start)
-                    self.children.assert_not_called()
-                    self.gateway_start.assert_not_called()
+                    error, renew, application = self.current_gateway(settings)
+                    self.assertIsInstance(error, ValueError)
+                    self.assertEqual(str(error), "Invalid audit disk budget or retention" if fault == "budget"
+                                     else "Invalid rejection summary")
+                    renew.assert_not_called()
+                    application.assert_not_awaited()
 
     def test_unrenewable_leaf_refusal_uses_inert_gateway_and_named_assertion(self):
         before = self.snapshot()
@@ -198,22 +201,17 @@ class SemanticAdmission(unittest.TestCase):
              patch.object(certificates, "verify_pairs"):
             clock.now.return_value = now
             with self.assertRaisesRegex(ValueError, "expires within 7 days"):
-                self.start()
+                self.serve_gateway(self.settings, ["helper", "auditor"], [])
         self.assertEqual(self.snapshot(), before)
         self.children.assert_not_called()
         self.gateway_start.assert_not_called()
 
-    def assert_metadata_only_conversion(self, before):
-        after = self.snapshot()
-        pending = after.pop("gateway/upgrade-pending.json")
-        self.assertEqual(json.loads(pending[0]), {"from": "1.0.12", "to": "1.0.13"})
-        self.assertEqual(set(after), set(before))
-        self.assertEqual(json.loads(self.path.read_bytes()), dict(self.settings, product_version="1.0.13"))
-        for name in before:
-            if name != "gateway/config.json":
-                self.assertEqual(after[name], before[name], name)
-        self.assertEqual(after["gateway/config.json"][1:], before["gateway/config.json"][1:])
+    def assert_unchanged_start(self, before):
+        self.start()
+        self.assertEqual(self.snapshot(), before)
         self.gateway_start.assert_called_once()
+        self.assertEqual(self.gateway_start.call_args.args[:2], (self.settings, ["helper", "auditor"]))
+        self.assertEqual(self.gateway_start.call_args.kwargs, {})
 
     def test_renewal_needed_and_possible_with_real_short_leaf_is_admitted(self):
         leaf = x509.load_pem_x509_certificate((self.path.parent / "server.pem").read_bytes())
@@ -233,9 +231,8 @@ class SemanticAdmission(unittest.TestCase):
                                          lambda: certificates.renewal_inputs(self.settings["server_name"])))
         self.assertEqual(self.snapshot(), before)
         with patch.object(certificates, "renew", wraps=certificates.renew) as renew:
-            self.admits("Real short leaf bootstrap conversion", self.start)
+            self.assert_unchanged_start(before)
             renew.assert_not_called()
-        self.assert_metadata_only_conversion(before)
 
     def test_leaf_two_days_ca_seven_and_half_days_is_admitted(self):
         view, now = self.renewal_views(2, 7.5)
@@ -247,10 +244,9 @@ class SemanticAdmission(unittest.TestCase):
             clock.now.return_value = now
             try:
                 self.assertIsNotNone(certificates.renewal_inputs(self.settings["server_name"]))
-                self.start()
+                self.assert_unchanged_start(before)
             except ValueError as exc:
                 self.fail("Valid leaf2d/CA7.5d readonly renewal admission was refused: " + str(exc))
-        self.assert_metadata_only_conversion(before)
 
     def current_gateway(self, settings):
         with patch.object(certificates, "renew", return_value=False) as renew, \
@@ -258,7 +254,7 @@ class SemanticAdmission(unittest.TestCase):
              patch.object(gateway.uvicorn, "Config") as config:
             error = None
             try:
-                self.readonly(lambda: previous.ORIGINAL_GATEWAY_SERVE(settings, ["helper", "auditor"], []))
+                self.readonly(lambda: self.serve_gateway(settings, ["helper", "auditor"], []))
             except (ValueError, OSError, AdmissionBoundaryReached) as caught:
                 error = caught
             config.assert_not_called()
@@ -270,8 +266,6 @@ class SemanticAdmission(unittest.TestCase):
                                ("identity", "NETOPS_SERVER_NAME is"),
                                ("pair", "certificate files are missing or do not match")):
             with self.subTest(fault=fault), ExitStack() as stack:
-                settings = dict(self.settings, product_version="1.0.13")
-                self.store(settings)
                 write_private(self.path.parent / "server.key", original_key, UIDS["gateway"], replace=True)
                 tail = self.audit_directory / "current.jsonl"
                 if tail.exists():
@@ -282,27 +276,47 @@ class SemanticAdmission(unittest.TestCase):
                     stack.enter_context(patch.dict(os.environ, {"NETOPS_SERVER_NAME": "other.example.invalid"}))
                 else:
                     write_private(self.path.parent / "server.key", b"synthetic-invalid-key", UIDS["gateway"], replace=True)
-                error, renew, application = self.current_gateway(settings)
+                error, renew, application = self.current_gateway(self.settings)
                 self.assertIsInstance(error, ValueError, "common gateway admission did not refuse before application boundary")
                 self.assertIn(message, str(error))
                 renew.assert_not_called()
                 application.assert_not_awaited()
                 self.children.assert_not_called()
 
+    def test_current_start_refuses_missing_unreadable_and_malformed_leaf(self):
+        leaf = self.path.parent / "server.pem"
+        original = leaf.read_bytes()
+        for fault in ("missing", "unreadable", "malformed"):
+            with self.subTest(fault=fault):
+                if fault == "missing":
+                    leaf.unlink()
+                elif fault == "unreadable":
+                    leaf.chmod(0)
+                else:
+                    write_private(leaf, b"invalid certificate", UIDS["gateway"], replace=True)
+                try:
+                    before = self.path.read_bytes()
+                    with self.assertRaisesRegex(ValueError, "certificate files are missing or do not match"):
+                        self.serve_gateway(self.settings, ["helper", "auditor"], [])
+                    self.assertEqual(self.path.read_bytes(), before)
+                    self.children.assert_not_called()
+                finally:
+                    if fault == "unreadable":
+                        leaf.chmod(0o600)
+                    write_private(leaf, original, UIDS["gateway"], replace=leaf.exists())
+
     def test_valid_current_gateway_reaches_only_the_inert_application_boundary(self):
-        settings = dict(self.settings, product_version="1.0.13")
-        self.store(settings)
         with patch.object(init, "check_start", wraps=init.check_start) as check:
-            error, renew, application = self.current_gateway(settings)
+            error, renew, application = self.current_gateway(self.settings)
         self.assertIsInstance(error, AdmissionBoundaryReached,
                               "valid current gateway admission was refused before the inert application boundary")
-        check.assert_called_once_with(settings, self.root)
-        renew.assert_called_once_with(settings["server_name"])
-        application.assert_awaited_once_with(settings, ["helper", "auditor"], [])
+        check.assert_called_once_with(self.settings, self.root)
+        renew.assert_called_once_with(self.settings["server_name"])
+        application.assert_awaited_once_with(self.settings, ["helper", "auditor"], [])
         self.children.assert_not_called()
 
     def test_current_config_reader_policy_after_successful_privileged_open(self):
-        self.store(dict(self.settings, product_version="1.0.13"))
+        (self.root / "helper/pseudonym.key").unlink()
         original_open = os.open
         for mode in (0o200, 0o400, 0o600):
             with self.subTest(mode=oct(mode)):
@@ -343,3 +357,317 @@ class SemanticAdmission(unittest.TestCase):
                 finally:
                     self.path.chmod(0o600)
                     os.close(descriptor)
+
+
+class StateAdmission(StartFixture):
+    def admission_cases(self):
+        product = "State belongs to another product version. Use the matching release."
+        schema = "Unsupported state schema; use the matching NetOps release and its verified recovery procedure"
+        unreadable = "Initialized private state cannot be read safely; initialize a new instance or use the matching release to inspect existing state"
+        cases = [(name, dict(self.settings, product_version=value), product) for name, value in (
+            ("newer-patch-version", "99.0.1"), ("newer-version-with-canary-suffix", "99.0.1-SYNTHETIC_ADMISSION_CANARY"),
+            ("newer-minor-version", "1.1.0"), ("older-0x-version", "0.3.12"), ("two-part-version", "1.0"),
+            ("version-with-trailing-space", "0.3.12 "), ("version-with-v-prefix", "v0.3.12"), ("null-version", None), ("numeric-version", 100))]
+        cases.append(("missing-product-version", {key: value for key, value in self.settings.items()
+                              if key != "product_version"}, product))
+        cases.extend((name, dict(self.settings, version=value), schema) for name, value in (
+            ("schema-version-true", True), ("schema-version-float", 1.0), ("schema-version-string", "1"), ("schema-version-2", 2)))
+        cases.append(("missing-schema-version", {key: value for key, value in self.settings.items()
+                              if key != "version"}, schema))
+        cases.extend((
+            ("duplicate-product-version-key", b'{"version":1,"product_version":"0.3.13","product_version":"0.3.12"}', unreadable),
+            ("nan-value", b'{"version":1,"product_version":"0.3.12","value":NaN}', unreadable),
+            ("truncated-json", b"{", unreadable), ("mode-0644", "mode0644", unreadable),
+            ("symlink", "symlink", unreadable)))
+        return cases
+
+    def test_serve_rejects_full_admission_matrix_before_prepare(self):
+        for name, value, expected in self.admission_cases():
+            with self.subTest(state=name):
+                self.put_admission_case(value)
+                before = self.snapshot()
+                self.prepare.reset_mock()
+                with contextlib.redirect_stdout(io.StringIO()) as out, \
+                     contextlib.redirect_stderr(io.StringIO()) as err, \
+                     self.assertRaises(state.StateCompatibilityError) as caught:
+                    self.start()
+                self.assertEqual(str(caught.exception), expected)
+                self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+                self.prepare.assert_not_called()
+                self.assertEqual(self.snapshot(), before)
+        self.children.assert_not_called()
+        self.gateway_start.assert_not_called()
+
+    def test_operator_rejects_full_admission_matrix_before_lock(self):
+        for name, value, expected in self.admission_cases():
+            with self.subTest(state=name):
+                self.put_admission_case(value)
+                before = self.snapshot()
+                descriptor = None
+                try:
+                    with self.assertRaises(state.StateCompatibilityError) as caught:
+                        descriptor = operator.acquire_state()
+                    self.assertEqual(str(caught.exception), expected)
+                    self.assertEqual(self.snapshot(), before)
+                    self.assertFalse((self.path.parent / "instance.lock").exists())
+                finally:
+                    if descriptor is not None:
+                        os.close(descriptor)
+
+    def test_init_rejects_full_admission_matrix_as_root_without_writes(self):
+        args = SimpleNamespace(audit_budget=16777216, syslog_port=6514)
+        for name, value, expected in self.admission_cases():
+            with self.subTest(state=name):
+                self.put_admission_case(value)
+                before = self.snapshot()
+                with patch.dict(os.environ, {"NETOPS_BIND_IP": "127.0.0.1",
+                                             "NETOPS_SERVER_NAME": self.settings["server_name"],
+                                             "NETOPS_PORT": "8443"}), \
+                     patch.object(init.os, "geteuid", return_value=0), \
+                     patch.object(init, "prepare") as prepare, \
+                     patch.object(init, "connection") as connection, \
+                     contextlib.redirect_stdout(io.StringIO()) as out, \
+                     self.assertRaises(state.StateCompatibilityError) as caught:
+                    init.initialize(args)
+                self.assertEqual(str(caught.exception), expected)
+                self.assertEqual(out.getvalue(), "")
+                prepare.assert_not_called()
+                connection.assert_not_called()
+                self.assertEqual(self.snapshot(), before)
+
+    def test_token_rotation_rejects_full_admission_matrix(self):
+        for name, value, expected in self.admission_cases():
+            with self.subTest(state=name):
+                self.put_admission_case(value)
+                before = self.snapshot()
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(sys, "argv", ["netops", "token", "rotate"]), \
+                     patch.object(cli.os, "geteuid", return_value=0), \
+                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    result = cli.main()
+                self.assertEqual(result, 2)
+                self.assertIn(expected, err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                self.assertNotIn("SYNTHETIC_ADMISSION_CANARY", err.getvalue())
+                self.assertEqual(self.snapshot(), before)
+
+    def test_postlock_current_symlink_is_refused_before_dispatch(self):
+        target = self.root / "outside-current.json"
+        write_private(target, json.dumps(self.settings).encode(), UIDS["gateway"])
+
+        def snapshot_target():
+            info = target.lstat()
+            return (target.read_bytes(), info.st_uid, info.st_gid,
+                    stat.S_IMODE(info.st_mode), info.st_ino, info.st_nlink)
+
+        before = snapshot_target()
+        links = []
+
+        def change():
+            self.path.unlink()
+            self.path.symlink_to(target)
+            links.append(self.path.lstat().st_ino)
+
+        hook, touched = self.after_exclusive_lock(change)
+        with hook, self.assertRaises(state.StateCompatibilityError) as caught:
+            self.start()
+        self.assertEqual(str(caught.exception),
+                         "Initialized private state cannot be read safely; initialize a new instance or use the matching release to inspect existing state")
+        self.assertEqual(touched, [True])
+        self.assertTrue(self.path.is_symlink())
+        self.assertEqual(self.path.lstat().st_ino, links[0])
+        self.assertEqual(os.readlink(self.path), str(target))
+        self.assertEqual(snapshot_target(), before)
+        self.children.assert_not_called()
+        self.gateway_start.assert_not_called()
+
+    def test_busy_instance_refuses_start_and_operator_without_writes(self):
+        path = self.path.parent / "instance.lock"
+        write_private(path, b"", UIDS["gateway"])
+        before = self.snapshot()
+        with path.open("r+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError, "existing instance"):
+                self.start()
+            with self.assertRaisesRegex(state.OperatorAccessError, "Stop the running instance"):
+                operator.acquire_state()
+        self.assertEqual(self.snapshot(), before)
+        self.children.assert_not_called()
+        self.gateway_start.assert_not_called()
+
+    def test_start_and_operator_recheck_state_under_lock(self):
+        for action in (self.start, operator.acquire_state):
+            for value in (dict(self.settings, product_version="99.0.1"), b"{", "symlink"):
+                with self.subTest(action=action.__name__, value=value):
+                    self.put_admission_case(self.settings)
+                    changed = []
+
+                    def change():
+                        self.put_admission_case(value)
+                        changed.append(self.snapshot())
+
+                    hook, touched = self.after_exclusive_lock(change)
+                    with hook, self.assertRaises(state.StateCompatibilityError):
+                        action()
+                    self.assertEqual(touched, [True])
+                    self.assertEqual(self.snapshot(), changed[0])
+        self.children.assert_not_called()
+        self.gateway_start.assert_not_called()
+
+    def test_two_current_starts_keep_identity_access_and_role_data_under_lock(self):
+        write_private(self.root / "helper/pseudonym.key", os.urandom(32))
+        lock = self.path.parent / "instance.lock"
+        write_private(lock, b"", UIDS["gateway"])
+        before = self.snapshot()
+
+        def dispatch(settings, roles, children):
+            with lock.open("r+b") as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(settings, self.settings)
+            self.assertEqual(roles, ["helper", "auditor"])
+            self.assertEqual(len(children), len(roles))
+
+        self.gateway_start.side_effect = dispatch
+        with patch.object(files.os, "replace", wraps=os.replace) as replacing:
+            for _ in range(2):
+                self.start()
+                self.assertEqual(self.snapshot(), before)
+                certificates.verify_pairs()
+                for path in ("gateway/ca.key", "helper/vault.json"):
+                    self.assertTrue(state_seal.is_sealed((self.root / path).read_bytes()), path)
+                record = access_tokens.owner_record(self.root)
+                self.assertTrue(access_tokens.matches(record, self.token))
+                self.assertFalse(access_tokens.matches(record, self.token + "x"))
+            replacing.assert_not_called()
+        self.assertEqual(self.gateway_start.call_count, 2)
+        for call in self.gateway_start.call_args_list:
+            self.assertNotIn("upgraded_from", call.kwargs)
+            self.assertEqual(call.args[3:], ())
+
+
+class CurrentStart(StartFixture):
+    def test_failed_audit_start_never_enters_lifespan(self):
+        entered = []
+
+        @contextlib.asynccontextmanager
+        async def lifespan(app):
+            entered.append(True)
+            yield
+
+        async def scenario():
+            inner = Starlette(lifespan=lifespan)
+            with patch.object(gateway.FastMCP, "http_app", return_value=inner):
+                boundary = await gateway.application(self.settings, [], [])
+            # Simulate an interrupted append after admission, before instance_start.
+            files.write_private(boundary.audit.current, b'{"partial":')
+            with self.assertRaises(audit.AuditUnavailable):
+                async with inner.router.lifespan_context(inner):
+                    self.fail("gateway accepted requests without a durable start record")
+            self.assertTrue(boundary.audit.write_failed)
+            self.assertEqual(boundary.audit.current.read_bytes(), b'{"partial":')
+
+        asyncio.run(scenario())
+        self.assertEqual(entered, [])
+
+    def test_fresh_leaf_does_not_require_renewal_from_near_expiry_ca(self):
+        name = self.settings["server_name"]
+        with patch.object(certificates, "CA_LIFETIME", timedelta(days=10.5)):
+            certificates.create_ca(name, replace=True)
+        certificates.renew(name, force=True)
+        before = self.snapshot()
+        # The real leaf has 2.5 days left, the CA 6. Only a forced renewal would fail.
+        now = datetime.now(timezone.utc) + timedelta(days=4.5)
+        with patch.object(certificates, "datetime") as clock, \
+                patch.object(gateway, "stop_requested", return_value=True) as stop, \
+                contextlib.redirect_stderr(io.StringIO()) as warnings:
+            clock.now.return_value = now
+            with self.assertRaisesRegex(ValueError, "expires within 7 days"):
+                certificates.renewal_inputs(name, force=True)
+            self.serve_gateway(self.settings, [], [])
+            stop.assert_called_once()
+        self.assertIn("Rotate it now", warnings.getvalue())
+        self.assertTrue(self.snapshot() == before)
+
+    def test_init_nonroot_refuses_current_without_prepare(self):
+        args = SimpleNamespace(audit_budget=16777216, syslog_port=6514)
+        before = self.snapshot()
+        for uid in (1000, 51000, 51001, 51002, 51003):
+            with self.subTest(uid=uid), patch.dict(os.environ, {"NETOPS_BIND_IP": "127.0.0.1"}), \
+                    patch.object(os, "geteuid", return_value=uid), \
+                    patch.object(init, "prepare") as prepare, patch.object(init, "connection") as connection, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaisesRegex(ValueError, "require the declared container user and capabilities"):
+                    init.initialize(args)
+                prepare.assert_not_called()
+                connection.assert_not_called()
+                self.assertFalse(out.getvalue())
+                self.assertTrue(self.snapshot() == before)
+
+    def test_read_only_commands_preserve_current_state(self):
+        log = audit.Audit(self.path.parent / "audit", self.settings["audit"])
+        asyncio.run(log.record("synthetic_control", {"marker": "read-only-control"}, "control"))
+        record = json.loads(log.current.read_text())
+        self.assertEqual(record["payload"], {"marker": "read-only-control"})
+        before = self.snapshot()
+        for args, expected in ((["ca"], (self.path.parent / "ca.pem").read_text()),
+                               (["token", "show"], self.token + "\n"),
+                               (["audit", "export"], json.dumps(record, sort_keys=True) + "\n")):
+            with self.subTest(args=args), patch.object(sys, "argv", ["netops", *args]), \
+                    patch.object(os, "geteuid", return_value=0), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(), 0)
+                self.assertTrue(expected and out.getvalue() == expected)
+                self.assertTrue(self.snapshot() == before)
+
+    def test_interrupted_write_private_preserves_orphans_across_start_and_retry(self):
+        original = self.path.read_bytes()
+        updated = json.dumps(dict(self.settings, extra="pending")).encode()
+        for point, expected in (("created", b""), ("partial", updated[:8]), ("synced", updated)):
+            with self.subTest(point=point):
+                child = os.fork()
+                if child == 0:
+                    try:
+                        self.interrupt_write(point, updated)
+                    finally:
+                        os._exit(1)
+                _, status = os.waitpid(child, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 73)
+                self.assertEqual(self.path.read_bytes(), original)
+                orphan, = self.path.parent.glob(".netops-*")
+                info = orphan.lstat()
+                self.assertTrue(stat.S_ISREG(info.st_mode))
+                self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), info.st_nlink),
+                                 (os.geteuid(), os.getegid(), 0o600, 1))
+                self.assertEqual(orphan.read_bytes(), expected)
+                self.start()
+                self.assertEqual(self.path.read_bytes(), original)
+                files.write_private(self.path, updated, replace=True)
+                self.assertEqual(self.path.read_bytes(), updated)
+                self.assertEqual(list(self.path.parent.glob(".netops-*")), [orphan])
+                after = orphan.lstat()
+                self.assertEqual((after.st_ino, after.st_uid, after.st_gid, after.st_mode, after.st_nlink),
+                                 (info.st_ino, info.st_uid, info.st_gid, info.st_mode, info.st_nlink))
+                self.assertEqual(orphan.read_bytes(), expected)
+                orphan.unlink()
+                self.store(self.settings)
+
+    def interrupt_write(self, point, updated):
+        # Terminate the writer before its finally block can remove the temporary file.
+        create, write, sync = files.tempfile.mkstemp, os.write, os.fsync
+
+        def created(*args, **kwargs):
+            create(*args, **kwargs)
+            os._exit(73)
+
+        def partial(fd, data):
+            write(fd, data[:8])
+            os._exit(73)
+
+        def synced(fd):
+            sync(fd)
+            os._exit(73)
+
+        hook = {"created": (files.tempfile, "mkstemp", created),
+                "partial": (os, "write", partial), "synced": (os, "fsync", synced)}
+        with patch.object(*hook[point]):
+            files.write_private(self.path, updated, replace=True)

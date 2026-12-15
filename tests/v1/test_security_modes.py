@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import httpx
 
-from netops import __version__, bootstrap, certificates, cli, gateway, init, modes as mode_cli, operator, state
+from netops import __version__, bootstrap, certificates, cli, gateway, init, modes as mode_cli, operator
 from state_key_support import gateway_token
 from netops.files import UIDS, write_private
 from netops.ipc import RoleUnavailable
@@ -427,11 +427,24 @@ class ModeCommand(StateCase):
         self.assertEqual(code, 2)
         self.assertIn("image default container user", err)
         self.root_user.return_value = 0
-        private(self.gateway / "config.json", dict(self.settings, product_version=state.STATE_PREDECESSORS[__version__]))
-        code, _, err = self.run_cli("set", "--admin-gate", "warn", "--reason", "x")
-        self.assertEqual(code, 2)
-        self.assertIn("start NetOps " + __version__ + " to upgrade it", err)
-        self.assertFalse((self.gateway / security_modes.CONFIG_NAME).exists())
+        for version in ("1.0.21", "1.0.22"):
+            with self.subTest(version=version):
+                private(self.gateway / "config.json", dict(self.settings, product_version=version))
+                code, _, err = self.run_cli("set", "--admin-gate", "warn", "--reason", "x")
+                self.assertEqual(code, 2)
+                self.assertIn("docs/transfer.md", err)
+                self.assertFalse((self.gateway / security_modes.CONFIG_NAME).exists())
+
+    def test_old_state_show_refuses_before_recording_manual_changes(self):
+        private(self.gateway / security_modes.CONFIG_NAME, {"version": 1, "admin_gate": "warn"})
+        for version in ("1.0.21", "1.0.22"):
+            with self.subTest(version=version):
+                private(self.gateway / "config.json", dict(self.settings, product_version=version))
+                code, output, err = self.run_cli("show")
+                self.assertEqual(code, 2)
+                self.assertFalse(output)
+                self.assertIn("docs/transfer.md", err)
+                self.assertFalse((self.gateway / security_modes.AUDIT_NAME).exists())
 
     def test_help_names_the_operator_command(self):
         code, out, _ = self.run_cli("--help")
@@ -855,7 +868,7 @@ class ModesOverMcp(StateCase, unittest.IsolatedAsyncioTestCase):
 
 class BackupRestore(StateCase):
     """Quickstart backup (tar of the state volume with owners and modes) and restore into a clean instance
-    on the upgrade path (first start of the new release): the modes and their audit survive unchanged."""
+    of the same release: the modes and their audit survive unchanged."""
 
     def manifest(self, root):
         rows = {}
@@ -870,8 +883,6 @@ class BackupRestore(StateCase):
         self.assertEqual(code, 0)
         self.assertEqual(ModeCommand.run_cli(self, "accept-firmware", "--platform", "fortios", "--firmware",
                                              "7.6.9 build3800", "--device", "lab-fw-1", "--reason", "lab")[0], 0)
-        previous = state.STATE_PREDECESSORS[__version__]
-        private(self.gateway / "config.json", dict(self.settings, product_version=previous))
         expected = security_modes.load(self.gateway, os.geteuid())
         records = audit_records(self.gateway)
         backup = self.root.parent / "netops-state.tar"
@@ -882,7 +893,7 @@ class BackupRestore(StateCase):
         subprocess.run(["tar", "--numeric-owner", "-C", str(restored), "-xpf", str(backup)], check=True)
         source = self.manifest(self.root)
         self.assertEqual(self.manifest(restored), source)
-        # first start of this release on the restored state (the upgrade conversion), with no child processes
+        # first start of this release on the restored state, with no child processes
         for module in (bootstrap, init, operator, gateway, mode_cli, cli):
             self.stack.enter_context(patch.object(module, "STATE", restored))
         self.stack.enter_context(patch.object(bootstrap, "RUNTIME", restored.parent / "runtime"))
@@ -898,7 +909,7 @@ class BackupRestore(StateCase):
         certificates.create_ca(self.settings["server_name"])
         certificates.renew(self.settings["server_name"])
         bootstrap.serve()
-        self.assertEqual(started.call_args.kwargs, {"upgraded_from": previous})
+        self.assertEqual(started.call_args.kwargs, {})
         after = self.manifest(restored)
         for name in (security_modes.CONFIG_NAME, security_modes.AUDIT_NAME):
             self.assertEqual(after["gateway/" + name], source["gateway/" + name], name)

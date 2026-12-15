@@ -1714,8 +1714,13 @@ def _validate_pagination(offset: object, max_bytes: object) -> tuple[int, int]:
     )
 
 
-def _page_text(text: str, offset: int, max_bytes: int, whole_lines: bool = False) -> dict[str, Any]:
-    """One page of text; with whole_lines a page that is not the last ends after its last newline, if it has one."""
+def _page_text(text: str, offset: int, max_bytes: int, whole_lines: bool = False,
+               record_lines: bool = False) -> dict[str, Any]:
+    """One page of text; with whole_lines a page that is not the last ends after its last newline, if it has one.
+
+    record_lines is for text whose every line is one JSON record: the page then holds only whole lines. An offset
+    inside a line or a line that does not fit in max_bytes is refused instead of cutting the record.
+    """
     raw = text.encode("utf-8")
     offset, max_bytes = _validate_pagination(offset, max_bytes)
     if offset < 0 or offset > len(raw):
@@ -1724,13 +1729,17 @@ def _page_text(text: str, offset: int, max_bytes: int, whole_lines: bool = False
         raw[:offset].decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError("offset is not a UTF-8 boundary; use next_offset") from exc
+    if record_lines and offset and raw[offset - 1:offset] != b"\n":
+        raise ValueError("offset is not a record boundary; use next_offset")
     end = min(offset + max_bytes, len(raw))
     while end > offset and end < len(raw) and raw[end] & 0xC0 == 0x80:
         end -= 1
-    if whole_lines and end < len(raw):
+    if (whole_lines or record_lines) and end < len(raw):
         newline = raw.rfind(b"\n", offset, end)
         if newline >= 0:
             end = newline + 1
+        elif record_lines:
+            raise ValueError(f"the record at offset {offset} is longer than max_bytes; raise max_bytes")
     page = raw[offset:end].decode("utf-8")
     return {
         "total_bytes": len(raw),
@@ -2908,7 +2917,7 @@ def _ssh_read_page(
                 "transport": transport, "rc": rc, "pagination_source": "fresh", **labels, **_page_text("", 0, max_bytes),
             }
             if extender_modem:
-                summary = health_rules.fortiextender_modem_status(safe)
+                summary = health_rules.fortiextender_modem_status(safe, (parameters or {}).get("modem"))
                 result["fortiextender_modem"] = {"modems": summary["modems"],
                                                  "identifiers_redacted": summary["identifiers_redacted"]}
                 label = "modem"
@@ -3288,7 +3297,7 @@ def _ssh_read_page(
         labels.update(_ruckus_firmware_fields(auth, model, version))
     if not offset and normalized in normalization.IDENTITY_PROFILES and query == "version":
         identity_response = _normalized_identity(auth, normalized, rc, cleaned)
-    page = _page_text(cleaned, offset, max_bytes, whole_lines=True)
+    page = _page_text(cleaned, offset, max_bytes, whole_lines=True, record_lines=bool(fortios_monitor))
     if fortios_monitor:
         page["complete"] = page["complete"] and labels["coverage"]["complete"]
     bgp_paths = {}
@@ -6476,7 +6485,8 @@ _SCHEMA_SNAPSHOT_UNNAMED = (
 _SSH_SNAPSHOT_EXPIRED = "SSH pagination state expired; restart at offset 0"
 _SCHEMA_SNAPSHOT_EXPIRED = "schema pagination state expired; restart at offset 0"
 _CONFIG_REDACTION_CHANGED = (
-    "configuration snapshot predates a session secret; take a new config_read capture at offset 0 without "
+    "configuration snapshot does not match the current redaction policy. "
+    "Please take a new config_read capture at offset 0 without "
     "snapshot_id, and for config_diff compare two new captures"
 )
 _PAGINATION_CODES = {
@@ -7297,22 +7307,7 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
     configuration.page_arguments(offset, limit)
     with configuration.capture(auth.configuration_limits,
                                target=configuration.scope(auth, 'fortiadc' if platform == 'fortiadc' else 'fortios')):
-        # A retained FortiOS record of the 1.0.17 minimal profile (redaction version 1) is paged as stored, under
-        # its own profile and version and with its own redaction mode (docs/security/redaction-versions.md, rules 1
-        # and 3); config_diff refuses to compare it with a record of version 2 (redaction_version_changed).
-        minimal = (configuration.get_minimal_record(auth, snapshot_id, section, include_defaults=include_defaults)
-                   if snapshot_id and platform == 'fortios' else None)
-        if minimal is not None:
-            if persist:
-                raise SnapshotIncomparable('redaction_version_changed', configuration.REDACTION_VERSION_CHANGED)
-            cached = minimal
-            firmware, text, count, identity = cached.firmware, cached.text, cached.redacted_count, snapshot_id
-            if not configuration.snapshot_redaction_current(cached, forbidden):
-                raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
-            profile = cached.profile
-            version = cached.redaction_version
-            metadata = configuration.snapshot_metadata(cached)
-        elif snapshot_id:
+        if snapshot_id:
             cached = configuration.get_full_snapshot(auth, snapshot_id, section, platform=platform,
                                                        include_defaults=include_defaults)
             firmware, text, count, identity = cached.firmware, cached.text, cached.redacted_count, snapshot_id
@@ -7320,11 +7315,7 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
                 raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
             policy = (config_fortios.policy_for(firmware, backup=cached.origin == 'backup')
                       if platform == 'fortios' else adapter.policy_for(firmware))
-            # A retained record of redaction version 1 (the 1.0.17 policy or its predecessor) is paged as stored,
-            # under its own identifier and version.
-            readable = (config_fortios.readable_identifiers(firmware, backup=cached.origin == 'backup')
-                        if platform == 'fortios' else adapter.readable_identifiers(firmware))
-            if cached.profile != policy.identifier and not (cached.historical and cached.profile in readable):
+            if cached.profile != policy.identifier or cached.redaction_version != policy.redaction_version:
                 raise ValueError('configuration snapshot policy mismatch')
             profile = cached.profile
             version = cached.redaction_version
@@ -7435,14 +7426,13 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
                 return configuration.retain_backup(auth, identity, section, platform=platform)
             view_fields = _filtered_view(
                 configuration, identity, view, offset, limit,
-                (lambda: configuration.get_snapshot(auth, identity, section)) if minimal is not None else
                 (lambda: configuration.get_full_snapshot(auth, identity, section, platform=platform,
                                                          include_defaults=include_defaults)), forbidden,
                 current=True)
             response = {'ok': True, 'target': auth.alias, 'platform': platform, 'view': 'running',
                     'snapshot_id': identity, 'snapshot_sha256': configuration.content_digest(text),
                     'redaction_profile': profile, 'redaction_version': version, 'redacted_count': count,
-                    'redaction': 'minimal' if minimal is not None else 'full',
+                    'redaction': 'full',
                     'include_defaults': include_defaults, 'capture_complete': True,
                     'section': section, 'command': command, **metadata,
                     'firmware': dict(zip(('model', 'version', 'build'), firmware)), **view_fields}
@@ -8123,7 +8113,8 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
                              ' running/startup comparison could not capture both configurations'}
     stored = _DIFF_PLATFORMS[platform]
     if stored == 'ruckus_unleashed' and base_snapshot == 'baseline':
-        raise ValueError('Unleashed comparison requires two in-memory snapshot IDs')
+        raise ValueError('Unleashed does not support approved baselines. '
+                         'Supply two compatible snapshot IDs, including IDs of retained backups.')
     if stored == 'extreme_exos':
         from . import config_exos_adapter as adapter
         if adapter.live_comparison(base_snapshot, other_snapshot):

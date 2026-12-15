@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import netops_admin
+
 
 SHOWN_CHARACTERS = 64
 
@@ -17,6 +19,19 @@ class Rejected(Exception):
         self.reason_details = list(reason_details or [])
         self.reasons = [str(reason) for reason in reasons]
         super().__init__("; ".join(self.reasons))
+
+
+def require_current_plan(plan):
+    if not isinstance(plan, dict):
+        return
+    version = plan.get("admin_version")
+    # Only the version text of another Admin makes a plan changed; a missing or malformed version is a broken
+    # state file like any other broken plan field.
+    if not isinstance(version, str):
+        raise StateUnreadable(["the plan has no valid admin_version"])
+    if version != netops_admin.__version__:
+        raise Rejected(["The plan requires the current Admin version. Run a new preview and approve its plan_sha256."],
+                       reason_codes=["plan_changed"])
 
 
 def redaction_changed():

@@ -143,7 +143,7 @@ def test_tuning_approval_binds_configuration_outside_the_target(tmp_path):
     assert not target.sent
 
 
-def test_legacy_ruckus_plan_can_still_be_verified():
+def test_legacy_ruckus_plan_needs_a_new_preview():
     target = FakeRuckusE23()
     snapshot = target.snapshot().encode()
     req = change("wlan-tuning", WLAN, band_balancing="enabled")
@@ -152,7 +152,8 @@ def test_legacy_ruckus_plan_can_still_be_verified():
     del legacy["ruckus_rest_bound"]
     legacy["plan_sha256"] = engine.plan_digest(legacy)
     assert plan["plan_sha256"] != legacy["plan_sha256"]
-    assert engine.verify(legacy, snapshot, "before")["result"] == "match"
+    with pytest.raises(Rejected, match="new preview"):
+        engine.verify(legacy, snapshot, "before")
 
 
 def test_tuning_is_applied_read_back_and_the_undo_restores_the_exact_block(tmp_path):

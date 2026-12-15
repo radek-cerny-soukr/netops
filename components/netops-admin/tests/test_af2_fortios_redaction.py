@@ -7,7 +7,6 @@ answer, a plan, the CLI, a schema plan, the audit log, the journal, MCP or an er
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import hashlib
 import json
 import os
@@ -259,13 +258,14 @@ def test_the_device_snapshot_and_every_show_answer_are_public():
     public = access.snapshot()
     assert leaks(public) == [] and isinstance(public, fortios_redact.Public)
     assert public.secret_digest == fortios_redact.public_text(snapshot, KEY).secret_digest
-    assert callable(public.legacy_match)
+    assert not hasattr(public, "legacy_match")
     assert leaks(access.query("show system admin")) == []
     assert leaks(access.check_query("show system admin")) == []
     # only show answers are configuration; the internal raw read is for the checks of exec_fortios alone
     assert "CANARY-SECRET-00" in access.query("get system status")
     assert "CANARY-SECRET-01" in access.raw_query("show system admin")
-    assert "CANARY-SECRET-01" in access.raw_snapshot()
+    audited, raw = access.snapshot_for_audit()
+    assert audited == public and "CANARY-SECRET-01" in raw
 
 
 def test_fortios_access_masks_vault_values_in_free_text(monkeypatch):
@@ -458,12 +458,15 @@ def test_a_plan_with_another_input_form_or_a_new_plan_without_one_is_unreadable(
         with pytest.raises(StateUnreadable):
             engine._read_plan(bad)
     unmarked = {name: value for name, value in plan.items() if name not in ("snapshot_input", "secret_digest")}
-    for old in (_signed(unmarked, admin_version="1.0.14"), _signed(plan, snapshot_input="redacted-v1")):
+    for old in (_signed(unmarked), _signed(plan, snapshot_input="redacted-v1")):
         with pytest.raises(Rejected, match="new preview") as caught:
             engine._read_plan(old)
         assert caught.value.reason_codes == ["redaction_version_changed"]
         assert old["plan_sha256"] != plan["plan_sha256"]
-    assert engine._read_plan(_signed(unmarked, admin_version="1.0.13"))
+    for version in ("1.0.13", "1.0.14"):
+        with pytest.raises(Rejected, match="new preview") as caught:
+            engine._read_plan(_signed(unmarked, admin_version=version))
+        assert caught.value.reason_codes == ["plan_changed"]
 
 
 @pytest.mark.parametrize(("op", "table"), [("clear", "firewall session"), ("save", "startup-config"),
@@ -478,7 +481,7 @@ def test_every_fortios_plan_of_redaction_version_1_needs_a_new_preview(op, table
     with pytest.raises(Rejected) as caught:
         engine._read_snapshot_input(marked)
     assert caught.value.reason_codes == ["redaction_version_changed"]
-    # 1.0.14-1.0.17 built clear, save and runtime plans without a form; they stay readable after the upgrade
+    # Snapshot input checks apply only to operations that use configuration snapshots.
     unmarked = {name: value for name, value in marked.items() if name not in ("snapshot_input", "secret_digest")}
     if op == "create":
         with pytest.raises(Rejected) as caught:
@@ -513,7 +516,7 @@ def test_a_target_that_holds_a_redacted_value_is_refused():
     assert caught.value.reason_codes == ["fortios_redacted_in_plan"] and leaks(str(caught.value)) == []
 
 
-# --- records of 1.0.13: legacy_match only in a live session ---------------------------------------
+# --- refusal of records of 1.0.13 ---------------------------------------
 
 SNMP = ('config system snmp community\n    edit 1\n        set name "CANARY-SECRET-05"\n    next\nend\n'
         'config firewall address\n    edit "all"\n    next\nend\n')
@@ -530,40 +533,15 @@ def _legacy_plan(text, monkeypatch, **fields):
     return plan
 
 
-class RawReader:
-    def __init__(self, text):
-        self.text = text
-        self.secret_tag_key = KEY
-
-    def raw_snapshot(self):
-        if self.text is None:
-            raise OSError("the session was lost")
-        return self.text
-
-
-def _live(reader):
-    public = fortios_redact.public_text(reader.text if reader.text is not None else HEADER, KEY)
-    public.legacy_match = lambda plan, expect: exec_fortios.legacy_match(reader, plan, expect)
-    return public.encode()
-
-
-def test_a_1_0_13_record_is_refused_offline_and_compared_by_legacy_match_live(monkeypatch):
+@pytest.mark.parametrize("offline", [True, False])
+def test_a_1_0_13_record_is_refused_before_comparison(monkeypatch, offline):
     plan = _legacy_plan(SNMP, monkeypatch)
-    with pytest.raises(Rejected) as caught:
-        engine.verify(plan, (HEADER + SNMP).encode(), "before", offline=True)
-    assert caught.value.reason_codes == ["redaction_version_changed"]
-    reader = RawReader(HEADER + SNMP)
-    verdict = engine.verify(plan, _live(reader), "before")
-    assert verdict["result"] == "match" and verdict["legacy"] == "match"
-    assert "snapshot_sha256" not in verdict and leaks(json.dumps(verdict)) == []
-    # the community name (a secret of rule 3) changed: the raw comparison sees it, the result names nothing of it
-    reader.text = HEADER + SNMP.replace("CANARY-SECRET-05", "CANARY-SECRET-50")
-    verdict = engine.verify(plan, _live(reader), "before")
-    assert verdict["result"] == "mismatch" and verdict["legacy"] == "mismatch" and leaks(json.dumps(verdict)) == []
-    reader.text = None
-    verdict = engine.verify(plan, _live(reader), "before")
-    assert verdict["legacy"] == "unreadable" and verdict["result"] == "mismatch"
-    assert exec_fortios.legacy_match(SimpleNamespace(), plan, "before") == {"result": "unreadable"}
+    raw = HEADER + SNMP
+    snapshot = raw.encode() if offline else fortios_redact.public_text(raw, KEY).encode()
+    with pytest.raises(Rejected, match="new preview") as caught:
+        engine.verify(plan, snapshot, "before", offline=offline)
+    assert caught.value.reason_codes == ["plan_changed"]
+    assert not leaks(str(caught.value))
 
 
 def test_the_cli_compares_a_file_offline_and_refuses_a_1_0_13_plan(tmp_path, capsys, monkeypatch):
@@ -585,7 +563,7 @@ def test_the_cli_compares_a_file_offline_and_refuses_a_1_0_13_plan(tmp_path, cap
     plan_file.write_text(json.dumps(_legacy_plan(SNMP, monkeypatch)))
     assert main(["verify", "--plan", str(plan_file), "--snapshot", str(snapshot), "--expect", "before"]) == EXIT_REJECTED
     output = capsys.readouterr().out
-    assert json.loads(output)["reason_codes"] == ["redaction_version_changed"] and leaks(output) == []
+    assert json.loads(output)["reason_codes"] == ["plan_changed"] and leaks(output) == []
 
 
 # --- schema plans --------------------------------------------------------------------------------------
@@ -630,7 +608,6 @@ class RedactingFortiOS(FakeFortiOS):
 
     def snapshot(self):
         public = fortios_redact.public_text(FakeFortiOS.snapshot(self), self.secret_tag_key)
-        public.legacy_match = lambda plan, expect: exec_fortios.legacy_match(self, plan, expect)
         return public
 
     def query(self, command):

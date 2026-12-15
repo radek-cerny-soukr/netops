@@ -12,7 +12,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, INDEX, LOCAL_ENGINE_ROWS,  # noqa: E402
-                                PLATFORMS, AcceptanceDir, admin_shards, blind_install, engine, probe)
+                                PLATFORMS, AcceptanceDir, admin_shards, blind_install, engine, probe, COUNT_CASES, install_cases,
+                                transfer)
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
@@ -93,8 +94,156 @@ class AcceptanceSetCase(unittest.TestCase):
         self.assertIn("report_gate=FAIL", out)
         return out
 
+    def gate_with_test_approval(self, version):
+        """Run the real acceptance CLI with a private copy of the client approvals."""
+        release = Path(GATE).resolve().parent
+        table = json.loads((release / "client-check-sets.json").read_text(encoding="utf-8"))
+        versions = table["sets"]["netops-client-acceptance/1"]["versions"]
+        if version not in versions:
+            versions.append(version)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        check_sets = Path(directory.name) / "client-check-sets.json"
+        check_sets.write_text(json.dumps(table), encoding="utf-8")
+        script = """
+import sys
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+import report_gate
+with mock.patch.object(report_gate, "CLIENT_CHECK_SETS_FILE", sys.argv[2]):
+    sys.argv = [report_gate.__file__] + sys.argv[3:]
+    sys.exit(report_gate.main())
+"""
+        proc = subprocess.run([sys.executable, "-B", "-c", script, str(release), str(check_sets), "--acceptance",
+                               self.set.path], capture_output=True, text=True, timeout=300)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def prepare_transfer(self, report, *, keep_upgrade=False, missing_pin=None):
+        self.set.use_local_engine_rows()
+        for row in ("codex-cli-e2e", "claude-code-e2e"):
+            client = self.set.load("acceptance-%s.json" % row)
+            client["date"] = "2026-12-14"
+            self.set.set_report(row, client)
+        if not keep_upgrade:
+            self.set.drop_report("blind-upgrade-amd64")
+        if report is not None:
+            self.set.set_report("transfer-amd64", {"candidate_commit": COMMIT, "candidate_image": INDEX, **report})
+        manifest = self.set.load(MANIFEST)
+        receipt = transfer(COMMIT, INDEX)
+        for key in ("run_id", "targets_sha256", "protocol_sha256"):
+            if key != missing_pin:
+                manifest["transfer_" + key] = receipt[key]
+        self.set.write(MANIFEST, manifest)
+        set_candidate_version(self.set, "1.0.23")
+
+
+class TransferSet(AcceptanceSetCase):
+    def candidate(self, report, *, keep_upgrade=False, missing_pin=None):
+        self.prepare_transfer(report, keep_upgrade=keep_upgrade, missing_pin=missing_pin)
+        return run_gate(self.set.path, "--acceptance")
+
+    def test_closed_transfer_replaces_upgrade(self):
+        rc, out = self.candidate(transfer(COMMIT, INDEX))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("report_gate=PASS", out)
+
+    def test_manifest_rejects_rehearsal_even_without_acceptance_flag(self):
+        self.prepare_transfer(dict(transfer(COMMIT, INDEX), rehearsal=True))
+        for options in ((), ("--acceptance",)):
+            with self.subTest(options=options):
+                rc, out = run_gate(self.set.path, *options)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(failures(out), [
+                    "FAIL acceptance-transfer-amd64.json: invalid transfer origin, schema, version or result"])
+
+    def test_transfer_is_required_and_old_upgrade_is_forbidden(self):
+        for report, old in ((None, False), (None, True), (transfer(COMMIT, INDEX), True)):
+            with self.subTest(missing=report is None, upgrade=old):
+                self.setUp()
+                rc, out = self.candidate(report, keep_upgrade=old)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("transfer-amd64", out)
+
+    def test_every_step_and_protocol_is_required_in_order(self):
+        for key in ("checks", "protocols"):
+            for change in ("missing", "duplicate", "order", "status", "rc", "boolean", "log", "digest", "null"):
+                with self.subTest(key=key, change=change):
+                    self.setUp()
+                    report = transfer(COMMIT, INDEX)
+                    items = report[key]
+                    if change == "missing":
+                        items.pop()
+                    elif change == "duplicate":
+                        items[1] = items[0]
+                    elif change == "order":
+                        items[0], items[1] = items[1], items[0]
+                    elif change == "null":
+                        items[0] = None
+                    else:
+                        items[0].update({"status": dict(status="FAIL"), "rc": dict(rc=1), "boolean": dict(rc=False),
+                                         "log": dict(log=items[0]["log"] + " changed"), "digest": dict(log_sha256="0" * 64)}[change])
+                    rc, out = self.candidate(report)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("FAIL acceptance-transfer-amd64.json:", out)
+
+    def test_digest_must_cover_the_current_log_bytes(self):
+        from acceptance_fixture import sha256
+        report = transfer(COMMIT, INDEX)
+        item = report["protocols"][-1]
+        item["log"] += " changed"
+        item["log_sha256"] = sha256(item["log"].encode())
+        rc, out = self.candidate(report)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("transfer protocol digest mismatch", out)
+
+    def test_transfer_bound_to_candidate_source_and_collection(self):
+        for key in ("run_id", "targets_sha256", "protocol_sha256"):
+            with self.subTest(missing_pin=key):
+                self.setUp()
+                rc, out = self.candidate(transfer(COMMIT, INDEX), missing_pin=key)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("transfer-amd64", out)
+        for changes in (dict(from_commit=COMMIT), dict(from_image=INDEX), dict(from_version="1.0.21"),
+                        dict(schema="other"), dict(rehearsal=0), dict(version="1.0.22"), dict(overall="FAIL"),
+                        dict(candidate_commit="e" * 40), dict(candidate_image="sha256:" + "d" * 64),
+                        dict(run_id="c" * 32), dict(targets_sha256="5" * 64), dict(protocol_sha256="6" * 64)):
+            with self.subTest(fields=list(changes)):
+                self.setUp()
+                rc, out = self.candidate(dict(transfer(COMMIT, INDEX), **changes))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("transfer-amd64", out)
+
 
 class CompleteSet(AcceptanceSetCase):
+    def test_install_release_verdicts(self):
+        for label, report, expected in install_cases("1.0.13", PLATFORMS["amd64"]):
+            with self.subTest(case=label):
+                self.set.set_report("blind-install-debian-amd64", report)
+                rc, out = run_gate(self.set.path, "--acceptance")
+                self.assertEqual(rc, expected, out)
+                if label.startswith("{'overall'"):
+                    self.assertIn("overall FAIL", out)
+                    self.assertEqual(self.gate()[0], 0)
+
+    def test_four_selftest_comparisons_only_for_current_installations(self):
+        with mock.patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import report_gate
+        for version in ("1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.1.0"):
+            for passed in (0, 1, 4):
+                with self.subTest(version=version, passed=passed):
+                    report = blind_install("Debian GNU/Linux", "amd64", version=version,
+                                           healthz__body__version=version, selftest__passed=passed)
+                    problems = report_gate.blind_install_findings("amd64", report, version, PLATFORMS, INDEX)
+                    self.assertEqual(not problems, passed == 4 or (version == "1.0.21" and passed == 1), problems)
+
+    def test_action_syslog_requires_delivery(self):
+        row = "actions-amd64-syslog"
+        report = self.set.load("acceptance-" + row + ".json")
+        report["checks"] = [c for c in report["checks"] if c["check"] != "syslog-delivery"]
+        report["summary"] = {"PASS": 1}
+        self.set.set_report(row, report)
+        self.assertIn("syslog-delivery", run_gate(self.set.path, "--acceptance")[1])
+
     def test_complete_set_passes(self):
         rc, out = self.gate()
         self.assertEqual(rc, 0, out)
@@ -280,6 +429,18 @@ class ClientReports(AcceptanceSetCase):
         report["checks"] = report["checks"][:-1]
         self.set.set_report("codex-cli-e2e", report)
         self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: number of checks differs from check_set.count")
+
+    def test_publication_refuses_either_client_not_run(self):
+        for row in ("codex-cli-e2e", "claude-code-e2e"):
+            for overall in ("NOT RUN", "FAIL", "PASS"):
+                with self.subTest(row=row, overall=overall):
+                    self.setUp()
+                    client = self.set.load("acceptance-%s.json" % row)
+                    client["checks"][0]["status"] = "NOT RUN"
+                    self.client(row, checks=client["checks"], overall=overall)
+                    rc, out = run_gate(self.set.path, "--acceptance")
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("FAIL acceptance-%s.json" % row, out)
 
     def test_both_clients_are_required(self):
         self.set.drop_report("claude-code-e2e")
@@ -468,10 +629,10 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         self.assertEqual(failures(out), [])
 
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
-        for row in ("claude-code-e2e", "codex-cli-e2e"):
-            self.client(row, lambda report: report.update(date="2026-11-23"))
         self.set.use_local_engine_rows()
-        set_candidate_version(self.set, "1.0.23")
+        for row in ("codex-cli-e2e", "claude-code-e2e"):
+            self.client(row, lambda report: report.update(date="2026-12-14"))
+        set_candidate_version(self.set, "1.0.24")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertEqual(failures(out), [
             "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",
@@ -606,6 +767,25 @@ class EngineRows(AcceptanceSetCase):
     def manifest(self, version):
         return "netops-%s-acceptance-manifest.json" % version
 
+    def test_common_count_verdicts(self):
+        with mock.patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import report_gate
+        for extra, valid in COUNT_CASES:
+            for role in ("core", "admin"):
+                with self.subTest(role=role, extra=extra):
+                    report = engine("engine-amd64-" + role)
+                    part = report if role == "core" else report["admin_shards"][2]
+                    part["counts"].update(extra)
+                    self.assertEqual(not report_gate.engine_findings("amd64", role, report), valid)
+
+    def test_engine_status_cannot_contradict_passed_counts(self):
+        with mock.patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import report_gate
+        for change in ({"overall": "FAIL"}, {"status": None}, {"summary": {"FAIL": 1}}, {"summary": None}, {"shard": None}, {"modules": None}):
+            with self.subTest(change=change):
+                report = engine("engine-amd64-core", **change)
+                self.assertTrue(report_gate.engine_findings("amd64", "core", report))
+
     def test_1018_set_with_the_local_engine_rows_passes(self):
         self.set.use_local_engine_rows()
         self.assertEqual(self.gate_version("1.0.18"), [])
@@ -670,11 +850,12 @@ class EngineRows(AcceptanceSetCase):
                 self.set.use_local_engine_rows()
                 self.set.set_report(row, engine(row, **changes))
                 self.assertEqual(self.gate_version("1.0.18"), ["FAIL acceptance-%s.json: %s" % (row, kind)])
-        # A failed run that says so is a well-formed report; the signing tool refuses its FAIL row.
+        # A failed run that says so is well-formed, but cannot pass the release gate.
         self.setUp()
         self.set.use_local_engine_rows()
         self.set.set_report(row, engine(row, counts={"passed": 6164, "failed": 1}, checks=checks(status="FAIL")))
-        self.assertEqual(self.gate_version("1.0.18"), [])
+        self.assertEqual(self.gate_version("1.0.18"), ["FAIL acceptance-%s.json: release result FAIL" % row])
+        self.assertEqual(self.gate()[0], 0)
 
     def direct_admin_run(self):
         """The report of engine_regression.py --role admin: a whole passed run of the role, without admin_shards."""
@@ -771,21 +952,7 @@ class EngineRows(AcceptanceSetCase):
             report["date"] = "2026-12-05"
             self.set.set_report(row, report)
         set_candidate_version(self.set, version)
-        release = Path(GATE).resolve().parent
-        table = json.loads((release / "client-check-sets.json").read_text(encoding="utf-8"))
-        versions = table["sets"]["netops-client-acceptance/1"]["versions"]
-        if version not in versions:
-            versions.append(version)
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        check_sets = Path(directory.name) / "client-check-sets.json"
-        check_sets.write_text(json.dumps(table), encoding="utf-8")
-        script = ("import sys; sys.path.insert(0, sys.argv[1]); import report_gate; "
-                  "report_gate.CLIENT_CHECK_SETS_FILE = sys.argv[2]; sys.argv = [report_gate.__file__] + sys.argv[3:]; "
-                  "sys.exit(report_gate.main())")
-        proc = subprocess.run([sys.executable, "-B", "-c", script, str(release), str(check_sets), "--acceptance",
-                               self.set.path], capture_output=True, text=True, timeout=300)
-        return proc.returncode, proc.stdout + proc.stderr
+        return self.gate_with_test_approval(version)
 
     def test_1018_signed_set_with_the_merged_admin_report_passes_the_acceptance_gate(self):
         # The set to be signed: engine-amd64-* reports of the candidate commit and image index, the Admin report as

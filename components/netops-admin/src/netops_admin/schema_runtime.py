@@ -6,9 +6,10 @@ import hashlib
 import json
 import re
 
+import netops_admin
 from netops_core import fortios as core_fortios, schema
-from netops_admin import __version__, exec_fortios, fortios, fortios_redact, gate, schema_plan, schema_policy, prediction
-from netops_admin.errors import Rejected, StateUnreadable, redaction_changed
+from netops_admin import exec_fortios, fortios, fortios_redact, gate, schema_plan, schema_policy, prediction
+from netops_admin.errors import Rejected, StateUnreadable, redaction_changed, require_current_plan
 from netops_auditor import schema_checks, scoped_fortios, checks_fortios
 from netops_auditor.engine import EVALUATED
 from netops_auditor.state import evaluation_complete
@@ -94,8 +95,7 @@ def read_plan(plan):
             "request_sha256","reason_characters","user_request_characters","snapshot_sha256",
             "prechecks","commands","inverse","predicted","rollback_evidence","plan_sha256","safeguard_id",
             "schema_binding","schema_plan","guard_tables_before","budget_changes","generated_bindings"}
-    # A live plan binds its snapshot input format and secret digest. Legacy plans with neither field
-    # can be read, but live verification refuses them. A partial pair is reported as unreadable state.
+    require_current_plan(plan)
     marks={"snapshot_input","secret_digest"}
     keys=set(plan)-{"security_modes"} if isinstance(plan,dict) else set()
     if isinstance(plan,dict) and "security_modes" in plan and not gate.valid_plan_field(plan["security_modes"]):
@@ -105,12 +105,10 @@ def read_plan(plan):
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
     if not isinstance(plan,dict) or (keys!=fields and not marked) or plan.get("format")!=FORMAT:
         raise Rejected(["schema live transaction plan fields are invalid"])
-    if marked and plan["snapshot_input"] == "redacted-v1":
+    if not marked or plan["snapshot_input"] == "redacted-v1":
         raise redaction_changed()
-    if marked and (plan["snapshot_input"]!=fortios_redact.SNAPSHOT_INPUT or not (plan["secret_digest"] is None or (isinstance(plan["secret_digest"],str) and re.fullmatch("[0-9a-f]{64}",plan["secret_digest"])))):
+    if (plan["snapshot_input"]!=fortios_redact.SNAPSHOT_INPUT or not (plan["secret_digest"] is None or (isinstance(plan["secret_digest"],str) and re.fullmatch("[0-9a-f]{64}",plan["secret_digest"])))):
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
-    if not marked and _version(plan.get("admin_version"))>=(1,0,14):
-        raise redaction_changed()
     if plan["platform"]!="fortios" or plan["table"]!="schema" or plan["op"]!="update":
         raise Rejected(["schema live transaction plan identity is invalid"])
     if any(not isinstance(plan[x],str) for x in ("admin_version","firmware","key","device","request_id","request_sha256","snapshot_sha256","rollback_evidence","plan_sha256")):
@@ -141,13 +139,6 @@ def read_plan(plan):
         raise Rejected(["schema live transaction digest is invalid"])
     return plan
 
-def _version(value):
-    parts=value.split(".") if isinstance(value,str) else []
-    return tuple(int(x) for x in parts) if len(parts)==3 and all(x.isdigit() for x in parts) else ()
-
-def legacy(plan):
-    return is_plan(plan) and "snapshot_input" not in plan
-
 def digest(plan):
     """plan_sha256 of a live transaction plan (as read_plan verifies it)."""
     return schema_plan._digest({k:v for k,v in plan.items() if k not in ("plan_sha256","safeguard_id")})
@@ -158,7 +149,7 @@ def build(device,request,text,enrolling=False):
     lib,cal=policy(device)
     inner=schema_plan.build(lib,cal,text,request.operations,device.protected)
     global_node=_parse(text).section("global")
-    result={"format":FORMAT,"admin_version":__version__,"platform":"fortios","firmware":device.firmware,
+    result={"format":FORMAT,"admin_version":netops_admin.__version__,"platform":"fortios","firmware":device.firmware,
             "table":"schema","op":"update","key":"transaction","device":device.name,"request_id":request.request_id,
             "request_sha256":request.fingerprint(),"reason_characters":len(request.reason),
             "user_request_characters":len(request.user_request),"snapshot_sha256":inner["snapshot_sha256"],
@@ -218,8 +209,6 @@ def bind_generated(plan,values):
 
 def verify(plan,raw,expect,offline=False):
     read_plan(plan)
-    if legacy(plan):
-        raise redaction_changed()
     if expect not in ("before","after") or not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise Rejected(["schema transaction verification input is invalid"])
     try:raw=fortios_redact.public_bytes(raw);text=raw.decode("utf-8")

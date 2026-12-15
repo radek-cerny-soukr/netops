@@ -128,6 +128,7 @@ def merge(shard_dir, candidate_commit, candidate_image, architecture=None, distr
         counts = data.get("counts")
         passed = counts.get("passed") if isinstance(counts, dict) else None
         if (type(passed) is not int or passed <= 0 or any(type(value) is not int for value in counts.values())
+                or counts.keys() - {"passed", *BLOCKING_COUNTS}
                 or any(counts.get(key, 0) != 0 for key in BLOCKING_COUNTS)):
             raise ValueError(f"Admin shard {number} must pass every selected test")
         expected_report = engine_report(args, "admin", counts, [], True, architecture)

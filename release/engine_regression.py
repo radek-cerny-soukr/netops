@@ -3,6 +3,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
+import importlib.util
 import json
 import multiprocessing
 from multiprocessing.connection import wait
@@ -297,11 +298,16 @@ ADMIN_WEIGHTS = {
 }
 
 
-def admin_partitions(distribution):
+def engine_test_modules(distribution):
+    """Component-relative pytest paths for both engine sharding and coverage."""
     tests = distribution / "tests"
-    paths = {path.relative_to(distribution).as_posix()
-             for pattern in ("test_*.py", "*_test.py")
-             for path in tests.rglob(pattern) if path.is_file()}
+    return sorted({path.relative_to(distribution).as_posix()
+                   for pattern in ("test_*.py", "*_test.py")
+                   for path in tests.rglob(pattern) if path.is_file()})
+
+
+def admin_partitions(distribution):
+    paths = engine_test_modules(distribution)
     weights = {path: ADMIN_WEIGHTS.get(path, ADMIN_DEFAULT_WEIGHT) for path in paths}
     # Admin 1 runs two pytest workers. Give it two shares of the module weight
     # before its collected cases are balanced between the workers.
@@ -317,11 +323,40 @@ class Results:
         self.counts = Counter()
         self.skips = []
         self.expected_failures = []
+        # Reports of the setup, call and teardown phase per test id. Every planned test must report each exactly once.
+        self.started = Counter()
+        self.called = Counter()
+        self.finished = Counter()
 
     def pytest_deselected(self, items):
         self.counts["deselected"] += len(items)
 
+    def pytest_collectreport(self, report):
+        # A module that skips itself while it is collected (module-level importorskip or skip) yields no test
+        # and no runtest report: record the module and the reason, otherwise its tests vanish from the run.
+        if getattr(report, "skipped", False):
+            self.counts["skipped"] += 1
+            self.skips.append({"nodeid": str(getattr(report, "nodeid", "") or "n/a"),
+                               "reason": skip_reason(getattr(report, "longrepr", None))})
+
     def pytest_runtest_logreport(self, report):
+        if getattr(report, "context", None) is not None and type(report).__name__ == "SubtestReport":
+            # pytest 9 reports each subTest (and subtests fixture section) as one more "call" report of its parent
+            # test id. The parent keeps exactly one setup, call and teardown of its own; a failed or skipped
+            # subtest still blocks.
+            if report.failed:
+                self.counts["failed"] += 1
+            elif report.skipped:
+                self.counts["skipped"] += 1
+                self.skips.append({"nodeid": report.nodeid, "reason": str(report.longrepr)})
+            return
+        when = getattr(report, "when", None)
+        if when == "setup":
+            self.started[getattr(report, "nodeid", None)] += 1
+        elif when == "call":
+            self.called[getattr(report, "nodeid", None)] += 1
+        elif when == "teardown":
+            self.finished[getattr(report, "nodeid", None)] += 1
         if report.failed:
             self.counts["failed" if report.when == "call" else "error"] += 1
         elif report.skipped and hasattr(report, "wasxfail"):
@@ -341,6 +376,12 @@ class Results:
             self.skips.append({"nodeid": report.nodeid, "reason": str(report.longrepr)})
         elif report.when == "call" and report.passed:
             self.counts["passed"] += 1
+
+
+def skip_reason(longrepr):
+    # pytest reports a skip as (path, line, "Skipped: reason"); keep the text as a single line.
+    text = longrepr[-1] if isinstance(longrepr, tuple) and longrepr else longrepr
+    return " ".join(str(text).split()) if text else "no reason reported"
 
 
 def memory_summary():
@@ -518,7 +559,8 @@ def run_pytest(modules, basetemp, selection=None, isolate_tmp=False, progress=No
     if isolate_tmp:
         # The standalone target locks and other temporary files use TMPDIR.
         # Keep them independent for suites that reuse a synthetic target.
-        temporary = Path("/tmp") / Path(basetemp).name
+        # NETOPS_ENGINE_LANE_TMP names another root, so that a test of the engine leaves the global /tmp alone.
+        temporary = Path(os.environ.get("NETOPS_ENGINE_LANE_TMP", "/tmp")) / Path(basetemp).name
         temporary.mkdir(mode=0o700)
         os.environ["TMPDIR"] = str(temporary)
         tempfile.tempdir = None
@@ -529,7 +571,26 @@ def run_pytest(modules, basetemp, selection=None, isolate_tmp=False, progress=No
     if passed and selection is not None and Counter(results.tests) != Counter(selection):
         print("pytest collected a different set of tests than the partition selected", file=sys.stderr)
         passed = False
+    # The plan is the partition, or the collection of a run without one. A test that was set up, called or torn
+    # down twice or not at all, or a result of a test outside the plan, does not complete the plan.
+    if passed and not plan_complete(selection if selection is not None else results.tests, results):
+        passed = False
     return results, passed
+
+
+def plan_complete(plan, results, scope="pytest"):
+    """True when the planned test ids and the ids set up, called and torn down have the same multiplicities."""
+    expected = Counter(plan)
+    complete = True
+    for phase, seen in (("set up", results.started), ("called", results.called),
+                        ("torn down", results.finished)):
+        differences = sorted(name for name in expected.keys() | seen.keys() if expected[name] != seen[name])
+        if differences:
+            complete = False
+            shown = ", ".join(f"{name} planned {expected[name]}x, {phase} {seen[name]}x" for name in differences[:5])
+            more = f" and {len(differences) - 5} more" if len(differences) > 5 else ""
+            print(f"{scope}: the tests {phase} differ from the plan: {shown}{more}", file=sys.stderr, flush=True)
+    return complete
 
 
 def run_parallel_pytest(selection, weights, root_tmp_cases, basetemp_root=Path("/pytmp")):
@@ -584,7 +645,13 @@ def run_parallel_pytest(selection, weights, root_tmp_cases, basetemp_root=Path("
         results.counts.update(lane.counts)
         results.skips.extend(lane.skips)
         results.expected_failures.extend(lane.expected_failures)
+        results.started.update(lane.started)
+        results.called.update(lane.called)
+        results.finished.update(lane.finished)
         passed &= success
+    # The plan of all partitions: the lanes together must complete exactly the collected tests.
+    if passed and not plan_complete(collection.tests, results, "pytest partitions"):
+        passed = False
     return results, passed
 
 
@@ -628,18 +695,53 @@ def engine_report(args, role, counts, skips, passed, architecture):
     }
 
 
+# Files that the image build generates into the installed packages and that no source file holds
+# (the SSH client path of Core, written by the Dockerfile).
+GENERATED_INSTALLED_FILES = frozenset({Path("netops_core/_image.py")})
+
+
+def _installed_file(path):
+    """A file of an installed package that counts for the comparison: compiled caches and the metadata that the
+    installation generates (*.dist-info, *.egg-info) do not."""
+    parts = path.parts
+    return (path.is_file() and "__pycache__" not in parts and path.suffix != ".pyc"
+            and not any(part.endswith((".dist-info", ".egg-info")) for part in parts))
+
+
+def installed_mismatches(source, installed, root):
+    """Differences between the source of a role and its installation, in both directions: a changed, missing or
+    extra (e.g. stale) file, and a package that is imported from elsewhere than the installation. An empty source
+    is an error, not a match."""
+    files = sorted(path.relative_to(source) for path in source.rglob("*") if _installed_file(path))
+    if not files:
+        raise RuntimeError("No source files of the role under " + str(source))
+    mismatches = []
+    for relative in files:
+        other = installed / relative
+        if not other.is_file() or other.read_bytes() != (source / relative).read_bytes():
+            mismatches.append(str(source.relative_to(root) / relative))
+    expected = set(files)
+    names = sorted({relative.parts[0] for relative in files})
+    for name in names:
+        top = installed / name
+        found = [top.relative_to(installed)] if top.is_file() else sorted(
+            path.relative_to(installed) for path in top.rglob("*") if _installed_file(path))
+        mismatches += ["extra installed file " + str(path) for path in found
+                       if path not in expected and path not in GENERATED_INSTALLED_FILES]
+        module = Path(name).stem if name.endswith(".py") else name
+        spec = importlib.util.find_spec(module)
+        origin = None if spec is None or spec.origin is None else Path(spec.origin).resolve()
+        if origin is None or not origin.is_relative_to(installed.resolve()):
+            mismatches.append("import of %s from %s, not from the installation" % (module, origin))
+    return mismatches
+
+
 def run(args):
     role, _, shard = args.role.partition("-")
     root = Path("/repo")
     distribution = root / "components" / ("netops-" + role)
     installed = Path(sysconfig.get_path("purelib", vars={"base": sys.base_prefix}))
-    mismatches = []
-    for path in (distribution / "src").rglob("*"):
-        if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-            continue
-        other = installed / path.relative_to(distribution / "src")
-        if not other.is_file() or other.read_bytes() != path.read_bytes():
-            mismatches.append(str(path.relative_to(root)))
+    mismatches = installed_mismatches(distribution / "src", installed, root)
     if mismatches:
         raise RuntimeError("Tests and installed application differ: " + ", ".join(mismatches))
     os.environ.pop("NETOPS_ASKPASS_PROGRAM", None)
@@ -664,22 +766,37 @@ def main():
     command = parser.add_mutually_exclusive_group(required=True)
     command.add_argument("--role", choices=(*ROLES, *(f"admin-{n}" for n in range(1, ADMIN_SHARDS + 1))))
     command.add_argument("--merge-admin", type=Path,
-                         help="directory of numbered Admin shard reports; the same checks as release/merge_admin_reports.py, "
-                              "which writes the signed engine-amd64-admin report")
+                         help="HOST ONLY (release/merge_admin_reports.py is not part of the engine image): directory of "
+                              "numbered Admin shard reports; the same checks as release/merge_admin_reports.py, "
+                              "which writes the signed engine-amd64-admin report; an existing --output is never replaced")
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--candidate-image", required=True)
     parser.add_argument("--output", type=Path, default="/pytmp/engine-report.json")
     args = parser.parse_args()
     if args.merge_admin:
         # The merge itself lives in merge_admin_reports.py; this option keeps the Actions Admin job of NetOps 1.0.17.
-        from merge_admin_reports import merge
+        try:
+            from merge_admin_reports import merge
+        except ModuleNotFoundError as error:
+            if error.name != "merge_admin_reports":
+                raise
+            parser.exit(1, "--merge-admin runs on the host only: merge_admin_reports.py is not part of the engine image\n")
         try:
             report, passed = merge(args.merge_admin, args.candidate_commit, args.candidate_image), True
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ShardError) as error:
             parser.exit(1, f"Admin engine reports: {error}\n")
     else:
         report, passed = run(args)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    text = json.dumps(report, indent=2) + "\n"
+    if args.merge_admin:
+        # Like merge_admin_reports.py: a merged report is a new collection, never the update of an existing file.
+        try:
+            with args.output.open("x", encoding="utf-8") as stream:
+                stream.write(text)
+        except FileExistsError:
+            parser.exit(1, f"Admin engine reports: {args.output} exists and is not replaced\n")
+    else:
+        args.output.write_text(text)
     return 0 if passed else 1
 
 if __name__ == "__main__":

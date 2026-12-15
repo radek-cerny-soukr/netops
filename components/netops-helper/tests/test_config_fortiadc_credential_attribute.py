@@ -5,9 +5,7 @@ A newer firmware adds a field named like a credential that the FortiADC 7.6.7 fi
 value, docs/security/credential-attribute-hits.json). 1.0.18 stored it in clear in the encrypted archive; the capture
 now masks it (StreamRedactor._set). The archive in fixtures/fortiadc_values_1_0_18 was written by the Helper of 1.0.18
 itself (make_fixture.py, PROVENANCE.md) under the identifier that 1.0.18 computed (the released identifier). It is
-installed unchanged and read through the read projection (configuration.project_released,
-docs/security/redaction-versions.md) as the record of the current capture: no redaction_profile_changed, an identical
-comparison with a new capture, and the value reaches no answer.
+installed unchanged and must be refused without publishing its contents.
 
 The public fields of the FortiADC policy named like a credential (credential_name) are reviewed one by one: their
 values are a column name or a setting, which the class leaves visible.
@@ -87,13 +85,13 @@ def test_the_capture_masks_the_unlisted_fortiadc_credential_field_and_keeps_the_
 
 
 @pytest.mark.parametrize('env', ['fortiadc'], indirect=True)
-def test_a_fortiadc_record_of_1_0_18_with_such_a_value_reads_as_the_current_capture(env, archive_paths, monkeypatch):
+def test_a_fortiadc_record_of_1_0_18_is_rejected(env, archive_paths, monkeypatch):
     ids = json.loads((FIXTURE / 'ids.json').read_text())
     firmware = config_fortiadc.SUPPORTED
     current_profile = config_fortiadc.policy_for(firmware).identifier
     released = json.loads((Path(__file__).parent / 'fixtures' / 'fortios_values_1_0_18' / 'identifiers.json')
                           .read_text())['fortiadc'][config_fortiadc.policy_firmware(firmware)]['archive']
-    assert ids['profile'] == ids['read_profile'] == released == config_fortiadc.released_identifier(firmware)
+    assert ids['profile'] == ids['read_profile'] == released
     assert released != current_profile
     root, installed = archive_paths[0], {}
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -113,19 +111,9 @@ def test_a_fortiadc_record_of_1_0_18_with_such_a_value_reads_as_the_current_capt
     assert fresh['redaction_profile'] == current_profile and fresh['snapshot_id'] != ids['read']
     assert all(fact in fresh['untrusted_device_output'] for fact in KEPT)
 
-    # the stored read of 1.0.18 is paged as the projected text under the current profile
     page = read(env, snapshot_id=ids['read'])
-    assert not page['isError'], page
-    content = page['structuredContent']
-    assert content['redaction_version'] == 2 and content['redaction_profile'] == current_profile
-    assert content['untrusted_device_output'] == fresh['untrusted_device_output']
-    assert content['snapshot_sha256'] == fresh['snapshot_sha256']
-    assert content['redacted_count'] == fresh['redacted_count']
-
+    assert page['isError']
     compared = call(env, 'config_diff', base_snapshot=ids['read'], other_snapshot=fresh['snapshot_id'])
-    assert not compared['isError'], compared
-    assert compared['structuredContent']['identical'] is True
-    assert compared['structuredContent']['base_capture']['redaction_profile'] == current_profile
-    assert 'redaction_profile_changed' not in json.dumps(compared)
+    assert compared['isError']
     assert VALUE not in json.dumps([fresh, page, compared])
     assert all(path.read_bytes() == data for path, data in installed.items())

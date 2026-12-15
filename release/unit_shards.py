@@ -129,6 +129,7 @@ WEIGHTS = {
     "test_configure_guidance_boundary": 5.6,
     "test_diagnostic_block": 11.1,
     "test_diagnostic_precision": 5.6,
+    "test_embedded_operational_discovery": 1.4,
     "test_f3_unreachable_ssh": 26.4,
     "test_fortiadc_audit_parity": 1.4,
     "test_fortiadc_f1_contract": 4.2,
@@ -136,6 +137,7 @@ WEIGHTS = {
     "test_fortiadc_profile_coverage": 2.8,
     "test_gateway_operator_inputs": 34.8,
     "test_gateway_resilience": 15.0,
+    "test_gateway_token_change_delivery": 2.8,
     "test_health_live_tail": 1.4,
     "test_health_queue_bytes": 1.4,
     "test_healthz": 5.6,
@@ -209,18 +211,19 @@ WEIGHTS = {
     "test_syslog_tls": 19.5,
     "test_tls_ca_guidance": 2.8,
     "test_triage_unreachable_bridge": 5.6,
-    "test_upgrade_previous_release": 4.2,
     "test_webhook_safeguard_redaction": 1.4,
     "test_worker_configuration_guidance": 5.6,
     "test_worker_owned_transform": 1.4,
+    "test_worker_queue_deadline": 26.0,
     "test_worker_snmp_get": 2.8,
 }
 DEFAULT_WEIGHT = 10.0
 # Modules that CI (also a manual run) splits into disjoint parts: module -> (number of parts, seconds of all parts
 # together without SPLIT_OVERHEAD, seconds that only part 0 adds: the tests that are not split run
 # there), planning estimates like WEIGHTS. 48 parts of the floor corpus
-# (six per shard of eight) fill the process slots evenly (estimates 237-251 s; 32 parts leave 264-315 s);
-# the window boundaries are split by label and known-secret shift. The module reads its part
+# (six per shard of eight) fill the process slots evenly. `release/unit_shards.py --check` prints estimates for the
+# configured split. release/tests/test_unit_shards.py checks that they fit the workflow timeouts, which use separate
+# timing budgets. The window boundaries are split by label and known-secret shift. The module reads its part
 # from PART_ENV and the number of parts from PARTS_ENV; without both it runs whole.
 SPLIT_MODULES = {
     REDACTION_FLOOR: (48, 4892.8, 31.1),

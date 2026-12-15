@@ -324,7 +324,7 @@ def _unknown(runtime, record, adapter, access, code, *, detail=None):
     return execute._finish(runtime, record, "unknown", reason, reason_code=code)
 
 
-def _postcheck(runtime, record, adapter, access, device, *, recovering=False):
+def _postcheck(runtime, record, adapter, access, device):
     from netops_admin import admin_accounts, audit_gate, engine, exec_fortios, execute, prediction
 
     plan = record["plan"]
@@ -334,8 +334,7 @@ def _postcheck(runtime, record, adapter, access, device, *, recovering=False):
             snapshot, raw = exec_fortios.snapshot_for_audit(access)
         else:
             snapshot = access.snapshot()
-        if engine.verify(plan, snapshot.encode("utf-8"), expect="before",
-                         allow_legacy_poe_reset=recovering)["result"] != "match":
+        if engine.verify(plan, snapshot.encode("utf-8"), expect="before")["result"] != "match":
             raise Rejected(["configuration differs from before the action"])
         options = {"before": True} if plan["platform"] == "fortios" else {}
         expected = engine.check_view(plan, plan["predicted"]["before"])
@@ -458,7 +457,7 @@ def recover(runtime, device, record, plan, adapter):
         with operation(runtime.access_factory(device)) as access:
             opened = True
             if (required <= steps and driver.oneshot_recovered(access, plan, record.get("cycle", {}))
-                    and _postcheck(runtime, record, adapter, access, device, recovering=True)):
+                    and _postcheck(runtime, record, adapter, access, device)):
                 return execute._finish(runtime, record, "confirmed")
             return _unknown(runtime, record, driver, access, "action_interrupted")
     except Exception:

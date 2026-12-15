@@ -1,0 +1,18 @@
+{
+  "candidate_commit": "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
+  "candidate_image": "sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9",
+  "protocol_sha256": "96a4381899a9195b669dc984cec2dc0463e1a880f9e64620e2722daf19eceba7",
+  "additional_protocol_sha256": [
+    "b45bd61bb79a01b12a956986e5af079173cbac0ff56647e21bc722a9ea46f7cd"
+  ],
+  "checks": [
+    {
+      "check": "independent-review-of-diff",
+      "status": "PASS"
+    },
+    {
+      "check": "no-critical-or-high-finding",
+      "status": "PASS"
+    }
+  ]
+}

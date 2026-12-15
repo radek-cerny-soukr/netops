@@ -54,6 +54,135 @@ def test_except_branch_coverage_baseline_follows_the_source() -> None:
 
 
 
+def _demo_gate(root):
+    gate = _load_except_coverage()
+    gate.ROOT = root
+    gate.MODULES = {"demo": ("demo_pkg/state.py",)}
+    component = root / "components/demo"
+    package = component / "src/demo_pkg"
+    package.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (package / "state.py").write_text(
+        "try:\n    int('bad')\nexcept ValueError:\n    handled = True\n", encoding="utf-8")
+    (component / "pytest.ini").write_text("[pytest]\npythonpath = src\n", encoding="utf-8")
+    tests = component / "tests"
+    tests.mkdir()
+    return gate, tests
+
+
+def _check_empty_selection(jobs, include_passing):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        gate, tests = _demo_gate(root)
+        # Collection alone enters the handler, even when pytest exits with 5.
+        (tests / "test_empty.py").write_text("import demo_pkg.state\n", encoding="utf-8")
+        if include_passing:
+            (tests / "test_ok.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+        baseline = root / "baseline.json"
+        baseline.write_bytes(b"{}\n")
+        report = root / "branches.json"
+        status = gate.main(["demo", "--jobs", jobs, "--write-baseline", "--baseline", str(baseline),
+                            "--json", str(report)])
+        assert json.loads(report.read_bytes())["demo"][0]["covered"] == [[3, "except"]]
+        assert (status, baseline.read_bytes()) == (1, b"{}\n")
+
+
+def test_except_branch_coverage_rejects_empty_selection():
+    _check_empty_selection("1", False)
+
+
+def test_except_branch_coverage_rejects_one_empty_worker():
+    _check_empty_selection("2", True)
+
+
+def test_except_branch_coverage_rejects_missing_data():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        gate, _ = _demo_gate(root)
+        baseline = root / "baseline.json"
+        args = ["demo", "--jobs", "2", "--write-baseline", "--baseline", str(baseline)]
+        _assert_usage_error(gate, [*args, "--json", str(baseline)])
+        assert not baseline.exists()
+        baseline.write_bytes(b"{}\n")
+        # An empty parallel plan produces no .coverage.* files.
+        assert gate.main(args) == 1
+        assert baseline.read_bytes() == b"{}\n"
+
+
+def test_except_branch_coverage_matches_engine_selection():
+    gate = _load_except_coverage()
+    with patch.object(sys, "path", [str(ROOT / "release"), *sys.path]):
+        from engine_regression import admin_partitions
+
+    def check_modules(component):
+        modules = sorted(path for part in admin_partitions(component) for path in part)
+        assert gate._test_modules(component) == modules
+        return len(modules)
+
+    count = sum(check_modules(ROOT / "components" / name) for name in gate.MODULES)
+    print("Matching engine and coverage test paths:", count)
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        gate, tests = _demo_gate(root)
+        (tests / "sub").mkdir()
+        (tests / "sub/__init__.py").touch()
+        files = ["test_example.py", "sub/test_example.py", "example_test.py", "test_both_test.py",
+                 "test_a.py", "test_b.py", "test_c.py"]
+        for name in files:
+            (tests / name).write_text(
+                "from demo_pkg.state import handled\ndef test_case(): assert handled\n", encoding="utf-8")
+        (tests / "support.py").touch()
+        (tests / "test_directory.py").mkdir()
+        expected = sorted("tests/" + name for name in files)
+        check_modules(tests.parent)
+        assert gate._test_modules(tests.parent) == expected
+
+        for jobs in (1, 2):
+            log = root / f"pytest-{jobs}.log"
+            _, status, failures = gate.measure("demo", ["-vv"], log, jobs)
+            assert status == 0, failures
+            ids = sorted(line.split()[0] for line in log.read_text(encoding="utf-8").splitlines()
+                         if line.startswith("tests/") and " PASSED" in line)
+            assert ids == [path + "::test_case" for path in expected], ids
+
+
+def _engine_run(root, source):
+    # The engine runner in its own interpreter: a real pytest session with the plugin of engine_regression.py.
+    tests = root / "tests"
+    tests.mkdir(exist_ok=True)
+    (tests / "test_sub.py").write_text(source, encoding="utf-8")
+    script = ("import json, sys\nsys.path.insert(0, sys.argv[1])\nimport engine_regression as engine\n"
+              "results, passed = engine.run_pytest(['tests/test_sub.py'], sys.argv[2])\n"
+              "print('ENGINE ' + json.dumps([dict(results.counts), passed]))\n")
+    completed = subprocess.run([sys.executable, "-B", "-c", script, str(ROOT / "release"), str(root / "pytest")],
+                               cwd=root, capture_output=True, text=True, check=False)
+    lines = [line for line in completed.stdout.splitlines() if line.startswith("ENGINE ")]
+    assert len(lines) == 1, completed.stdout + completed.stderr
+    return json.loads(lines[0].removeprefix("ENGINE ")), completed.stderr
+
+
+def test_engine_plan_counts_a_test_with_subtests_once():
+    test = ("import unittest\n\nclass Sub(unittest.TestCase):\n    def test_three(self):\n"
+            "        for number in range(3):\n            with self.subTest(number=number):\n"
+            "                self.assertLess(number, LIMIT)\n")
+    with tempfile.TemporaryDirectory() as directory:
+        (counts, passed), stderr = _engine_run(Path(directory), "LIMIT = 3\n" + test)
+        assert (counts, passed) == ({"passed": 1}, True), stderr
+    with tempfile.TemporaryDirectory() as directory:
+        (counts, passed), _ = _engine_run(Path(directory), "LIMIT = 2\n" + test)
+        assert passed is False and counts.get("failed", 0) >= 1, counts
+
+
+def _assert_usage_error(gate, args):
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            gate.main(args)
+        except SystemExit as error:
+            assert error.code == 2
+        else:
+            raise AssertionError(f"accepted incompatible arguments: {args}")
+
+
 def test_except_branch_coverage_gate_refuses_a_lower_coverage() -> None:
     missing = _except_coverage_tools()
     if missing is not None:
@@ -98,11 +227,11 @@ def test_except_branch_coverage_gate_refuses_a_lower_coverage() -> None:
         recorded = json.loads(baseline.read_text(encoding="utf-8"))["components"]["demo"]
         assert (recorded["branches"], recorded["covered"], recorded["min_percent"]) == (3, 2, 66)
 
-        data_dir = root / "shards"
-        data_dir.mkdir()
+        data_dir = root / "shards/demo"
+        data_dir.mkdir(parents=True)
         shard_args = ["demo", "--baseline", str(baseline), "--coverage-data-dir", str(data_dir)]
         original = baseline.read_bytes()
-        assert gate.main([*shard_args, "--write-baseline"]) == 1
+        assert gate.main(shard_args) == 1
         assert baseline.read_bytes() == original
         for shard in ("valid", "invalid"):
             subprocess.run(
@@ -112,13 +241,28 @@ def test_except_branch_coverage_gate_refuses_a_lower_coverage() -> None:
                 cwd=component, env=dict(os.environ, COVERAGE_FILE=str(data_dir / ".coverage")),
                 check=True,
             )
-        assert gate.main([*shard_args, "--write-baseline"]) == 0
+        assert gate.main(shard_args) == 0
+        _assert_usage_error(gate, [*shard_args, "--write-baseline"])
+        _assert_usage_error(gate, [*shard_args, "--json", str(baseline)])
+        gate.BASELINE = baseline
+        freeze = ["--check-coverage-dir", str(data_dir.parent)]
+        for option in (["--write-baseline"], ["--report-only"], ["--min", "0"], ["--json", str(baseline)]):
+            _assert_usage_error(gate, [*freeze, *option])
+        assert gate.main(freeze) == 0
         assert baseline.read_bytes() == original
         assert len(list(data_dir.glob(".coverage.*"))) == 2
+        assert gate.main(["--check-coverage-dir", str(root / "absent")]) == 1
         assert gate.main(["demo", "--baseline", str(baseline)]) == 0
         assert gate.main(["demo", "--baseline", str(baseline), "--min", "67"]) == 1
+        recorded["min_percent"] = 67
+        baseline.write_text(json.dumps({"components": {"demo": recorded}}), encoding="utf-8")
+        assert gate.main(freeze) == 1
+        recorded["min_percent"] = 66
         recorded["modules"]["demo_pkg/state.py"]["min_percent"] = 67
         baseline.write_text(json.dumps({"components": {"demo": recorded}}), encoding="utf-8")
+        before = baseline.read_bytes()
+        assert gate.main(freeze) == 1
+        assert baseline.read_bytes() == before
         assert gate.main(["demo", "--baseline", str(baseline)]) == 1
         assert gate.main(["demo", "--baseline", str(baseline), "--report-only"]) == 0
 
@@ -166,7 +310,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--jobs must be at least 1")
         os.environ["NETOPS_EXCEPT_COVERAGE_JOBS"] = str(args.jobs)
     test_except_branch_coverage_baseline_follows_the_source()
+    test_except_branch_coverage_rejects_empty_selection()
+    test_except_branch_coverage_rejects_one_empty_worker()
+    test_except_branch_coverage_rejects_missing_data()
+    test_except_branch_coverage_matches_engine_selection()
     test_except_branch_coverage_gate_refuses_a_lower_coverage()
+    test_engine_plan_counts_a_test_with_subtests_once()
     if not args.quick:
         test_except_branch_coverage_of_the_components_keeps_its_floor()
     print("repository_gate_tests=passed")

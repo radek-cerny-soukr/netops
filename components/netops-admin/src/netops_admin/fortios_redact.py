@@ -22,7 +22,7 @@ from netops.redaction import SECRET_FIELDS
 from netops_auditor import l1_fortios as core_fortios
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 from netops_core.secret_classes import (ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION, URL_USERINFO,
-                                       _AUTHORIZATION_SCHEMES, mask_url_userinfo, mask_webhook_path_secrets)
+                                       _AUTHORIZATION_SCHEMES, mask_url_userinfo)
 from netops_helper import config_fortios, configuration
 
 SECRET = "<redacted-secret>"
@@ -35,7 +35,6 @@ SNAPSHOT_INPUT = ADMIN_SNAPSHOT_INPUTS[SECRET_CLASS_REDACTION_VERSION]
 SECRET_UNREDACTED = "snapshot_secret_unredacted"
 UNKNOWN_TABLE = "fortios_unknown_table"
 REDACTED_IN_PLAN = "fortios_redacted_in_plan"
-LEGACY_OFFLINE = "fortios_legacy_plan_offline"
 # A configuration command echoed outside a block still goes through structural validation.
 _PROMPTED_CONFIG = re.compile(
     r"(?P<hostname>[A-Za-z0-9][A-Za-z0-9._-]{0,63})(?: \([A-Za-z0-9._-]{1,64}\))? [$#] "
@@ -118,7 +117,7 @@ class UnknownTable(SnapshotRejected):
 
 
 @lru_cache(maxsize=2)
-def _field_policy(released=False):
+def _field_policy():
     # Scoped reads and embedded CLI can lack an identity. Apply both shipped field tables consistently.
     policies = tuple(config_fortios._policy(version) for version in config_fortios._BUILDS)
     policy = replace(config_fortios.default_policy(),
@@ -126,32 +125,14 @@ def _field_policy(released=False):
                      public_fields=frozenset.union(*(policy.public_fields for policy in policies)),
                      unverified_fields=frozenset.union(*(policy.unverified_fields for policy in policies)),
                      secret_names=frozenset.union(*(policy.secret_names for policy in policies)))
-    if released:
-        # The field policy and value rules of 1.0.18: the secret fields it published (the FortiToken activation code,
-        # config_fortios.RELEASED_PUBLIC_FIELDS) and no webhook path token or JSON integration key. Only for the
-        # released public text of a read (redact), never published.
-        moved = frozenset.union(*(policy.empty_public_fields for policy in policies))
-        policy = replace(policy, secret_fields=policy.secret_fields - moved, public_fields=policy.public_fields | moved,
-                         empty_public_fields=frozenset(), value_rules=configuration.RELEASED_VALUE_RULES)
     return policy
 
 
-def secret_name(section: str | None, name: str, levels=(), *, released=False) -> bool:
-    """The Helper policies classify an exact field path or an unlisted field with an exact secret name (``released``:
-    the policy of 1.0.18)."""
+def secret_name(section: str | None, name: str, levels=()) -> bool:
+    """Classify a field by its exact path or an explicit secret name."""
     folded = name.casefold()
     path = (section, *levels) if section is not None else ()
-    return _field_policy(released).secret((path, folded)) or folded in CONTEXT_ATTRIBUTES.get(path, ())
-
-
-# A read whose public text under the value rules of 1.0.18 can differ from the current one (_RELEASED_DIFFERS):
-# a webhook path token, a JSON integration key or a FortiToken activation code (and, decided in redact, a value of
-# class credential-attribute).
-_RELEASED_FIELDS = re.compile(r"(?i)routing_key|service_key|activation-code")
-
-
-def _released_differs(text: str) -> bool:
-    return bool(_RELEASED_FIELDS.search(text)) or mask_webhook_path_secrets(text, lambda: "") != text
+    return _field_policy().secret((path, folded)) or folded in CONTEXT_ATTRIBUTES.get(path, ())
 
 
 _ASSIGNMENT = re.compile(
@@ -271,16 +252,11 @@ class Public(str):
     """The public text of one FortiOS read. It carries ``secret_digest`` (None without a key), ``marks`` and the
     ``firmware`` identity of the read (model, version and build of its #config-version header or of the verified
     identity of a schema session, firmware_identity); the tags
-    stay in the process. A live read may carry ``legacy_match`` (exec_fortios.legacy_match bound to its held session)
-    for a plan of 1.0.13. ``released`` is the public text of the same read under the field policy and value rules of
-    1.0.18 when it differs (a webhook path token, a JSON integration key, a FortiToken activation code), else None:
-    ``engine.verify`` compares a plan of Admin 1.0.18 with it; it is never published. ``encode`` keeps all of them, so
-    ``engine.build_plan`` and ``engine.verify`` see them."""
+    stay in the process. Encoding keeps this metadata for planning and verification."""
 
     secret_digest = None
     marks = None
     firmware = None
-    released = None
 
     def encode(self, encoding="utf-8", errors="strict"):
         data = PublicBytes(str.encode(self, encoding, errors))
@@ -292,7 +268,6 @@ class PublicBytes(bytes):
     secret_digest = None
     marks = None
     firmware = None
-    released = None
 
     def decode(self, encoding="utf-8", errors="strict"):
         text = Public(bytes.decode(self, encoding, errors))
@@ -457,7 +432,7 @@ def _header_firmware(text: str):
 
 
 def redact(text, key: bytes | None = None, firmware: str | None = None, *,
-           normalized_lines=None, prompt_hostname=None, forbidden=(), _hidden=None, _released=False):
+           normalized_lines=None, prompt_hostname=None, forbidden=(), _hidden=None):
     """``(public, marks, tags)`` of one FortiOS answer; ``tags`` is empty without a key. ``firmware`` names the firmware
     of a read without a header (a composed schema read); otherwise the header of the text names it.
     Schema composition can collect the normalized logical lines internally and redact the assembled scope."""
@@ -472,9 +447,7 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
 
     out, marks, tags, frames, bound = [], {}, {}, [], {}
     community_tags = {}
-    credential_attribute = False   # a value of class credential-attribute: the released public text differs
-    masker = configuration.StreamRedactor(known_values(forbidden), "all", policy=_field_policy(_released),
-                                          released=_released)
+    masker = configuration.StreamRedactor(known_values(forbidden), "all", policy=_field_policy())
 
     def bind(path, name, raw_value, mark=None):
         binding = (path.frames, raw_value)
@@ -588,15 +561,10 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
         quoted_text = (quoted_headers or ((embedded or folded in _DESCRIPTIONS) and len(values) == 1
                                           and raw_value.lstrip().startswith('"')))
         # ENC on a structured field keeps the existing validation. In a quoted script or description it is text.
-        # Class credential-attribute (1.0.19, netops_core.credential_attributes): an attribute named like a credential
-        # that the field policy publishes or does not list. Not in the released public text: that is the read as
-        # Admin 1.0.18 published it, only compared with a plan of 1.0.18 (recover, the undo of its operation) and
-        # never shown (docs/security/redaction-versions.md).
         secret = ((not quoted_text and any(_ENC_WORD.search(value) for value in values))
-                  or secret_name(section, name, levels, released=_released) or in_secret_table or credential_url)
+                  or secret_name(section, name, levels) or in_secret_table or credential_url)
         if not secret and not quoted_text and configuration._credential_attribute(name, values):
-            secret = not _released
-            credential_attribute = True
+            secret = True
         if secret:
             path = _ConfigPath(frames)
             mark = _mark(values)
@@ -642,13 +610,6 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
     public._community_tags = community_tags
     public.firmware = firmware if firmware is not None else _header_firmware(text)
     public.secret_digest = secret_digest(tags, marks, firmware=public.firmware) if key is not None else None
-    if not _released and (credential_attribute or _released_differs(text)):
-        # The same read as Admin 1.0.18 published it, for the comparison with a plan of 1.0.18 (Public.released).
-        try:
-            public.released = redact(text, key, firmware, prompt_hostname=prompt_hostname, forbidden=forbidden,
-                                     _released=True)[0]
-        except SnapshotRejected:
-            public.released = None
     return public, marks, tags
 
 

@@ -812,23 +812,17 @@ class DeviceAccess:
             raise AccessError("snapshot collection failed: %s" % exc) from None
         return taken.text
 
-    def raw_snapshot(self) -> str:
-        """A fresh unredacted FortiOS show for legacy_match of a 1.0.13 record."""
-        return self._fortios_snapshot(raw=True)
-
     def snapshot_for_audit(self):
         """Return the public snapshot and its audit input from one FortiOS show."""
         return self._fortios_snapshot(for_audit=True)
 
-    def _fortios_snapshot(self, raw=False, for_audit=False):
+    def _fortios_snapshot(self, for_audit=False):
         # The Auditor integration runs separately. Preserve its console check
         # and decoding here, using the write-account PTY for both commands.
         try:
             with self._fortinet(self.credential) as shell:
                 if getattr(self.device, "vdom", None) is not None:
                     text = self._vdom_snapshot(shell)
-                    if raw:
-                        return text
                     public = self._public_fortios(text)
                     return (public, text) if for_audit else public
                 console = self._fortinet_read(shell, "get system console", SNAPSHOT_TIMEOUT_SECONDS)
@@ -844,11 +838,7 @@ class DeviceAccess:
                 text = prompt.cleaned(fortios_redact.decode_config(result.stdout), "fortios")
                 firmware_warnings.observe_fortios_config(self.device.name, text)
                 # the single input boundary; only the public text leaves for every other reader
-                if raw:
-                    return text
                 public = self._public_fortios(text)
-                # a record of 1.0.13 is compared over a new raw read of this held session
-                public.legacy_match = lambda plan, expect, **options: _legacy_match(self, plan, expect, **options)
                 return (public, text) if for_audit else public
         except AccessError as exc:
             raise AccessError("snapshot collection failed: %s" % exc) from None
@@ -1707,12 +1697,6 @@ def _scope_transition(frames, command, home, context, continuing):
         tokens = core_fortios.tokenize(command)
         return len(tokens) == 2 and context == tokens[1]
     return True
-
-
-def _legacy_match(access, plan, expect, **options):
-    from netops_admin import exec_fortios
-
-    return exec_fortios.legacy_match(access, plan, expect, **options)
 
 
 def _fortios_show(command) -> bool:

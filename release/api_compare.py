@@ -17,9 +17,8 @@ source (default)  static reading of the tool, prompt and server declarations of 
                   by a dependency is not visible here. Reason codes of the product (including Auditor snapshot
                   integrity reasons) are listed for the text review.
 captures          two complete verify_state MCP captures (``initialize`` with capabilities, ``tools/list`` without
-                  a continuation cursor and, when the server offers prompts, ``prompts/list``), as recorded by
-                  release/acceptance/upgrade-check.sh; this compares the exact served definitions, the capabilities
-                  and the instructions.
+                  a continuation cursor and, when the server offers prompts, ``prompts/list``). Pass both files to
+                  ``--captures BEFORE AFTER`` to compare the exact served definitions, capabilities and instructions.
 
 The result lists added, removed and changed tools, prompts, server objects and reason codes; for each the README,
 docs and component docs lines that name it (for the one text review at the freeze, DK5), and the comparison with
@@ -547,7 +546,7 @@ def _declaration_rows(changes, declared, path, captures):
             continue  # reaches the served API only through tools/list or initialize; the capture decides
         if not captures and name == CAPABILITIES:
             if (CAPABILITIES, "definition") not in declared:
-                rows.append(("INFO", "%s: dependency pins changed (%s); the upgrade-check capture decides whether "
+                rows.append(("INFO", "%s: dependency pins changed (%s); MCP captures show whether "
                              "the served capabilities change" % (name, ", ".join(change["parts"]))))
             continue
         if (name, kind) not in declared:
@@ -560,8 +559,8 @@ def _declaration_rows(changes, declared, path, captures):
     changed = {(c["object"], c["kind"]) for c in changes}
     for name, kind in sorted(declared, key=lambda item: (str(item[0]), str(item[1]))):
         if kind in ("added", "definition", "removed") and (name, kind) not in changed:
-            rows.append(("INFO", "%s %s is declared, but the compared source shows no such change; the MCP capture "
-                         "of upgrade-check decides" % (name, kind)))
+            rows.append(("INFO", "%s %s is declared, but the comparison shows no such change. "
+                         "Check the served definitions in both MCP captures." % (name, kind)))
     return rows
 
 

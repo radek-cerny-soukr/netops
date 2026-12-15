@@ -526,16 +526,21 @@ def support_errors(readme, verified, version, notes_exist=False):
     lines = [line for line in LIVE_LINE.finditer(evidence_doc) if line.group(1) == version]
     evidence_version = version
     if not lines and re.fullmatch(r"1\.0\.[1-9][0-9]*", version):
-        previous = "1.0." + str(int(version.rsplit(".", 1)[1]) - 1)
-        legacy_reference = f"NetOps {version} carries forward the device verification of NetOps {previous}."
-        historical_reference = (
-            f"The NetOps {previous} device verification results apply to that release and to the documented "
-            f"firmware builds and operations. Live device verification of NetOps {version} is unconfirmed."
-        )
-        if any(line == historical_reference or line == legacy_reference or line.startswith(legacy_reference + " ")
-               for line in evidence_doc.splitlines()):
-            evidence_version = previous
-            lines = [line for line in LIVE_LINE.finditer(evidence_doc) if line.group(1) == evidence_version]
+        # The text names the release whose live verification it carries: the evidence keeps its real version, which
+        # need not be the predecessor (the last device verification may be older than the previous release).
+        named = re.compile(
+            r"(?:NetOps " + re.escape(version) + r" carries forward the device verification of NetOps (1\.0\.[0-9]+)\.(?: .*)?"
+            r"|The NetOps (1\.0\.[0-9]+) device verification results apply to that release and to the documented "
+            r"firmware builds and operations\. Live device verification of NetOps " + re.escape(version) + r" is unconfirmed\.)")
+        for line in evidence_doc.splitlines():
+            reference = named.fullmatch(line)
+            if reference is None:
+                continue
+            earlier = reference.group(1) or reference.group(2)
+            if int(earlier.rsplit(".", 1)[1]) < int(version.rsplit(".", 1)[1]):
+                evidence_version = earlier
+                lines = [found for found in LIVE_LINE.finditer(evidence_doc) if found.group(1) == evidence_version]
+                break
     errors = [] if lines else [evidence_path + " has no live verification of NetOps " + version]
     rows = {row.split("|")[1].strip(): row for row in supported.splitlines() if row.startswith("| ")}
     for line in lines:

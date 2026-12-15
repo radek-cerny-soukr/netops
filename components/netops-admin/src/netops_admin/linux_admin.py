@@ -14,7 +14,8 @@ import secrets
 import time
 from contextlib import contextmanager
 
-from netops_admin import __version__, audit, exec_linux, linux_netplan as netplan
+import netops_admin
+from netops_admin import audit, exec_linux, linux_netplan as netplan
 from netops_admin import gate
 from netops_admin import linux_accounts, linux_firewall, linux_network, linux_network_io, linux_networkmanager as nm
 from netops_admin.errors import Rejected
@@ -508,7 +509,7 @@ def prepared(runtime, device, request, writer, checker, *, original=None):
             raise Rejected(["the netplan configuration has changes that are not applied (%s); apply or remove them "
                             "first" % "; ".join(pending)], reason_codes=["linux_netplan_pending"])
     plan = {
-        "format": PLAN_FORMAT, "platform": "linux", "device": device.name, "admin_version": __version__,
+        "format": PLAN_FORMAT, "platform": "linux", "device": device.name, "admin_version": netops_admin.__version__,
         "table": request.table, "op": request.op, "key": request.key, "changes": dict(request.changes),
         "endpoint_impact": request.endpoint_impact, "firmware": version, "family": change.family,
         "file": change.path, "before_sha256": netplan.sha256(change.before),

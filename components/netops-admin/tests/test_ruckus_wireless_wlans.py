@@ -211,7 +211,7 @@ def test_preview_of_a_create_has_no_secret_and_writes_nothing(tmp_path):
     assert any("passphrase is generated" in item for item in preview["prechecks"])
 
 
-def test_ruckus_1017_snapshot_form_remains_readable_but_its_preview_cannot_apply(tmp_path):
+def test_ruckus_1017_snapshot_and_its_preview_are_refused(tmp_path):
     target = FakeRuckus()
     target._set(target.wlans["host01"], "Dynamic PSK", "Disabled")
     target.wlans["host01"].append("      Authentication Server Key Index= 1")
@@ -229,7 +229,8 @@ def test_ruckus_1017_snapshot_form_remains_readable_but_its_preview_cannot_apply
         execute.apply(runtime, "ap", req, expected_plan_sha256=old_plan["plan_sha256"])
     assert refused.value.reason_codes == ["redaction_version_changed"]
     assert target.applied == [] and target.sent == []
-    assert engine.verify(old_plan, snapshot.encode(), expect="before")["result"] == "match"
+    with pytest.raises(Rejected, match="new preview"):
+        engine.verify(old_plan, snapshot.encode(), expect="before")
 
     preview = execute.preview(runtime, "ap", req)
     assert preview["snapshot_input"] == "redacted-v2"
@@ -256,13 +257,14 @@ def test_ruckus_1017_golden_plan_keeps_its_hash_and_its_approval_is_refused(tmp_
         execute.apply(runtime, "ap", req, expected_plan_sha256=plan["plan_sha256"])
     assert refused.value.reason_codes == ["redaction_version_changed"]
     assert target.applied == [] and target.sent == []
-    assert engine.verify(plan, target.snapshot().encode(), expect="before")["result"] == "match"
+    with pytest.raises(Rejected, match="new preview"):
+        engine.verify(plan, target.snapshot().encode(), expect="before")
     preview = execute.preview(runtime, "ap", req)
     assert preview["snapshot_input"] == "redacted-v2" and preview["plan_sha256"] != plan["plan_sha256"]
 
 
 @pytest.mark.parametrize("drift", [None, "value", "label"])
-def test_ruckus_1017_golden_plan_undo_checks_legacy_rest(tmp_path, drift):
+def test_ruckus_1017_golden_plan_undo_refuses_before_checking_rest(tmp_path, drift):
     target = FakeRuckus()
     block = target.wlans["host01"]
     target._set(block, "Dynamic PSK", "Disabled")
@@ -282,18 +284,11 @@ def test_ruckus_1017_golden_plan_undo_checks_legacy_rest(tmp_path, drift):
     elif drift == "label":
         block[block.index(key_index)] = "      Authentication Server Key Slot= 1"
 
-    preview = execute.preview_undo(runtime, change_id, "remove the test WLAN", issue=True)
-    if drift is None:
-        assert preview["result"] == "ready"
-        assert preview["snapshot_input"] == ruckus.SNAPSHOT_INPUT
-        undone = execute.undo(runtime, change_id, "remove the test WLAN", preview["plan_sha256"])
-        assert undone["result"] == "confirmed"
-        assert TEST not in target.wlans
-    else:
-        assert preview["result"] == "rejected"
-        with pytest.raises(Rejected, match="configuration outside the planned object changed"):
-            execute.undo(runtime, change_id, "remove the test WLAN")
-        assert TEST in target.wlans and target.sent == []
+    with pytest.raises(Rejected, match="new preview"):
+        execute.preview_undo(runtime, change_id, "remove the test WLAN", issue=True)
+    with pytest.raises(Rejected, match="new preview"):
+        execute.undo(runtime, change_id, "remove the test WLAN")
+    assert TEST in target.wlans and target.sent == []
 
 
 @pytest.mark.parametrize("label", ["WEP Key", "Mesh Passphrase", "WPA Passphrase", "Backup Secret"])
@@ -1010,3 +1005,14 @@ def test_update_rejects_changed_authentication_on_check_readback(tmp_path):
     assert changed["result"] == "reverted"
     assert "check_identity_failed" in names(changed)
     assert target.state(TEST)["vlan"] == "1"
+
+
+def test_current_ruckus_plan_requires_its_snapshot_marker():
+    target = FakeRuckus()
+    snapshot = target.snapshot().encode()
+    plan = engine.build_plan("ruckus", snapshot, request(), device="ap")
+    assert engine._read_plan(plan) is plan
+    del plan["snapshot_input"]
+    plan["plan_sha256"] = engine.plan_digest(plan)
+    with pytest.raises(Rejected, match="new preview"):
+        engine._read_plan(plan)

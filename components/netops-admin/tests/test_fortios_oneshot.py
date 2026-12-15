@@ -4,7 +4,6 @@ from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
-import hashlib
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -23,7 +22,7 @@ from test_mcp_server import arguments, call, mcp_server
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.errors import StateUnreadable
 from netops_admin import access as transport
-from netops_admin import audit_gate, enrollment, engine, exec_fortios, execute, fortios, fortios_redact, oneshot, readiness
+from netops_admin import audit_gate, enrollment, engine, exec_fortios, execute, fortios, oneshot, readiness
 from netops_admin.config import Notify
 from netops_admin.errors import Rejected
 from netops_auditor.management import load_policy
@@ -489,8 +488,7 @@ def test_bounce_not_observed_within_the_window_stays_unknown(tmp_path, side):
 
 @pytest.mark.parametrize("windows", [(20, 60), (60, 30), (21, 30), (10, 30)])
 def test_bounce_plan_with_other_windows_is_invalid(tmp_path, windows):
-    """Only the current windows and those of earlier builds (exec_fortios.FORMER_BOUNCE_WINDOWS, with their criteria
-    texts) are read; any other pair, also a mix of old and new, is an invalid plan."""
+    """Only the current observation windows are accepted."""
     switch = Switch("fg80-spare")
     runtime = runtime_for(tmp_path, switch)
     request, preview = prepare(runtime, switch, "port-bounce")
@@ -880,62 +878,48 @@ def test_hash_changes_with_plan_bound_fields(tmp_path):
         engine._read_plan(tampered)
 
 
-@pytest.mark.parametrize("unmarked", [False, True], ids=["public", "legacy-raw"])
-def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, monkeypatch, unmarked):
+def test_admin_status_refuses_a_prior_oneshot_without_writing(tmp_path, monkeypatch):
+    switch = Switch("fg80-spare")
+    runtime = runtime_for(tmp_path, switch)
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    record = apply(runtime, "port-bounce", request, preview)
+    change_id = record["change_id"]
+    assert call("admin_status", {"change_id": change_id})["result"] == "confirmed"
+    plan = record["plan"]
+    plan["admin_version"] = "1.0.22"
+    plan["plan_sha256"] = engine.plan_digest(plan)
+    runtime.store.save(record)
+    saved = runtime.store.operation(change_id)
+    writes = switch.applied_blocks[:]
+    reply = call("admin_status", {"change_id": change_id})
+    assert reply["result"] == "rejected"
+    assert reply["reason_codes"] == ["plan_changed"]
+    assert "new preview" in reply["reasons"][0]
+    assert runtime.store.operation(change_id) == saved
+    assert switch.applied_blocks == writes
+
+
+def test_former_poe_reset_plan_is_refused_for_recovery(tmp_path):
     switch = Switch("fg80-poe")
     switch.ap_is_bridge = False
     runtime = runtime_for(tmp_path, switch)
     request, preview = prepare(runtime, switch, "poe-cycle")
-    journal = execute._step
-
-    def interrupt(runtime, record, name, detail=None):
-        if name == "restored_observed":
-            plan = record["plan"]
-            profile = engine.find_profile("fortios", plan["table"], plan["firmware"])
-            plan["oneshot"] = exec_fortios.oneshot_plan(profile, plan["key"], legacy=True)
-            plan["commands"] = plan["oneshot"]["steps"][0]["commands"]
-            if unmarked:
-                raw = switch.snapshot()
-                plan["admin_version"] = "1.0.13"
-                del plan["snapshot_input"], plan["secret_digest"]
-                plan["snapshot_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
-                plan["rest_sha256"] = fortios.load(raw, plan["firmware"]).rest_digest(plan["table"], plan["key"])
-                # a plan of 1.0.13 has no rest scope (1.0.20) and hashes the whole rest
-                plan.pop(engine.REST_SCOPE, None)
-            plan["plan_sha256"] = engine.plan_digest(plan)
-        journal(runtime, record, name, detail)
-        if name == "restored_observed":
-            raise Interrupted
-
-    with monkeypatch.context() as patch, pytest.raises(Interrupted):
-        patch.setattr(execute, "_step", interrupt)
-        apply(runtime, "poe-cycle", request, preview)
-
-    record, = runtime.store.records()
+    record = apply(runtime, "poe-cycle", request, preview)
     plan = record["plan"]
-    assert plan["commands"] == [fortios.switch_poe_reset(switch.key, legacy=True)]
+    serial, port = switch.key.split(":")
+    plan["commands"] = [f"execute switch-controller poe-reset {serial} {port}"]
+    plan["oneshot"]["steps"][0]["commands"] = plan["commands"]
+    plan["plan_sha256"] = engine.plan_digest(plan)
     with pytest.raises(Rejected, match="invalid one-shot"):
         engine._read_plan(plan)
-    with pytest.raises(Rejected, match="invalid one-shot"):
-        engine.verify(plan, switch.snapshot().encode(), expect="before", offline=True)
+    plan["admin_version"] = "1.0.13"
+    plan["plan_sha256"] = engine.plan_digest(plan)
+    record.update(status="running", result=None)
+    runtime.store.save(record)
     writes = switch.applied_blocks[:]
-    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
-    status = call("admin_status", {"change_id": record["change_id"]})
-    assert status["change_id"] == record["change_id"]
-    assert switch.applied_blocks == writes
-    if unmarked:
-        assert engine.legacy_fortios(plan)
-        monkeypatch.setattr(switch, "raw_snapshot", switch.snapshot, raising=False)
-
-        def audit_snapshot():
-            public = fortios_redact.public_text(switch.snapshot())
-            public.legacy_match = lambda plan, expect, **options: exec_fortios.legacy_match(
-                switch, plan, expect, **options)
-            return public, None
-
-        monkeypatch.setattr(switch, "snapshot_for_audit", audit_snapshot, raising=False)
-    recovered, = execute.recover(runtime, "lab")
-    assert recovered["result"] == "confirmed"
+    with pytest.raises(Rejected, match="new preview"):
+        execute.recover(runtime, "lab")
     assert switch.applied_blocks == writes
 
 
@@ -947,7 +931,7 @@ def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, mo
     {"off": "software admin down and link down if it was up before the action", "off_seconds": 20, "on_seconds": 30},
     {"off_seconds": 20, "on_seconds": 30},
 ], ids=["legacy", "former-text", "former-text-1018-windows", "1018-windows"])
-def test_recover_reads_bounce_records_with_former_criteria(tmp_path, criteria):
+def test_recover_refuses_bounce_records_with_former_criteria(tmp_path, criteria):
     switch = Switch("fg80-spare")
     runtime = runtime_for(tmp_path, switch)
     request, preview = prepare(runtime, switch, "port-bounce")
@@ -955,12 +939,14 @@ def test_recover_reads_bounce_records_with_former_criteria(tmp_path, criteria):
     plan = record["plan"]
     plan["oneshot"]["criteria"].update(criteria)
     plan["plan_sha256"] = engine.plan_digest(plan)
-    record["cycle"].pop("samples")
+    with pytest.raises(Rejected, match="invalid one-shot"):
+        engine._read_plan(plan)
+    plan["admin_version"] = "1.0.18"
+    plan["plan_sha256"] = engine.plan_digest(plan)
     record.update(status="running", result=None)
     runtime.store.save(record)
-
-    recovered, = execute.recover(runtime, "lab")
-    assert recovered["result"] == "confirmed"
+    with pytest.raises(Rejected, match="new preview"):
+        execute.recover(runtime, "lab")
     assert len(switch.applied_blocks) == 2
 
 
@@ -1052,7 +1038,7 @@ class ReplayShell(_FortinetSession):
 
 BOUNCE_LINES = ["config " + fortios.MANAGED_SWITCH, 'edit "S1"', "config ports", 'edit "port3"',
                 "set status down", "end", "end"]
-RESET_LINES = ["config global", "execute switch-controller poe-reset S1 port3", "end"]
+RESET_LINES = ["config global", fortios.switch_poe_reset("S1:port3"), "end"]
 
 
 def cli_access(shell):

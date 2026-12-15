@@ -38,6 +38,23 @@ def declared(old, new):
     return {(item["tool"], item["kind"]) for item in document["changes"] if item["kind"] != "response"}
 
 
+GATEWAY_REGISTRATION = "mcp:registration:gateway"
+GATEWAY_REGISTRATION_1022 = (  # registrations() of src/netops/gateway.py at v1.0.22
+    "d80a010c38b269d97fd39d55ca8ce44fc2086328f3c5a17de15d1ae32f389dcd")
+
+
+def declared_registrations(old, new):
+    path = ROOT / "release" / "acceptance" / ("api-changes-%s-%s.json" % (old, new))
+    return json.loads(path.read_text()).get("source_registrations", {}) if path.is_file() else {}
+
+
+def api_gate(before, after, old, new, tree):
+    """FAIL rows of the comparison of two snapshots against the declaration old -> new of the compared tree."""
+    path, entries = api_compare.declaration(tree, None, old, new)
+    return [row for row in api_compare.check_declaration(api_compare.compare(before, after), entries, path)
+            if row[0] == "FAIL"]
+
+
 def has_tag(tag):
     return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
                            f"refs/tags/{tag}^{{commit}}"], capture_output=True).returncode == 0
@@ -168,31 +185,37 @@ class ReleasedApi(unittest.TestCase):
         self.assertEqual({item["kind"] for item in disclosure}, {"definition"})
         self.assertEqual(len({item["added_keys"]["/inputSchema/properties/disclosure"]["sha256"] for item in disclosure}), 1)
 
-    @unittest.skipUnless(has_tag("v1.0.21"), "needs the release tag v1.0.21 (git fetch --tags)")
-    def test_source_changes_1021_to_head_equal_the_1022_declaration(self):
-        tree = Tree(ROOT)
-        path = "release/acceptance/api-changes-1.0.21-1.0.22.json"
-        changes = api_compare.compare(api_compare.snapshot(Tree(ROOT, "v1.0.21")), api_compare.snapshot(tree))
-        objects = {(c["object"], c["kind"]) for c in changes if not c["object"].startswith(api_compare.REASON_PREFIX)}
-        self.assertEqual(objects, {("admin_apply", "definition"), ("admin_preview", "definition")})
-        _, declared = api_compare.declaration(tree, path, "1.0.21", "1.0.22")
-        rows = api_compare.check_declaration(changes, declared, path)
-        self.assertEqual([row for row in rows if row[0] == "FAIL"], [])
+    def test_source_api_of_1022_against_the_tested_tree(self):
+        # the tag v1.0.22 is fetched by the CI tooling job; a source archive has no tag and may skip, the CI must not
+        if not has_tag("v1.0.22"):
+            if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+                self.fail("the release tag v1.0.22 is missing in CI (git fetch --no-tags --depth=1 origin "
+                          "refs/tags/v1.0.22:refs/tags/v1.0.22)")
+            self.skipTest("needs the release tag v1.0.22 (git fetch --no-tags --depth=1 origin "
+                          "refs/tags/v1.0.22:refs/tags/v1.0.22); a source archive has none")
+        released, tree = Tree(ROOT, "v1.0.22"), Tree(ROOT)
+        before, after = api_compare.snapshot(released), api_compare.snapshot(tree)
+        # fixed sample of 1.0.22: the two tool descriptions declared for it
+        declared_1022 = declared("1.0.21", "1.0.22")
+        self.assertEqual(declared_1022, {("admin_apply", "definition"), ("admin_preview", "definition")})
+        document = json.loads((ROOT / "release" / "acceptance" / "api-changes-1.0.21-1.0.22.json").read_text())
+        for item in document["changes"]:
+            self.assertEqual(before["api"][item["tool"]]["description"], item["changed_keys"]["/description"]["sha256"])
+        # fixed sample of the registration of 1.0.22 (gateway): the pinned digest does not come from the list of
+        # sources of the tool under test, and the comparison of the tested tree must give exactly what the
+        # declaration of 1.0.22 -> 1.0.23 says about it
+        self.assertEqual(before["api"][GATEWAY_REGISTRATION]["definition"], GATEWAY_REGISTRATION_1022)
+        expected = [GATEWAY_REGISTRATION] if "gateway" in declared_registrations("1.0.22", "1.0.23") else []
+        self.assertEqual([c["object"] for c in api_compare.compare(before, after) if c["object"] == GATEWAY_REGISTRATION],
+                         expected)
+        # the comparison itself is the gate: every change of the tree against 1.0.22 must be declared for 1.0.22 -> 1.0.23
+        self.assertEqual(api_gate(before, after, "1.0.22", "1.0.23", tree), [])
 
-    @unittest.skipUnless(has_tag("v1.0.21"), "needs the release tag v1.0.21 (git fetch --tags)")
-    @unittest.skipUnless(has_tag("v1.0.20"), "needs the release tag v1.0.20 (git fetch --tags)")
-    def test_source_changes_1020_to_1021_equal_the_1021_declaration(self):
+    def test_1021_declaration_loads(self):
         path = "release/acceptance/api-changes-1.0.20-1.0.21.json"
-        changes = api_compare.compare(api_compare.snapshot(Tree(ROOT, "v1.0.20")), api_compare.snapshot(Tree(ROOT, "v1.0.21")))
-        objects = {(c["object"], c["kind"]) for c in changes if not c["object"].startswith(api_compare.REASON_PREFIX)}
-        self.assertEqual(objects, {("mcp:registration:gateway", "definition")})  # G4 read token middleware
-        _, declared = api_compare.declaration(Tree(ROOT, "v1.0.21"), path, "1.0.20", "1.0.21")
-        rows = api_compare.check_declaration(changes, declared, path)
-        self.assertEqual([row for row in rows if row[0] == "FAIL"], [])
         entries, problems, _ = load_api_changes(ROOT / path, {"FROM_VERSION": "1.0.20", "TO_VERSION": "1.0.21"})
         self.assertEqual(problems, [])
-        _, captures = api_compare.declaration(Tree(ROOT, "v1.0.21"), path, "1.0.20", "1.0.21", source=False)
-        self.assertNotIn(("mcp:registration:gateway", "definition"), captures)
+        self.assertTrue(entries)
 
     def test_1016_source_registrations_are_compared_only_as_source(self):
         tree = Tree(ROOT)
@@ -335,6 +358,62 @@ class SourceTree(unittest.TestCase):
         self.assertTrue(any("for descriptor in reply['tools']" in call and "add_tool" in call
                             for call in api_compare.registrations((self.repo / api_compare.GATEWAY).read_text())))
 
+    def gate(self):
+        tree = Tree(self.repo)
+        return api_gate(self.base, api_compare.snapshot(tree), "1.0.13", "1.0.14", tree)
+
+    def declare(self, changes, registrations=None):
+        path = self.repo / "release" / "acceptance" / "api-changes-1.0.13-1.0.14.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"from": "1.0.13", "to": "1.0.14", "changes": changes,
+                                    "source_registrations": registrations or {}}))
+
+    def test_undeclared_description_change_fails_the_gate_and_the_declaration_passes_it(self):
+        self.assertEqual(self.gate(), [])
+        self.edit(api_compare.SERVERS[0][1], '"""Return internal Helper capabilities without contacting a device."""',
+                  '"""Return internal Helper capabilities and limits without contacting a device."""')
+        self.assertEqual(self.gate(), [("FAIL", "1 API changes but no declaration "
+                                                "release/acceptance/api-changes-1.0.13-1.0.14.json")])
+        self.declare([{"tool": "admin_status", "kind": "added", "reason": "Another change."}])
+        self.assertEqual(self.gate(), [("FAIL", "helper_status definition is not declared in "
+                                                "release/acceptance/api-changes-1.0.13-1.0.14.json")])
+        self.declare([{"tool": "helper_status", "kind": "definition", "reason": "Longer description.",
+                       "changed_keys": {"/description": {"sha256": "0" * 64}}}])
+        self.assertEqual(self.gate(), [])
+
+    def test_undeclared_added_and_removed_tools_fail_the_gate(self):
+        self.edit(api_compare.SERVERS[2][1], "\n@mcp.tool(\n", '\n@mcp.tool(name="admin_extra")\ndef admin_extra() -> dict:\n'
+                  '    """Extra."""\n    return {}\n\n\n@mcp.tool(\n')
+        self.declare([{"tool": "admin_status", "kind": "definition", "reason": "Another change.",
+                       "changed_keys": {"/description": {"sha256": "0" * 64}}}])
+        self.assertEqual([row[1].split(" is not")[0] for row in self.gate()], ["admin_extra added"])
+        self.declare([{"tool": "admin_extra", "kind": "added", "reason": "New tool."}])
+        self.assertEqual(self.gate(), [])
+        self.edit(api_compare.GATEWAY, """    if "helper" in roles:
+        from .prompts import register
+        register(gateway)
+        gateway.add_middleware(PromptArgumentsMiddleware())
+""", "")
+        rows = [row[1].split(" is not")[0] for row in self.gate()]
+        self.assertEqual(len(rows), 6, rows)  # the five prompts removed and the changed gateway registration
+        self.assertIn("mcp:registration:gateway definition", rows)
+        self.assertEqual(sum(row.endswith(" removed") for row in rows), 5)
+
+    def test_changed_registration_with_the_same_name_fails_the_gate_unless_declared(self):
+        self.assertEqual(self.base["api"][GATEWAY_REGISTRATION]["source"], "registration")
+        self.edit(api_compare.GATEWAY, "gateway.add_tool(RemoteTool(name=descriptor[\"name\"]",
+                  "gateway.add_tool(RemoteTool(name=descriptor[\"title\"]")
+        after = api_compare.snapshot(Tree(self.repo))
+        self.assertEqual(after["api"][GATEWAY_REGISTRATION]["source"], "registration")
+        self.assertNotEqual(after["api"][GATEWAY_REGISTRATION], self.base["api"][GATEWAY_REGISTRATION])
+        self.assertEqual(self.gate(), [("FAIL", "1 API changes but no declaration "
+                                                "release/acceptance/api-changes-1.0.13-1.0.14.json")])
+        self.declare([], {"worker": "Another source."})
+        self.assertEqual(self.gate(), [("FAIL", GATEWAY_REGISTRATION + " definition is not declared in "
+                                                "release/acceptance/api-changes-1.0.13-1.0.14.json")])
+        self.declare([], {"gateway": "The gateway registers the tools by title."})
+        self.assertEqual(self.gate(), [])
+
     def test_slot_tools_are_api_only_with_their_implementation(self):
         admin = api_compare.SERVERS[2][1]
         self.edit(admin, 'CHANGESET_UNDO_DESCRIPTION = (\n    "Return the applied steps',
@@ -458,7 +537,7 @@ class SourceTree(unittest.TestCase):
 
 
 class Captures(unittest.TestCase):
-    """verify_state capture shape (tools/list, prompts/list, initialize) as written by upgrade-check."""
+    """verify_state capture shape (tools/list, prompts/list, initialize) for --captures."""
 
     def capture(self, directory, name, tools, prompts=(), capabilities=None, instructions=None):
         calls = {"tools/list": {"http": 200, "reply": {"result": {"tools": tools}}},

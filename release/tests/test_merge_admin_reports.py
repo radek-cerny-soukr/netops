@@ -126,6 +126,31 @@ class MergeAdminReports(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("no signed engine row for architecture 'arm64'", out)
 
+    def test_whole_role_reports_have_no_shard_field(self):
+        with patch.object(sys, "path", [str(RELEASE), *sys.path]):
+            import report_gate
+        for role in ("core", "helper", "auditor", "admin"):
+            with self.subTest(role=role):
+                report = (MERGE.merge(self.shards, COMMIT, IMAGE) if role == "admin" else
+                          ENGINE.engine_report(self.args, role, {"passed": 1}, [], True, "amd64"))
+                self.assertNotIn("shard", report)
+                self.assertEqual(report_gate.engine_findings("amd64", role, report), [])
+                self.assertTrue(report_gate.engine_findings("amd64", role, dict(report, shard=None)))
+
+    def test_common_count_verdicts(self):
+        with patch.object(sys, "path", [str(RELEASE / "tests"), *sys.path]):
+            from acceptance_fixture import COUNT_CASES
+        for extra, valid in COUNT_CASES:
+            with self.subTest(extra=extra):
+                counts = {"passed": 3, **extra}
+                data = ENGINE.engine_report(self.args, "admin", counts, [], True, "amd64")
+                self.write_shard(3, **data)
+                if valid:
+                    self.assertEqual(MERGE.merge(self.shards, COMMIT, IMAGE)["counts"]["passed"], 21)
+                else:
+                    with self.assertRaises(ValueError):
+                        MERGE.merge(self.shards, COMMIT, IMAGE)
+
     def test_shard_that_did_not_pass_every_test_is_refused(self):
         for counts in ({"passed": 0}, {"passed": 1, "failed": 1}, {"passed": 1, "error": 1}, {"passed": 1, "skipped": 1},
                        {"passed": 1, "deselected": 1}, {"passed": 1, "xfailed": 1}, {"passed": "1"}, {}):
@@ -197,6 +222,32 @@ class MergeAdminReports(unittest.TestCase):
         proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("Admin shard 1 is reported more than once", proc.stderr)
+        self.assertFalse(output.exists())
+
+    def test_engine_regression_merge_admin_never_replaces_an_existing_output(self):
+        output = self.root / "existing-engine-admin.json"
+        output.write_text("{}\n")
+        command = [sys.executable, "-B", str(RELEASE / "engine_regression.py"), "--merge-admin", str(self.shards),
+                   "--candidate-commit", COMMIT, "--candidate-image", IMAGE, "--output", str(output)]
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("exists and is not replaced", proc.stderr)
+        self.assertEqual(output.read_text(), "{}\n")
+
+    def test_merge_admin_is_a_host_only_option_of_the_engine_image(self):
+        # The engine image copies engine_regression.py and unit_shards.py, not merge_admin_reports.py
+        # (release/engine-regression.Dockerfile): the option reports that instead of a traceback.
+        image = self.root / "image-release"
+        image.mkdir()
+        for name in ("engine_regression.py", "unit_shards.py"):
+            shutil.copyfile(RELEASE / name, image / name)
+        output = self.root / "image-engine-admin.json"
+        proc = subprocess.run([sys.executable, "-B", str(image / "engine_regression.py"), "--merge-admin",
+                               str(self.shards), "--candidate-commit", COMMIT, "--candidate-image", IMAGE,
+                               "--output", str(output)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("runs on the host only", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
         self.assertFalse(output.exists())
 
     def test_existing_report_is_not_replaced(self):

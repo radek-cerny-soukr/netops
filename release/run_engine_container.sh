@@ -5,8 +5,15 @@
 user=()
 previous=
 for arg; do
+  # both spellings of the option: --role helper and --role=helper
+  role=
   if [[ "$previous" == --role ]]; then
-    [[ "$arg" == core ]] || user=(--user 51000:51000)
+    role=$arg
+  elif [[ "$arg" == --role=* ]]; then
+    role=${arg#--role=}
+  fi
+  if [[ -n "$role" ]]; then
+    [[ "$role" == core ]] || user=(--user 51000:51000)
     break
   fi
   previous=$arg

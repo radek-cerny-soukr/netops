@@ -137,7 +137,7 @@ def test_documentation_review_contracts_and_whitespace():
     assert 'fixed TCP 443' not in quick and 'allow egress 443' not in quick
     assert 'fortios_rest_port' in quick and 'fortios_rest_port' in helper
     assert 'reachable\n`admin-sport` 443' not in helper
-    for text in (tools, (root / 'docs/changelog-archive.md').read_text(), (root / 'release/notes-1.0.7.md').read_text()):
+    for text in (tools, (root / 'docs/changelog-archive.md').read_text()):
         assert 'only for TCP 443' not in text
         assert 'fortios_rest_port' in text and 'port=8443' in text
         assert '15-read' in text

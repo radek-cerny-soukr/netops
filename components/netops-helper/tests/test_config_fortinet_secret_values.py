@@ -20,6 +20,7 @@ import pytest
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
 from netops_helper import config_fortiadc, config_fortios, configuration, engine
 from test_config_diff_ios_family import SPECS, _call, _engine_auth, _ok, env  # noqa: F401 (pytest fixture)
+from test_config_fortios_policy_upgrade import RECORDED, assert_baseline_refused, assert_history_refused
 from test_config_history_fortios import STATUS, fortios_spec  # noqa: F401 (pytest fixture)
 from test_secret_canaries import canary_forms
 
@@ -356,21 +357,18 @@ def test_fortiadc_secret_values_are_masked_and_the_facts_stay():
 # Redaction version and the identifiers of version 1
 # ---------------------------------------------------------------------------------------------------------------
 
-def test_policies_name_version_2_and_keep_the_version_1_identifiers_readable():
+def test_policies_name_version_2_and_distinguish_version_1():
     policy = _policy()
     assert policy.redaction_version == SECRET_CLASS_REDACTION_VERSION == 2
     assert policy.identifier.startswith("fortios-full-3:")
     assert config_fortios.policy_for(FIRMWARE_768, backup=True) is policy
-    legacy = config_fortios.legacy_identifier(FIRMWARE_768)
-    assert legacy.startswith("fortios-full-2:") and legacy != config_fortios.legacy_identifier(FIRMWARE_768, backup=True)
-    assert config_fortios.readable_identifiers(FIRMWARE_768) == {
-        policy.identifier, legacy, config_fortios.predecessor_identifier(FIRMWARE_768)}
+    legacy = RECORDED["7.6.8"]["read"]
     assert configuration.profile_redaction_version("fortios", policy.identifier) == 2
     assert configuration.profile_redaction_version("fortios", legacy) == 1
     assert configuration.profile_redaction_version("fortios", configuration.PROFILE) == 1
     adc = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
     assert adc.identifier.startswith("fortiadc-full-3:")
-    assert len(config_fortiadc.readable_identifiers(config_fortiadc.SUPPORTED)) == 2
+    assert adc.redaction_version == 2
     # The default capture (no firmware identity) uses the newest tested policy.
     assert config_fortios.default_policy() is config_fortios.policy_for(FIRMWARE_802)
 
@@ -460,7 +458,7 @@ def test_config_diff_names_the_version_and_refuses_another_version(fortios_spec,
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
-def test_a_saved_record_of_version_1_stays_readable_and_is_refused_for_comparison(
+def test_a_saved_record_of_version_1_is_refused_for_read_and_comparison(
         fortios_spec, env, tmp_path, monkeypatch):
     history = tmp_path / "history"
     monkeypatch.setenv("NETOPS_CONFIG_HISTORY_DIR", str(history))
@@ -474,7 +472,7 @@ def test_a_saved_record_of_version_1_stays_readable_and_is_refused_for_compariso
     assert record["redaction_version"] == 2 and record["profile"] == first["redaction_profile"]
     # Rewrite the first record as 1.0.17 wrote it: the version 1 profile and no redaction_version field.
     stored = configuration._SNAPSHOTS[first["snapshot_id"]]
-    legacy = replace(stored, profile=config_fortios.legacy_identifier(FIRMWARE_768), redaction_version=1)
+    legacy = replace(stored, profile=RECORDED["7.6.8"]["read"], redaction_version=1)
     record.pop("redaction_version")
     record["profile"] = legacy.profile
     path = saved[first["snapshot_id"]]
@@ -484,14 +482,11 @@ def test_a_saved_record_of_version_1_stays_readable_and_is_refused_for_compariso
     (path.parent / f"{first['snapshot_id']}-{configuration._history_shape(legacy)}.json").chmod(0o600)
     configuration._SNAPSHOTS.clear()
     configuration._DIFFS.clear()
-    # Readable: paged as stored, with its own profile and version.
-    page = _ok(_read(env, snapshot_id=first["snapshot_id"], limit=256))
-    assert page["redaction_version"] == 1 and page["redaction_profile"] == legacy.profile
+    assert_history_refused(_read(env, snapshot_id=first["snapshot_id"], limit=256))
     refused = _call(env, "config_diff", {"target": "router-b", "platform": "fortios",
                                          "base_snapshot": first["snapshot_id"],
                                          "other_snapshot": second["snapshot_id"]})
-    assert refused["isError"] is True
-    assert refused["structuredContent"]["error_code"] == "redaction_version_changed"
+    assert_history_refused(refused)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -817,9 +812,8 @@ def _rewrite_saved(path, record, legacy):
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
 @pytest.mark.parametrize("redaction", [None, "full"])
-def test_a_saved_minimal_record_of_1_0_17_stays_readable_and_is_refused_for_comparison(
+def test_a_saved_minimal_record_of_1_0_17_is_refused_for_read_and_comparison(
         fortios_spec, env, tmp_path, monkeypatch, redaction):
-    # A record of the 1.0.17 minimal profile pages as stored (redaction-versions.md, rules 1, 3).
     history = tmp_path / "history"
     monkeypatch.setenv("NETOPS_CONFIG_HISTORY_DIR", str(history))
     env["spec"]["command"] = "show"
@@ -837,20 +831,13 @@ def test_a_saved_minimal_record_of_1_0_17_stays_readable_and_is_refused_for_comp
     configuration._SNAPSHOTS.clear()
     configuration._DIFFS.clear()
     options = {} if redaction is None else {"redaction": redaction}
-    page = _ok(_read(env, snapshot_id=first["snapshot_id"], limit=256, **options))
-    assert page["redaction_version"] == 1 and page["redaction_profile"] == configuration.PROFILE
-    assert page["redaction"] == "minimal"
-    assert page["content_sha256"] == record["content_sha256"]
-    assert page["untrusted_device_output"] and record["text"].startswith(page["untrusted_device_output"])
+    assert_history_refused(_read(env, snapshot_id=first["snapshot_id"], limit=256, **options))
     refused = _call(env, "config_diff", {"target": "router-b", "platform": "fortios",
                                          "base_snapshot": first["snapshot_id"],
                                          "other_snapshot": second["snapshot_id"]})
-    assert refused["isError"] is True
-    assert refused["structuredContent"]["error_code"] == "redaction_version_changed"
-    with pytest.raises(engine.SnapshotIncomparable) as persist_refusal:
+    assert_history_refused(refused)
+    with pytest.raises(configuration.HistoryRedactionChanged, match="redaction policy"):
         engine._config_read(_engine_auth(env), "fortios", "all", True, snapshot_id=first["snapshot_id"], persist=True)
-    assert persist_refusal.value.code == "redaction_version_changed"
-    assert str(persist_refusal.value) == refused["structuredContent"]["error"]
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
@@ -897,7 +884,7 @@ def test_approving_a_new_baseline_over_a_version_1_baseline_rebases_the_comparis
     (path,) = baselines.glob("*.json")
     record = json.loads(path.read_text())
     record.pop("redaction_version")
-    record["profile"] = config_fortios.legacy_identifier(FIRMWARE_768)
+    record["profile"] = RECORDED["7.6.8"]["read"]
     path.write_text(json.dumps(record, separators=(",", ":")))
     path.chmod(0o600)
     configuration._SNAPSHOTS.clear()
@@ -905,8 +892,7 @@ def test_approving_a_new_baseline_over_a_version_1_baseline_rebases_the_comparis
     second = _ok(_read(env))
     diff = {"target": "router-b", "platform": "fortios", "base_snapshot": "baseline"}
     refused = _call(env, "config_diff", {**diff, "other_snapshot": second["snapshot_id"]})
-    assert refused["isError"] is True
-    assert refused["structuredContent"]["error_code"] == "redaction_version_changed"
+    assert_baseline_refused(refused)
     approved = _ok(_call(env, "config_read", {**approve, "snapshot_id": second["snapshot_id"],
                                               "content_sha256": second["content_sha256"]}))
     assert approved["baseline_approved"] is True and approved["baseline_snapshot"] == second["snapshot_id"]

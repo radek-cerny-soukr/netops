@@ -1,6 +1,6 @@
 """The optional read token through real HTTPS MCP, the audited gateway and the real Helper, Auditor and Admin
 workers: one policy for tools/list and tools/call, empty prompts and resources, refusals before any worker,
-rotation, revocation, token collisions and unchanged owner and delegate access over state written by 1.0.20."""
+rotation, revocation, token collisions and unchanged owner and delegate access on a current instance."""
 
 import asyncio
 import base64
@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import secrets
 import ssl
 import sys
 from contextlib import AsyncExitStack
@@ -19,7 +20,7 @@ import pytest
 import uvicorn
 
 from netops import __version__, access_tokens, auditor_delegation, certificates, cli, gateway, init, ipc, operator, state_key, worker
-from netops.state import STATE_PREDECESSORS, read_state_settings
+from netops.state import read_state_settings
 from netops.files import write_private
 from netops_auditor import mcp_server as auditor_server
 from netops_auditor.store import Store
@@ -31,12 +32,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 SCENARIO = load(FIXTURES / "real/scenarios/linux_ubuntu_24.04.5.json")
 LINKS = next(capture for capture in SCENARIO["captures"] if capture["query"] == "links")
 IDENTITY = SCENARIO["environment"]["version"]["stdout"]
-# Private state written by the NetOps 1.0.20 code: the gateway configuration and the owner token file of netops init,
-# and the published delegate grants.
-STATE_1_0_20 = json.loads((FIXTURES / "upgrade/state-1.0.20-tokens.json").read_text())
-OWNER = STATE_1_0_20["tokens"]["owner"]
-OBSERVER = STATE_1_0_20["tokens"]["observer"]
-COLLECTOR = STATE_1_0_20["tokens"]["collector"]
+OWNER, OBSERVER, COLLECTOR = (secrets.token_urlsafe(48) for _ in range(3))
 DEVICE = "edge-linux"
 AUDITED = "audited-firewall"
 SERVER_NAME = "localhost"
@@ -98,25 +94,17 @@ def read_token(state):
 
 
 def prepare_state(state):
-    """Restore the files of the 1.0.20 state unchanged, as an upgrade keeps the state volume, and convert it as the
-    first start of a later release does (bootstrap): the recorded product version changes and the plain token
-    files are converted to records encrypted with the state key outside the volume."""
-    (state / "gateway").mkdir(mode=0o700)
-    assert set(STATE_1_0_20["files"]) == {"gateway/config.json", "gateway/token", auditor_delegation.CONFIG_NAME}
-    for name, text in STATE_1_0_20["files"].items():
-        if name == auditor_delegation.CONFIG_NAME:
-            auditor_delegation.publish(state, text.encode(), replace=False)
-        else:
-            write_private(state / name, text.encode())
-    config = state / "gateway/config.json"
-    settings = json.loads(config.read_bytes())
-    # Reproduce the intermediate 1.0.21 metadata upgrade before migrating the plain token.
-    assert STATE_PREDECESSORS["1.0.21"] == settings["product_version"]
-    write_private(config, json.dumps(dict(settings, product_version="1.0.21")).encode(), replace=True)
-    settings = read_state_settings(state, allow_previous=True)
-    assert STATE_PREDECESSORS[__version__] == settings["product_version"]
-    write_private(config, json.dumps(dict(settings, product_version=__version__)).encode(), replace=True)
-    assert state_key.migrate(state) == ["gateway/token"]
+    gateway_dir = state / "gateway"
+    gateway_dir.mkdir(mode=0o700)
+    settings = {"version": 1, "product_version": __version__, "server_name": SERVER_NAME,
+                "external_port": 8443, "admin_enabled": True, "audit": {"mode": "local"}}
+    write_private(gateway_dir / "config.json", json.dumps(settings).encode())
+    state_key.ensure(state)
+    access_tokens.write(state, access_tokens.OWNER_FILE, OWNER, replace=False)
+    grants = {auditor_delegation.digest(token.encode()):
+              {"caller": caller, "profile": "collection", "collect": collect}
+              for caller, token, collect in (("observer", OBSERVER, False), ("collector", COLLECTOR, True))}
+    auditor_delegation.publish(state, json.dumps(grants).encode(), replace=False)
 
 
 def test_token_lifecycle_and_collisions(monkeypatch):
@@ -238,7 +226,6 @@ def test_read_token_scope_through_https(monkeypatch, caplog):
         for module in (gateway, auditor_delegation, worker):
             monkeypatch.setattr(module, "STATE", state)
         monkeypatch.setattr(certificates, "DIRECTORY", state / "gateway")
-        # The gateway starts as serve() does after the upgrade: settings and start checks from the converted 1.0.20 state.
         settings = read_state_settings(state)
         assert settings["product_version"] == __version__ and settings["server_name"] == SERVER_NAME
         certificates.create_ca(SERVER_NAME)
@@ -321,7 +308,6 @@ def test_read_token_scope_through_https(monkeypatch, caplog):
             assert published - {UNLISTED} <= helper and published - {UNLISTED} <= read_names
             assert {tool["name"] for tool in (await ipc.rpc("auditor", {"action": "list"}))["tools"]} == (
                 auditor | {auditor_delegation.COLLECT_TOOL})
-            # Owner and delegate scopes are those of 1.0.20.
             assert auditor_delegation.COLLECT_TOOL not in owner_names
             assert observer_names == auditor - {"schema_report"}
             assert collector_names == observer_names | {auditor_delegation.COLLECT_TOOL}

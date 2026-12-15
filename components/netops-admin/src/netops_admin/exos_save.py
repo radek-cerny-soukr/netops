@@ -3,6 +3,7 @@
 import hashlib
 import re
 
+import netops_admin
 from netops_admin import exos
 from netops_admin.errors import Rejected
 from netops_core import exos_config, tested
@@ -201,7 +202,7 @@ def prepare(access, device, request, snapshot, spec):
     selected, diff, before, earlier = _read_pending(access, spec)
     support = tested.support("exos", device.firmware, VERSIONS, function="standalone save")
     plan = {
-        "format": engine.PLAN_FORMAT, "admin_version": engine.__version__, "platform": "exos",
+        "format": engine.PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": "exos",
         "device": device.name, "firmware": device.firmware, "firmware_support": support,
         "table": TABLE, "op": "save", "key": TABLE, "request_id": request.request_id,
         "request_sha256": request.fingerprint(), "reason_characters": len(request.reason),

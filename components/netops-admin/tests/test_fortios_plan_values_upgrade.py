@@ -1,25 +1,12 @@
-"""Upgrade from 1.0.18: FortiOS plans of Admin 1.0.18 on a device whose configuration holds a value that 1.0.19 masks.
-
-1.0.19 masks the token in the path of an incoming webhook URL, PagerDuty integration keys in a JSON body and the
-FortiToken Mobile activation code (docs/security/secret-classes.md). A FortiOS plan binds the hash of the public text
-outside its object (rest_sha256) and the hash of the secret tags of the read (secret_digest); Admin 1.0.18 computed
-both over a public text that showed these values. The plan in fixtures/fortios_plan_1_0_18 was written by Admin 1.0.18
-itself (make_fixture.py, PROVENANCE.md) for the configuration below, with the predicted configuration after its
-change. recover and the undo of a confirmed operation compare the device with such a plan (engine.verify); the undo
-preview plans the inverse against it.
-
-Two more plans of Admin 1.0.18 (plan-vdom.json, plan-comment.json): a plan in a VDOM of a multi-VDOM device whose
-activation code is inside `config vdom` / `edit root` / `config user fortitoken` and whose webhook is inside
-`config global`, and a plan whose own object holds a webhook URL with its token in a published value (the comment of a
-firewall address; Admin has no profile for `system automation-action`).
-"""
+"""Stored plans must match the running Admin even when their snapshot format still matches."""
 import json
 from pathlib import Path
 
 import pytest
 
+import netops_admin
 from conftest import request_bytes
-from netops_admin import engine, execute, fortios_redact, fortios_write_scope
+from netops_admin import engine, fortios_redact
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
@@ -114,113 +101,33 @@ def plan_1018(name="plan.json"):
 
 
 def public(text):
-    """A live read of 1.0.19: the public text with the secret digest of the key."""
+    """A live read of the current Admin: the public text with the secret digest of the key."""
     return fortios_redact.public_text(text, KEY).encode("utf-8")
 
 
-def test_the_plan_is_one_of_admin_1_0_18():
-    plan = plan_1018()
-    assert plan["admin_version"] == "1.0.18" and plan["snapshot_input"] == "redacted-v2"
-    assert engine._read_plan(plan)["plan_sha256"] == plan["plan_sha256"]
-    # Admin 1.0.18 published the values that 1.0.19 masks
-    after = (FIXTURE / "after.conf").read_text()
-    assert all(value in after for value in (HOOK_TOKEN, ROUTING_KEY, ACTIVATION_CODE))
+def test_preview_and_verification_use_the_running_admin_version(monkeypatch):
+    monkeypatch.setattr(netops_admin, "__version__", "1.0.99")
+    before = public(HEADER + BEFORE)
+    plan = engine.build_plan("fortios", before, parse_request(request_bytes(**REQUEST)), device="lab")
+    assert plan["admin_version"] == netops_admin.__version__
+    assert engine.verify(plan, before, "before")["result"] == "match"
 
 
-def test_recover_and_undo_compare_the_device_with_a_plan_of_1_0_18():
-    plan = plan_1018()
-    after = (FIXTURE / "after.conf").read_text()
-    before, done = public(HEADER + BEFORE), public(after)
-    assert all(value not in bytes(done).decode() for value in (HOOK_TOKEN, ROUTING_KEY, ACTIVATION_CODE))
-    # recover: the device still in the state before the write, or in the state after it
-    verdicts = {"before": engine.verify(plan, before, "before"), "after": engine.verify(plan, done, "after")}
-    assert all(verdict["result"] == "match" and verdict["secrets"] == "unchanged" for verdict in verdicts.values()), \
-        verdicts
-    assert engine.verify(plan, before, "after")["result"] == "mismatch"
-    # a changed secret of the device is still a change
-    changed = public(after.replace(ACTIVATION_CODE, "PRB0000000000000"))
-    assert engine.verify(plan, changed, "after")["secrets"] == "changed"
-    changed = public(after.replace(HOOK_TOKEN, "Pr0bAdmOtherTokenValue00"))
-    assert engine.verify(plan, changed, "after")["result"] == "mismatch"
-    # the undo of the confirmed operation: the inverse planned against the device after the change
-    record = {"status": "finished", "result": "confirmed", "plan": plan, "device": plan["device"] or "lab",
-              "change_id": "c" * 32, "kind": "change"}
-    undo = execute.undo_request(record, "undo after the upgrade")
-    request = undo[0] if isinstance(undo, tuple) else undo
-    inverse = engine.build_plan("fortios", done, request, undo=True, undo_plan=plan, device=record["device"])
-    assert inverse["op"] == "delete" and inverse["predicted"]["after"] is None
-    assert engine.verify(inverse, done, "before")["result"] == "match"
-    published = json.dumps([verdicts, inverse])
-    assert all(value not in published for value in (HOOK_TOKEN, ROUTING_KEY, ACTIVATION_CODE))
+@pytest.mark.parametrize("version", ["1.0.%d" % minor for minor in range(13, 23)])
+def test_only_a_current_preview_is_valid_with_the_same_format(version):
+    before = public(HEADER + BEFORE)
+    current = engine.build_plan("fortios", before, parse_request(request_bytes(**REQUEST)), device="lab")
+    assert engine.verify(current, before, "before")["result"] == "match"
+    previous = dict(current, admin_version=version)
+    previous["plan_sha256"] = engine.plan_digest(previous)
+    with pytest.raises(Rejected, match="new preview"):
+        engine.verify(previous, before, "before")
 
 
-def test_a_vdom_plan_of_1_0_18():
-    """The activation code inside config vdom / edit root / config user fortitoken and the webhook inside
-    config global are masked like those of a device without VDOMs; recover, the undo and its comparison accept the
-    plan of 1.0.18."""
-    plan = plan_1018("plan-vdom.json")
-    assert plan["admin_version"] == "1.0.18" and plan["vdom"] == VDOM
-    assert engine._read_plan(plan)["plan_sha256"] == plan["plan_sha256"]
-    after = (FIXTURE / "after-vdom.conf").read_text()
-    assert after.split("\n")[1] == fortios_write_scope.MARKER + VDOM
-    assert all(value in after for value in (HOOK_TOKEN, ACTIVATION_CODE))
-    values = (HOOK_TOKEN, ACTIVATION_CODE)
-    # the scoped backup itself: the wrappers do not change the classification
-    wrapped = fortios_redact.public_text(VDOM_HEADER + VDOM_BEFORE, KEY)
-    assert all(value not in wrapped for value in values)
-    assert "        set activation-code %s\n" % fortios_redact.PLACEHOLDER in wrapped
-    assert wrapped.released is not None and all(value in wrapped.released for value in values)
-    # a live read: Admin composes the VDOM view and redacts it (access._vdom_snapshot)
-    before = public(fortios_write_scope.project(VDOM_HEADER + VDOM_BEFORE, VDOM))
-    done = public(after)
-    assert all(value not in bytes(text).decode() for text in (before, done) for value in values)
-    verdicts = {"before": engine.verify(plan, before, "before"), "after": engine.verify(plan, done, "after")}
-    assert all(verdict["result"] == "match" and verdict["secrets"] == "unchanged" for verdict in verdicts.values()), \
-        verdicts
-    # the file of the CLI in the scoped form (projected and redacted by verify, no secret digest)
-    offline = engine.verify(plan, (VDOM_HEADER + VDOM_BEFORE).encode(), "before", offline=True)
-    assert offline["result"] == "match" and offline["secrets"] == "not-compared", offline
-    # a changed value is still a change
-    assert engine.verify(plan, public(after.replace(ACTIVATION_CODE, "PRB0000000000000")), "after")["secrets"] == \
-        "changed"
-    assert engine.verify(plan, public(after.replace(HOOK_TOKEN, "Pr0bAdmOtherTokenValue00")), "after")["result"] == \
-        "mismatch"
-    record = {"status": "finished", "result": "confirmed", "plan": plan, "device": plan["device"] or "lab",
-              "change_id": "d" * 32, "kind": "change"}
-    undo = execute.undo_request(record, "undo after the upgrade")
-    request = undo[0] if isinstance(undo, tuple) else undo
-    inverse = engine.build_plan("fortios", done, request, undo=True, undo_plan=plan, device=record["device"],
-                                vdom=VDOM)
-    assert inverse["op"] == "delete" and inverse["vdom"] == VDOM and inverse["predicted"]["after"] is None
-    assert inverse["commands"][:2] == ["config vdom", 'edit "%s"' % VDOM]
-    assert engine.verify(inverse, done, "before")["result"] == "match"
-    published = json.dumps([verdicts, offline, inverse, str(wrapped)])
-    assert all(value not in published for value in values)
-
-
-def test_the_undo_of_a_plan_of_1_0_18_whose_object_holds_a_webhook_token():
-    """Admin 1.0.18 published the webhook URL in the comment of the object it changed, so its plan records that
-    URL as the state before the change, and the undo restores it. Recover compares the device with the plan; the undo
-    preview of 1.0.19 refuses to plan a value that it masks (fortios_redacted_in_plan) and names only the attribute."""
-    plan = plan_1018("plan-comment.json")
-    assert plan["admin_version"] == "1.0.18" and plan["op"] == "update" and plan["key"] == "existing-host"
-    assert plan["predicted"]["before"]["comment"] == COMMENT_URL
-    after = (FIXTURE / "after-comment.conf").read_text()
-    assert COMMENT_TOKEN not in after and HOOK_TOKEN in after
-    before, done = public(HEADER + COMMENT_BEFORE), public(after)
-    assert COMMENT_TOKEN not in bytes(before).decode()
-    verdicts = {"before": engine.verify(plan, before, "before"), "after": engine.verify(plan, done, "after")}
-    assert all(verdict["result"] == "match" and verdict["secrets"] == "unchanged" for verdict in verdicts.values()), \
-        verdicts
-    record = {"status": "finished", "result": "confirmed", "plan": plan, "device": plan["device"] or "lab",
-              "change_id": "e" * 32, "kind": "change"}
-    undo = execute.undo_request(record, "undo after the upgrade")
-    request = undo[0] if isinstance(undo, tuple) else undo
-    assert request.changes == {"comment": COMMENT_URL}
-    with pytest.raises(Rejected) as refused:
-        engine.build_plan("fortios", done, request, undo=True, undo_plan=plan, device=record["device"])
-    assert refused.value.reason_codes == [fortios_redact.REDACTED_IN_PLAN]
-    assert "comment" in str(refused.value)
-    published = json.dumps([verdicts, refused.value.reasons, refused.value.reason_codes, refused.value.reason_details,
-                            str(refused.value)])
-    assert all(value not in published for value in (COMMENT_TOKEN, HOOK_TOKEN, ROUTING_KEY, ACTIVATION_CODE))
+@pytest.mark.parametrize("name", ["plan.json", "plan-vdom.json", "plan-comment.json"])
+def test_stored_plans_are_refused_without_publishing_old_values(name):
+    plan = plan_1018(name)
+    assert plan["snapshot_input"] == fortios_redact.SNAPSHOT_INPUT
+    with pytest.raises(Rejected, match="new preview") as caught:
+        engine._read_plan(plan)
+    assert all(value not in str(caught.value) for value in (HOOK_TOKEN, ROUTING_KEY, ACTIVATION_CODE, COMMENT_TOKEN))
