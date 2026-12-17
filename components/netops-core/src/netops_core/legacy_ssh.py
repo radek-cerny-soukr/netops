@@ -25,7 +25,7 @@ def checked(value):
         "legacy_ssh must be null for a device that speaks current algorithms or name one of the"
         " profiles %s, the options of a profile are written down in this module and never taken"
         " from the inventory, a profile is an exception per device, for that one device only, and there is no global"
-        " switch, got %r" % (", ".join(PROFILES), value)
+        " switch, got %s" % (", ".join(PROFILES), type(value).__name__)
     )
 
 

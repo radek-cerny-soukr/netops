@@ -22,7 +22,8 @@ from test_mcp_server import arguments, call, mcp_server
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.errors import StateUnreadable
 from netops_admin import access as transport
-from netops_admin import audit_gate, enrollment, engine, exec_fortios, execute, fortios, oneshot, readiness
+from netops_admin import audit_gate, enrollment, engine, execute, fortios, oneshot, readiness
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.config import Notify
 from netops_admin.errors import Rejected
 from netops_auditor.management import load_policy
@@ -867,6 +868,10 @@ def test_hash_changes_with_plan_bound_fields(tmp_path):
     request, preview = prepare(runtime, switch, "port-bounce")
     plan = apply(runtime, "port-bounce", request, preview)["plan"]
     assert engine.plan_digest(plan) == preview["plan_sha256"]
+    legacy = dict(plan)
+    assert legacy.pop("target_model") == "FortiGate-60F"
+    assert engine.plan_digest(legacy) == "c522530a5a6dff1b46ee7172f073c43113cac6d46e2c033ffc6d3e1107510dba"
+    assert engine.plan_digest(dict(plan, target_model="FortiGate-80F")) != preview["plan_sha256"]
     for field, value in (("cycle_state", {"admin": "up", "link": "up"}), ("endpoint_impact", switch.key),
                          ("port_impact", {"demo": True})):
         assert engine.plan_digest(dict(plan, **{field: value})) != preview["plan_sha256"]

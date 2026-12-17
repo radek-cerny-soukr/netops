@@ -1,0 +1,12 @@
+{
+  "fortiadc-facts-False": "9c3f09d56cb5c96d9debbba93ae99927ceb9f8bae5a02526e8a6c9f45a942e1e",
+  "fortiadc-facts-True": "e1e629edbd7c6de28be4f979b2adc47f102293feb6f287793b8133dce799b309",
+  "fortiadc-plan-interface_list": "fb83d5e07c9fbe3c2a30bc85f4838440c34e0ac78e694f526e429e0eb764d744",
+  "fortiadc-plan-system_status": "8da7a1d6969304455959aec52f416e8dfd5edf2ee409d309c429ddc38117e6b2",
+  "fortinet-facts-False-False": "f16f3b197c874b90ef90e834afee69c42d1398776984db6a7c97f7a026ef9555",
+  "fortinet-facts-False-True": "b0a75d27a6f0fd59d7a12986f576b3e211b1c0233382cf3e109d48a099634853",
+  "fortinet-facts-True-False": "e753ebab2777a4c92982fc94455abf3c0c756d74f9b8de4d2de6413799e8c46b",
+  "fortinet-facts-True-True": "f3ec93de8eb9d91ceae1205ff9d52a52a6ff276bf89a9035caa063470c435a02",
+  "fortinet-plan-False": "47c1d04a17bbd46e485db1c72f0cf03c6d69eefd48101e1026e8109c54fdb086",
+  "fortinet-plan-True": "0defa7ea42a4e21499a2c1e6adc208c9174308c28f51897d67aeebbe685b523e"
+}

@@ -15,6 +15,8 @@ from netops import access_tokens, gateway, ipc, state_seal, worker
 from netops.files import write_private
 from netops_core.disclosure_strict import strict_layer
 from netops_helper import endpoint_worker, engine, proxy, strict_tools, wifi_rest
+from support.wifi_plugin import patch_get
+from support.shells import patch_shell
 from test_derived_visibility import _agent, flow, ipsec, locate_real, policies, rest, routing
 from test_derived_visibility import safety, slb, switches, wifi
 import test_eos_ports_ports as eos_ports
@@ -103,7 +105,7 @@ def test_helper_registry_through_mcp(tmp_path, monkeypatch, history):
     shell = Shell("ping")
     monkeypatch.setattr(engine, "_fortinet_operation", lambda *a, **k: nullcontext(SimpleNamespace(
         session=lambda *a, **k: shell, cleanup_shell=lambda *a: shell)))
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: session)
+    patch_shell(monkeypatch, engine, lambda session: session)
     monkeypatch.setattr(engine, "ping", lambda *a, **k: SimpleNamespace(
         is_alive=True, packets_sent=1, packets_received=1, packet_loss=0, min_rtt=1, avg_rtt=1, max_rtt=1, jitter=0))
     monkeypatch.setattr(engine.socket, "create_connection", lambda *a, **k: ExitStack())
@@ -121,7 +123,7 @@ def test_helper_registry_through_mcp(tmp_path, monkeypatch, history):
             return rest_answers[path]
         return wifi_get(auth, path, **options)
 
-    monkeypatch.setattr(wifi_rest, "get", get)
+    patch_get(monkeypatch, get)
     switch_answers = {**{cmd: text for cmd, (_, text) in history.answers.items()},
                       **locate_real.answers(locate_real.HOME_1),
                       "show configuration": EXOS_CONFIG.read_text()}

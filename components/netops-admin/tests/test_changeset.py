@@ -18,7 +18,7 @@ from test_execute import make_runtime as fortios_runtime
 from test_execute_exos import make_runtime as exos_runtime
 from test_fortios_tables_registry import runtime_for  # noqa: F401
 
-from netops import results
+from netops_core.tools import tool_failed
 from netops_admin import audit, cli, config, engine, execute, mcp_server
 from netops_admin.audit_projection import _project_event
 from netops_admin.changeset import model, run
@@ -118,7 +118,7 @@ def test_mcp_cycle_through_real_execute_simulators_and_gateway(lab, document):
     assert not runtime.store.records()
     applied = apply(document, approved["changeset_sha256"])
     assert applied["result"] == "confirmed", applied
-    assert not results.tool_failed("admin", "admin_changeset_apply", {"structuredContent": applied})
+    assert not tool_failed("admin", "admin_changeset_apply", {"structuredContent": applied})
     assert fw.addresses["m0-host"]["subnet"] == "192.0.2.92 255.255.255.255"
     assert sw.vlans["m0-vlan"]["tag"] == "3915"
     assert sw.saves == 1 and not sw.unsaved
@@ -132,7 +132,7 @@ def test_mcp_cycle_through_real_execute_simulators_and_gateway(lab, document):
     assert [s["index"] for s in returning["steps"]] == [2, 1]
     returned = undo(document, returning["changeset_undo_sha256"])
     assert returned["result"] == "reverted", returned
-    assert not results.tool_failed("admin", "admin_changeset_undo", {"structuredContent": returned})
+    assert not tool_failed("admin", "admin_changeset_undo", {"structuredContent": returned})
     assert "m0-host" not in fw.addresses and "m0-vlan" not in sw.vlans
     assert sw.saves == 2 and not sw.unsaved
     assert call("admin_status", changeset_id=document["changeset_id"])["derived_state"] == "reverted"
@@ -254,7 +254,8 @@ def test_indexed_refusals_before_transport(lab, document, edit, expected, index)
 
 def test_registry_exclusion_before_transport(lab, document, monkeypatch):
     runtime, _, _, _ = lab
-    from netops_admin import fortios_tables
+    from netops_admin import plugin_host
+    fortios_tables = plugin_host.native("admin.fortios_tables")
     real = fortios_tables.hooks
 
     def hooks(table):
@@ -327,7 +328,7 @@ def test_stop_preserves_confirmed_steps_and_never_runs_step_three(lab, document,
     answer = run.apply(runtime, document, approved["changeset_sha256"], ticket=False)
     assert answer["result"] == "unknown", answer
     assert answer["stopped_at"] == 2 and "m0-host" in fw.addresses and not third.applied_blocks
-    assert results.tool_failed("admin", "admin_changeset_apply", {"structuredContent": answer})
+    assert tool_failed("admin", "admin_changeset_apply", {"structuredContent": answer})
     if fault == "remapped":
         assert_refusal(answer, "changeset_target_changed")
     if fault == "result-audit":

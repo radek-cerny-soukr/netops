@@ -1046,9 +1046,9 @@ def test_the_reads_refused_to_a_per_vdom_administrator_are_the_device_and_all_vd
     assert {"physical_interfaces", "system_interfaces", "interface_vlan_ids", "session_stats"} <= \
         vdom.VDOM_ADMIN_REFUSED_QUERIES and set(vdom.GLOBAL_QUERIES) <= vdom.VDOM_ADMIN_REFUSED_QUERIES
     catalogue = engine.READ_QUERIES["fortinet"]
-    assert engine._VDOM_ADMIN_REFUSED_COMMANDS == {catalogue[query].command for query in vdom.VDOM_ADMIN_REFUSED_QUERIES}
+    assert engine._vdom_admin_refused_commands() == {catalogue[query].command for query in vdom.VDOM_ADMIN_REFUSED_QUERIES}
     # No read of the VDOM shares a command with a refused read.
-    assert not {query for query, entry in catalogue.items() if entry.command in engine._VDOM_ADMIN_REFUSED_COMMANDS} \
+    assert not {query for query, entry in catalogue.items() if entry.command in engine._vdom_admin_refused_commands()} \
         - vdom.VDOM_ADMIN_REFUSED_QUERIES
     assert vdom.VDOM_ADMIN_GLOBAL in vdom.ADVICE and "global account" in vdom.ADVICE[vdom.VDOM_ADMIN_GLOBAL]
 
@@ -1125,7 +1125,7 @@ def test_a_per_vdom_administrator_lldp_read_with_the_all_vdom_join_is_refused_be
     assert result["status"] == "permission_denied" and result["records"] == []
     assert (result["vdom_mode"], result["vdom"]) == ("multiple", VD1)
     assert replay.sent == ["config vdom", "get system status", "get system arp"] and replay.unexpected == []
-    assert not (engine._VDOM_ADMIN_REFUSED_COMMANDS | {"diagnose lldp rx neighbor summary"}) & set(replay.sent)
+    assert not (engine._vdom_admin_refused_commands() | {"diagnose lldp rx neighbor summary"}) & set(replay.sent)
 
 
 def test_a_per_vdom_administrator_lldp_read_without_the_join_sends_no_all_vdom_command(device):
@@ -1135,7 +1135,7 @@ def test_a_per_vdom_administrator_lldp_read_without_the_join_sends_no_all_vdom_c
     result = engine.switch_read(fortigate("lldp_summary", vdoms=(VD1,)), "lldp_neighbor")
     assert result["ok"] is False and result["error_code"] == "vdom_membership_unverified" and result["records"] == []
     assert replay.sent == ["config vdom", "get system status", "get system arp", "diagnose lldp rx neighbor summary"]
-    assert not engine._VDOM_ADMIN_REFUSED_COMMANDS & set(replay.sent)
+    assert not engine._vdom_admin_refused_commands() & set(replay.sent)
 
 
 def test_a_vdom_context_read_checks_its_extra_commands_too(device):

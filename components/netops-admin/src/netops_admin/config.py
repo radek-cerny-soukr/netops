@@ -11,7 +11,7 @@ from pathlib import Path
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
 from netops_admin import junos_maintenance
-from netops_admin.profiles import CISCO_EXEC_ACTIONS
+from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORMS as ADMIN_PLATFORMS
 from netops_auditor.management import load_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
 from netops_core.inputs import InputError, read_regular
@@ -50,8 +50,6 @@ E15_TABLES = ("system snmp sysinfo", "webfilter urlfilter/entries", "system snmp
 OPT_IN_TABLES = (*JUNOS_OPT_IN, *PATH_TABLES, "firewall service custom", "system dns", "system ntp", "system ntp/ntpserver",
                  "system admin", *CISCO_OPT_IN, FORTIADC_SNMP_LIFECYCLE, *E15_TABLES)
 FORTIADC_OPT_IN = ("system interface", "router static", "system dns")
-ADMIN_PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
-                   "ruckus_zoneflex", "linux")
 # platforms with a single administrator account: the check reads use the write account in an independent session
 SINGLE_ACCOUNT_PLATFORMS = ("ruckus", "ruckus_zoneflex")
 # platforms whose device entry must list the expected local accounts (the snapshot shows them)
@@ -252,7 +250,7 @@ def _fortios_maintenance(name, data):
 
 
 def _device(name, data) -> Device:
-    _require(DEVICE_NAME.fullmatch(name) is not None, "device name %s is not an inventory alias" % shown(name), field='config.devices[].name', code='component')
+    _require(DEVICE_NAME.fullmatch(name) is not None, "device name is not an inventory alias", field='config.devices[].name', code='component')
     _require(isinstance(data, dict) and not set(data) - DEVICE_FIELDS,
              "device %s has unknown fields" % name, field='config.devices[]', code='unknown-fields')
     for field in ("platform", "address", "host_key_fingerprint", "vault", "credential", "check_credential"):

@@ -496,12 +496,12 @@ def test_a_profile_that_is_not_written_down_is_refused_before_anything_runs():
 
 
 @pytest.mark.parametrize("kind", ("api-token", "snmp-community", "", None, 1))
-def test_a_credential_of_another_kind_is_refused_naming_the_kind(kind):
+def test_a_credential_of_another_kind_is_refused_without_repeating_the_input(kind):
     run = FakeRun()
     error = failure(run, credential=FakeCredential(kind, CANARY_PASSWORD))
     assert run.calls == []
     assert "ssh authenticates with a credential of kind password or ssh-key" in str(error)
-    assert repr(kind) in str(error)
+    assert str(error).endswith("got " + type(kind).__name__)
 
 
 @pytest.mark.parametrize("credential", ("replace-me", b"replace-me", None, 7))

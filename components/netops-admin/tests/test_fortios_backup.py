@@ -7,6 +7,8 @@ import stat
 
 import pytest
 
+from netops_admin import plugin_host
+
 from netops_admin import backup, cli
 
 PROJECTED = (Path(__file__).parent / 'fixtures/interface-addressing/fg60f-global.conf').read_bytes()
@@ -93,7 +95,7 @@ def wire(monkeypatch):
 
     monkeypatch.setenv('NETOPS_BACKUP_PASSWORD', 'fixture-only-password')
     monkeypatch.setenv('NETOPS_BACKUP_KEY', 'c3' * 32)
-    monkeypatch.setattr(backup, 'HTTPSConnection', Transport)
+    monkeypatch.setattr(plugin_host.native("admin.backup"), 'HTTPSConnection', Transport)
     return replies, events
 
 

@@ -212,30 +212,50 @@ def test_phase1_surface_rejects_removed_body_read_symbols_and_policy(
     )
 
 def test_schema_snapshot_gate_is_narrow_and_rejects_missing_controls(tmp_path: Path) -> None:
+    import ast
     gate=_load_release_module("check_public_release")
     root=tmp_path/"schema-snapshot-boundary"
     directory=root/"src/netops_helper";directory.mkdir(parents=True)
     for name in ["server.py","schema_read.py","engine.py","fortios_diagnostics.py"]:
         (directory/name).write_text((ROOT/"src/netops_helper"/name).read_text())
+    relative = Path("netops-core/src/netops_core/plugins/ft/read/schema_operation.py")
+    target = root.parent / relative
+    assert any("schema snapshot" in error for error in gate._phase1_surface_errors(root))
+    target.parent.mkdir(parents=True)
+    plugin = (PRODUCT / "components" / relative).read_text()
+    target.write_text(plugin)
     assert gate._phase1_surface_errors(root)==[]
+    # The role reads nothing of the snapshot itself; the ordered identity -> selectors -> snapshot read is the plugin's.
     engine=directory/"engine.py";original=engine.read_text()
+    assert "show full-configuration" not in original
+    assert gate._schema_role_hands_over(ast.parse(original))
+    role_mutations=[
+        original.replace("@_audit_device_call\ndef schema_read(","def schema_read(",1),
+        original.replace("content_sha256=content_sha256, reader=reader, ops=ops))","content_sha256=content_sha256, reader=None, ops=ops))",1),
+        original.replace("def schema_read(\n    auth: TargetAuth, path: str, view: str, vdom: str | None,\n    owners: list[str] | None, offset: int, max_bytes: int, content_sha256: str | None = None,\n) -> dict[str, Any]:\n","def schema_read(\n    auth: TargetAuth, path: str, view: str, vdom: str | None,\n    owners: list[str] | None, offset: int, max_bytes: int, content_sha256: str | None = None,\n) -> dict[str, Any]:\n    read_from_device(auth, 'fortinet', 'get system status')\n",1),
+    ]
+    for mutant in role_mutations:
+        assert mutant!=original
+        assert not gate._schema_role_hands_over(ast.parse(mutant))
+    engine.write_text(original+'\nEXPORTED_COMMAND="show full-configuration"\n')
+    assert any("configuration export pattern" in error for error in gate._phase1_surface_errors(root))
+    engine.write_text(original)
+    assert gate._schema_snapshot_allowed(ast.parse(plugin))
     mutations=[
-        original.replace("reader.selectors(auth,library,path,view,vdom,keys)","pass",1),
-        original.replace("current_vdom=reader.verify_status(library,status)",'current_vdom="root"',1),
-        original.replace("report=reader.snapshot(library,raw,path,view,vdom,keys,auth.redaction_secrets,current_vdom=current_vdom)","report=raw",1),
-        original.replace('library=reader.binding(auth)','library=None',1),
-        original.replace("current_vdom=current_vdom",'current_vdom="root"',1),
-        original.replace("current_vdom=reader.verify_status(library,status)",'current_vdom=reader.verify_status(library,status)\n        current_vdom="root"',1),
-        original.replace(",current_vdom=current_vdom","",1),
-        original.replace('    page=_schema_page(cleaned,offset,max_bytes,auth)','    return raw\n    page=_schema_page(cleaned,offset,max_bytes,auth)',1),
-        original+'\nEXPORTED_COMMAND="show full-configuration"\n',
+        plugin.replace("reader.selectors(auth, library, path, view, vdom, keys)","pass",1),
+        plugin.replace("current_vdom = reader.verify_status(library, status)",'current_vdom = "root"',1),
+        plugin.replace("report = reader.snapshot(library, raw, path, view, vdom, keys, auth.redaction_secrets, current_vdom=current_vdom)","report = raw",1),
+        plugin.replace('library = reader.binding(auth)','library = None',1),
+        plugin.replace("current_vdom=current_vdom",'current_vdom="root"',1),
+        plugin.replace("current_vdom = reader.verify_status(library, status)",'current_vdom = reader.verify_status(library, status)\n        current_vdom = "root"',1),
+        plugin.replace(", current_vdom=current_vdom","",1),
+        plugin.replace('    page = ops.schema_page(cleaned, offset, max_bytes, auth)','    return raw\n    page = ops.schema_page(cleaned, offset, max_bytes, auth)',1),
     ]
     for mutant in mutations:
-        assert mutant!=original
-        engine.write_text(mutant)
-        errors=gate._phase1_surface_errors(root)
-        assert any("configuration export pattern" in error for error in errors)
-    engine.write_text(original)
+        assert mutant!=plugin
+        assert not gate._schema_snapshot_allowed(ast.parse(mutant))
+    target.write_text(mutations[0])
+    assert any("schema snapshot" in error for error in gate._phase1_surface_errors(root))
 
 def test_required_regression_files_exist() -> None:
     required = (

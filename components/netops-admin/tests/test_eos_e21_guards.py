@@ -399,3 +399,12 @@ def test_restore_preflight_keeps_a_routed_return_channel_with_its_members_ready(
     plan = preflight(current.replace("interface Ethernet10\n", "interface Ethernet10\n   description restored\n"),
                      current=current)
     assert plan["result"] == "ready" and plan["changed_statements"] == 1, plan
+
+
+def test_management_path_refusal_omits_changed_statement():
+    changed = running().replace("interface Ethernet9\n", "interface Ethernet9\n   switchport access vlan 10\n")
+    with pytest.raises(Rejected) as caught:
+        preflight(changed)
+    assert caught.value.reason_codes == ["eos_restore_management_path"]
+    assert "Ethernet9" in str(caught.value)
+    assert "switchport access vlan 10" not in str(caught.value)

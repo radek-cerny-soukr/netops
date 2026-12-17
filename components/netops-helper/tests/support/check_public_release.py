@@ -46,15 +46,12 @@ def _mcp_tool(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
 
 
 def _schema_snapshot_allowed(tree: ast.AST) -> bool:
+    """The narrow, ordered snapshot read of the plugin (`schema_operation.schema_read`): the role reaches it only through
+    its own `schema_read`, which hands the plugin the registry reader and the device operations (`ops`)."""
     functions=[n for n in getattr(tree,"body",()) if isinstance(n,ast.FunctionDef) and n.name=="schema_read"]
     if len(functions)!=1:
         return False
     function=functions[0]
-    if not any(isinstance(n,ast.Name) and n.id=="_audit_device_call" for n in function.decorator_list):
-        return False
-    imports=[n for n in ast.walk(function) if isinstance(n,ast.ImportFrom) and n.level==1 and n.module is None]
-    if not any(any(a.name=="schema_read" and a.asname=="reader" for a in n.names) for n in imports):
-        return False
     calls=[n for n in ast.walk(function) if isinstance(n,ast.Call)]
     controls={}
     for call in calls:
@@ -62,7 +59,8 @@ def _schema_snapshot_allowed(tree: ast.AST) -> bool:
             controls.setdefault(call.func.attr,[]).append(call)
     if any(len(controls.get(name,()))!=1 for name in ("binding","selectors","verify_status","snapshot")):
         return False
-    reads=[n for n in calls if isinstance(n.func,ast.Name) and n.func.id=="read_from_device"]
+    reads=[n for n in calls if isinstance(n.func,ast.Attribute) and n.func.attr=="read_from_device"
+           and isinstance(n.func.value,ast.Name) and n.func.value.id=="ops"]
     if len(reads)!=2 or any(len(n.args)!=3 for n in reads):
         return False
     status=[n for n in reads if isinstance(n.args[2],ast.Constant) and n.args[2].value=="get system status"]
@@ -100,11 +98,35 @@ def _schema_snapshot_allowed(tree: ast.AST) -> bool:
     for node in ast.walk(function):
         if isinstance(node,ast.Name) and node.id=="raw" and isinstance(node.ctx,ast.Load):
             parent=parents[node]
-            refusal=isinstance(parent,ast.Call) and isinstance(parent.func,ast.Name) and parent.func.id=="_cli_refused" and len(parent.args)==2 and parent.args[1] is node
+            refusal=(isinstance(parent,ast.Call) and isinstance(parent.func,ast.Attribute) and parent.func.attr=="cli_refused"
+                     and isinstance(parent.func.value,ast.Name) and parent.func.value.id=="ops"
+                     and len(parent.args)==2 and parent.args[1] is node)
             selection=parent is controls["snapshot"][0] and len(parent.args)>=2 and parent.args[1] is node
             if not (refusal or selection):
                 return False
     return True
+
+
+def _schema_role_hands_over(tree: ast.AST) -> bool:
+    """The role's `schema_read` reads nothing from the device itself: it passes the registry reader and the device
+    operations to the plugin in one call."""
+    functions=[n for n in getattr(tree,"body",()) if isinstance(n,ast.FunctionDef) and n.name=="schema_read"]
+    if len(functions)!=1:
+        return False
+    function=functions[0]
+    if not any(isinstance(n,ast.Name) and n.id=="_audit_device_call" for n in function.decorator_list):
+        return False
+    calls=[n for n in ast.walk(function) if isinstance(n,ast.Call)]
+    if any(isinstance(n.func,ast.Name) and n.func.id=="read_from_device" for n in calls):
+        return False
+    handovers=[n for n in calls if isinstance(n.func,ast.Attribute) and n.func.attr=="plugin_call" and n.args
+               and isinstance(n.args[0],ast.Constant) and n.args[0].value=="schema_operation.schema_read"]
+    if len(handovers)!=1 or not isinstance(handovers[0].args[2] if len(handovers[0].args)>2 else None,ast.Call):
+        return False
+    request=handovers[0].args[2]
+    keywords={k.arg:k.value for k in request.keywords}
+    return (isinstance(keywords.get("reader"),ast.Name) and keywords["reader"].id=="reader"
+            and isinstance(keywords.get("ops"),ast.Name) and keywords["ops"].id=="ops")
 
 
 def _diagnostic_vdom_allowed(tree: ast.AST) -> bool:
@@ -156,36 +178,19 @@ def _diagnostic_vdom_allowed(tree: ast.AST) -> bool:
 
 
 def _diagnostic_wrapper_allowed(tree: ast.AST) -> bool:
-    functions=[n for n in getattr(tree,"body",()) if isinstance(n,ast.FunctionDef) and n.name=="fortios_diagnostics"]
-    adc=[n for n in getattr(tree,"body",()) if isinstance(n,ast.FunctionDef) and n.name=="_fortiadc_diagnostics"]
-    if len(functions)!=1 or len(adc)!=1:
+    """The engine only audits the diagnostic and hands it, once, to the plugin capability that runs the recipes
+    (validate, authorize, run in that order: `diagnostic_reads.fortios_diagnostics`, covered by its own tests)."""
+    body = getattr(tree, "body", ())
+    functions=[n for n in body if isinstance(n,ast.FunctionDef) and n.name=="fortios_diagnostics"]
+    if len(functions)!=1 or any(isinstance(n,ast.FunctionDef) and n.name in {"_fortiadc_logs","_fortiadc_monitoring","_fortiadc_capture","_fortiadc_diagnostics"} for n in body):
         return False
     function=functions[0]
     if not any(isinstance(n,ast.Name) and n.id=="_audit_device_call" for n in function.decorator_list):
         return False
-    return _diagnostic_calls_ordered(function,{
-        "diagnostics.validate": ["recipe","address","interface","count","timeout","max_bytes","vdom"],
-        "diagnostics.authorize": ["auth","recipe","address","interface","vdom"],
-        "diagnostics.run": ["shell","recipe","address","interface","count","timeout","vdom"]}) and _diagnostic_calls_ordered(adc[0],{
-        "diagnostics.adc_validate": ["recipe","address","interface","count","timeout","max_bytes","vdom","health_check"],
-        "diagnostics.adc_authorize": ["auth","recipe","address","health_check"],
-        "diagnostics.adc_run": ["shell","recipe","address","timeout","count","health_check"]})
-
-
-def _diagnostic_calls_ordered(function: ast.FunctionDef, expected: dict) -> bool:
-    found={}
-    for call in (n for n in ast.walk(function) if isinstance(n,ast.Call)):
-        if isinstance(call.func,ast.Attribute) and isinstance(call.func.value,ast.Name):
-            name=call.func.value.id+"."+call.func.attr
-            if name in expected:
-                if name in found or [getattr(arg,"id",None) for arg in call.args]!=expected[name]:
-                    return False
-                if name == "diagnostics.authorize" and not any(
-                        keyword.arg == "destination_port" and getattr(keyword.value, "id", None) == "destination_port"
-                        for keyword in call.keywords):
-                    return False
-                found[name]=call.lineno
-    return set(found)==set(expected) and list(found[name] for name in expected)==sorted(found.values())
+    handed=[n for n in ast.walk(function) if isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute)
+            and n.func.attr=="plugin_call" and n.args and isinstance(n.args[0],ast.Constant)
+            and n.args[0].value=="diagnostic_reads.fortios_diagnostics"]
+    return len(handed)==1
 
 
 def _catalog_code_text(source: str, tree: ast.Module) -> str:
@@ -571,16 +576,20 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         if commands != reviewed:
             errors.append("phase-1 ZoneFlex catalogue differs from the reviewed get commands")
 
+    engine_path = source_root / "engine.py"
+    if engine_path in source_trees and not _schema_role_hands_over(source_trees[engine_path]):
+        errors.append("phase-1 schema_read of the role does not hand the snapshot read to the plugin")
+    schema_plugin = root.parent / "netops-core/src/netops_core/plugins/ft/read/schema_operation.py"
+    if not schema_plugin.is_file():
+        if engine_path in source_trees:
+            errors.append("phase-1 schema snapshot plugin is missing")
+    elif not _schema_snapshot_allowed(ast.parse(schema_plugin.read_text(encoding="utf-8"))):
+        errors.append("phase-1 schema snapshot read of the plugin lost its identity, selector or redaction controls")
+
     for source_path in source_paths:
         relative = source_path.relative_to(root).as_posix()
         source_text = source_texts[source_path]
         catalog_text = catalog_texts[source_path]
-        if relative == "src/netops_helper/engine.py" and _schema_snapshot_allowed(source_trees[source_path]):
-            function=next(n for n in source_trees[source_path].body if isinstance(n,ast.FunctionDef) and n.name=="schema_read")
-            lines=catalog_text.splitlines(keepends=True)
-            bounded="".join(lines[function.lineno-1:function.end_lineno])
-            if bounded.count("show full-configuration")==1 and catalog_text.count("show full-configuration")==1:
-                catalog_text=catalog_text.replace("show full-configuration","[bounded schema snapshot]",1)
         if relative == "src/netops_helper/fortios_diagnostics.py" and _diagnostic_vdom_allowed(source_trees[source_path]):
             interface_token='show full-configuration system interface "'
             if catalog_text.count("show full-configuration")==1:

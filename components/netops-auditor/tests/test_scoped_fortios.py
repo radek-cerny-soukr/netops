@@ -2,8 +2,10 @@ import hashlib
 import json
 import pytest
 from netops_core import fortios,schema
-from netops_auditor import checks_fortios,management,scoped_fortios
-from netops_auditor.engine import CheckError,NOT_EVALUATED
+from netops_auditor import management
+from netops_core.plugins.ft.audit import scoped_fortios
+from netops_core.api import CheckError
+from netops_auditor.engine import NOT_EVALUATED, rule_engine
 
 def library(default="root"):
  nodes={path:{"kind":"table","scope":"vdom","available":True,"attrs":{}} for path in set(scoped_fortios.PRIMARY_PATHS.values())}
@@ -83,7 +85,7 @@ def test_views_filter_interfaces_and_preserve_source_tree():
  assert not any(unknown.values())
 
 def test_actual_policy_references_do_not_resolve_interfaces_from_another_vdom():
- hits,states=scoped_fortios.run(library(),fortios.parse(TEXT),"tenant","device")
+ hits,states=scoped_fortios.run(library(),fortios.parse(TEXT),"tenant","device",engine=rule_engine())
  references=[hit for hit in hits if hit.rule_id=="fortios.ref.dangling"]
  assert len(references)==1
  assert json.loads(references[0].object_key)[0]=="root"
@@ -93,14 +95,14 @@ def test_actual_policy_references_do_not_resolve_interfaces_from_another_vdom():
 
 def test_unknown_interface_owner_does_not_produce_false_dangling_findings():
  text=TEXT.replace("   set vdom VD1\n","")
- hits,states=scoped_fortios.run(library(None),fortios.parse(text),"tenant","device")
+ hits,states=scoped_fortios.run(library(None),fortios.parse(text),"tenant","device",engine=rule_engine())
  assert not any(hit.rule_id=="fortios.ref.dangling" for hit in hits)
  assert states['["root","fortios.ref.dangling"]'][0]==NOT_EVALUATED
  assert states['["VD1","fortios.ref.dangling"]'][0]==NOT_EVALUATED
 
 def test_identical_keys_in_vdoms_have_distinct_fingerprints():
  text=TEXT.replace("set srcintf other-port","set srcintf missing")
- hits,_=scoped_fortios.run(library(),fortios.parse(text),"tenant","device")
+ hits,_=scoped_fortios.run(library(),fortios.parse(text),"tenant","device",engine=rule_engine())
  references=[hit for hit in hits if hit.rule_id=="fortios.ref.dangling"]
  assert len(references)==2 and len({hit.fingerprint() for hit in references})==2
 
@@ -111,7 +113,7 @@ def test_identical_keys_in_vdoms_have_distinct_fingerprints():
  "config global\nend\nconfig vdom\n"+"".join(" edit v"+str(i)+"\n next\n" for i in range(65))+"end\n",
 ])
 def test_missing_or_mixed_snapshots_are_refused(text):
- with pytest.raises(CheckError):scoped_fortios.run(library(),fortios.parse(text),"tenant","device")
+ with pytest.raises(CheckError):scoped_fortios.run(library(),fortios.parse(text),"tenant","device",engine=rule_engine())
 
 def test_global_node_cannot_override_vdom_node():
  text=TEXT.replace(" edit root\n"," edit root\n  config system global\n  end\n",1)
@@ -162,7 +164,7 @@ def run_catalog_cli(tmp_path,capsys):
  return code,capsys.readouterr()
 
 def test_cli_catalog_coverage_at_the_reader_limit_is_written_and_read(tmp_path,capsys,monkeypatch):
- from netops_auditor import schema_reports
+ from netops_core.plugins.ft.audit import schema_reports
  _,first=run_catalog_cli(tmp_path,capsys)
  report=json.loads(first.out);size=len(report["catalog_coverage"])
  monkeypatch.setattr(schema_reports,"MAX_CATALOG_COVERAGE",size)
@@ -173,7 +175,7 @@ def test_cli_catalog_coverage_at_the_reader_limit_is_written_and_read(tmp_path,c
  assert schema_reports.read(manifest,"tenant","device","catalog")["total"]==size
 
 def test_cli_catalog_coverage_above_the_reader_limit_makes_no_report(tmp_path,capsys,monkeypatch):
- from netops_auditor import schema_reports
+ from netops_core.plugins.ft.audit import schema_reports
  _,first=run_catalog_cli(tmp_path,capsys)
  size=len(json.loads(first.out)["catalog_coverage"])
  monkeypatch.setattr(schema_reports,"MAX_CATALOG_COVERAGE",size-1)

@@ -39,6 +39,7 @@ EXPECTED = {
     "ipv6_interface_addresses": ("diagnose ipv6 address list", (), True),
     "lldp_details": ("diagnose lldp rx neighbor details", (), True),
     "local_transceivers": ("get system interface transceiver", (), True),
+    "extender_list": ("show extension-controller extender", (), False),
     "extender_modem_status": ("get extender modem-status {serial} {modem}", (
         ("modem", "literal", "fortios_extender_modem"), ("serial", "literal", "fortios_extender_serial")), False),
     "extender_firmware": ("get extender sys-info {serial}", (("serial", "literal", "fortios_extender_serial"),), False),
@@ -381,7 +382,7 @@ def test_commands_are_narrow_read_only_cli() -> None:
             continue
         assert command.startswith(("get ", "diagnose ")) or command in {
             "show switch-controller managed-switch {managed_switch}", "show system interface",
-            "show system virtual-switch", "show system dhcp server"}
+            "show system virtual-switch", "show system dhcp server", "show extension-controller extender"}
         assert CONTROL_OR_SHELL.search(command) is None
         assert "\\" not in command
         lowered = command.lower()
@@ -414,6 +415,7 @@ def test_state_views_do_not_authorize_nearby_mutations() -> None:
         "diagnose switch-controller switch-info dhcp-snooping database S124FPTF23000001 clear",
         "execute ping-options view-settings extra", "diagnose debug info;diagnose debug enable",
         "show system dhcp server 1", "show full-configuration system dhcp server",
+        "show extension-controller extender 1", "config extension-controller extender",
         "config system dhcp server", "execute dhcp lease-clear 192.0.2.10",
     ):
         try:

@@ -3,6 +3,7 @@ import hashlib
 import re
 import time
 
+from netops_core.platforms import device_identity
 from netops_core import firmware_warnings
 from netops_core import fabric_engine, fabric_engine_ssh, hostkey, ssh
 from netops_core.session import SessionError
@@ -11,7 +12,7 @@ from . import l1_fabric_engine, platforms
 from .management import FABRIC_ENGINE_ROLES
 from .collect import (
     CHANNEL_SSH, EMPTY_SHA256, OUTCOME_FAILED, OUTCOME_OK, PLATFORM_FABRIC_ENGINE,
-    CollectError, Snapshot, _auxiliary_visibility, _finished, _moment, _ssh_failure, _ssh_source,
+    CollectError, Snapshot, _auxiliary_visibility, finished as _finished, moment as _moment, ssh_failure as _ssh_failure, ssh_source as _ssh_source,
 )
 
 RUNNING = "show running-config | no-more"
@@ -46,6 +47,7 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
     deadline = time.monotonic() + timeout
     phase = "login"
     settled = None
+    observed = None  # the identity of the software read; a snapshot before that read has none
     started = _moment(clock)
 
     def event(command, began, data, reason):
@@ -89,7 +91,7 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
 
     def snapshot(text, read_event=None, tree=None, reason=""):
         nonlocal phase, started, settled
-        metadata = platforms.SnapshotMetadata(inventory_platform, sections, auxiliary,
+        metadata = platforms.SnapshotMetadata(inventory_platform, sections, auxiliary, identity=observed,
                                               complete=tree is not None, integrity_reason=reason, tree=tree)
         digest = read_event.response_sha256 if read_event else EMPTY_SHA256
         size = read_event.response_bytes if read_event else 0
@@ -115,6 +117,7 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
                                    events[-1], events)
             software, _, _ = request(fabric_engine.SOFTWARE, "software")
             identity = fabric_engine.identity(description, software) or identity
+            observed = device_identity(fabric_engine.PLATFORM, identity.version, identity.model, build=identity.build)
             firmware_warnings.observe_fabric_engine(device, identity)
             auxiliary["identity"] = {
                 "model": identity.model, "version": identity.version,

@@ -4,10 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_fortios
 from netops_auditor import cli
 from netops_auditor import query
-from netops_auditor.engine import registered_checks, CATALOG_DIR, load_catalog, run
+from netops_auditor.engine import registered_checks, rule_engine, load_catalog, run
 from netops_auditor.l1_fortios import parse
 from netops_auditor.store import Store
 
@@ -258,7 +257,8 @@ def test_gate_every_rule_carries_a_positive_and_a_negative_fixture(rule_id):
 def test_gate_no_fixture_folder_without_a_rule():
     present = sorted(item.name for item in RULE_FIXTURES.iterdir() if item.is_dir())
     catalogued = []
-    for path in sorted((CATALOG_DIR).glob("*.json")):
+    for catalog in rule_engine().catalogs.values():
+        path = catalog.path
         document = json.loads(path.read_text(encoding="utf-8"))
         catalogued.extend(item["id"] for item in document["rules"])
     assert present == sorted(catalogued)

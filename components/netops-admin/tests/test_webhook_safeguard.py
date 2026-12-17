@@ -12,7 +12,8 @@ from test_access import Shell, device_access
 from test_firewall_policy import apply_approved
 from test_execute import make_runtime, request, steps
 
-from netops_admin import access, audit_gate, enrollment, engine, exec_fortios, execute, fortios, profiles, readiness
+from netops_admin import access, audit_gate, enrollment, engine, execute, fortios, plugin_host, profiles, readiness
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 
 BASE = {"srcintf": ["port1"], "dstintf": ["port2"], "srcaddr": ["all"], "dstaddr": ["srv-web"],
@@ -469,7 +470,7 @@ def test_firing_not_proven_reports_an_unproven_revocation(tmp_path, monkeypatch)
     device = FakeFortiOSWebhook()
     device.webhook_broken = True
     check_failure_after_change(device)
-    monkeypatch.setattr(fortios, "webhook_absent", lambda *args, **kwargs: False)
+    monkeypatch.setattr(plugin_host.native("admin.fortios"), "webhook_absent", lambda *args, **kwargs: False)
     record = apply_approved(runtime(tmp_path, device), "lab", policy())
     assert record["result"] == "unknown"
     assert "safeguard_token_revoke_unverified" in steps(record)
@@ -630,7 +631,7 @@ def test_the_password_answer_ends_at_the_prompt_of_the_line_that_asked(command, 
 
 
 def test_schema_prechecks_stay_cli_script():
-    from netops_admin import exec_schema_fortios
+    from netops_admin.fortinet_execution import exec_schema_fortios
     device = FakeFortiOSWebhook()
     snapshot = device.snapshot()
     plan = {"firmware": "8.0.2 build0251", "table": "firewall policy", "op": "create", "key": "9001", "inverse": []}

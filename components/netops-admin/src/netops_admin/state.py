@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+from netops_admin import plugin_host
 from netops_admin.config import DEVICE_NAME
 from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable
 from netops_admin.jsontext import parse
@@ -40,6 +41,8 @@ OPERATION_NUMBERS = ("created_at_epoch", "finished_at_epoch", "budget_at_epoch",
 OPERATION_LISTS = ("differences", "postcheck_differences", "final_check_differences", "reason_details")
 SAFE_TEXT = re.compile(r"^[\x20-\x7e]{0,200}$")
 MAX_STATE_BYTES = 16 * 1024 * 1024
+
+_ft = plugin_host.exports("state")
 PREVIEW_KINDS = ("undo", "unblock", "save", "fortiadc-enc", "poe-cycle", "fortios-maintenance", "fabric-engine-pair",
                  "fortios-restore")
 PREVIEW_FIELDS = ("device", "kind", "subject", "sha256", "generation")
@@ -263,7 +266,6 @@ def _write_atomic_bytes(path: Path, data: bytes) -> None:
     _fsync_directory(path.parent)
 
 
-
 @contextmanager
 def _atomic_lock(directory):
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -289,6 +291,7 @@ def _cleanup_temporaries(directory):
 def write_atomic(path: Path, document) -> None:
     with _atomic_lock(path.parent):
         _write_atomic(path, document)
+
 
 def read_json(path: Path):
     try:
@@ -855,7 +858,7 @@ class Store:
     def take_preview(self, device: str, kind: str, *, keep=None):
         path = self._preview_path(device, kind)
         with _atomic_lock(path.parent):
-            fields = (*PREVIEW_FIELDS[:-1], "encrypted_tag") if kind == "fortiadc-enc" else PREVIEW_FIELDS
+            fields = _ft.preview_fields(kind, PREVIEW_FIELDS) if kind in _ft.PREVIEW_KINDS else PREVIEW_FIELDS
             document = self._document(path, fields, lambda found: _number(found.get("issued_at")))
             if document is not None and (keep is None or not keep(document)):
                 self._removed(path)

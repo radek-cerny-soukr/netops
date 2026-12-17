@@ -15,9 +15,8 @@ import runpy
 
 import pytest
 
-from netops_admin import execute, fortios_redact
+from netops_admin import execute, fortios_redact, plugin_host
 from netops_admin.errors import Rejected
-from netops_helper import configuration
 from approved_apply import approved_apply, plan_hash
 from test_af2_fortios_redaction import HEADER, KEY, RedactingFortiOS, _keyed_runtime, _request, leaks
 
@@ -66,7 +65,7 @@ def test_a_plan_previewed_before_the_class_is_plan_changed_only_with_such_a_valu
     runtime = _keyed_runtime(tmp_path, device)
     with monkeypatch.context() as earlier:
         # The public text of a Helper and Admin without the class: the plan hashes the value in clear.
-        earlier.setattr(configuration, "_credential_attribute", lambda name, values: False)
+        earlier.setattr(plugin_host.host().configuration, "credential_attribute", lambda name, values: False)
         approved = plan_hash(runtime, "lab", _request())[0]
     if held:
         with pytest.raises(Rejected) as caught:

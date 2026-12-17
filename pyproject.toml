@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netops"
-version = "1.0.23"
+version = "1.0.24"
 description = "Isolated network operations through an audited HTTPS MCP endpoint"
 requires-python = ">=3.13"
 license = "MIT"
@@ -14,8 +14,17 @@ dependencies = ["fastmcp==4.2.4", "mcp==2.3.0", "httpx==0.28.1", "pysnmp==7.1.34
 [project.scripts]
 netops = "netops.launcher:main"
 
-[tool.setuptools]
-packages = ["netops", "netops_core", "netops_core.disclosure_strict", "netops_core.disclosure_strict.grammars", "netops_core.disclosure_strict.tables", "netops_helper", "netops_helper.overview", "netops_helper.query_catalog", "netops_helper.history", "netops_helper.backup", "netops_helper.topology", "netops_helper.clients", "netops_helper.secret_syntax", "netops_auditor", "netops_admin", "netops_admin.changeset"]
+[tool.setuptools.packages.find]
+where = ["src", "components/netops-core/src", "components/netops-helper/src", "components/netops-auditor/src", "components/netops-admin/src"]
+namespaces = false
+include = [
+    "netops", "netops_core", "netops_core.plugins", "netops_core.plugins.*",
+    "netops_core.config", "netops_core.disclosure", "netops_core.read",
+    "netops_core.disclosure_strict", "netops_core.disclosure_strict.grammars", "netops_core.disclosure_strict.tables",
+    "netops_helper", "netops_helper.overview", "netops_helper.query_catalog", "netops_helper.history",
+    "netops_helper.backup", "netops_helper.topology", "netops_helper.clients", "netops_helper.secret_syntax",
+    "netops_auditor", "netops_admin", "netops_admin.changeset",
+]
 
 [tool.setuptools.package-dir]
 netops = "src/netops"
@@ -25,6 +34,7 @@ netops_auditor = "components/netops-auditor/src/netops_auditor"
 netops_admin = "components/netops-admin/src/netops_admin"
 
 [tool.setuptools.package-data]
+"netops_core.plugins" = ["**/*"]
 netops = ["troubleshooting-by-symptom.md"]
 netops_helper = ["config-fortios-*.json", "config-fortiadc-*.json", "data/oui-ma-l-*.csv.gz", "data/oui-ma-l-*.provenance.json"]
 netops_auditor = ["catalog/*.json"]

@@ -3,8 +3,8 @@
 
 Two sources of the API:
 
-source (default)  static reading of the tool, prompt and server declarations of both trees without importing the
-                  product: every ``@mcp.tool`` of the Helper, Auditor and Admin servers (name, description, the
+source (default)  Compare trusted source trees. Read the tool, prompt and server declarations statically:
+                  every ``@mcp.tool`` of the Helper, Auditor and Admin servers (name, description, the
                   parameters with their annotations, defaults and the module-level types they use, the return type
                   and the decorator options), the Helper proxy's ``target_scope`` tool and the schema filter of the
                   Helper bridge, the Helper prompts (only while the gateway registers them), the registrations made
@@ -16,6 +16,9 @@ source (default)  static reading of the tool, prompt and server declarations of 
                   their registrar (SLOT_REGISTRARS) are not a registration change. A schema produced
                   by a dependency is not visible here. Reason codes of the product (including Auditor snapshot
                   integrity reasons) are listed for the text review.
+                  By default, run each tree's Helper catalogue in a separate interpreter and verify the full
+                  read_query_catalog response against the declaration. Use --no-check-catalog for a static
+                  comparison of untrusted or incomplete trees. Source snapshots omit the catalogue.
 captures          two complete verify_state MCP captures (``initialize`` with capabilities, ``tools/list`` without
                   a continuation cursor and, when the server offers prompts, ``prompts/list``). Pass both files to
                   ``--captures BEFORE AFTER`` to compare the exact served definitions, capabilities and instructions.
@@ -30,24 +33,32 @@ FAIL; changed reason codes are listed for the text review (INFO). Until the free
 import argparse
 import ast
 import hashlib
+import io
 import json
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-from git_tree import Tree, git, previous_version, release_tags  # noqa: E402
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from git_tree import Tree, git, previous_version, release_tags, version_key  # noqa: E402
 
 SERVERS = (("helper", "components/netops-helper/src/netops_helper/server.py"),
            ("auditor", "components/netops-auditor/src/netops_auditor/mcp_server.py"),
            ("admin", "components/netops-admin/src/netops_admin/mcp_server.py"))
 PROXY = "components/netops-helper/src/netops_helper/proxy.py"
+HELPER = "components/netops-helper/src/netops_helper"
+CORE = "components/netops-core/src/netops_core"
+CATALOG = "read_query_catalog"
 WORKER = "src/netops/worker.py"
 PROMPTS = "src/netops/prompts.py"
 GATEWAY = "src/netops/gateway.py"
 LOCK = "requirements.lock"
-SNAPSHOT_SCHEMA = "netops-api-source/2"
+SNAPSHOT_SCHEMA = "netops-api-source/3"
 PROMPT_PREFIX = "prompt:"
 REASON_PREFIX = "reason:"
 REGISTRATION_PREFIX = "mcp:registration:"
@@ -176,12 +187,56 @@ def _slot_implemented(path, read_text):
     return True
 
 
+def _helper_constants(module, read_text):
+    """Compare Helper annotations and defaults across the move from registry to Core tools.
+
+    Substitute the source expressions, never execute them. Resolve names in assignment order
+    because SINCE_PATTERN builds on its previous value and two other patterns.
+    """
+    class Constants(ast.NodeTransformer):
+        def __init__(self):
+            self.values = {}
+
+        def visit_Name(self, node):
+            return self.values.get(node.id, node)
+
+        def load(self, path):
+            for node in ast.parse(read_text(path) or "").body:
+                if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                    name = getattr(node.targets[0], "id", "")
+                    if name.isupper():
+                        self.values[name] = self.visit(node.value)
+
+    class Substitute(ast.NodeTransformer):
+        def visit_Attribute(self, node):
+            if isinstance(node.value, ast.Name) and node.value.id in sources:
+                return sources[node.value.id].values.get(node.attr, node)
+            return node
+
+    sources = {}
+    for node in module.body:
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        for alias in node.names:
+            name = alias.asname or alias.name
+            if node.level == 1 and node.module is None and alias.name == "registry":
+                sources[name] = Constants()
+                sources[name].load(HELPER + "/registry.py")
+            elif node.module == "netops_core" and alias.name == "tools":
+                sources[name] = Constants()
+                sources[name].load(CORE + "/config/__init__.py")
+                sources[name].load(CORE + "/tools.py")
+    Substitute().visit(module)
+
+
 def server_tools(role, source, read_text=None):
     """Read @mcp.tool declarations and each implemented slot in SLOT_TOOLS.
 
     A slot maps a package's ENTRY_POINTS source path to a tuple of (tool name, function, description constant).
     An implemented slot can replace an existing tool under the same name."""
     module = ast.parse(source)
+    if role == "helper" and read_text is not None:
+        _helper_constants(module, read_text)
     assignments = _assignments(module)
     tools, functions = {}, {}
     for node in module.body:
@@ -320,6 +375,16 @@ def _function(module, name, cls=None):
     return None
 
 
+def api_version(tree):
+    """Before the freeze, the first changelog section can be ahead of the package version."""
+    version = tree.version()
+    heading = re.search(r"(?m)^## (.+)$", tree.text("CHANGELOG.md") or "")
+    pending = heading and re.fullmatch(r"(\d+\.\d+\.\d+) - TODO\(release-date\)", heading[1])
+    if pending and version and version_key(pending[1]) > version_key(version):
+        return pending[1]
+    return version
+
+
 def snapshot(tree):
     api = {}
     for role, path in SERVERS:
@@ -367,7 +432,7 @@ def snapshot(tree):
     lock = tree.text(LOCK) or ""
     pins = {name: (re.search(r"(?m)^%s==([^\s\\]+)" % re.escape(name), lock) or [None, None])[1] for name in PINS}
     api[CAPABILITIES] = {"source": "dependencies", "pins": pins}
-    return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
+    return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": api_version(tree),
             "api": dict(sorted(api.items()))}
 
 
@@ -400,13 +465,70 @@ def compare(before, after):
     return changes
 
 
+def catalog_snapshot(tree):
+    """Unpaged public fields and the server's canonical digest, in a fresh interpreter per trusted tree."""
+    probe = """
+import json, sys
+sys.path[:0] = ["src", "components/netops-core/src", "components/netops-helper/src"]
+from netops_helper.read_policy import public_query_catalog, public_query_metadata
+print(json.dumps([public_query_catalog(), public_query_metadata()], sort_keys=True, separators=(",", ":")))
+"""
+    with tempfile.TemporaryDirectory() as directory:
+        root = tree.root
+        if tree.ref is not None:
+            data = git(root, "archive", tree.commit, "--", "src/netops", CORE, HELPER, binary=True)
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                archive.extractall(directory, filter="data")
+            root = directory
+        result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", probe], cwd=root,
+                                capture_output=True, timeout=120)
+        if result.returncode:
+            raise ValueError(f"{tree.label}: Helper catalogue unavailable: " +
+                             (result.stderr.decode(errors="replace").splitlines() or ["no output"])[-1])
+        payload = result.stdout.strip()
+        queries, metadata = json.loads(payload)
+        return {"queries": queries, "query_metadata": metadata, "total": sum(map(len, queries.values())),
+                "catalog_sha256": hashlib.sha256(payload).hexdigest()}
+
+
+def catalog_change(before, after, declared):
+    """Match both directions of the response diff, including the reviewed hashes and scalar values."""
+    from acceptance.verify_state import expectation_ok, pointer_diff, valid_expectation, value_at
+
+    entries = (declared or {}).get((CATALOG, "response"), ())
+    parts, rows = [], []
+    diff = pointer_diff(before, after)
+    for field in ("added_keys", "changed_keys", "removed_keys"):
+        pointers = diff.get(field, ())
+        action = field.removesuffix("_keys")
+        expected = {}
+        for item in entries:
+            kind = list if field == "removed_keys" else dict
+            values = item.get(field, kind())
+            if not isinstance(values, kind) or not all(isinstance(p, str) for p in values):
+                raise ValueError(f"invalid {CATALOG} {field}")
+            for pointer in values:
+                if pointer in expected:
+                    raise ValueError(f"duplicate {CATALOG} {field} {pointer}")
+                expected[pointer] = None if kind is list else values[pointer]
+        for pointer in pointers:
+            parts.append(f"{action} {pointer}")
+            if pointer not in expected:
+                rows.append(("FAIL", f"{CATALOG} {action} {pointer} is not declared"))
+            elif field != "removed_keys" and not (
+                    valid_expectation(expected[pointer]) and expectation_ok(expected[pointer], value_at(after, pointer))):
+                rows.append(("FAIL", f"{CATALOG} value differs from declaration at {pointer}"))
+        for pointer in sorted(expected.keys() - set(pointers)):
+            rows.append(("FAIL", f"{CATALOG} has no declared {action} change at {pointer}"))
+    return {"object": CATALOG, "kind": "response", "parts": parts}, rows
+
+
 def capture_snapshot(path):
     """API objects of a complete verify_state MCP capture with their exact definitions.
 
     Complete means: initialize with capabilities, tools/list with a tools list and, when the capabilities offer
     prompts, prompts/list with a prompts list. A continuation cursor makes tools/list incomplete."""
-    sys.path.insert(0, str(HERE / "acceptance"))
-    from verify_state import tool_definitions
+    from acceptance.verify_state import tool_definitions
     capture = json.loads(Path(path).read_text(encoding="utf-8"))
     calls = capture.get("calls") if isinstance(capture, dict) else None
     result = lambda method: (((calls or {}).get(method) or {}).get("reply") or {}).get("result")
@@ -429,8 +551,7 @@ def capture_snapshot(path):
 
 
 def compare_captures(before, after):
-    sys.path.insert(0, str(HERE / "acceptance"))
-    from verify_state import pointer_diff
+    from acceptance.verify_state import pointer_diff
     changes = []
     old, new = before["api"], after["api"]
     for name in sorted(set(old) | set(new)):
@@ -467,10 +588,15 @@ def mentions(name, docs, notes):
 
 
 def declaration(tree, path, old_version, new_version, *, source=True):
+    path, entries, _ = read_declaration(tree, path, old_version, new_version, source=source)
+    return path, entries
+
+
+def read_declaration(tree, path, old_version, new_version, *, source):
     path = path or "release/acceptance/api-changes-%s-%s.json" % (old_version, new_version)
     text = tree.text(path) if not Path(path).is_absolute() else Path(path).read_text(encoding="utf-8")
     if text is None:
-        return path, None
+        return path, None, None
     document = json.loads(text)
     if not isinstance(document, dict) or not isinstance(document.get("changes"), list):
         raise ValueError("%s is not an API change declaration" % path)
@@ -492,7 +618,7 @@ def declaration(tree, path, old_version, new_version, *, source=True):
         for role, reason in registrations.items():
             name = REGISTRATION_PREFIX + role
             entries[name, "definition"] = [{"tool": name, "kind": "definition", "reason": reason}]
-    return path, entries
+    return path, entries, document
 
 
 def check_declaration(changes, declared, path, captures=False):
@@ -564,21 +690,54 @@ def _declaration_rows(changes, declared, path, captures):
     return rows
 
 
+def candidate_declaration_rows(tree, path, document, declared, from_version, to_version):
+    """Check the release pair and the public record of intentional API changes."""
+    if not from_version:
+        return [("FAIL", "API comparison requires the preceding release for " + to_version)]
+    if declared is None:
+        return [("FAIL", "missing API change declaration " + path)]
+    canonical = f"release/acceptance/api-changes-{from_version}-{to_version}.json"
+    if path != canonical and document != json.loads(tree.text(canonical) or "null"):
+        return [("FAIL", "API declaration differs from " + canonical)]
+    if document.get("from") != from_version or document.get("to") != to_version:
+        return [("FAIL", f"expected API declaration for {from_version} -> {to_version} in {path}")]
+    sections = re.split(r"(?m)^## +", tree.text("CHANGELOG.md") or "")
+    current = [section for section in sections[1:] if section.startswith(to_version + " - ")]
+    rows = []
+    names = {name for name, _ in declared}
+    for entry in declared.get((CATALOG, "response"), ()):
+        for pointer in entry.get("added_keys", {}):
+            if re.fullmatch(r"/queries/[^/]+/[^/]+", pointer):
+                names.add(pointer.rsplit("/", 1)[1])
+    for name in sorted(names, key=str):
+        if not isinstance(name, str) or not name.strip():
+            return [("FAIL", "missing API object name in " + path)]
+        label = name.removeprefix(PROMPT_PREFIX)
+        if len(current) != 1 or not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(label), current[0]):
+            rows.append(("FAIL", "%s is missing from CHANGELOG.md for %s" % (name, to_version)))
+    return rows
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default=str(HERE.parent), help="Git repository")
     parser.add_argument("--from-ref", help="previous release (default: tag of the previous version)")
     parser.add_argument("--to-ref", help="default: the working tree")
     parser.add_argument("--from-snapshot", help="API snapshot written by --write-snapshot")
+    parser.add_argument("--check-catalog", action=argparse.BooleanOptionalAction,
+                        help="execute and compare both Helper catalogues (default for two trusted source trees)")
     parser.add_argument("--captures", nargs=2, metavar=("BEFORE", "AFTER"), help="verify_state MCP captures")
     parser.add_argument("--declaration", help="default: release/acceptance/api-changes-<from>-<to>.json of the tree")
     parser.add_argument("--output", help="write the JSON result")
     parser.add_argument("--write-snapshot", help="also write the API snapshot of the target tree")
     parser.add_argument("--enforce", action="store_true", help="blocking mode from the freeze: rc 1 on FAIL")
     args = parser.parse_args(argv)
+    source_pair = not (args.captures or args.from_snapshot)
+    if args.check_catalog and not source_pair:
+        parser.error("--check-catalog requires two source trees")
     try:
         tree = Tree(args.root, args.to_ref)
-        to_version = tree.version()
+        to_version = api_version(tree)
         if args.captures:
             before, after = (capture_snapshot(path) for path in args.captures)
             changes = compare_captures(before, after)
@@ -586,26 +745,42 @@ def main(argv=None):
         else:
             if args.from_snapshot:
                 before = json.loads(Path(args.from_snapshot).read_text(encoding="utf-8"))
-                if before.get("schema") != SNAPSHOT_SCHEMA:
-                    raise ValueError("%s is not a %s snapshot" % (args.from_snapshot, SNAPSHOT_SCHEMA))
+                if not isinstance(before, dict) or before.get("schema") != SNAPSHOT_SCHEMA:
+                    raise ValueError(f"{args.from_snapshot}: expected {SNAPSHOT_SCHEMA}. Regenerate the snapshot "
+                                     "with this version of api_compare.py --to-ref <original-ref> "
+                                     "--write-snapshot <file>")
             else:
                 ref = args.from_ref or release_tags(args.root).get(previous_version(args.root, to_version) or "")
                 if ref is None:
                     raise ValueError("no previous release tag; give --from-ref")
-                before = snapshot(Tree(args.root, ref))
+                previous = Tree(args.root, ref)
+                before = snapshot(previous)
             after = snapshot(tree)
             changes = compare(before, after)
             from_version = before.get("version")
             if args.write_snapshot:
                 Path(args.write_snapshot).write_text(json.dumps(after, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        path, declared, document = read_declaration(tree, args.declaration, from_version, to_version,
+                                                    source=not args.captures)
+        rows = []
+        if source_pair and args.check_catalog is not False:
+            old, new = catalog_snapshot(previous), catalog_snapshot(tree)
+            change, rows = catalog_change(old, new, declared)
+            if change["parts"]:
+                changes.append(change)
+            print(f"api_compare: {CATALOG} {old['total']} -> {new['total']} sha256={new['catalog_sha256']}")
+        elif source_pair or (CATALOG, "response") in (declared or {}):
+            rows.append(("WARN", f"{CATALOG} response not checked. Compare two trusted source trees "
+                         "without --no-check-catalog to verify it."))
         docs = documentation(tree)
         notes_path = "release/notes-%s.md" % to_version
         notes = {notes_path: (tree.text(notes_path) or "").splitlines()} if tree.text(notes_path) else {}
         for change in changes:
             change["documentation"] = mentions(change["object"], docs, notes)
-        path, declared = declaration(tree, args.declaration, from_version, to_version, source=not args.captures)
-        rows = check_declaration(changes, declared, path, captures=bool(args.captures))
-    except (OSError, ValueError, SyntaxError, KeyError) as error:
+        rows += check_declaration(changes, declared, path, captures=bool(args.captures))
+        if to_version and version_key(to_version) >= (1, 0, 24):
+            rows += candidate_declaration_rows(tree, path, document, declared, from_version, to_version)
+    except (OSError, ValueError, SyntaxError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         print("api_compare=ERROR %s: %s" % (type(error).__name__, error))
         return 2
     for change in changes:

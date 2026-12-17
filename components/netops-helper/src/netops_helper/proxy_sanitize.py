@@ -15,15 +15,10 @@ from netops_core.secret_classes import JUNOS_SNMP_BLOCK, SNMP_HOST_START, SNMP_L
 from .sanitize import edits, sub, replace, loads, dumps
 from .sanitize import _wtp_128_length_password_capability, redact_snmp_credentials, _replace_credential, _SNMP_PREFIX
 from .sanitize import _LINE_CREDENTIAL, _SECRET_WORD_TYPE, _replace_forti_enc, _replace_value, SHADOW_HASH
-from .sanitize import _URL_TOKEN_PREFIX, _URL_TOKEN_VALUE
+from .sanitize import _URL_TOKEN_PREFIX, _URL_TOKEN_VALUE, PRIVATE_PEM  # PRIVATE_PEM: the rule of the Core
 
 
 FORTI_ENC = re.compile(r"\bENC\s+[^\s\\]+")
-PRIVATE_PEM = re.compile(
-    r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?"
-    r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|\Z)",
-    re.DOTALL,
-)
 _CISCO_SECRET_SUFFIX = r"(?:enable\s+)?(?:secret|password)(?:\s+\d+)?\s+)\S+"
 CISCO_SECRET = re.compile(r"(?im)^([^\S\n]*" + _CISCO_SECRET_SUFFIX)
 _CISCO_SECRET_AFTER_CR = re.compile(r"(?i)(?<=\r)([^\S\r\n]*" + _CISCO_SECRET_SUFFIX)

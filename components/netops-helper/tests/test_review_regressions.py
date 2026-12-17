@@ -17,6 +17,7 @@ import tracemalloc
 
 import pytest
 
+from netops_core import config_compare
 from netops_helper import config_exos, configuration
 from netops_helper.config_buffers import ChangedRecords, ContentBuilder, HiddenRecords
 from netops_helper.configuration import ConfigurationRefusedError
@@ -26,6 +27,12 @@ from test_config_diff_ios_family import env  # noqa: F401  (pytest fixture, para
 from test_live_scenarios_178 import DEVICE_REFUSED, EXOS_REFUSAL, _content, _diff_text, _error, _lines, _read, _text
 
 A_ID, B_ID = 'cfg_' + 'a' * 32, 'cfg_' + 'b' * 32
+
+
+def _edit_script(a, b, charged, head=0, tail=0):
+    """The Core edit script (`netops_core.config_compare`) charged to this role's memory budget."""
+    return config_compare.edit_script(a, b, charged, head, tail, budget=lambda staged=0: configuration._budget(staged))
+
 
 
 @pytest.fixture(autouse=True)
@@ -75,13 +82,13 @@ def test_pure_insertion_or_deletion_at_the_bound_is_listed():
 def test_edit_script_checks_the_bound_before_the_empty_side_shortcut():
     from array import array
     a, b = array('i', [7]), array('i', [7] + [1] * 3001 + [9])
-    with pytest.raises(configuration.DiffLimitExceeded):
-        configuration._edit_script(a, b, [0])
+    with pytest.raises(config_compare.DiffLimitExceeded):
+        _edit_script(a, b, [0])
     # With offsets: the compared ranges are a[1:1] (empty) and b[1:3002] (3001 lines).
     tail = array('i', [7, 9])
-    with pytest.raises(configuration.DiffLimitExceeded):
-        configuration._edit_script(tail, b, [0], 1, 1)
-    assert configuration._edit_script(tail, array('i', [7, 1, 1, 9]), [0], 1, 1) == [(range(0), range(2))]
+    with pytest.raises(config_compare.DiffLimitExceeded):
+        _edit_script(tail, b, [0], 1, 1)
+    assert _edit_script(tail, array('i', [7, 1, 1, 9]), [0], 1, 1) == [(range(0), range(2))]
 
 
 def _snapshot(text, platform='cisco_ios'):
@@ -176,15 +183,15 @@ def test_budget_refusal_on_the_public_diff_path_has_the_machine_code(env, monkey
     base = family._capture(env)
     changed = family._capture(env, family._edit(spec['config'], *spec['visible']))
     retained = sum(s.memory_bytes for s in configuration._SNAPSHOTS.values())
-    original = configuration._line_ids
+    original = config_compare.line_ids
 
-    def tight(*args):
+    def tight(*args, **kwargs):
         # Inside the diff's configuration.capture() context, after the admit check of both snapshots (which
         # stages a redacted copy): leave 64 bytes above the stored snapshots, less than the line tables.
         configuration._ACTIVE_BUDGET = retained + 64      # capture() resets it to _BYTE_BUDGET on exit
-        return original(*args)
+        return original(*args, **kwargs)
 
-    monkeypatch.setattr(configuration, '_line_ids', tight)
+    monkeypatch.setattr(config_compare, 'line_ids', tight)
     result = family._diff(env, base, changed)
     data = result['structuredContent']
     assert result['isError'] is True and data['ok'] is False, result

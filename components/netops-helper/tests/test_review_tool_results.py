@@ -11,7 +11,7 @@ from conftest import _target
 from netops_helper import engine, endpoint_worker, locate, switch_pages, tables
 from netops_helper.audit import AuditPreflightError, AuditPostOperationError
 from netops_helper.proxy import Proxy, ToolArgumentsError
-from netops.results import tool_failed
+from netops_core.tools import tool_failed
 
 
 def tool_result(payload):

@@ -12,7 +12,7 @@ import pytest
 from conftest import _target
 import netops_helper.audit as audit
 import netops_helper.engine as engine
-from netops_helper import proxy as proxy_module
+from netops_helper import plugin_host, proxy as proxy_module
 from netops_helper import triage_health as t
 
 STATUS = "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n"
@@ -467,8 +467,9 @@ def test_engine_redacts_secrets_before_parsing(audit_log, monkeypatch):
         return 0, text
 
     monkeypatch.setattr(engine, "read_from_device", device)
-    original = t.ha_status
-    monkeypatch.setattr(t, "PARSERS", {**t.PARSERS, "ha_status": lambda text: seen.setdefault("text", text) and original(text)})
+    host = plugin_host.host().triage_health
+    original = host.ha_status
+    monkeypatch.setattr(host, "ha_status", lambda text: seen.setdefault("text", text) and original(text))
     target = _enrolled(*COMMANDS.values())
     engine.triage_health(target)
     assert target.secret not in seen["text"]
@@ -537,3 +538,20 @@ def test_not_running_text_inside_other_output_stays_unparsed(text):
 def test_measured_fortigate_80f_802_identity_proceeds_past_identity():
     result, _ = run(outputs(system_status="Version: FortiGate-80F v8.0.2,build0251,260928 (GA.F)\nVirtual domain configuration: disable\n", ha_status=HA_AP, ha_checksum=checksum(SUM_B)))
     assert result["identity"] == {"product": "FortiGate-80F", "version": "8.0.2", "build": "0251"}
+
+
+def test_physical_links_use_the_triage_status(monkeypatch):
+    from netops_core.platforms import device_identity
+
+    seen = []
+    host = plugin_host.host().triage_health
+    original = host.physical_interfaces
+
+    def parse(text, *, identity=None):
+        seen.append(identity)
+        return original(text, identity=identity)
+
+    monkeypatch.setattr(host, "physical_interfaces", parse)
+    result, calls = run(outputs())
+    assert seen == [device_identity("fortios", "7.6.8 build3744", "FortiGate-60F")]
+    assert calls.count("system_status") == 1 and result["ok"]

@@ -542,3 +542,18 @@ def test_exos_error_marks_count_only_at_the_start_of_a_line(text, complete):
 def test_appended_pager_requires_no_following_newline(prefix, mark, suffix):
     text = prefix + mark + suffix
     assert n.output_status(text) == ('ok' if '\n' in suffix else 'truncated')
+
+
+@pytest.mark.parametrize("profile", ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
+                                     "juniper_junos", "juniper_junos_els", "extreme_exos"])
+def test_scoped_identity_preserves_the_platform_of_the_verified_read(profile):
+    from netops_core import platforms
+
+    text = version(profile)
+    if profile == "extreme_exos":
+        text = (FIXTURES.parent / "real/exos/switch-engine_33.7.1.6-patch1-32/4220-version.out").read_text()
+    record = n.parse_identity(profile, text)
+    expected = "33.7.1.6-patch1-32" if profile == "extreme_exos" else record["os_version"]
+    with engine._scope_capture() as scope:
+        engine._check_identity(_target(profile, "version"), profile, lambda *_: (0, text))
+    assert scope["device_identity"] == platforms.device_identity(profile, expected, record["model"])

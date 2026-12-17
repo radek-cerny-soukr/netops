@@ -24,10 +24,8 @@ from fake_fortios_tables import FakeFortiOSTables, FakeFortiOSTablesWebhook, Tab
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime, request
 
-from netops_admin import fortios_tab_webfilter
-from netops_admin import (fortios_path_profiles, fortios_redact, access, engine, execute, fortios, fortios_tab_ipv6, fortios_tab_policy, fortios_tab_services,
-                          fortios_tab_snmp, fortios_tab_users, fortios_tab_vpn, fortios_tab_wifi,
-                          fortios_tables, profiles, readiness)
+from netops_admin import (access, engine, execute, fortios, fortios_redact, fortios_tab_ipv6, fortios_tab_policy,
+                          fortios_tab_services, fortios_tables, plugin_host, profiles, readiness)
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.fortios_tables import TableHooks
 from netops_admin.request import parse_request
@@ -121,14 +119,13 @@ def registered(monkeypatch):
             loaded[(parsed.platform, parsed.table)] = parsed
         for module in (profiles, execute, readiness):
             monkeypatch.setattr(module, "load_profiles", lambda: dict(loaded))
-        for name, module in (("fortios_tab_services", fortios_tab_services), ("fortios_tab_policy", fortios_tab_policy),
-                             ("fortios_tab_ipv6", fortios_tab_ipv6)):
-            monkeypatch.setattr(module, "TABLES", (tables or hooks())[name])
-        # the vault-backed secret modules (1.0.14), the SD-WAN tables and the URL filter entries (1.0.16) stay out of the test
-        # registry
-        for module in (fortios_tab_vpn, fortios_tab_wifi, fortios_tab_users, fortios_tab_snmp, fortios_path_profiles,
-                       fortios_tab_webfilter):
-            monkeypatch.setattr(module, "TABLES", {})
+        # The registry reads the plugin modules directly. Keep vault, SD-WAN and URL tables out of this fixture.
+        groups = tables or hooks()
+        for name, group in groups.items():
+            monkeypatch.setattr(plugin_host.native("admin." + name), "TABLES", group)
+        for name in ("fortios_tab_vpn", "fortios_tab_wifi", "fortios_tab_users", "fortios_tab_snmp",
+                     "fortios_path_profiles", "fortios_tab_webfilter"):
+            monkeypatch.setattr(plugin_host.native("admin." + name), "TABLES", {})
         fortios_tables.reset()
 
     shipped = profiles.load_profiles()
@@ -797,7 +794,7 @@ def test_a_refusal_after_the_administrator_password_reaches_the_client(registere
     the administrator password; a refusal of that line (refuse-line) must reach the client like any other refusal. The
     production DeviceAccess then reports the line as refused by the device with the answer of the device, sends no
     further line and leaves the device unchanged; a fixture that swallowed the answer let the write pass."""
-    from netops_admin import exec_fortios
+    from netops_admin.fortinet_execution import exec_fortios
     runtime = runtime_for(tmp_path, lab(webhook=True))
     (runtime.lab.directory / "refuse-line").write_text(refused)
     before = runtime.lab.device.snapshot()

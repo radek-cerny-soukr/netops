@@ -171,7 +171,9 @@ def exercise(step, run):
     started = time.monotonic()
     log = {"version": __version__}
     assert __debug__ and STATE == WORK / ("source" if step in ("source", "export") else "target")
-    assert __version__ == ("1.0.22" if STATE == SOURCE else "1.0.23")
+    source_version = os.environ["NETOPS_SOURCE_VERSION"]
+    target_version = os.environ["NETOPS_TARGET_VERSION"]
+    assert __version__ == (source_version if STATE == SOURCE else target_version)
     files.RUNTIME.mkdir(mode=0o711)
     case = EnvelopeTests()
     case.state = STATE
@@ -185,7 +187,7 @@ def exercise(step, run):
     if step != "source":
         case.original = base64.b64decode(KEY.read_bytes())
         header, case.payload = export_format.open_export(DATA.read_bytes(), case.original)
-        assert header["product_version"] == "1.0.22"
+        assert header["product_version"] == source_version
         log.update(export_bytes=DATA.stat().st_size, export_schema=header["schema"])
         if step == "import":
             log.update(receive(case))

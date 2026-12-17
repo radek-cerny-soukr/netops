@@ -1,0 +1,233 @@
+{
+  "0": {
+    "ok": true,
+    "target": "example",
+    "platform": "fortinet",
+    "query": "extender_firmware",
+    "transport": "exec",
+    "rc": 0,
+    "pagination_source": "fresh",
+    "firmware_support": {
+      "status": "tested",
+      "platform": "FortiOS",
+      "device_version": "8.0.3 build0253",
+      "model": "FortiGate-80F",
+      "tested_versions": [
+        "FortiGate-80F 8.0.3 build0253"
+      ],
+      "message": null
+    },
+    "total_bytes": 0,
+    "offset": 0,
+    "returned_bytes": 0,
+    "next_offset": null,
+    "complete": true,
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "untrusted_device_output": "",
+    "fortiextender_firmware": {
+      "serial": "FXE11F00000001",
+      "image": "FXTE11F-v8.0.1-build058",
+      "model_code": "E11F",
+      "version": "8.0.1",
+      "build": 58,
+      "hardware_version": "A",
+      "modem_firmware": "",
+      "mac": "",
+      "ip_address": "192.0.2.1",
+      "fields": {
+        "cpu_usage": "1",
+        "mem_usage": "2",
+        "ip_address": "192.0.2.1",
+        "netmask": "",
+        "ext_mac": "",
+        "gateway": "",
+        "sw_version": "FXTE11F-v8.0.1-build058",
+        "hw_version": "A",
+        "mdmfw_version": "",
+        "temperature": "30"
+      },
+      "identity_check": "model-matched"
+    },
+    "status": "ok"
+  },
+  "1": {
+    "ok": false,
+    "target": "example",
+    "platform": "fortinet",
+    "query": "extender_firmware",
+    "transport": "exec",
+    "rc": 0,
+    "pagination_source": "fresh",
+    "firmware_support": {
+      "status": "tested",
+      "platform": "FortiOS",
+      "device_version": "8.0.3 build0253",
+      "model": "FortiGate-80F",
+      "tested_versions": [
+        "FortiGate-80F 8.0.3 build0253"
+      ],
+      "message": null
+    },
+    "total_bytes": 0,
+    "offset": 0,
+    "returned_bytes": 0,
+    "next_offset": null,
+    "complete": false,
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "untrusted_device_output": "",
+    "fortiextender_firmware": {
+      "serial": "FXE11F00000001",
+      "image": "FXTE22F-v8.0.1-build058",
+      "model_code": "E22F",
+      "version": "8.0.1",
+      "build": 58,
+      "hardware_version": "A",
+      "modem_firmware": "",
+      "mac": "",
+      "ip_address": "192.0.2.1",
+      "fields": {
+        "cpu_usage": "1",
+        "mem_usage": "2",
+        "ip_address": "192.0.2.1",
+        "netmask": "",
+        "ext_mac": "",
+        "gateway": "",
+        "sw_version": "FXTE22F-v8.0.1-build058",
+        "hw_version": "A",
+        "mdmfw_version": "",
+        "temperature": "30"
+      },
+      "identity_check": "model-mismatch"
+    },
+    "error_code": "identity_mismatch",
+    "error": "The firmware image names another FortiExtender model than the serial number",
+    "status": "incomplete"
+  },
+  "2": {
+    "ok": false,
+    "target": "example",
+    "platform": "fortinet",
+    "query": "extender_firmware",
+    "transport": "exec",
+    "rc": 1,
+    "pagination_source": "fresh",
+    "firmware_support": {
+      "status": "tested",
+      "platform": "FortiOS",
+      "device_version": "8.0.3 build0253",
+      "model": "FortiGate-80F",
+      "tested_versions": [
+        "FortiGate-80F 8.0.3 build0253"
+      ],
+      "message": null
+    },
+    "total_bytes": 0,
+    "offset": 0,
+    "returned_bytes": 0,
+    "next_offset": null,
+    "complete": false,
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "untrusted_device_output": "",
+    "fortiextender_firmware": {
+      "serial": "FXE11F00000001",
+      "image": null,
+      "model_code": null,
+      "version": null,
+      "build": null,
+      "hardware_version": null,
+      "modem_firmware": null,
+      "mac": null,
+      "ip_address": null,
+      "fields": {},
+      "identity_check": null
+    },
+    "status": "incomplete",
+    "error_code": "device_cli_error",
+    "error": "The FortiExtender firmware query was refused: The FortiGate has no session with a FortiExtender of this serial number"
+  },
+  "3": {
+    "ok": true,
+    "target": "example",
+    "platform": "fortinet",
+    "query": "extender_modem_status",
+    "transport": "exec",
+    "rc": 0,
+    "pagination_source": "fresh",
+    "firmware_support": {
+      "status": "tested",
+      "platform": "FortiOS",
+      "device_version": "8.0.3 build0253",
+      "model": "FortiGate-80F",
+      "tested_versions": [
+        "5.4 (Fortinet CLI fixture, build unspecified)",
+        "FortiGate-80F 8.0.3 build0253"
+      ],
+      "message": null
+    },
+    "total_bytes": 0,
+    "offset": 0,
+    "returned_bytes": 0,
+    "next_offset": null,
+    "complete": false,
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "untrusted_device_output": "",
+    "fortiextender_modem": {
+      "modems": [
+        {
+          "physical_port": "1",
+          "usb_wan_mac": null,
+          "index": 1
+        }
+      ],
+      "identifiers_redacted": false
+    },
+    "status": "incomplete"
+  },
+  "20": {
+    "ok": true,
+    "target": "example",
+    "platform": "fortinet",
+    "query": "extender_modem_status",
+    "transport": "exec",
+    "rc": 0,
+    "pagination_source": "fresh",
+    "firmware_support": {
+      "status": "tested",
+      "platform": "FortiOS",
+      "device_version": "8.0.3 build0253",
+      "model": "FortiGate-80F",
+      "tested_versions": [
+        "5.4 (Fortinet CLI fixture, build unspecified)",
+        "FortiGate-80F 8.0.3 build0253"
+      ],
+      "message": null
+    },
+    "total_bytes": 0,
+    "offset": 0,
+    "returned_bytes": 0,
+    "next_offset": null,
+    "complete": true,
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "untrusted_device_output": "",
+    "fortiextender_modem": {
+      "modems": [
+        {
+          "physical_port": "1",
+          "connection_status": "connected",
+          "signal_strength": {
+            "value": -80,
+            "unit": "dBm"
+          },
+          "rssi": {
+            "value": -70,
+            "unit": null
+          },
+          "usb_wan_mac": null,
+          "index": 1
+        }
+      ],
+      "identifiers_redacted": false
+    },
+    "status": "ok"
+  }
+}

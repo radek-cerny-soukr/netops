@@ -13,7 +13,8 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from netops_auditor import cli, fortios_audit
+from netops_auditor import cli
+from netops_core.plugins.ft.audit import fortios_audit
 from test_channel_events_on_failure import (
     DEVICE, HOST, IDENTITY, LOGIN, TENANT, write_inventory, write_vault,
 )

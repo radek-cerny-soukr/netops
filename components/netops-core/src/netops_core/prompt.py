@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from . import platforms
+from . import platforms, transport_session
 
 MARKERS = "#$"
 PATTERN = r"^([^%s\n]+ [%s] )" % (MARKERS, MARKERS)
@@ -41,22 +41,6 @@ def prefix(platform):
 
 def cleaned(text, platform) -> str:
     pattern = prefix(platform)
-    if pattern is None or not text:
-        return text
-    found = pattern.match(text.split("\n", 1)[0])
-    if found is None:
-        return text
-    marker = found.group(1)
-    lines = text.split("\n")
-    ending = ""
-    if lines[-1] == "":
-        lines.pop()
-        ending = "\n"
-    lines[0] = lines[0][len(marker):]
-    bare = marker.rstrip()
-    while lines and (lines[-1].rstrip() == bare or (
-        pattern is PREFIXES[PLATFORM_RUCKUS_ZONEFLEX] and pattern.fullmatch(lines[-1].rstrip())
-    )):
-        lines.pop()
-        ending = "\n"
-    return "\n".join(lines) + (ending if lines else "")
+    return transport_session.cleaned(
+        text, pattern, match_trailing_prompt=pattern is PREFIXES[PLATFORM_RUCKUS_ZONEFLEX]
+    )

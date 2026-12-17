@@ -15,7 +15,8 @@ from approved_apply import preview_hash
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request, steps
 
-from netops_admin import exec_fortios, exec_schema_fortios, execute, fortios
+from netops_admin import execute, fortios
+from netops_admin.fortinet_execution import exec_fortios, exec_schema_fortios
 from netops_admin.errors import Rejected
 
 STATUS = (Path(__file__).parent / "fixtures" / "fortios_unobserved_firing" / "system-status.txt").read_text()

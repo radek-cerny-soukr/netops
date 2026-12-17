@@ -102,6 +102,9 @@ def test_failed_approval_keeps_previous_baseline(wire, baseline_state, monkeypat
         return write(path, *args, **kwargs)
 
     monkeypatch.setattr(netops.files, 'write_private', refuse)
+    # The baseline is written by the Core (config_baseline, which holds its own name of the function).
+    from netops_core import config_baseline
+    monkeypatch.setattr(config_baseline, 'write_private', refuse)
     with pytest.raises(engine.ConfigurationRefusal) as refused:
         engine.config_read(auth, 'fortios', SECTION, snapshot_id=second['snapshot_id'],
                            content_sha256=second['content_sha256'], approve_baseline=True)

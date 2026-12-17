@@ -29,8 +29,10 @@ except ModuleNotFoundError:
 
 from netops_core.firmware_warnings import with_firmware_warnings
 
-from netops_admin import (__version__, approval, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe,
-                          fortios_maintenance, fortios_scoped_actions, gate, ios, ios_cycle, junos_cycle, public_output)
+from netops_admin import (__version__, approval, changeset, eos_cycle, exec_nxos, execute, exos_poe,
+                          fortios_maintenance, fortios_scoped_actions, gate, ios, ios_cycle, junos_cycle,
+                          public_output)
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
 from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable, require_current_plan

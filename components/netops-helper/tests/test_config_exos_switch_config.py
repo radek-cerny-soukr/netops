@@ -8,6 +8,7 @@ import pytest
 
 from netops import worker
 from netops.files import write_private
+from netops_core import transport_session
 from netops_helper import engine, server
 from test_config_exos_public import EXOSVM_VERSION, VERSION, Wire, _wire, env
 from test_proxy import _rewrite
@@ -61,14 +62,14 @@ def _compare(**overrides):
 
 
 def _prompt(env, transcript):
-    spawn = engine.core_session._spawn
+    spawn = transport_session._spawn
 
     def replay(call, environment):
         assert '-tt' in call
         script = f'import os, tty; tty.setraw(1); os.write(1, {transcript!r})'
         return spawn([sys.executable, '-I', '-c', script], environment)
 
-    env['monkeypatch'].setattr(engine.core_session, '_spawn', replay)
+    env['monkeypatch'].setattr(transport_session, '_spawn', replay)
 
 
 def _standalone_prompt(dirty):

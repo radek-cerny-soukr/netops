@@ -75,6 +75,44 @@ class ReportGate(unittest.TestCase):
                 self.assertIn("unexpected vendor field", out)
                 self.assertIn("report_gate=FAIL", out)
 
+    def test_grype_rapidfort_provider_passes(self):
+        # Grype database v6.1.11 lists the rapidfort provider next to the others.
+        files = self.clean()
+        db = files["netops-1.0.0-linux-amd64-grype.json"]["descriptor"]["db"]
+        db["providers"] = {"rapidfort": {"captured": "2026-12-17T00:00:00Z", "input": "vulnerabilities"}}
+        rc, out = self.run_gate(files)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("report_gate=PASS", out)
+
+    def test_grype_database_6_1_11_match_fields_pass(self):
+        # Distribution matches (searchedBy.distro) and the CVSS exploitability and impact scores of a related record.
+        files = self.clean()
+        scan = self.related_scan()
+        match = scan["matches"][0]
+        match["matchDetails"][0]["searchedBy"] = {"distro": {"type": "alpine", "version": "3.24.2"},
+                                                  "namespace": "alpine:distro:alpine:3.24",
+                                                  "package": {"name": "busybox", "version": "1.37.0-r32"}}
+        match["relatedVulnerabilities"][0]["cvss"][0]["metrics"].update(exploitabilityScore=3.9, impactScore=3.6)
+        files["netops-1.0.0-linux-amd64-grype.json"] = scan
+        rc, out = self.run_gate(files)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("report_gate=PASS", out)
+
+    def test_grype_distro_and_score_fields_keep_exact_key_guards(self):
+        for path, value in (("distro", {"unexpected": "value"}), ("metrics", {"unexpectedScore": 1.0})):
+            with self.subTest(path=path):
+                files = self.clean()
+                scan = self.related_scan()
+                match = scan["matches"][0]
+                if path == "distro":
+                    match["matchDetails"][0]["searchedBy"]["distro"] = value
+                else:
+                    match["relatedVulnerabilities"][0]["cvss"][0]["metrics"].update(value)
+                files["netops-1.0.0-linux-amd64-grype.json"] = scan
+                rc, out = self.run_gate(files)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("unexpected vendor field", out)
+
     def test_seven_layer_reports_in_the_signing_format_pass(self):
         files = self.clean()
         base = {"candidate_commit": "a" * 40, "candidate_image": "sha256:" + "1" * 64}

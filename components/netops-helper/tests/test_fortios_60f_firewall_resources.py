@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.shells import patch_shell
 from netops_helper import engine
 from netops_helper import fortios_diagnostics as d
 from netops_helper import proxy
@@ -384,7 +385,7 @@ def test_the_engine_answers_event_logs_with_the_filter_it_set(wire, audit_log, m
     fresh = _Replay("fresh")
     shells = iter([shell, engine._FortiosDiagnosticShell(fresh)])
     monkeypatch.setattr(engine.core_session, "fortinet_session", _ClosableSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: next(shells))
+    patch_shell(monkeypatch, engine, lambda opened: next(shells))
     result = engine.fortios_diagnostics(_engine_target(diagnostic_recipes=("logs",)), "logs", "", INTERFACE, 3, 10,
                                         16000, log_category="event", log_subtype="system")
     assert result["ok"] is True and result["log_state"] == "ok" and result["cleanup"] == "verified"
@@ -399,7 +400,7 @@ def test_the_engine_answers_event_logs_with_the_filter_it_set(wire, audit_log, m
 def test_the_engine_answers_the_sessions_of_a_client(wire, audit_log, monkeypatch) -> None:
     session, shell = _shell("sessions_client")
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     result = engine.fortios_diagnostics(_engine_target(diagnostic_recipes=("sessions",), addresses=(CLIENT,)),
                                         "sessions", "", INTERFACE, 8, 10, 16000, source_address=CLIENT,
                                         destination_port=443, policy_id=5)
@@ -420,7 +421,7 @@ def test_the_engine_refuses_firewall_resources_filters_for_fortiadc(wire, audit_
 def _sniffer_any(monkeypatch, interfaces, **inventory):
     session, shell = _shell("sniffer_any_arp")
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     return session, _engine_target(diagnostic_recipes=("sniffer",), interfaces=interfaces, **inventory)
 
 
@@ -477,7 +478,7 @@ def test_finding_2_a_policy_with_the_whole_tuple_sets_and_verifies_the_policy_fi
     # Review finding 2: policy_id was accepted with the whole tuple and silently not set.
     session, shell = _shell("sessions_tuple_policy")
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     target = _engine_target(diagnostic_recipes=("sessions",), addresses=(CLIENT, PUBLIC))
     result = engine.fortios_diagnostics(target, "sessions", PUBLIC, INTERFACE, 8, 10, 16000, policy_id=5, **TUPLE)
     assert session.sent[4:12] == [
@@ -508,7 +509,7 @@ def _logs_engine(monkeypatch, member):
     fresh = _Replay("fresh")
     shells = iter([shell, engine._FortiosDiagnosticShell(fresh)])
     monkeypatch.setattr(engine.core_session, "fortinet_session", _ClosableSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: next(shells))
+    patch_shell(monkeypatch, engine, lambda opened: next(shells))
     return session, fresh
 
 

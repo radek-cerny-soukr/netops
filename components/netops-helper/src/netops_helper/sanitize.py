@@ -2,196 +2,59 @@
 
 from __future__ import annotations
 
-import hashlib
-import ipaddress
-import json
+import bisect as bisect
+import functools
+import json as json
 import re
 from typing import Iterable
-import bisect
-from netops.redaction import (COMMON_CANDIDATE, COMMON_SECRET_FORMS, FORMAT_CONTROL, PASSPHRASE_ASSIGNMENT, PVE_TOKEN,
-                              common_secret_form_redaction_spans, json_envelope)
-from netops.redaction_spans import Marked, mask, dumps
+from netops.redaction import (COMMON_CANDIDATE, COMMON_SECRET_FORMS, PASSPHRASE_ASSIGNMENT,
+                              common_secret_form_redaction_spans)
+from netops.redaction_spans import Marked as Marked, dumps as dumps
 from netops import redaction_spans as _spans
-from netops_core import credential_attributes
+from netops_core.disclosure import credential_steps, response_chain as chain, sanitize_rules as rules
+from netops_core.disclosure.redaction import FORMAT_CONTROL as FORMAT_CONTROL, PVE_TOKEN as PVE_TOKEN
 from netops_core.secret_classes import (
-    AUTHORIZATION_SECRET_PARAMETER, FORTINET_SNMP_SECTION, SNMP_HOST_COMMUNITY, SNMP_LABELED_COMMUNITY,
-    WEBHOOK_PATH_FORMS, WEBHOOK_PATH_SECRETS, junos_snmp_communities, labeled_redaction_spans,
+    SNMP_HOST_COMMUNITY, SNMP_LABELED_COMMUNITY, junos_snmp_communities,
+    WEBHOOK_PATH_SECRETS as WEBHOOK_PATH_SECRETS,
 )
 
 
-# Span operations of the response chain (verification). The same results as the
-# generic ``netops.redaction_spans`` operations for credential ranges, in one
-# windowed pass over the ranges, plus tracked kinds (``Track``). The proxy uses
-# them too; the product layer gets them in ``_tracked_product``.
-class Track:
-    """Span kind that only follows characters.
-
-    A tracked range never makes inserted text a credential: a replacement that
-    consumes it gets a range of ``derived()`` (no range for None) instead of the
-    None/'community' range of the credential kinds. ``shift(delta)`` is the kind of
-    a piece that starts ``delta`` characters into the range.
-    """
-    __slots__ = ()
-
-    def shift(self, delta):
-        return self
-
-    def derived(self):
-        return None
-
-
-def _touching(spans):
-    """Indexes of ``spans`` meeting each window, for windows whose starts and ends
-    never decrease, in the order of ``spans``; every range enters and leaves once."""
-    order = sorted(range(len(spans)), key=lambda index: spans[index][0])
-    active, following = [], 0
-
-    def touching(start, end):
-        nonlocal active, following
-        while following < len(order) and spans[order[following]][0] < end:
-            active.append(order[following])
-            following += 1
-        active = [index for index in active if spans[index][1] > start]
-        return sorted(active) if len(active) > 1 else active
-
-    return touching
-
-
-def edits(value, changes):
-    """``redaction_spans.edits`` in one pass over the ranges, with tracked kinds."""
-    if not isinstance(value, Marked):
-        return _spans.edits(value, changes)
-    source = value.spans
-    touching = _touching(source)
-    parts, spans, cursor, offset = [], [], 0, 0
-
-    def copy(start, end):
-        nonlocal offset
-        parts.append(value[start:end])
-        for index in touching(start, end):
-            left, right, kind = source[index]
-            a, b = max(start, left), min(end, right)
-            if a < b:
-                spans.append((offset + a - start, offset + b - start,
-                              kind.shift(a - left) if isinstance(kind, Track) else kind))
-        offset += end - start
-
-    for start, end, replacement in changes:
-        copy(cursor, start)
-        original = value[start:end]
-        prefix = 0
-        while prefix < min(len(original), len(replacement)) and original[prefix] == replacement[prefix]:
-            prefix += 1
-        suffix = 0
-        while (suffix < min(len(original), len(replacement)) - prefix
-               and original[-suffix - 1] == replacement[-suffix - 1]):
-            suffix += 1
-        copy(start, start + prefix)
-        changed = replacement[prefix:len(replacement) - suffix if suffix else len(replacement)]
-        if changed:
-            touched = [source[index][2] for index in touching(start, end)
-                       if source[index][0] < end and source[index][1] > start]
-            inherited = [kind for kind in touched if not isinstance(kind, Track)]
-            if inherited:
-                spans.append((offset, offset + len(changed), 'community' if 'community' in inherited else None))
-            for kind in dict.fromkeys(kind.derived() for kind in touched if isinstance(kind, Track)):
-                if kind is not None:
-                    spans.append((offset, offset + len(changed), kind))
-        parts.append(changed)
-        offset += len(changed)
-        copy(end - suffix, end)
-        cursor = end
-    copy(cursor, len(value))
-    return Marked(''.join(parts), spans)
-
-
-def sub(pattern, replacement, value):
-    if not isinstance(value, Marked):
-        return pattern.sub(replacement, value)
-    changes = [(m.start(), m.end(), replacement(m) if callable(replacement) else m.expand(replacement))
-               for m in pattern.finditer(value)]
-    # Without a match the text and its ranges stay as they are (no copy of every range).
-    return edits(value, changes) if changes else value
-
-
-def replace(value, old, new):
-    if not isinstance(value, Marked):
-        return value.replace(old, new)
-    if old not in value:
-        return value
-    def changes():
-        cursor = 0
-        while True:
-            start = value.find(old, cursor)
-            if start < 0:
-                break
-            yield start, start + len(old), new
-            cursor = start + len(old)
-    return edits(value, changes())
-
-
-def loads(text, **kwargs):
-    """``redaction_spans.loads`` in one pass over the ranges (tokens come in document order).
-
-    Only string tokens carry ranges after decoding. A floor range on JSON punctuation, a number, true/false/null or
-    whitespace between tokens is dropped: those characters are document structure, not a secret value (secret
-    classes, docs/security/secret-classes.md), and a value under a secret key or equal to a known secret is masked
-    by the key and known-secret rules of the proxy and the product. The output is no longer withheld for it; only
-    the floor parts inside string tokens follow their characters.
-    """
-    value = json.loads(text, **kwargs)
-    if not isinstance(text, Marked):
-        return value
-    tokens = iter(_spans._JSON_STRING.finditer(text))
-    touching = _touching(text.spans)
-
-    def walk(item):
-        if isinstance(item, str):
-            token = next(tokens)
-            bounds = _spans._boundaries(token.group())
-            spans = []
-            for index in touching(token.start() + 1, token.end() - 1):
-                start, end, kind = text.spans[index]
-                a, b = max(start, token.start() + 1), min(end, token.end() - 1)
-                if a < b:
-                    spans.append((max(0, bisect.bisect_right(bounds, a - token.start()) - 1),
-                                  bisect.bisect_left(bounds, b - token.start()), kind))
-            return Marked(item, spans) if spans else item
-        if isinstance(item, dict):
-            return {walk(key): walk(child) for key, child in item.items()}
-        if isinstance(item, list):
-            return [walk(child) for child in item]
-        return item
-    return walk(value)
-
-
-# `community` is a label of a secret only for SNMP (secret classes, docs/security/secret-classes.md): `snmp community`,
-# `snmp_community`, Ruckus `RO Community=`/`RW Community=`. A BGP community or route target (`Community: 65000:100`,
-# `Extcommunity: RT:2:20`) is a routing fact and stays.
-_SECRET_LABELS = (
-    r"(?:api|access)[_ -]?token|bearer|token|api[_ -]?key|password|passwd|secret|snmp[_ -]?community|r[ow][_ -]?community"
+# Span operations of the response chain: the tracked kinds (`Track`) and the windowed passes are the Core's
+# (`netops_core.disclosure.tracked_spans`), the same classes as in the product redaction and the Core chain.
+from netops_core.disclosure.spans import _touching, loads  # noqa: E402,F401
+from netops_core.disclosure.tracked_spans import Track, edits, replace, sub  # noqa: E402,F401
+from netops_core.disclosure.response_floor import (  # noqa: E402,F401
+    _Origin, _Floor, _FLOOR_DERIVED, _FLOOR,
+    _PROXY_FLOOR_DERIVED, _PROXY_FLOOR, _tracks, _atomize,
+    _hidden_ranges, _origin, _unclaimed, _subtract,
+    _union, _floored, _mask_origin, _covering_floor,
+    _REDACTION_TOKEN, _TOKEN_TEXTS, _surviving_floor, _inserted_only,
+    _token_piece, _mask_floor, _mask_kept, _cut,
+    _coverage, _same_coverage, _same_shape, _json_value_floor,
+    _json_container, _string_pairs, _content_ranges, _touched,
+    _outside, digest_text,
 )
-# Escape-aware quoted values; an unclosed quote redacts to the end of the line.
-_DOUBLE_QUOTED = r'"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|[^\r\n]*)'
-_SINGLE_QUOTED = r"'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|[^\r\n]*)"
+from netops_core.disclosure.sanitize_rules import (  # noqa: F401  (the rules of the Core, under the names this module has always had)
+    ANSI_CONTROL, ANSI_STRING_LIMIT, ASSIGNED_BARE_SECRET, ASSIGNED_QUOTED_SECRET, BEARER_SECRET, BGP_COMMUNITY_LIST,
+    C0_CONTROL, CLI_OPTION_SECRET, COMMUNITY_VALUE_SECRET, HTTP_AUTHORIZATION, HTTP_COOKIE, HTTP_TOKEN_HEADER,
+    LABEL_CHUNK, LABEL_OVERLAP, LOG_PRIVATE_PEM, PRIVATE_PEM, SECRET_LABEL, SHADOW_HASH, SNMP_BAD_COMMUNITY,
+    SNMP_CLI_SECRET, SNMP_STATUS_SECRET, URL_QUERY_SECRET, URL_USERINFO, _BEARER_END, _BGP_COMMUNITY_WORD,
+    _CREDENTIAL_MARKER, _DOUBLE_QUOTED, _HTTP_BLANK, _HTTP_FIELD_END, _HTTP_JSON_STRING, _HTTP_JSON_VALUE,
+    _HTTP_LABEL_START, _HTTP_LINE_END, _HTTP_LIST_ITEM, _HTTP_NOT_CREDENTIAL, _HTTP_QUOTE_OR_ESCAPE, _HTTP_SCHEME,
+    _HTTP_SCHEMES, _HTTP_SET_COOKIE_ATTRIBUTES, _HTTP_TEXT_VALUE, _HTTP_TOKEN68, _HTTP_TRAILING_BLANKS,
+    _HTTP_VALUE_QUOTE, _LOG_AUTHFAIL_COMMUNITY, _LOG_BAD_COMMUNITY, _LOG_CLI_VALUE, _LOG_COMMAND_END, _LOG_CREDENTIAL,
+    _LOG_HTTP_AUTHORIZATION, _LOG_HTTP_AUTH_PARAMETER, _LOG_HTTP_QUERY, _LOG_HTTP_STRUCTURED_AUTH, _LOG_QUOTED,
+    _LOG_TACACS_KEY, _LOG_VALUE, _LOG_WEBHOOK_PATHS, _MARKER, _MARKERS_ONLY, _MARKER_FIRST, _SECRET_LABELS,
+    _SINGLE_QUOTED, _SNMP_PREFIX, _assigned, _assigned_changes, _authorization_value, _bgp_set_community,
+    _cookie_value, _http_credentials, _http_header_edits, _http_json_strings, _http_open_field, _http_value,
+    _json_text, _log_value_edit, _mask_http_headers, _masked, _next_label, _quoted_marker, _quoted_only,
+    _replace_authorization, _replace_cookie, _replace_credential, _replace_headers, _replace_pve_token,
+    _replace_quoted, _replace_snmp_cli, _replace_snmp_user, _replace_value, strip_terminal_controls,
+)
+
+
 _URL_TOKEN_PREFIX = r"(?<=[?&])(?:api[_-]?|access[_-]?)?token="
 _URL_TOKEN_VALUE = r"""[^&#\s"']+"""
-ASSIGNED_QUOTED_SECRET = re.compile(
-    rf"""(?ix)
-    (?P<prefix>(?<![\w-])["']?(?:{_SECRET_LABELS})["']?\s*[:=]\s*)
-    (?:{_DOUBLE_QUOTED}|{_SINGLE_QUOTED})
-    """
-)
-ASSIGNED_BARE_SECRET = re.compile(
-    rf"""(?ix)
-    (?P<prefix>(?P<url_token>{_URL_TOKEN_PREFIX})|(?<![\w-])["']?(?:{_SECRET_LABELS})["']?\s*[:=]\s*)
-    (?(url_token){_URL_TOKEN_VALUE}|[^\s,}}\]\r\n]+)
-    """
-)
-BEARER_SECRET = re.compile(r"(?i)(\bbearer[ \t]+)\S+")
-SECRET_LABEL = re.compile(_SECRET_LABELS, re.I)
-LABEL_CHUNK = 262144
-LABEL_OVERLAP = 64
 CISCO_ENABLE_SECRET = re.compile(
     r"(?im)(?<!\S)(enable[ \t]+(?:secret|password)(?:[ \t]+\d+)?[ \t]+)\S+"
 )
@@ -256,35 +119,8 @@ def _mask_community_rows(match):
 _ACCOUNT_SECRETS = (CISCO_USER_ACCOUNT_SECRET, CISCO_ENABLE_ACCOUNT_SECRET, AAA_SERVER_KEY, EXOS_ACCOUNT_SECRET, NXOS_SNMP_COMMUNITY_TABLE)
 _ACCOUNT_REPLACE = {NXOS_SNMP_COMMUNITY_TABLE: _mask_community_rows, CISCO_ENABLE_ACCOUNT_SECRET: lambda match: _replace_enable(match)}
 _ACCOUNT_HINT = re.compile(r"(?i)username|enable|(?:tacacs|radius)-server|account|community|\\u")
-SNMP_CLI_SECRET = re.compile(
-    r"(?im)^([^\S\n]*(?:snmp-server\s+community|set\s+community)\s+)(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
-)
-# An unquoted `set community` value that is a BGP community list (IOS and VOSS route-map `set community 65000:100
-# no-export`, `additive`, well-known communities) is a routing fact, not an SNMP credential. FortiOS and FortiADC quote
-# the SNMP community of their tables (`set community "public"`); every other value stays masked.
-_BGP_COMMUNITY_WORD = (r"(?:\d{1,10}(?::\d{1,10}){0,2}|(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}|no-export(?:-subconfed)?|"
-                       r"no-advertise|no-peer|local-as|internet|none|additive|gshut|graceful-shutdown|blackhole|"
-                       r"accept-own(?:-nexthop)?|llgr-stale|no-llgr|delete)")
-BGP_COMMUNITY_LIST = re.compile(r"(?i)" + _BGP_COMMUNITY_WORD + r"(?:[ \t]+" + _BGP_COMMUNITY_WORD + r")*[ \t]*\r?")
 
 
-def _bgp_set_community(value, *, snmp_context=False) -> bool:
-    """Recognize unquoted route-map community lists outside an SNMP block."""
-    return not snmp_context and BGP_COMMUNITY_LIST.fullmatch(value) is not None
-
-
-def _replace_snmp_cli(match):
-    if "snmp-server" not in match.group(1).lower():
-        text, start = match.string, match.end(1)
-        end = text.find("\n", start)
-        if _bgp_set_community(text[start:] if end < 0 else text[start:end]):
-            return match.group(0)
-    return _replace_credential(match)
-
-
-SNMP_STATUS_SECRET = re.compile(
-    r"(?i)(\bSNMP\s+community\s+string\s+(?:configured|is)\s*[:=]\s*)\S+"
-)
 # Labels occasionally returned by management diagnostics; mask their complete value
 # before the legacy community rule can consume just the word "name".
 CISCO_MANAGEMENT_SECRET = re.compile(
@@ -294,50 +130,6 @@ CISCO_MANAGEMENT_SECRET = re.compile(
 )
 
 
-# In log output, credential syntax must identify the value itself. Operational
-# words such as community, authentication and token also occur in diagnostics.
-_LOG_QUOTED = r"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')"""
-_LOG_VALUE = rf"""(?:{_LOG_QUOTED}|[^\s,;"']+)"""
-_LOG_CLI_VALUE = rf"""(?:{_LOG_QUOTED}|[^\s"'][^\s]*)"""
-_LOG_TACACS_KEY = re.compile(
-    rf"(?im)^[ \t]*tacacs-server[ \t]+key(?:[ \t]+[067](?=[ \t]+\S))?[ \t]+(?P<value>{_LOG_CLI_VALUE})"
-)
-_LOG_COMMAND_END = r"[^\r\n]*?\S(?=[ \t]*$)"
-_LOG_CREDENTIAL = re.compile(
-    rf"(?i)(?<![\w?&-])(?<!http_qry=)(?<!http_qry=\")(?<!http_qry=')"
-    rf"(?:password|passwd|passphrase|secret|psk(?:secret)?|(?:pre[-_]shared|private)[-_]key|"
-    rf"(?:access|refresh|api|auth)[-_]token|api[-_]key|snmp[-_]community)[\"']?[ \t]*[:=][ \t]*"
-    rf"(?P<value>{_LOG_VALUE})"
-)
-_LOG_BAD_COMMUNITY = re.compile(
-    rf"(?i)\b(?:(?P<bare>bad[ \t]+(?:SNMP[ \t]+)?|SNMP\.[\w.]*AuthFail>[^\r\n]*?\b)"
-    rf"|(?:incorrect|invalid|unknown)[ \t]+(?:SNMP[ \t]+)?)community"
-    rf"(?:[ \t]+(?:name|string)\b)?(?![ \t]+(?:name|string)\b)"
-    rf"(?:[ \t]*(?:\([ \t]*|[:=][ \t]*|(?=[\"']))|(?(bare)[ \t]+|(?!)))"
-    rf"""(?P<value>{_LOG_QUOTED}|[^\s,;()"'=:][^\s,;()]*)"""
-)
-_LOG_AUTHFAIL_COMMUNITY = re.compile(
-    r"(?im)\bSNMP\.[\w.]*AuthFail>[^\r\n]*?\bcommunity(?:[ \t]+(?:name|string))?"
-    r"[ \t]*\([ \t]*(?:(?P<addressed>[^\r\n]*\S)(?=[ \t]*,[ \t]+(?:\d{1,3}(?:\.\d{1,3}){3}|"
-    r"[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?)[ \t]*\))|(?P<value>[^\r\n]*\S)(?=[ \t]*\)[ \t]*$))"
-)
-_LOG_HTTP_AUTHORIZATION = re.compile(
-    r"(?i)\bAuthorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+(?P<value>[A-Za-z0-9._~+/=-]+)"
-)
-# The secret query parameters of class url-secret, and `secret` (the OTP seed of an otpauth:// URI).
-_LOG_HTTP_QUERY = re.compile(
-    r"""(?i)(?:[?&]|(?<![\w-])http_qry=["']?)(?:token|apikey|api_key|access_token|sig|signature|password|secret)="""
-    r"""(?P<value>[^&#\s"'<>]+)"""
-)
-# The token in the path of an incoming webhook URL (class url-secret, netops_core.secret_classes.WEBHOOK_PATH_FORMS):
-# a service logs the URL it posts to (journalctl, systemctl status, FortiOS automation logs).
-_LOG_WEBHOOK_PATHS = tuple(re.compile(r"(?i)(?<![A-Za-z0-9.-])(?:" + prefix + r")(?P<value>" + token + ")")
-                           for prefix, token in WEBHOOK_PATH_FORMS)
-_LOG_HTTP_AUTH_PARAMETER = rf"""[\w-]+[ \t]*=[ \t]*(?:{_LOG_QUOTED}|[^\s,;"']+)"""
-_LOG_HTTP_STRUCTURED_AUTH = re.compile(
-    rf"""(?i)\bAuthorization["']?[ \t]*[:=][ \t]*(?:Digest|OAuth)[ \t]+"""
-    rf"(?P<value>{_LOG_HTTP_AUTH_PARAMETER}(?:[ \t]*,[ \t]*{_LOG_HTTP_AUTH_PARAMETER})*)"
-)
 _LOG_COMMAND = re.compile(
     r"(?im)%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)"
     r"|\b(?:CLI[ -]command|logged command|executed command|command (?:executed|entered|logged))"
@@ -368,14 +160,6 @@ _LOG_PROCESS_TREE = re.compile(r"(?:[├└]─|[|`]-)\d+")
 _LOG_CURL_USER_OPTIONS = ("--user", "--proxy-user", "-u", "-U")
 _LOG_SSHPASS_ARGUMENT_OPTIONS = frozenset({"-f", "-d", "-P"})
 _LOG_ENV_ARGUMENT_OPTIONS = frozenset({"-u", "-C", "--unset", "--chdir"})
-
-
-def _log_value_edit(match, name="value"):
-    start, end = match.span(name)
-    value = match[name]
-    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
-        start, end = start + 1, end - 1
-    return start, end, "<REDACTED>"
 
 
 def _mask_log_values(text: str, *patterns: re.Pattern) -> str:
@@ -526,6 +310,21 @@ def _mask_logged_command(command: str, platform: str) -> str:
                                              _cisco._LOG_CISCO_TRAILING_KEY, _cisco._LOG_COMMAND_CREDENTIAL)
 
 
+@functools.cache
+def _fortinet_log_patterns():
+    """The patterns of the Fortinet log lines, built once by the plugin from this module's log masking."""
+    from . import plugin_host
+    return plugin_host.capability("log_patterns", "fortinet")
+
+
+def _fortinet_log(output: str, platform: str) -> str:
+    """The Fortinet branches of the device log redaction: the plugin's rules (FortiOS `set <secret>` lines, and the HTTP
+    credentials of a FortiADC log message)."""
+    from . import plugin_host
+    return plugin_host.plugin_call("sanitize.redact_log", platform, dict(
+        output=output, platform=platform, patterns=_fortinet_log_patterns()))
+
+
 def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str = "") -> str:
     """Preserve captured log text except for credential values and terminal controls."""
     output = strip_terminal_controls(output.replace("\r\n", "\n").replace("\r", "\n"))
@@ -553,11 +352,7 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
             output,
         )
     if platform in {"fortinet", "fortiadc"}:
-        output = _mask_log_values(output, _forti._LOG_FORTINET_SET, _forti._LOG_FORTINET_QUOTED_SET,
-                                  _LOG_TACACS_KEY)
-    if platform == "fortiadc":
-        output = _mask_log_values(output, _LOG_HTTP_STRUCTURED_AUTH, _forti._LOG_ADC_HTTP_FIELD,
-                                  _forti._LOG_ADC_HTTP_HEADER)
+        output = _fortinet_log(output, platform)
     if platform == "linux":
         output = edits(output, _linux_argv_edits(output))
         output = _mask_log_values(output, _LOG_LINUX_OPTIONS)
@@ -578,15 +373,6 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
     return redact_log_secrets(output, secrets)
 
 
-# The value after `community` only in SNMP syntax: `snmp community X` (Junos `set snmp community X`), `snmp-server
-# community X` also inside a line (SNMP_CLI_SECRET takes it at a line start) and the net-snmp
-# directives `rocommunity`, `rwcommunity`, `rocommunity6` and `rwcommunity6`. `community` alone is a BGP word
-# (`Community: 65000:100`, `BGP community entries`, `community-list`) and stays.
-COMMUNITY_VALUE_SECRET = re.compile(
-    r"(?i)((?<![\w-])(?:snmp(?:-server)?[ \t]+community|r[ow]community6?)[ \t]+)"
-    r"(?!string\b|add[ \t]+[^\r\n]*\bname[ \t]*=|create[ \t]+(?=\S))"
-    r"(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"""|(?:(?!snmp(?:-server)?[ \t]+community|\\[nrt"])[^\s"'])+)"""
-)
 # net-snmp `com2sec[6] [-Cn CONTEXT] NAME SOURCE COMMUNITY`.
 NET_SNMP_COM2SEC = re.compile(
     r"(?im)((?<![\w-])com2sec6?(?:[ \t]+-Cn[ \t]+\S+)?[ \t]+\S+[ \t]+\S+[ \t]+)(?:" + _DOUBLE_QUOTED + "|"
@@ -596,11 +382,6 @@ NET_SNMP_COM2SEC = re.compile(
 NET_SNMP_CREATE_USER = re.compile(
     r"(?im)((?<![\w-])createUser[ \t]+(?:-e[ \t]+\S+[ \t]+)?\S+[ \t]+(?:MD5|SHA[\w-]*)[ \t]+)(\S+)"
     r"(?:([ \t]+(?:DES|AES[\w-]*)[ \t]+)(\S+))?"
-)
-# An SNMP authentication failure that names the community: `bad community name (X)`, `bad community (X, 192.0.2.5)`.
-SNMP_BAD_COMMUNITY = re.compile(
-    rf"(?i)\bbad[ \t]+(?:SNMP[ \t]+)?community(?:[ \t]+(?:name|string))?[ \t]*\([ \t]*"
-    rf"(?P<value>{_LOG_QUOTED}|[^\s,;()]+)"
 )
 CISCO_TYPE7_SECRET = re.compile(r"(?im)(\b(?:key|key-string|md5|password)[ \t]+7[ \t]+)\S+")
 # The format words, the type and C9800 `set-key` after the label stay visible: Junos `pre-shared-key ascii-text|hexadecimal
@@ -663,107 +444,29 @@ def redact_cisco_sa_keys(text: str) -> str:
 DYNAMIC_PSK_STATE = re.compile(r"(?i)[ \t]*dynamic[ \t]+psk[ \t]*=[ \t]*(?:enabled|disabled)[ \t]*\r?")
 RUCKUS_PASSPHRASE = re.compile(r"(?im)^([ \t]*passphrase[ \t]*=[ \t]*)[^\r\n]*")
 
-CLI_OPTION_SECRET = re.compile(
-    r"(?i)((?<!\S)--(?:password|passwd|secret|token|api-key|api-token|access-token)(?:=|[ \t]+))(?:"
-    + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
-)
-# A shadow, passwd or htpasswd line `NAME:HASH[:…]`: NAME is an account name (no path, no blank). A crypt hash keeps
-# its scheme, parameters and salt (`$apr1$salt$`, `$6$rounds=5000$salt$`) and only the hash value is hidden; a locked
-# or empty marker (`!`, `*`, `!!`) is hidden whole as before. A grep listing `path:*.* @@192.0.2.50:514` is no hash.
-SHADOW_HASH = re.compile(
-    r"(?m)^([ \t]*[^\s:]+:(?:[!*]*(?:\$[^$:\s]*)+\$|(?=[!*])))(?:(?<=\$)[^$:\s]+(?=:|[ \t\r]*$)"
-    r"|[!*][^:\s]*(?=:))"
-)
-# FortiOS and FortiADC `ENC <value>`. `ENC` is a value of its own on other platforms (Junos `set vlans ENC vlan-id 30`,
-# `address ENC 192.0.2.5/32`, a description "ENC uplink"): the next token is a secret when it has the shape of the
-# base64 text that FortiOS writes, or when it ends its line (FortiOS `set <attribute> ENC <value>`; in a raw JSON
-# document an escaped line break or the closing quote ends it) and is neither an address nor the first word of a quoted
-# free text (description, comment, alias, name). Only the value is replaced, what ends it stays.
-FORTI_ENC = re.compile(r"\bENC(?:\s|\\[nrt])+\S+")
-_FORTI_ENC_VALUE = re.compile(r"[\"']?[A-Za-z0-9+/]{12,}={0,2}[\"']?[,;}\]\\]?")
-_FORTI_ENC_END = re.compile(r'\\[nrt]|"')
-_FORTI_ENC_SEPARATOR = re.compile(r"(?:\s|\\[nrt])+")
-_FORTI_ENC_FREE_TEXT = re.compile(r"(?i)\b(?:description|descr|comments?|alias|name|label|title|text)[ \t]+[\"']\Z")
+# FortiOS and FortiADC `ENC <value>`: the rule (pattern, decision, replacement) is the Fortinet plugin's
+# (`sanitize.FORTI_ENC`, `sanitize.replace_forti_enc`). The plugin is asked when the rule runs, not when this module is
+# imported (the plugin host reaches the registry, which imports the engine and the proxy, which import this module).
+# A failed lookup is an error of the call: the text is not returned unmasked.
+@functools.cache
+def _forti_rule(name):
+    from . import plugin_host
+    if "fortios" not in plugin_host.registry().systems:
+        # These rules also protect text embedded in other platforms' responses.
+        from netops_core.disclosure import embedded_credentials as shared
+        return {"FORTI_ENC": shared.FORTI_ENC, "replace_forti_enc": shared._replace_forti_enc,
+                "wtp_128_length_password_capability": shared._wtp_128_length_password_capability}[name]
+    return plugin_host.capability("sanitize." + name, "fortios", services=_NO_HOST)
 
 
-def _json_text(text) -> bool:
-    """A raw JSON document: its quotes and escaped line breaks end a value."""
-    return str.lstrip(text)[:1] in ("{", "[")
-
-
-def _forti_enc_value(match):
-    """(separator, value, tail) of a FORTI_ENC match: in a raw JSON document the value ends at an escaped line break
-    or a quote; elsewhere a quote is part of the token."""
-    text = match.group(0)
-    separator = _FORTI_ENC_SEPARATOR.match(text, 3).group()
-    value = text[3 + len(separator):]
-    end = _FORTI_ENC_END.search(value) if _json_text(match.string) else None
-    return (separator, value, "") if end is None else (separator, value[:end.start()], value[end.start():])
-
-
-_FORTI_ENC_LABEL = re.compile(r"(?i)(?:pass(?:word|wd|phrase)|secret|key|psk\w*|token|pwd)[\s:=]*\Z")
-
-
-def _forti_enc(match) -> bool:
-    """FORTI_ENC matched the ENC of a FortiOS or FortiADC secret."""
-    separator, value, tail = _forti_enc_value(match)
-    if not value:
-        return False
-    if _FORTI_ENC_VALUE.fullmatch(value) or _FORTI_ENC_VALUE.fullmatch(value + tail):
-        return True
-    if re.search(r"[\r\n]|\\[nr]", separator):
-        return True  # ENC ends its line and the value follows the line break (as a value of 1.0.6 took it)
-    text = match.string
-    line_start = text.rfind("\n", 0, match.start()) + 1
-    if _FORTI_ENC_LABEL.search(text, line_start, match.start()):
-        return True  # `password ENC <value>`: the value of a secret label, whatever follows it
-    end = text.find("\n", match.end())
-    rest = text[match.end():len(text) if end < 0 else end]
-    if not tail:
-        cut = _FORTI_ENC_END.search(rest) if _json_text(text) else None
-        if (rest[:cut.start()] if cut else rest).strip():
-            return False  # more words on the line: ENC is a word, not a FortiOS attribute value
-    if _FORTI_ENC_FREE_TEXT.search(text, line_start, match.start()):
-        return False
-    try:
-        ipaddress.ip_network(value.strip("\"'"), strict=False)
-    except ValueError:
-        return True
-    return False
+def _forti_enc_pattern():
+    return _forti_rule("FORTI_ENC")
 
 
 def _replace_forti_enc(match):
-    if not _forti_enc(match):
-        return match.group(0)
-    separator, _, tail = _forti_enc_value(match)
-    return "ENC" + separator + "<REDACTED>" + tail
+    return _forti_rule("replace_forti_enc")(match)
 
 
-# HTTP credentials in free text (secret classes `http-credential` and `url-secret`): the value of Authorization and
-# Proxy-Authorization after its scheme (a closed list, as in netops_core.secret_classes) or after a Proxmox
-# `PVEAPIToken=<id>=`, the Digest/OAuth parameter list, cookie values, `X-Api-Key` and `*-token` headers, the
-# password of URL userinfo and the query parameters of the class. Header names, schemes, cookie names, hosts, paths
-# and other parameters stay.
-_HTTP_SCHEMES = frozenset((
-    "basic", "bearer", "digest", "negotiate", "ntlm", "token", "ssws", "aws4-hmac-sha256", "hoba", "mutual",
-    "oauth", "dpop", "gnap", "privatetoken", "concealed", "vapid", "scram-sha-1", "scram-sha-256", "kerberos"))
-# A word that names a setting, not a credential, after `Authorization:` without a scheme (AAA status lines).
-_HTTP_NOT_CREDENTIAL = frozenset(("none", "unknown", "n/a", "-", "enabled", "enable", "disabled", "disable", "local",
-                                  "required", "default", "exec", "commands", "console", "config-commands"))
-_HTTP_AUTH_PARAM_VALUE = rf"""(?:{_LOG_QUOTED}|\\["'][^\r\n]*?\\["']|[^\s,"'=][^\s,"']*)"""
-_HTTP_AUTH_PARAM = rf"""([\w-]+)[ \t]*=[ \t]*({_HTTP_AUTH_PARAM_VALUE})"""
-_HTTP_AUTH_PARAMS = re.compile(rf"(?:^|,[ \t]*){_HTTP_AUTH_PARAM}")
-_HTTP_SECRET_PARAM = re.compile(AUTHORIZATION_SECRET_PARAMETER, re.I)
-HTTP_AUTHORIZATION = re.compile(
-    rf"""(?i)((?<![\w-])(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?)"""
-    rf"""(?:(?!(?:basic|bearer|digest|oauth)\b)[\w.+-]+[ \t]+(?P<params>"""
-    rf"""{_HTTP_AUTH_PARAM}(?:[ \t]*,[ \t]*{_HTTP_AUTH_PARAM})*)|(?P<opaque>[^\r\n"']*))""")
-HTTP_COOKIE = re.compile(r"""(?i)((?<![\w-])(set-)?cookie["']?[ \t]*:[ \t]*["']?)([^\r\n"']*)""")
-HTTP_TOKEN_HEADER = re.compile(
-    r"""(?i)((?<![\w-])(?:x-api-key|[\w-]+-token)["']?[ \t]*:[ \t]*["']?)(?!<REDACTED)([^\s"',;]+)""")
-URL_USERINFO = re.compile(r"""(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@"'<>]*:)(?!<REDACTED>@)([^@\s/"'<>]+)(?=@)""")
-URL_QUERY_SECRET = re.compile(
-    r"""(?i)([?&](?:token|apikey|api_key|access_token|sig|signature|password)=)(?!<REDACTED>)([^&#\s"'<>]+)""")
 # WireGuard `PrivateKey = …` and `PresharedKey = …` (wg showconf, wg-quick files).
 WIREGUARD_KEY = re.compile(r"(?im)^([ \t]*(?:PrivateKey|PresharedKey)[ \t]*=[ \t]*)(\S+)")
 # Linux `ip xfrm state`: `enc|auth|auth-trunc|aead <algorithm> 0x<key> [<bits>]`; the algorithm, 0x and the bits stay.
@@ -788,85 +491,6 @@ RADIUS_CLIENT_SECRET = re.compile(
     r"([^\s\[\](){};,][^\s;{}]*(?<=[^\s;,{}]))[ \t]*\r?$")
 
 
-def _masked(value: str) -> str:
-    """`<REDACTED>` for a value, keeping a value that is already a redaction token."""
-    return value if _MARKERS_ONLY.fullmatch(value) else "<REDACTED>"
-
-
-def _replace_authorization(match):
-    rest = match["opaque"]
-    token = re.match(r"(?i)(PVEAPIToken=[^=\s,;]+=|([A-Za-z][\w.+-]*)[ \t]+(?=\S))?([^\s,;]*)", rest)
-    scheme = (token.group(2) or "").lower()
-    if token.group(2) and scheme not in _HTTP_SCHEMES:
-        # No scheme: the first word is the credential.
-        head, value, tail = "", token.group(2), rest[token.start(2) + len(token.group(2)):]
-        if value.lower() in _HTTP_NOT_CREDENTIAL:
-            return match.group(0)
-        return match.group(1) + _masked(value) + tail
-    if scheme in ("digest", "oauth"):
-        # The parameter list is the credential.
-        body = rest[token.end(1):]
-        stripped = body.rstrip(" \t")
-        return match.group(1) + rest[:token.end(1)] + (_masked(stripped) if stripped else "") + body[len(stripped):]
-    value = token.group(3)
-    if not value or (not token.group(1) and value.lower() in _HTTP_NOT_CREDENTIAL):
-        return match.group(0)
-    return match.group(1) + rest[:token.start(3)] + _masked(value) + rest[token.end(3):]
-
-
-def _replace_cookie(match):
-    pairs = list(re.finditer(r"([^=;,\s]+=)([^;\r\n]*?)(?=[ \t]*(?:;|$))", match.group(3)))
-    if match.group(2):  # Set-Cookie: only the cookie itself, its attributes (Path, Domain, Expires) stay
-        pairs = pairs[:1]
-    if not pairs:
-        value = match.group(3).rstrip(" \t")
-        return match.group(1) + (_masked(value) if value else "") + match.group(3)[len(value):]
-    text, cursor, parts = match.group(3), 0, []
-    for pair in pairs:
-        if pair.group(2):
-            parts.append(text[cursor:pair.start(2)] + _masked(pair.group(2)))
-            cursor = pair.end(2)
-    return match.group(1) + "".join(parts) + text[cursor:]
-
-
-def _replace_value(match):
-    """The value group (the last group) of ``match`` masked, the rest kept."""
-    index = match.re.groups
-    start, end = match.start(index) - match.start(), match.end(index) - match.start()
-    return match.group(0)[:start] + _masked(match.group(index)) + match.group(0)[end:]
-
-
-def _replace_snmp_user(match):
-    """NET_SNMP_CREATE_USER: both passphrases, the algorithms stay."""
-    result = match.group(1) + _masked(match.group(2))
-    if match.group(3) is not None:
-        result += match.group(3) + _masked(match.group(4))
-    return result
-
-
-def _http_credentials(value):
-    changes = []
-    for header in HTTP_AUTHORIZATION.finditer(value):
-        if header["params"] is None:
-            changes.append((*header.span(), _replace_authorization(header)))
-            continue
-        start = header.start("params")
-        for field in _HTTP_AUTH_PARAMS.finditer(header["params"]):
-            if _HTTP_SECRET_PARAM.fullmatch(field[1]):
-                low, high = field.span(2)
-                changes.append((start + low, start + high, _masked(field[2])))
-    if changes:
-        value = edits(value, changes)
-    value = sub(PVE_TOKEN, _replace_value, value)
-    value = sub(HTTP_COOKIE, _replace_cookie, value)
-    value = sub(HTTP_TOKEN_HEADER, _replace_value, value)
-    value = sub(URL_USERINFO, _replace_value, value)
-    # The token in the path of an incoming webhook URL (url-secret, netops_core.secret_classes.WEBHOOK_PATH_FORMS).
-    for pattern in WEBHOOK_PATH_SECRETS:
-        value = sub(pattern, _replace_value, value)
-    return sub(URL_QUERY_SECRET, _replace_value, value)
-
-
 def redact_linux_radius_clients(text: str) -> str:
     """The shared secret of each RADIUS clients record of a Linux read (the prefix stays); only Linux reads call it."""
     return sub(RADIUS_CLIENT_SECRET, _replace_value, text)
@@ -878,37 +502,6 @@ def _linux_credentials(value):
     value = sub(NTP_KEY_FILE, _replace_value, value)
     value = sub(NET_SNMP_COM2SEC, _replace_credential, value)
     return sub(NET_SNMP_CREATE_USER, _replace_snmp_user, value)
-PRIVATE_PEM = re.compile(
-    r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?"
-    r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|\Z)",
-    re.DOTALL,
-)
-# Log text: any armor label that ends in PRIVATE KEY, also without a blank before PRIVATE (`RSAPRIVATE KEY`), as the
-# product's KEY_BEGIN. The log paths keep their text from the product (device_logs.strip_log_output), so this rule is
-# their only guard; the response chain keeps PRIVATE_PEM (an unclosed block there runs to the end of a raw JSON text).
-LOG_PRIVATE_PEM = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
-    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
-    re.DOTALL,
-)
-
-
-def _replace_credential(match):
-    value = match.group(0)[len(match.group(1)):]
-    if _CREDENTIAL_MARKER.fullmatch(value) or _quoted_marker(value):
-        return match.group(0)
-    return match.group(1) + '<REDACTED>'
-
-
-def _quoted_marker(value: str) -> bool:
-    """A value that is already one redaction token in its quotes (`"<REDACTED>"`): the quotes stay."""
-    return (len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]
-            and _MARKERS_ONLY.fullmatch(value[1:-1]) is not None)
-
-
-_MARKER = r"(?:<REDACTED>|<REDACTED:credential#[1-9][0-9]*>|\[REDACTED\]|<PRIVATE-KEY-REDACTED>)"
-_MARKERS_ONLY = re.compile(_MARKER + r"(?:[ \t]+" + _MARKER + r")*")
-_MARKER_FIRST = re.compile("(" + _MARKER + r"[ \t]+)(.+)", re.S)
 
 
 def _replace_enable(match):
@@ -941,24 +534,8 @@ def _replace_preshared(match: re.Match[str]) -> str:
     return match.group(1) + "<REDACTED>"
 
 
-def _replace_quoted(match: re.Match[str]) -> str:
-    return match.group("prefix") + '"<REDACTED>"'
-
-
-def _quoted_only(replace):
-    def apply(match: re.Match[str]) -> str:
-        if match.string.startswith(('"', "'"), match.end(1)):
-            return replace(match)
-        return match.group(0)
-    return apply
-
-
 def _wtp_128_length_password_capability(match: re.Match[str]) -> bool:
-    value = match.string
-    start = value.rfind("\n", 0, match.start()) + 1
-    end = value.find("\n", match.end())
-    line = value[start:len(value) if end < 0 else end]
-    return re.fullmatch(r"[ \t]*128-length passwd[ \t]*:[ \t]*enabled[ \t]*\r?", line) is not None
+    return _forti_rule("wtp_128_length_password_capability")(match)
 
 
 def _replace_bare(match: re.Match[str]) -> str:
@@ -967,74 +544,23 @@ def _replace_bare(match: re.Match[str]) -> str:
     return match.group("prefix") + "<REDACTED>"
 
 
-def _next_label(value: str, position: int, chunk: int) -> re.Match[str] | None:
-    while position < len(value):
-        found = SECRET_LABEL.search(value, position, min(len(value), position + chunk + LABEL_OVERLAP))
-        if found is not None:
-            return found
-        position += chunk
-    return None
-
-
-def _assigned(pattern: re.Pattern[str], replace, value: str, chunk: int = LABEL_CHUNK) -> str:
-    value = value if isinstance(value, Marked) else str.__str__(value)
-    changes = _assigned_changes(pattern, replace, value, chunk)
-    return edits(value, changes) if changes or not isinstance(value, Marked) else value
-
-
-def _assigned_changes(pattern: re.Pattern[str], replace, value: str, chunk: int = LABEL_CHUNK) -> list:
-    changes, cursor, position = [], 0, 0
-    while True:
-        label = _next_label(value, position, chunk)
-        if label is None:
-            break
-        start = label.start()
-        match = None
-        if start - 1 >= cursor and value[start - 1] in "\"'":
-            match = pattern.match(value, start - 1)
-        if match is None:
-            match = pattern.match(value, start)
-        if match is None:
-            position = start + 1
-            continue
-        changes.append((match.start(), match.end(), replace(match)))
-        cursor = position = match.end()
-    return changes
-
-
-# CSI and bounded, terminated ANSI strings on one line, then single ESC
-# controls. An unfinished/overlong string loses only its ESC introducer.
-ANSI_STRING_LIMIT = 4096
-ANSI_CONTROL = re.compile(
-    r"\x1b(?:\[[0-?]*[ -/]*[@-~]"
-    rf"|\][^\x07\x1b\r\n]{{0,{ANSI_STRING_LIMIT}}}(?:\x07|\x1b\\)"
-    rf"|[PX^_][^\x1b\r\n]{{0,{ANSI_STRING_LIMIT}}}\x1b\\"
-    r"|[ -/]*[0-~])"
-)
-C0_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f]")
-
-
-def strip_terminal_controls(value: str) -> str:
-    """Drop terminal escape sequences, C0 controls except newline and tab and the Unicode format characters
-    (``netops.redaction.FORMAT_CONTROL``: bidi controls, zero-width characters), so none of them hides a label from a
-    rule or reorders the text for a reader."""
-    return sub(FORMAT_CONTROL, "", sub(C0_CONTROL, "", sub(ANSI_CONTROL, "", value)))
-
-
-
-# FortiOS/FortiADC's SNMP `name` is the v1/v2c credential, not an object label.
-_SNMP_CONTEXTS = {('system snmp community',), ('switch-controller snmp-community',),
-    ('switch-controller managed-switch', 'snmp-community'), ('wireless-controller snmp', 'community')}
-_SNMP_PREFIX = r'[ \t]*(?:\x1b\[[0-?]*[ -/]*[@-~][ \t]*)*'
-_SNMP_VALUE = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*(?:\"|\Z)|'(?:[^'])*(?:'|\Z)|[^\r\n]*)[^\r\n]*")
-_SNMP_LINE = re.compile(r'(?im)^(' + _SNMP_PREFIX +
-                        r')(config[ \t]+[^\r\n]+|end[ \t]*|set[ \t]+(?:community|name)[ \t]+)')
-_CREDENTIAL_MARKER = re.compile(r'<REDACTED:credential#[1-9][0-9]*>')
 _EXOS_COMMUNITY = re.compile(r'(?im)^(' + _SNMP_PREFIX + r'configure[ \t]+(?:snmp[ \t]+(?:add|delete)[ \t]+community[ \t]+(?:readonly|readwrite|<REDACTED>|\[REDACTED\])|snmpv3[ \t]+(?:add|delete)[ \t]+community)[ \t]+)[^\r\n]+')
 
 
+def _fortinet_snmp_sections():
+    """Always use a new section context. A registered plugin with a missing rule must still fail closed."""
+    from . import plugin_host
+    if "fortios" not in plugin_host.registry().systems:
+        from netops_core.disclosure.embedded_credentials import SnmpSections
+        return SnmpSections()
+    return plugin_host.capability('sanitize.SnmpSections', 'fortios', services=_NO_HOST)()
+
+
+_NO_HOST = type('NoHost', (), {'host': None})()
+
+
 def _snmp_spans(value):
-    stack, spans, cursor, snmp_depth = [], [], 0, 0
+    spans = []
     # A same-length view gives CR line starts the fast multiline anchor while
     # every captured position still indexes the untouched original string.
     lines = value.replace("\r", "\n")
@@ -1053,94 +579,13 @@ def _snmp_spans(value):
         credential = value[start:end]
         if not _MARKERS_ONLY.fullmatch(credential) and not _quoted_marker(credential):
             spans.append((start, end, 'community'))
-    for match in _SNMP_LINE.finditer(lines):
-        if match.start() < cursor:
-            continue
-        command = match.group(2).lower()
-        if command.startswith('config'):
-            section = ' '.join(command.split()[1:])
-            stack.append(section)
-            snmp_depth += bool(FORTINET_SNMP_SECTION.match(section))
-        elif command.strip() == 'end':
-            if stack:
-                snmp_depth -= bool(FORTINET_SNMP_SECTION.match(stack.pop()))
-        elif command.split()[1] == 'community':
-            end = lines.find('\n', match.end())
-            end = len(value) if end < 0 else end
-            credential = value[match.end():end].strip()
-            if (credential and not _bgp_set_community(credential, snmp_context=bool(snmp_depth))
-                    and credential != '<REDACTED>' and not _CREDENTIAL_MARKER.fullmatch(credential)):
-                spans.append((match.end(), end, 'community'))
-        elif any(tuple(stack[-len(context):]) == context for context in _SNMP_CONTEXTS):
-            found = _SNMP_VALUE.match(value, match.end())
-            if found is not None:
-                cursor = found.end()
-                if not _CREDENTIAL_MARKER.fullmatch(found.group().strip()) and found.group().strip() != '<REDACTED>':
-                    spans.append((match.end(), found.end(), None))
+    # The `set community` lines and the sections of the Fortinet plugin, in line order (a new context per text).
+    spans.extend(rules.snmp_line_spans(value, _fortinet_snmp_sections()))
     for match in _EXOS_COMMUNITY.finditer(lines):
         credential = match.group()[len(match.group(1)):].strip()
         if credential != '<REDACTED>' and not _CREDENTIAL_MARKER.fullmatch(credential):
             spans.append((match.end(1), match.end(), 'community'))
     return spans
-
-
-def _mark_snmp(value):
-    if isinstance(value, str):
-        if value.lstrip()[:1] in ('{', '['):
-            try:
-                from .proxy_sanitize import _unique_pairs
-                decoded = loads(value, object_pairs_hook=_unique_pairs)
-            except (ValueError, RecursionError):
-                decoded = None
-            if isinstance(decoded, (dict, list)):
-                # Keep the original serialization: only translate string-token ranges.
-                from netops.redaction_spans import _JSON_STRING, _boundaries
-                spans = []
-                for token in _JSON_STRING.finditer(value):
-                    child = _mark_snmp(loads(token.group()))
-                    if isinstance(child, Marked):
-                        bounds = _boundaries(token.group())
-                        spans.extend((token.start() + bounds[a], token.start() + bounds[b], kind)
-                                     for a, b, kind in child.spans)
-                return Marked(value, spans) if spans else value
-        spans = _snmp_spans(value)
-        return Marked(value, spans) if spans else value
-    if isinstance(value, dict):
-        return {_mark_snmp(key): _mark_snmp(child) for key, child in value.items()}
-    if isinstance(value, list):
-        return [_mark_snmp(child) for child in value]
-    return value
-
-
-def _mask_snmp(value):
-    if isinstance(value, str):
-        return mask(value)
-    if isinstance(value, dict):
-        return {_mask_snmp(key): _mask_snmp(child) for key, child in value.items()}
-    if isinstance(value, list):
-        return [_mask_snmp(child) for child in value]
-    return value
-
-
-def redact_snmp_credentials(value: str) -> str:
-    return _mask_snmp(_mark_snmp(value))
-
-
-def _account_edits(text: str, cache: dict) -> list:
-    """Account-rule edits of one decoded string as (start, end, replacement).
-
-    Every rule match stays its own edit in the string's own offsets, so text between
-    two edits (and any original range in it) is kept exactly; a nested JSON document
-    is edited inside its own string tokens only. Each distinct string is cleaned once.
-    """
-    if text not in cache:
-        changes = []
-        if _ACCOUNT_HINT.search(text):
-            changes = _json_account_edits(text, cache)
-            if changes is None:
-                changes = _line_account_edits(text)
-        cache[text] = sorted(changes)
-    return cache[text]
 
 
 def _line_account_edits(text: str) -> list:
@@ -1172,74 +617,6 @@ def _line_account_edits(text: str) -> list:
     return changes
 
 
-def _json_account_edits(text: str, cache: dict) -> list | None:
-    """Translate the edits of each JSON string token into document offsets.
-
-    None when ``text`` is not a JSON object or array. The line rules never run over
-    the raw text of a document (verification): `enable` may follow a space inside a
-    string, and its value would take the closing quote (`{"c": "  enable secret 5 x"}`).
-    The rules anchored to a line start cannot match the raw text of a valid document.
-    """
-    if text.lstrip()[:1] not in ("{", "["):
-        return None
-    try:
-        decoded = json.loads(text)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(decoded, (dict, list)):
-        return None
-    from netops.redaction_spans import _JSON_STRING, _boundaries
-    changes = []
-    for token in _JSON_STRING.finditer(text):
-        inner = _account_edits(json.loads(token.group()), cache)
-        if inner:
-            bounds, ascii_only = _boundaries(token.group()), token.group().isascii()
-            changes.extend((token.start() + bounds[start], token.start() + bounds[end],
-                            json.dumps(replacement, ensure_ascii=ascii_only)[1:-1])
-                           for start, end, replacement in inner)
-    return changes
-
-
-def _account_credentials(value):
-    """Account, `enable secret|password` and AAA credential lines, also inside JSON string tokens.
-
-    The rules are anchored to a CLI line start (`enable` also after whitespace or a
-    prompt), which a JSON-escaped newline or a string's opening quote is not. In a
-    JSON object or array only the matched credential text inside a string token is
-    re-encoded, so the rest of the document and its original ranges are kept.
-    """
-    if not _ACCOUNT_HINT.search(value):
-        return value
-    try:
-        changes = _json_account_edits(value, {})
-    except RecursionError:
-        raise ValueError('redaction could not be verified; output withheld') from None
-    if changes is None:
-        for pattern in _ACCOUNT_SECRETS:
-            value = sub(pattern, _ACCOUNT_REPLACE.get(pattern, _replace_credential), value)
-        return value
-    return edits(value, changes) if changes else value
-
-
-def _known_in_document(value, normalized):
-    """Leave known values in a JSON document to the structured proxy and worker rules."""
-    if not normalized or not json_envelope(value):
-        return False
-    if not any(secret in value or json.dumps(secret)[1:-1] in value for secret in normalized):
-        return False
-    try:
-        return isinstance(json.loads(value), (list, dict))
-    except (ValueError, RecursionError):
-        return False
-
-
-def _replace_known(value, normalized):
-    if not _known_in_document(value, normalized):
-        for secret in normalized:
-            value = replace(value, secret, "<REDACTED>")
-    return value
-
-
 def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
     """The order and the replacements of the released 1.0.8 ``_redact_credentials``.
 
@@ -1255,7 +632,7 @@ def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(PRESHARED_SECRET, _quoted_only(_replace_preshared), value)
     value = sub(CLI_OPTION_SECRET, _quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
     value = _assigned(ASSIGNED_QUOTED_SECRET, _replace_quoted, value)
-    value = sub(FORTI_ENC, _replace_forti_enc, value)
+    value = sub(_forti_enc_pattern(), _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CISCO_ENABLE_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CISCO_USER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
@@ -1270,333 +647,6 @@ def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(BEARER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = _assigned(ASSIGNED_BARE_SECRET, _replace_bare, value)
     return value
-
-
-class _Origin(Track):
-    """Original offset of the first character of a range copied unchanged from the input.
-
-    A run claims ``end - start`` consecutive original characters; an atom (one
-    character before JSON decoding) claims only its own, however its decoded and
-    re-encoded form is written later.
-    """
-    __slots__ = ("offset", "atom")
-
-    def __init__(self, offset: int, atom: bool = False):
-        self.offset, self.atom = offset, atom
-
-    def shift(self, delta):
-        return self if self.atom or not delta else _Origin(self.offset + delta)
-
-
-class _Floor(Track):
-    """A character a frozen released chain hides (original), or text a replacement
-    inserted over one (derived). Each floor has its own pair of kinds (_FLOOR for the
-    complete 1.0.8 chain of redact_response and redact, _PROXY_FLOOR for the proxy), so
-    one layer never masks the floor another layer carries."""
-    __slots__ = ("original", "_derived")
-
-    def __init__(self, original: bool, derived=None):
-        self.original, self._derived = original, derived or self
-
-    def derived(self):
-        return self._derived
-
-
-_FLOOR_DERIVED = _Floor(False)
-_FLOOR = _Floor(True, _FLOOR_DERIVED)
-_PROXY_FLOOR_DERIVED = _Floor(False)
-_PROXY_FLOOR = _Floor(True, _PROXY_FLOOR_DERIVED)
-
-
-def _tracks(value) -> tuple:
-    if not isinstance(value, Marked):
-        return ()
-    return tuple(span for span in value.spans if isinstance(span[2], Track))
-
-
-def _atomize(value):
-    """Split origin runs of a JSON document into atoms before it is decoded.
-
-    JSON decoding maps each original character to its decoded character, and an
-    escape changes the width, so only one-character ranges keep their offsets.
-    """
-    if not isinstance(value, Marked) or str.lstrip(value)[:1] not in ("{", "["):
-        return value
-    if not any(isinstance(kind, _Origin) and not kind.atom for _, _, kind in value.spans):
-        return value
-    spans = []
-    for start, end, kind in value.spans:
-        if isinstance(kind, _Origin) and not kind.atom:
-            spans.extend((index, index + 1, _Origin(kind.offset + index - start, True))
-                         for index in range(start, end))
-        else:
-            spans.append((start, end, kind))
-    return Marked(str.__str__(value), spans)
-
-
-def _hidden_ranges(value: str, chain) -> list:
-    """Original (start, end) ranges that ``chain`` does not copy into its output.
-
-    The input is one origin run; every character still claimed by an origin range
-    in the result is visible, every other one is hidden (also when the result is a
-    plain string, e.g. a withheld document).
-    """
-    plain = str.__str__(value)
-    if not plain:
-        return []
-    return _unclaimed(plain, chain(_origin(plain)))
-
-
-def _origin(plain: str):
-    return Marked(plain, [(0, len(plain), _Origin(0))])
-
-
-def _unclaimed(plain: str, result) -> list:
-    """Ranges of ``plain`` that no origin range of ``result`` claims (sorted, disjoint)."""
-    claimed = sorted(
-        (kind.offset, kind.offset + (1 if kind.atom else end - start))
-        for start, end, kind in (result.spans if isinstance(result, Marked) else ())
-        if isinstance(kind, _Origin))
-    hidden, cursor = [], 0
-    for start, end in claimed:
-        if start > cursor:
-            hidden.append((cursor, start))
-        cursor = max(cursor, end)
-    if cursor < len(plain):
-        hidden.append((cursor, len(plain)))
-    return hidden
-
-
-def _subtract(ranges: list, removed: list) -> list:
-    """Sorted, disjoint ``ranges`` without the sorted, disjoint ``removed`` ranges."""
-    result, index = [], 0
-    for start, end in ranges:
-        while index < len(removed) and removed[index][1] <= start:
-            index += 1
-        cursor, scan = start, index
-        while scan < len(removed) and removed[scan][0] < end:
-            if removed[scan][0] > cursor:
-                result.append((cursor, removed[scan][0]))
-            cursor = max(cursor, removed[scan][1])
-            scan += 1
-        if cursor < end:
-            result.append((cursor, end))
-    return result
-
-
-def _union(first: list, second: list) -> list:
-    joined = []
-    for start, end in sorted((*first, *second)):
-        if joined and start <= joined[-1][1]:
-            joined[-1] = (joined[-1][0], max(end, joined[-1][1]))
-        else:
-            joined.append((start, end))
-    return joined
-
-
-def _floored(value, floor: list, kind: _Floor):
-    """``value`` with ``floor`` (original offsets of its text) as ranges of ``kind``."""
-    spans = value.spans if isinstance(value, Marked) else ()
-    return Marked(str.__str__(value), (*spans, *((start, end, kind) for start, end in floor)))
-
-
-def _mask_origin(value, ranges: list):
-    """``value`` with every character whose origin offset lies in the sorted, disjoint
-    ``ranges`` replaced by `<REDACTED>` (touching characters as one token, as ``mask``
-    joins ranges); a masked character loses its origin, so it counts as hidden."""
-    if not ranges or not isinstance(value, Marked):
-        return value
-    starts, pieces = [start for start, _ in ranges], []
-    for start, end, kind in value.spans:
-        if not isinstance(kind, _Origin):
-            continue
-        low = kind.offset
-        high = low + (1 if kind.atom else end - start)
-        index = max(bisect.bisect_right(starts, low) - 1, 0)
-        while index < len(ranges) and ranges[index][0] < high:
-            a, b = max(low, ranges[index][0]), min(high, ranges[index][1])
-            if a < b:
-                pieces.append((start, end) if kind.atom else (start + a - low, start + b - low))
-            index += 1
-    joined = []
-    for start, end in sorted(pieces):
-        if joined and start <= joined[-1][1]:
-            joined[-1] = (joined[-1][0], max(end, joined[-1][1]))
-        else:
-            joined.append((start, end))
-    return edits(value, [(start, end, "<REDACTED>") for start, end in joined]) if joined else value
-
-
-def _covering_floor(plain: str, released: list, output, later):
-    """The output of a layer, with origin ranges of ``plain``, such that ``later(output)``
-    hides every range of ``released`` (verification): the structural guarantee of a layer
-    whose output goes on to ``later`` layers before it reaches the AI client.
-
-    ``released`` is what the frozen released chain hides of ``plain``; ``output`` is the
-    current layer's output and ``later`` runs the layers after it. The union of both masks is
-    hidden, found by original offsets (_unclaimed), not by a guess about later rules:
-    - the current chain already hides all of ``released``: ``output`` itself (no change);
-    - otherwise the missing characters are masked in the layer's output; a mask that removed
-      an anchor of a later current rule is checked once more;
-    - last, every character of ``released`` is masked in the layer's output: the output
-      itself then hides what the frozen chain hides, whatever the later layers do.
-    """
-    missing = _subtract(released, _unclaimed(plain, later(output)))
-    if not missing:
-        return output
-    masked = _mask_origin(output, missing)
-    if not _subtract(released, _unclaimed(plain, later(masked))):
-        return masked
-    return _mask_origin(masked, released)
-
-
-def _floor_1_0_8_ranges(value: str, normalized: tuple[str, ...]) -> list:
-    """Original-input ranges the released 1.0.8 credential rules hide."""
-    return _hidden_ranges(value, lambda marked: _redact_1_0_8(marked, normalized))
-
-
-_REDACTION_TOKEN = re.compile(
-    r"<REDACTED>|<PRIVATE-KEY-REDACTED>|<REDACTED:credential#[1-9][0-9]*>|\[REDACTED\]")
-_TOKEN_TEXTS = ("<REDACTED>", "<PRIVATE-KEY-REDACTED>", "<REDACTED:credential#", "[REDACTED]")
-
-
-def _surviving_floor(result, kind: _Floor = _FLOOR) -> tuple:
-    """Floor groups (of ``kind`` and its derived kind) left in ``result``, joined as mask()
-    joins ranges.
-
-    A group with an original character is masked whole (like the 1.0.8 token over
-    it); a group of derived (inserted) text only is kept when it is just redaction
-    tokens or a piece of one (e.g. the `>` left by trimming `<REDACTED:credential#9>X`).
-    """
-    groups, kinds = [], (kind, kind.derived())
-    floor = sorted((span for span in result.spans if span[2] in kinds), key=lambda span: span[:2])
-    for start, end, found in floor:
-        if groups and start <= groups[-1][1]:
-            groups[-1][1] = max(end, groups[-1][1])
-            groups[-1][2] = groups[-1][2] or found.original
-        else:
-            groups.append([start, end, found.original])
-    return tuple((start, end, "community") for start, end, original in groups
-                 if original or not _inserted_only(result[start:end]))
-
-
-def _inserted_only(text: str) -> bool:
-    for piece in _REDACTION_TOKEN.split(text):
-        piece = piece.strip(" \t\r\n\"'")
-        if piece and not _token_piece(piece):
-            return False
-    return True
-
-
-def _token_piece(piece: str) -> bool:
-    """A piece of a redaction token, also of a numbered credential token (`1>`,
-    `REDACTED:credential#12>`) that SNMP masking renumbered in a later pass (verification)."""
-    if any(piece in token for token in _TOKEN_TEXTS):
-        return True
-    number = re.search(r"[0-9]+", piece)
-    return number is not None and piece in "<REDACTED:credential#%s>" % number.group()
-
-
-def _mask_floor(value) -> str:
-    """Mask the floor ranges left after the last layer (one pass)."""
-    groups = _surviving_floor(value) if isinstance(value, Marked) else ()
-    return mask(Marked(str.__str__(value), groups)) if groups else str.__str__(value)
-
-
-def _mask_kept(value, kind: _Floor):
-    """Mask the surviving floor groups of ``kind`` as ``mask`` masks them (`<REDACTED>`),
-    keeping every other range of ``value`` (origin, other floors, SNMP credentials)."""
-    if not isinstance(value, Marked):
-        return value
-    groups = _surviving_floor(value, kind)
-    kinds = (kind, kind.derived())
-    rest = Marked(str.__str__(value), tuple(span for span in value.spans if span[2] not in kinds))
-    if groups:
-        rest = edits(rest, [(start, end, "<REDACTED>") for start, end, _ in groups])
-    return rest if rest.spans else str.__str__(rest)
-
-
-def _later_layers(value, normalized: tuple[str, ...], typed: bool):
-    """The layers after ``redact()`` on the way to the AI client: the proxy (released 1.0.8
-    rules when ``typed`` is false) and the product, with tracked ranges."""
-    from .proxy_sanitize import _sanitize_object
-    proxied = _atomize(_sanitize_object(_atomize(value), normalized, typed=typed))
-    return _tracked_product()(proxied, normalized)[0]
-
-
-def _cut(value, max_bytes: int):
-    """The prefix of ``value`` (text or ``Marked``) within ``max_bytes`` UTF-8 bytes, cut as the
-    diagnostics cut their output (``text.encode()[:max_bytes].decode(errors="ignore")``);
-    ``value`` itself when it fits."""
-    plain = str.__str__(value)
-    kept = len(plain.encode("utf-8")[:max_bytes].decode("utf-8", "ignore"))
-    if kept >= len(plain):
-        return value
-    return edits(value, [(kept, len(plain), "")]) if isinstance(value, Marked) else plain[:kept]
-
-
-def _redact_credentials(value: str, normalized: tuple[str, ...], cut_bytes: int | None = None) -> str:
-    """Current credential rules for ``redact``, never weaker than the 1.0.8 chain (verification).
-
-    The output of ``redact()`` goes on through the proxy and the product (e.g. a
-    diagnostic's ``untrusted_device_output``). The released 1.0.8 chain of that path
-    (Helper 1.0.8 rules, proxy 1.0.8, product) runs over the input with origin ranges;
-    every character it hides is hidden on this path too (_covering_floor):
-    - the floor of the Helper 1.0.8 rules alone is carried as before: the current rules
-      run over the original input with it as floor ranges and the surviving ones are
-      masked at the end, so no rule loses an anchor to an earlier mask;
-    - a character that the 1.0.8 proxy or product hid and that the current chain
-      (this output, the current proxy, the product) leaves visible joins that floor, so
-      ``redact()`` masks it itself; if that is not enough, the whole 1.0.8 chain floor;
-    - when the current rules give the text of the 1.0.8 Helper rules, nothing is computed:
-      the later layers get the input they got in 1.0.8.
-    In a JSON document whose 1.0.8 result keeps its shape, the floor of the later layers
-    keeps only string contents (_json_value_floor), as in redact_response.
-
-    ``cut_bytes`` (verification): the caller sends only the first ``cut_bytes`` UTF-8 bytes of
-    the output on (a diagnostic's ``max_bytes``). A cut can remove context that a later layer
-    needs (the END line of a private key), so the floor must not depend on the later layers
-    seeing the whole output:
-    - the floor also takes what the 1.0.8 chain hid with the same cut (the 1.0.8 Helper
-      output cut to ``cut_bytes``, then the 1.0.8 proxy and the product);
-    - when the output is longer than ``cut_bytes``, every floor character is masked in the
-      output itself, so every prefix hides the whole floor, whatever the later layers do;
-    - an output within ``cut_bytes`` is not cut and keeps the guarantee above.
-    The fast path gives the 1.0.8 Helper text: the same cut gives the 1.0.8 prefix.
-    """
-    plain = str.__str__(value)
-    current = _redact_current(plain, normalized)
-    if not _ACCOUNT_HINT.search(plain) or current == _redact_1_0_8(plain, normalized):
-        # The same text as the 1.0.8 rule order gives, or no account text: without an account rule the current
-        # rules differ from that order only by the secret-class rules of 1.0.18, which replace values only; the proxy
-        # keeps its own floor of the 1.0.8 proxy and the product (proxy_sanitize._sanitize_text).
-        return current
-    helper = _redact_1_0_8(_origin(plain), normalized)
-    base = _unclaimed(plain, helper)
-    released_result = _later_layers(helper, normalized, False)
-    released = _json_value_floor(plain, _unclaimed(plain, released_result), released_result)
-    released = _union(base, released)
-    if cut_bytes is not None:
-        cut = _cut(helper, cut_bytes)
-        if cut is not helper:
-            # What the 1.0.8 proxy and product hid of the cut 1.0.8 Helper output.
-            released = _union(released, _subtract(_unclaimed(plain, _later_layers(cut, normalized, False)),
-                                                   _unclaimed(plain, cut)))
-
-    def layer(text):
-        if not base:
-            return _redact_current(text, normalized)
-        return _mask_kept(_redact_current(_floored(text, base, _FLOOR), normalized), _FLOOR)
-
-    if not _subtract(released, base):
-        # The output itself hides the whole floor (base): every prefix does too.
-        return str.__str__(layer(plain))
-    covered = _covering_floor(plain, released, layer(_origin(plain)),
-                              lambda text: _later_layers(text, normalized, True))
-    if cut_bytes is not None and _cut(covered, cut_bytes) is not covered:
-        # The output will be cut: it hides the whole floor itself, not through later layers.
-        covered = _mask_origin(covered, released)
-    return str.__str__(covered)
 
 
 def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
@@ -1614,7 +664,7 @@ def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
     value = _linux_credentials(value)
     value = _mask_log_values(value, SNMP_BAD_COMMUNITY)
     value = _assigned(ASSIGNED_QUOTED_SECRET, _replace_quoted, value)
-    value = sub(FORTI_ENC, _replace_forti_enc, value)
+    value = sub(_forti_enc_pattern(), _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CISCO_ENABLE_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(SNMP_CLI_SECRET, _replace_snmp_cli, value)
@@ -1629,54 +679,6 @@ def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(BEARER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = _assigned(ASSIGNED_BARE_SECRET, _replace_bare, value)
     return _credential_attributes(_redact_labeled_values(value))
-
-
-def _redact_labeled_values(value):
-    """The value after routing_key, service_key or activation-code that Core classifies as a secret (1.0.19,
-    netops_core.secret_classes.labeled_redaction_spans: plain and escaped JSON, free text), as the gateway and the
-    FortiOS value rules mask it. Idempotent: a placeholder is never masked again."""
-    spans = labeled_redaction_spans(str.__str__(value))
-    return edits(value, [(start, end, "<REDACTED>") for start, end in spans]) if spans else value
-
-
-def _credential_attributes(value):
-    """The last step (class credential-attribute, netops_core.credential_attributes): the value of a ``set
-    <attribute> <value>`` configuration line (FortiOS/FortiADC inside a ``config`` block, Junos display set) whose
-    attribute names a credential. Idempotent: a placeholder of an earlier rule is never masked again."""
-    plain = str.__str__(value)
-    if "set" not in plain:
-        return value
-    forti = credential_attributes.forti_context(plain)
-    rests = _private_key_rests(plain, forti)
-    if rests:
-        value = edits(value, rests)
-    return sub(credential_attributes.SET_LINE,
-               lambda match: credential_attributes.mask_set_line(match.group(0), lambda: "<REDACTED>",
-                                                                 forti=forti)[0], value)
-
-
-_PRIVATE_KEY_ARMOR = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
-
-
-def _private_key_rests(plain, forti):
-    """(start, end, placeholder) for the rest of every private key block whose BEGIN armor lies in a ``set`` line value
-    that class credential-attribute masks: the step masks the armor with the value, so the later layers (the proxy and
-    the product, whose KEY_BEGIN also reads `RSAPRIVATE KEY`) no longer see where the block starts and would show its
-    body on the next lines. The block (LOG_PRIVATE_PEM, up to its END armor or the end of the text) after the end of
-    that line is hidden here; the step then only adds masks to what the later layers hide."""
-    changes = []
-    for block in LOG_PRIVATE_PEM.finditer(plain):
-        line_start = plain.rfind("\n", 0, block.start()) + 1
-        line = credential_attributes.SET_LINE.match(plain, line_start)
-        if line is None or line.end() <= block.start():
-            continue
-        rest = plain.find("\n", line.end())
-        if rest < 0 or rest + 1 >= block.end():
-            continue   # the whole block lies on the masked line
-        masked, count = credential_attributes.mask_set_line(line.group(0), lambda: "<REDACTED>", forti=forti)
-        if count and not _PRIVATE_KEY_ARMOR.search(masked):
-            changes.append((rest + 1, block.end(), "<PRIVATE-KEY-REDACTED>"))
-    return changes
 
 
 def redact(text: object, secrets: Iterable[str] = (), limit: int | None = None,
@@ -1707,20 +709,11 @@ _TRACKED_PRODUCT = []
 
 
 def _tracked_product():
-    """The product redaction (``netops.redaction``) with this module's span operations.
-
-    A private instance of the installed module file: the same code and expressions,
-    only ``edits/sub/replace/loads/dumps`` carry tracked ranges in one pass. The
-    imported product module itself is not changed.
-    """
+    """The product redaction (``netops.redaction``) with the span operations of the tracked ranges (a private instance
+    of the module file, built by the Core chain; the imported product module itself is not changed)."""
     if not _TRACKED_PRODUCT:
-        import importlib.util
         from netops import redaction
-        spec = importlib.util.spec_from_file_location("netops_helper._tracked_redaction", redaction.__file__)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.edits, module.sub, module.replace, module.loads, module.dumps = edits, sub, replace, loads, dumps
-        _TRACKED_PRODUCT.append(module.redact)
+        _TRACKED_PRODUCT.append(chain.build_tracked_product(redaction))
     return _TRACKED_PRODUCT[0]
 
 
@@ -1736,391 +729,6 @@ def _proxy_1_0_8(value, secrets):
     return _sanitize_object(value, secrets, typed=False)
 
 
-def _settle_response(value, secrets, *, helper=False, credentials=None, proxy=None):
-    """Run the pre-SNMP layers to a fixed point on the same document."""
-    from netops.redaction import redact as product_redact
-    from .proxy_sanitize import _sanitize_object
-
-    credentials = credentials or _redact_current
-    proxy = proxy or _sanitize_object
-    normalized = tuple(sorted({str(item) for item in secrets if len(str(item).encode("utf-8")) >= 3}, key=len, reverse=True))
-    for _ in range(8):
-        original = credentials(value, normalized) if helper else value
-        proxied = _atomize(proxy(_atomize(original), secrets))
-        product = _tracked_product() if _tracks(proxied) else product_redact
-        cleaned = product(proxied, secrets)[0]
-        if cleaned == value:
-            return value
-        value = cleaned
-    raise ValueError('redaction could not be verified; output withheld')
-
-
-_SIMPLE_SNMP_VALUE = re.compile(r"([\"']?)([A-Za-z0-9_-]+)\1")
-_WORKER_ANCHOR_ENDS = ('password', 'passwd', 'secret', 'token', 'community',
-                       'set', 'encrypted', 'passphrase', 'auth-pwd', 'priv-pwd')
-
-
-def _needs_worker_before_mask(value, secrets):
-    # A single alphanumeric CLI value cannot contain a worker rule's syntax or
-    # remove a line boundary. Exclude even suffixes that could be an anchor for
-    # a cross-line worker match; all complex values keep the complete raw floor.
-    if secrets:
-        return True
-    if isinstance(value, Marked):
-        for start, end, _ in value.spans:
-            match = _SIMPLE_SNMP_VALUE.fullmatch(value[start:end])
-            if match is None or match.group(2).lower().endswith(_WORKER_ANCHOR_ENDS):
-                return True
-    elif isinstance(value, dict):
-        return any(_needs_worker_before_mask(key, secrets) or _needs_worker_before_mask(child, secrets)
-                   for key, child in value.items())
-    elif isinstance(value, list):
-        return any(_needs_worker_before_mask(child, secrets) for child in value)
-    return False
-
-
-def _mark_tracked(value):
-    """``_mark_snmp`` that keeps the tracked (floor/origin) ranges of a string."""
-    tracks = _tracks(value)
-    if not tracks:
-        return _mark_snmp(value)
-    plain = str.__str__(value)
-    marked = _mark_snmp(plain)
-    return Marked(plain, (marked.spans if isinstance(marked, Marked) else ()) + tracks)
-
-
-def _mask_tracked(value):
-    """``_mask_snmp`` that keeps the tracked ranges of a string: the same text, the
-    credential ranges masked exactly as ``mask`` masks them."""
-    tracks = _tracks(value)
-    if not tracks:
-        return _mask_snmp(value)
-    plain = str.__str__(value)
-    regular = [span for span in value.spans if not isinstance(span[2], Track)]
-    merged = []
-    for start, end, kind in sorted(regular, key=lambda span: span[:2]):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]),
-                          'community' if 'community' in (kind, merged[-1][2]) else None)
-        else:
-            merged.append((start, end, kind))
-    result = edits(Marked(plain, tracks), [
-        (a, b, '<REDACTED>' if kind == 'community' else '<REDACTED:credential#%d>' % index)
-        for index, (a, b, kind) in enumerate(merged, 1)])
-    if str.__str__(result) != mask(Marked(plain, regular)):
-        raise ValueError('redaction could not be verified; output withheld')
-    return result
-
-
-def _snmp_response(value, secrets, *, helper=False, credentials=None, proxy=None):
-    # Context is captured before legacy rules can consume quotes or block headers.
-    # Track only actual credential ranges through their unchanged legacy chain.
-    from .proxy_sanitize import _contains_snmp
-    original = _mark_tracked(value) if _contains_snmp(value, document=True) else value
-    if not helper:
-        from .proxy_sanitize import _sanitize_object
-        cleaned = _sanitize_object(original, secrets)
-        if (isinstance(original, Marked) and original.spans and cleaned == original
-                and not _needs_worker_before_mask(cleaned, secrets)):
-            return _mask_snmp(cleaned)
-    settled = _settle_response(original, secrets, helper=helper, credentials=credentials, proxy=proxy)
-    for _ in range(8):
-        cleaned = _mask_tracked(settled)
-        if cleaned == settled:
-            return cleaned
-        # Legacy matches can remove a CR/newline and extend a community's
-        # remaining line. Recheck only after a change, after preserving its floor.
-        settled = _mark_tracked(_settle_response(cleaned, secrets, helper=helper, credentials=credentials,
-                                                 proxy=proxy))
-    raise ValueError('redaction could not be verified; output withheld')
-
-
-def _response_chain(text, secrets, credentials, proxy=None):
-    """The complete response chain (Helper credential rules, proxy, product, SNMP mask)."""
-    text = _snmp_response(text, secrets, helper=True, credentials=credentials, proxy=proxy)
-    cleaned = strip_terminal_controls(text)
-    return (_snmp_response(cleaned, secrets, helper=True, credentials=credentials, proxy=proxy)
-            if cleaned != text else text)
-
-
-def _coverage(value) -> tuple:
-    """Text and joined credential ranges per kind: all that later layers read."""
-    ranges = {}
-    for start, end, kind in sorted(value.spans if isinstance(value, Marked) else (), key=lambda span: span[:2]):
-        joined = ranges.setdefault(kind, [])
-        if joined and start <= joined[-1][1]:
-            joined[-1][1] = max(end, joined[-1][1])
-        else:
-            joined.append([start, end])
-    return str.__str__(value), sorted((repr(kind), joined) for kind, joined in ranges.items())
-
-
-def _same_coverage(first, second) -> bool:
-    """Two proxy results with the same structure and the same ``_coverage`` of every string."""
-    if isinstance(first, str) or isinstance(second, str):
-        return isinstance(first, str) and isinstance(second, str) and _coverage(first) == _coverage(second)
-    if isinstance(first, dict) and isinstance(second, dict):
-        return len(first) == len(second) and all(
-            _same_coverage(key, other_key) and _same_coverage(child, other_child)
-            for (key, child), (other_key, other_child) in zip(first.items(), second.items()))
-    if isinstance(first, list) and isinstance(second, list):
-        return len(first) == len(second) and all(map(_same_coverage, first, second))
-    return type(first) is type(second) and first == second
-
-
-def redact_response(text: str, secrets: Iterable[str] = ()) -> str:
-    """Capture original SNMP ranges and preserve the secret-class floor of the 1.0.8 rule order.
-
-    Preserve the raw-input floor before cleaning terminal controls; repeat the
-    complete chain on the cleaned text so controls cannot disguise a label.
-
-    The chain runs with the current credential and proxy rules. Where the 1.0.8 rule
-    order gives the same text and ranges at every Helper step and every proxy step
-    (verification: the proxy has a new rule too), the complete 1.0.8 chain reaches the
-    same result. Otherwise the characters the complete 1.0.8 chain
-    hides are found by original offset and masked after the last layer of the
-    current chain, which itself runs unchanged (verification). Since 1.0.18 both chains
-    share the secret-class expressions, so the floor holds secret-class values only.
-    In a JSON document the floor keeps only string contents (``_json_value_floor``):
-    the document is not withheld for a floor on its structure (1.0.18).
-    """
-    secrets = tuple(secrets)
-    state = {}
-
-    # Complete chains (verification): (1) the current chain; once the rules differ,
-    # (2) the complete 1.0.8 chain with origin ranges, computed at the first
-    # difference; (3) the current chain carrying the floor, only for a partial
-    # floor. Until verification, (1) always ran to its end and, with a partial floor,
-    # its text served only to be compared with the text of (3). (3) runs the same
-    # functions on the same text: the span operations give the text of the plain
-    # operations and a floor range never changes text (since 1.0.18 a floor part that
-    # cannot follow a JSON string token is dropped by ``loads``). So
-    # (1) now stops at the first difference when the floor is partial; the
-    # differential test in test_response_json_account_floor.py compares both
-    # algorithms. Without a floor or with a floor over the whole input, (1) is the
-    # result and runs to its end as before. No other complete chain repeats work.
-    #
-    # The 1.0.8 chain uses the released Helper rules and the released proxy rules
-    # (_proxy_1_0_8, verification): a new proxy rule that removes an anchor of a later
-    # rule cannot weaken the reference. A difference at a proxy step starts it as a
-    # difference at a Helper step does; the proxy is compared only after its new rule
-    # changed text (otherwise both proxies give the same result). The masked result of
-    # (3) runs through the current chain to its fixed point (_settle_floor_result).
-    def reference():
-        released = []
-
-        def chain(marked):
-            released.append(_response_chain(marked, secrets, _redact_1_0_8, _proxy_1_0_8))
-            return released[0]
-
-        floor = state["floor"] = _hidden_ranges(text, chain)
-        if floor and floor != [(0, len(text))]:
-            state["released"] = released[0] if released else None
-            raise _PartialFloor
-
-    def watched(value, normalized):
-        result = _redact_current(value, normalized)
-        if "floor" not in state and _coverage(_redact_1_0_8(value, normalized)) != _coverage(result):
-            reference()
-        return result
-
-    def watched_proxy(value, proxy_secrets):
-        from .proxy_sanitize import _sanitize_object
-        changes = []
-        result = _sanitize_object(value, proxy_secrets, typed_changes=changes)
-        if changes and "floor" not in state and not _same_coverage(_proxy_1_0_8(value, proxy_secrets), result):
-            reference()
-        return result
-
-    try:
-        result = _response_chain(text, secrets, watched, watched_proxy)
-    except _PartialFloor:
-        return _floor_response(text, secrets, state["floor"], state["released"])
-    if state.get("floor") == [(0, len(text))]:
-        # The released chain withheld the complete input (e.g. a JSON key with
-        # `set password`). Keep that decision before JSON decoding can discard
-        # floor ranges on numbers, booleans, null or document punctuation.
-        return dumps('[REDACTED]')
-    return result
-
-
-class _PartialFloor(Exception):
-    """Internal: stop the plain current chain, the floor-tracking chain follows."""
-
-
-def _floor_response(text, secrets, floor, released):
-    """The current chain carrying the 1.0.8 floor, masked after its last layer."""
-    plain = str.__str__(text)
-    floor = _json_value_floor(plain, floor, released)
-    tracked = _response_chain(Marked(plain, [(start, end, _FLOOR) for start, end in floor]), secrets, _redact_current)
-    return _settle_floor_result(_mask_floor(tracked), secrets)
-
-
-def _settle_floor_result(text, secrets):
-    """The masked floor result, run through the current chain to its fixed point (verification).
-
-    The floor is masked after the last layer, so a layer can still change the masked
-    text (`set passwd <REDACTED>` for the product, a line joined by a masked line break
-    for the proxy, a renumbered SNMP token). Each pass only replaces text with redaction
-    tokens; a result that does not settle is withheld.
-    """
-    for _ in range(8):
-        again = str.__str__(_response_chain(text, secrets, _redact_current))
-        if again == text:
-            return text
-        text = again
-    raise ValueError('redaction could not be verified; output withheld')
-
-
-def _same_shape(original, released) -> bool:
-    if isinstance(original, dict):
-        return (isinstance(released, dict) and len(original) == len(released)
-                and all(_same_shape(a, b) for a, b in zip(original.values(), released.values())))
-    if isinstance(original, list):
-        return (isinstance(released, list) and len(original) == len(released)
-                and all(_same_shape(a, b) for a, b in zip(original, released)))
-    if isinstance(original, str):
-        return isinstance(released, str)
-    return type(original) is type(released) and original == released
-
-
-def _json_value_floor(text: str, floor: list, released) -> list:
-    """The floor of a JSON document reduced to string-token contents (verification).
-
-    When the complete 1.0.8 chain re-serializes a document (e.g. the product
-    rule replaces `set password x` inside a value that holds a CLI account
-    line), every character it wrote anew counts as hidden: the document
-    punctuation, whitespace, numbers, booleans and null. A floor range between
-    string tokens cannot follow JSON decoding, so the current chain would
-    withhold the whole output. Such a range hides nothing if the 1.0.8 result is
-    still a JSON document of the same shape: the same containers and lengths,
-    strings in place of strings and equal numbers, booleans and null. Then the
-    characters outside string-token contents (including the token quotes) leave
-    the floor; every character of a key or a string value that 1.0.8 hid stays
-    in it. Otherwise (a legacy rule consumed a quote, a separator or a sibling
-    value, or changed a number or a literal) the floor keeps only the contents of
-    the string tokens of the original document (1.0.18): the document is not withheld,
-    only the values the floor touches are masked.
-
-    A string that holds a JSON document, which the proxy decodes and may
-    re-serialize as well, is reduced the same way when the 1.0.8 result holds a
-    document of the same shape at the same place (verification): only the contents
-    of its own string tokens keep their floor, at any depth. Otherwise that string
-    keeps its floor on all of its contents; a range on the nested document's
-    punctuation is dropped by ``loads`` when the proxy decodes it.
-    """
-    if text.lstrip()[:1] not in ("{", "["):
-        return floor
-    tokens = [(match.start(), match.end()) for match in _spans._JSON_STRING.finditer(text)]
-    # Only a floor between string tokens, or on a string that holds a JSON document, needs a reduction.
-    if (not any(True for start, end in floor for _ in _outside(text, start, end, tokens))
-            and not any(_json_container(json.loads(text[a:b])) is not None
-                        for a, b in (tokens[index] for index in _touched(tokens, floor)))):
-        return floor
-    from .proxy_sanitize import _unique_pairs
-    try:
-        original = json.loads(text, object_pairs_hook=_unique_pairs)
-    except (ValueError, RecursionError):
-        return floor
-    if not isinstance(original, (dict, list)):
-        return floor
-    contents = None
-    if released is not None:
-        try:
-            result = json.loads(str.__str__(released), object_pairs_hook=_unique_pairs)
-            if _same_shape(original, result):
-                contents = _content_ranges(text, original, result)
-        except (ValueError, RecursionError):
-            pass
-    if contents is None:
-        # The released chain changed the shape (a legacy rule consumed a quote, a separator, a sibling value, a
-        # number or a literal): only the contents of the string tokens it touched keep the floor. The document
-        # structure is no secret value (secret classes), so the document is not withheld for it (1.0.18).
-        contents = [(start + 1, end - 1) for start, end in tokens]
-    reduced = []
-    for start, end in floor:
-        # Index iteration, no copy of the remaining list per floor range (verification).
-        for index in range(max(bisect.bisect_right(contents, (start, len(text) + 1)) - 1, 0), len(contents)):
-            content_start, content_end = contents[index]
-            if content_start >= end:
-                break
-            a, b = max(start, content_start), min(end, content_end)
-            if a < b:
-                reduced.append((a, b))
-    return reduced
-
-
-def _json_container(text):
-    """The JSON object or array a string holds, decoded as the proxy decodes it, else None."""
-    if not isinstance(text, str) or str.lstrip(text)[:1] not in ("{", "["):
-        return None
-    from .proxy_sanitize import _unique_pairs
-    try:
-        value = json.loads(str.__str__(text), object_pairs_hook=_unique_pairs)
-    except (ValueError, RecursionError):
-        return None
-    return value if isinstance(value, (dict, list)) else None
-
-
-def _string_pairs(original, released):
-    """The strings of a document and of its same-shape 1.0.8 result in token order (key, then value)."""
-    if isinstance(original, dict):
-        for (key, value), (other_key, other) in zip(original.items(), released.items()):
-            yield key, other_key
-            yield from _string_pairs(value, other)
-    elif isinstance(original, list):
-        for value, other in zip(original, released):
-            yield from _string_pairs(value, other)
-    elif isinstance(original, str):
-        yield original, released
-
-
-def _content_ranges(text: str, original, released) -> list:
-    """Sorted offsets of ``text`` that may keep a floor: string-token contents, and inside
-    a string holding a JSON document of the same shape in both, only its string contents."""
-    ranges = []
-    for match, (value, other) in zip(_spans._JSON_STRING.finditer(text), _string_pairs(original, released)):
-        nested, other_nested = _json_container(value), _json_container(other)
-        if nested is not None and other_nested is not None and _same_shape(nested, other_nested):
-            bounds = _spans._boundaries(match.group())
-            ranges.extend((match.start() + bounds[a], match.start() + bounds[b])
-                          for a, b in _content_ranges(value, nested, other_nested))
-        else:
-            ranges.append((match.start() + 1, match.end() - 1))
-    return ranges
-
-
-def _touched(spans: list, ranges: list) -> list:
-    """Indexes of the sorted, disjoint ``spans`` that meet any of the sorted ``ranges``."""
-    found = []
-    for start, end in ranges:
-        for index in range(max(bisect.bisect_right(spans, (start, float("inf"))) - 1, 0), len(spans)):
-            if spans[index][0] >= end:
-                break
-            if spans[index][1] > start and (not found or found[-1] != index):
-                found.append(index)
-    return found
-
-
-def _outside(text: str, start: int, end: int, spans: list):
-    """Characters of text[start:end] outside the sorted, disjoint ``spans``."""
-    position = start
-    for index in range(max(bisect.bisect_right(spans, (start, len(text) + 1)) - 1, 0), len(spans)):
-        span_start, span_end = spans[index]
-        if span_start >= end:
-            break
-        if span_end <= position:
-            continue
-        yield from text[position:max(position, span_start)]
-        position = max(position, span_end)
-    if position < end:
-        yield from text[position:end]
-
-
-def digest_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
-
-
 # Platform parts of this module, each in its own file. They import the shared
 # primitives above, so they are bound here as modules (an import in either order works); the chain above
 # reads their rules as attributes when it runs. Every moved name stays importable from this module.
@@ -2128,6 +736,110 @@ from . import (  # noqa: E402
     sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt, sanitize_eos as _eos,
     sanitize_exos as _exos, sanitize_forti as _forti, sanitize_ruckus as _ruckus,
 )
+
+
+# The response chain is the Core's (`netops_core.disclosure.response_chain`): it takes the layers of this role. The
+# layers are built on first use, because `proxy_sanitize` and this module import each other.
+_LAYERS = []
+
+
+def _layers():
+    # Each layer is looked up by its name in this module (and in `proxy_sanitize`) when it runs, so a layer that is
+    # replaced (a test double, a later rewiring) is the one the chain calls.
+    if not _LAYERS:
+        from . import proxy_sanitize
+        _LAYERS.append(chain.Layers(
+            current=lambda value, normalized: _redact_current(value, normalized),
+            released=lambda value, normalized: _redact_1_0_8(value, normalized),
+            proxy=lambda *args, **keywords: proxy_sanitize._sanitize_object(*args, **keywords),
+            proxy_released=lambda value, secrets: _proxy_1_0_8(value, secrets),
+            contains_snmp=lambda value, **keywords: proxy_sanitize._contains_snmp(value, **keywords),
+            snmp_spans=lambda value: _snmp_spans(value),
+            account=chain.AccountRules(_ACCOUNT_HINT, _ACCOUNT_SECRETS, _ACCOUNT_REPLACE,
+                                       lambda text: _line_account_edits(text)),
+            product=lambda value, secrets: _product_redact(value, secrets),
+            tracked_product=lambda: _tracked_product()))
+    return _LAYERS[0]
+
+
+def _product_redact(value, secrets):
+    from netops.redaction import redact
+    return redact(value, secrets)
+
+
+_mask_snmp = chain._mask_snmp
+_known_in_document = chain._known_in_document
+_replace_known = chain._replace_known
+_needs_worker_before_mask = chain._needs_worker_before_mask
+_mask_tracked = chain._mask_tracked
+_PartialFloor = chain._PartialFloor
+_SIMPLE_SNMP_VALUE = chain._SIMPLE_SNMP_VALUE
+_WORKER_ANCHOR_ENDS = chain._WORKER_ANCHOR_ENDS
+_redact_labeled_values = credential_steps.redact_labeled_values
+_credential_attributes = credential_steps.credential_attributes
+_private_key_rests = credential_steps.private_key_rests
+_PRIVATE_KEY_ARMOR = credential_steps._PRIVATE_KEY_ARMOR
+
+
+def _mark_snmp(value):
+    return chain._mark_snmp(_snmp_spans, value)
+
+
+def redact_snmp_credentials(value: str) -> str:
+    return chain.redact_snmp_credentials(_snmp_spans, value)
+
+
+def _account_edits(text: str, cache: dict) -> list:
+    return chain._account_edits(_layers().account, text, cache)
+
+
+def _json_account_edits(text: str, cache: dict) -> list | None:
+    return chain._json_account_edits(_layers().account, text, cache)
+
+
+def _account_credentials(value):
+    return chain._account_credentials(_layers().account, value)
+
+
+def _floor_1_0_8_ranges(value: str, normalized: tuple[str, ...]) -> list:
+    return chain._floor_1_0_8_ranges(_layers(), value, normalized)
+
+
+def _later_layers(value, normalized: tuple[str, ...], typed: bool):
+    return chain._later_layers(_layers(), value, normalized, typed)
+
+
+def _redact_credentials(value: str, normalized: tuple[str, ...], cut_bytes: int | None = None) -> str:
+    return chain._redact_credentials(_layers(), value, normalized, cut_bytes)
+
+
+def _settle_response(value, secrets, *, helper=False, credentials=None, proxy=None):
+    return chain._settle_response(_layers(), value, secrets, helper=helper, credentials=credentials, proxy=proxy)
+
+
+def _mark_tracked(value):
+    return chain._mark_tracked(_snmp_spans, value)
+
+
+def _snmp_response(value, secrets, *, helper=False, credentials=None, proxy=None):
+    return chain._snmp_response(_layers(), value, secrets, helper=helper, credentials=credentials, proxy=proxy)
+
+
+def _response_chain(text, secrets, credentials, proxy=None):
+    return chain._response_chain(_layers(), text, secrets, credentials, proxy)
+
+
+def redact_response(text: str, secrets: Iterable[str] = ()) -> str:
+    return chain.redact_response(_layers(), text, secrets)
+
+
+def _floor_response(text, secrets, floor, released):
+    return chain._floor_response(_layers(), text, secrets, floor, released)
+
+
+def _settle_floor_result(text, secrets):
+    return chain._settle_floor_result(_layers(), text, secrets)
+
 
 _MOVED_PARTS = {
     _cisco: (
@@ -2170,6 +882,8 @@ _MOVED = {name: module for module, names in _MOVED_PARTS.items() for name in nam
 
 
 def __getattr__(name):
+    if name == "FORTI_ENC":  # the pattern of the plugin, read when asked for (see `_forti_rule`)
+        return _forti_enc_pattern()
     module = _MOVED.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

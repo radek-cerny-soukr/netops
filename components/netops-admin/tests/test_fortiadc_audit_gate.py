@@ -11,10 +11,11 @@ import pytest
 
 import fortiadc_audit_fixture as fx
 from fake_fortiadc_admin import FakeADC
-from netops_admin import audit_gate, enrollment, execute, exec_fortiadc, exec_ruckus, prediction, readiness
+from netops_admin import audit_gate, enrollment, execute, exec_ruckus, prediction, readiness
+from netops_admin.fortinet_execution import exec_fortiadc
 from netops_admin.access import AuditSessionLost, fortiadc_audit_rejected
 from netops_admin.errors import Rejected
-from netops_auditor import checks_fortiadc
+from netops_admin.audit_gate import checks_fortiadc
 from approved_apply import approved_apply
 from test_fortiadc_admin_runtime import make_runtime, request, steps
 
@@ -37,7 +38,7 @@ def unreadable(exc, failure):
 
 def test_fortiadc_rules_are_registered_and_counted():
     assert audit_gate.PARSERS["fortiadc"] is audit_gate.l1_fortios
-    assert checks_fortiadc in audit_gate.CHECKS
+    assert audit_gate.checks_fortiadc in audit_gate.CHECKS
     assert audit_gate.rule_count("fortiadc") == 8
 
 
@@ -227,6 +228,7 @@ def test_lost_session_after_the_write_leaves_the_return_to_recover(tmp_path):
     assert record["result"] == "unknown", steps(record)
     assert steps(record)[-2:] == ["audit_failed", "compensation_recovery_pending"]
     assert record["steps"][-2]["detail"] == "timeout"
+    assert runtime.store.operation(record["change_id"])["result"] == "unknown"
     # no inverse without the write session; recover returns the change in a new session
     assert len(device.applied_blocks) == 1 and device.pools["pool-a"][1]["status"] == "disable"
     settled = execute.recover(runtime, "adc")
@@ -307,3 +309,17 @@ def test_interrupted_change_journaled_before_the_upgrade_is_recovered_as_before(
     assert device.pools["pool-a"][1]["status"] == "enable" and device.audit_reads == reads
     # after the upgrade a change passes the audit gate without a new enrollment
     assert approved_apply(runtime, "adc", request(request_id="req-adc-0002"))["result"] == "confirmed"
+
+
+def test_host_preserves_incomplete_before_general_refusal():
+    from netops_admin import plugin_host
+    from netops_core import api
+
+    gate = plugin_host.host().audit_gate
+    audited = read(fx.with_second_vdom(fx.export(LOGIN)))
+    with pytest.raises(gate.Incomplete) as caught:
+        gate.evaluate("fortiadc", audited.text, None, "system status", context=audited.context)
+    assert isinstance(caught.value, api.Rejected)
+    restored = plugin_host.to_role(caught.value)
+    assert type(restored) is audit_gate.Incomplete
+    assert restored.summary == caught.value.summary

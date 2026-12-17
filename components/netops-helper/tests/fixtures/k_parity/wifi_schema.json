@@ -1,0 +1,4298 @@
+{
+ "capture": {
+  "text": "config a <REDACTED> end \ufffd\n"
+ },
+ "keys": {
+  "plain": [
+   "fg1",
+   "fortinet",
+   "schema_read",
+   "{\"owners\": \"[]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"null\", \"view\": \"show\"}"
+  ],
+  "scoped": [
+   "fg1",
+   "fortinet",
+   "schema_read",
+   "{\"owners\": \"[\\\"a\\\", \\\"b\\\"]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"\\\"root\\\"\", \"view\": \"show\"}"
+  ]
+ },
+ "schema": {
+  "schema_bad_binding": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ]
+   ],
+   "outcome": {
+    "message": "registry cannot be verified",
+    "raised": "ValueError"
+   }
+  },
+  "schema_bad_pagination": {
+   "log": [],
+   "outcome": {
+    "message": "offset must be an integer between 0 and 8000000",
+    "raised": "ValueError"
+   }
+  },
+  "schema_bad_view": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "diff",
+     null,
+     []
+    ]
+   ],
+   "outcome": {
+    "message": "schema view must be show or get",
+    "raised": "ValueError"
+   }
+  },
+  "schema_capture_too_big": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "cause",
+     "OutputLimitError"
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "error": "advice timeout",
+     "error_code": "timeout",
+     "ok": false,
+     "platform": "fortinet",
+     "query": "schema_read",
+     "target": "fg1"
+    }
+   }
+  },
+  "schema_continue_cached_last_page": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "load",
+     [
+      "fg1",
+      "fortinet",
+      "schema_read",
+      "{\"owners\": \"[]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"null\", \"view\": \"show\"}",
+      "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     ]
+    ],
+    [
+     "drop",
+     [
+      "fg1",
+      "fortinet",
+      "schema_read",
+      "{\"owners\": \"[]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"null\", \"view\": \"show\"}",
+      "0000000000000000000000000000000000000000000000000000000000000028"
+     ]
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "0000000000000000000000000000000000000000000000000000000000000028",
+     "next_offset": null,
+     "offset": 10,
+     "ok": true,
+     "pagination_source": "cached",
+     "platform": "fortinet",
+     "query": "schema_read",
+     "returned_bytes": 30,
+     "schema_sha256": "abababababababababababababababababababababababababababababababab",
+     "target": "fg1",
+     "untrusted_device_output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   }
+  },
+  "schema_continue_expired": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "load",
+     [
+      "fg1",
+      "fortinet",
+      "schema_read",
+      "{\"owners\": \"[]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"null\", \"view\": \"show\"}",
+      "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     ]
+    ]
+   ],
+   "outcome": {
+    "message": "snapshot expired",
+    "raised": "ValueError"
+   }
+  },
+  "schema_continue_unnamed": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ]
+   ],
+   "outcome": {
+    "message": "snapshot unnamed",
+    "raised": "ValueError"
+   }
+  },
+  "schema_continue_unnamed_bad_hash": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ]
+   ],
+   "outcome": {
+    "message": "snapshot unnamed",
+    "raised": "ValueError"
+   }
+  },
+  "schema_fresh_paged_store": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "get",
+     "root",
+     [
+      "a"
+     ]
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "snapshot",
+     "config system global\n  set hostname fg1\nend\n",
+     "system global",
+     "get",
+     "root",
+     [
+      "a"
+     ],
+     [
+      "pw-SECRET-0002"
+     ],
+     "root"
+    ],
+    [
+     "report",
+     [
+      {
+       "text": "config system global\n  set hostname fg1\nend\n"
+      }
+     ]
+    ],
+    [
+     "store",
+     [
+      "fg1",
+      "fortinet",
+      "schema_read",
+      "{\"owners\": \"[\\\"a\\\"]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"\\\"root\\\"\", \"view\": \"get\"}",
+      "00000000000000000000000000000000000000000000000000000000000006a3"
+     ],
+     0,
+     [
+      "pw-SECRET-0002"
+     ]
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "00000000000000000000000000000000000000000000000000000000000006a3",
+     "next_offset": 1000,
+     "offset": 0,
+     "ok": true,
+     "pagination_source": "fresh",
+     "platform": "fortinet",
+     "query": "schema_read",
+     "returned_bytes": 1000,
+     "schema_sha256": "abababababababababababababababababababababababababababababababab",
+     "target": "fg1",
+     "untrusted_device_output": "{\"objects\": [{\"text\": \"config system global\\n  set hostname fg1\\nend\\n\"}], \"path\": \"system global\", \"schema_sha256\": \"abababababababababababababababababababababababababababababababab\", \"view\": \"get\"}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 "
+    }
+   }
+  },
+  "schema_fresh_small": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "snapshot",
+     "config system global\n  set hostname fg1\nend\n",
+     "system global",
+     "show",
+     null,
+     [],
+     [
+      "pw-SECRET-0002"
+     ],
+     "root"
+    ],
+    [
+     "report",
+     [
+      {
+       "text": "config system global\n  set hostname fg1\nend\n"
+      }
+     ]
+    ],
+    [
+     "drop",
+     [
+      "fg1",
+      "fortinet",
+      "schema_read",
+      "{\"owners\": \"[]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"null\", \"view\": \"show\"}",
+      "00000000000000000000000000000000000000000000000000000000000000c8"
+     ]
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "00000000000000000000000000000000000000000000000000000000000000c8",
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "pagination_source": "fresh",
+     "platform": "fortinet",
+     "query": "schema_read",
+     "returned_bytes": 200,
+     "schema_sha256": "abababababababababababababababababababababababababababababababab",
+     "target": "fg1",
+     "untrusted_device_output": "{\"objects\": [{\"text\": \"config system global\\n  set hostname fg1\\nend\\n\"}], \"path\": \"system global\", \"schema_sha256\": \"abababababababababababababababababababababababababababababababab\", \"view\": \"show\"}"
+    }
+   }
+  },
+  "schema_identity_local_error": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "cause",
+     "RuntimeError"
+    ]
+   ],
+   "outcome": {
+    "message": "SSH schema identity read failed",
+    "raised": "ValueError"
+   }
+  },
+  "schema_identity_rc": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ]
+   ],
+   "outcome": {
+    "message": "the device refused the identity check",
+    "raised": "ValueError"
+   }
+  },
+  "schema_identity_refused": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ]
+   ],
+   "outcome": {
+    "message": "the device refused the identity check",
+    "raised": "ValueError"
+   }
+  },
+  "schema_identity_transport": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "cause",
+     "SchemaTransport"
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "error": "advice timeout",
+     "error_code": "timeout",
+     "ok": false,
+     "platform": "fortinet",
+     "query": "schema_read",
+     "target": "fg1"
+    }
+   }
+  },
+  "schema_no_registry": {
+   "log": [],
+   "outcome": {
+    "result": {
+     "error": "A server-side schema registry is not installed; see docs/tools.md (schema_read)",
+     "error_code": "unsupported",
+     "ok": false,
+     "reason": "schema_registry_missing",
+     "target": "fg1"
+    }
+   }
+  },
+  "schema_result_over_cap": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "snapshot",
+     "config system global\n  set hostname fg1\nend\n",
+     "system global",
+     "show",
+     null,
+     [],
+     [
+      "pw-SECRET-0002"
+     ],
+     "root"
+    ],
+    [
+     "report",
+     [
+      {
+       "text": "config system global\n  set hostname fg1\nend\n"
+      }
+     ]
+    ]
+   ],
+   "outcome": {
+    "message": "schema result exceeds its safety cap",
+    "raised": "ValueError"
+   }
+  },
+  "schema_snapshot_local_error": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "cause",
+     "RuntimeError"
+    ]
+   ],
+   "outcome": {
+    "message": "SSH schema snapshot read failed",
+    "raised": "ValueError"
+   }
+  },
+  "schema_snapshot_rc": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ]
+   ],
+   "outcome": {
+    "message": "the device refused the schema snapshot",
+    "raised": "ValueError"
+   }
+  },
+  "schema_snapshot_refused": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ]
+   ],
+   "outcome": {
+    "message": "the device refused the schema snapshot",
+    "raised": "ValueError"
+   }
+  },
+  "schema_snapshot_transport": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "cause",
+     "SchemaTransport"
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "error": "advice timeout",
+     "error_code": "timeout",
+     "ok": false,
+     "platform": "fortinet",
+     "query": "schema_read",
+     "target": "fg1"
+    }
+   }
+  },
+  "schema_streamed_capture": {
+   "log": [
+    [
+     "binding",
+     "fg1"
+    ],
+    [
+     "selectors",
+     "system global",
+     "show",
+     null,
+     []
+    ],
+    [
+     "device",
+     "fortinet",
+     "get system status",
+     false
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "verify",
+     "Version: FortiGate-80F v8.0.2\nCurrent virtual domain:root\n"
+    ],
+    [
+     "bounded"
+    ],
+    [
+     "device",
+     "fortinet",
+     "show full-configuration",
+     true
+    ],
+    [
+     "refused?",
+     "fortinet"
+    ],
+    [
+     "snapshot",
+     "config a <REDACTED> end\n",
+     "system global",
+     "show",
+     null,
+     [],
+     [
+      "pw-SECRET-0002"
+     ],
+     "root"
+    ],
+    [
+     "report",
+     [
+      {
+       "text": "config a <REDACTED> end\n"
+      }
+     ]
+    ],
+    [
+     "drop",
+     [
+      "fg1",
+      "fortinet",
+      "schema_read",
+      "{\"owners\": \"[]\", \"path\": \"system global\", \"schema\": \"abababababababababababababababababababababababababababababababab\", \"vdom\": \"null\", \"view\": \"show\"}",
+      "00000000000000000000000000000000000000000000000000000000000000b2"
+     ]
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "00000000000000000000000000000000000000000000000000000000000000b2",
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "pagination_source": "fresh",
+     "platform": "fortinet",
+     "query": "schema_read",
+     "returned_bytes": 178,
+     "schema_sha256": "abababababababababababababababababababababababababababababababab",
+     "target": "fg1",
+     "untrusted_device_output": "{\"objects\": [{\"text\": \"config a <REDACTED> end\\n\"}], \"path\": \"system global\", \"schema_sha256\": \"abababababababababababababababababababababababababababababababab\", \"view\": \"show\"}"
+    }
+   }
+  }
+ },
+ "wifi": {
+  "clients_ambiguous_ap": {
+   "log": [
+    [
+     "before",
+     "/api/v2/monitor/wifi/client"
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {
+      "budget_seconds": 1.5
+     }
+    ],
+    [
+     "before",
+     "/api/v2/monitor/wifi/managed_ap"
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {
+      "budget_seconds": 1.5
+     }
+    ],
+    [
+     "before",
+     "/api/v2/monitor/user/device/query"
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {
+      "budget_seconds": 1.5
+     }
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "filters": {},
+     "ok": true,
+     "records": [
+      {
+       "ap": "lobby",
+       "ap_id": "lobby",
+       "ap_matches": [
+        {
+         "local_addr": "198.51.100.1",
+         "name": "lobby",
+         "serial": "FAP1",
+         "wtp_id": "w1"
+        },
+        {
+         "local_addr": "198.51.100.3",
+         "name": "lobby",
+         "serial": "FAP3",
+         "wtp_id": "w3"
+        }
+       ],
+       "ap_name": "lobby",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:05",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-226",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-172",
+       "endpoint": "/api/v2/monitor/user/device/query",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "clients_ambiguous_ap_no_budget": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "filters": {},
+     "ok": true,
+     "records": [
+      {
+       "ap": "lobby",
+       "ap_id": "lobby",
+       "ap_name": "lobby",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:05",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-226",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-172",
+       "endpoint": "/api/v2/monitor/user/device/query",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "clients_ap_read_fails": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "timeout",
+     "error_subcode": "timeout",
+     "failed_step": "/api/v2/monitor/wifi/managed_ap",
+     "filters": {
+      "name": "x",
+      "ssid": "corp"
+     },
+     "identity_trust": "client_supplied",
+     "ok": false,
+     "records": [],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "clients_bad_filter": {
+   "log": [],
+   "outcome": {
+    "message": "invalid_argument: SSID must be bounded printable text",
+    "raised": "ValueError"
+   }
+  },
+  "clients_bad_mac": {
+   "log": [],
+   "outcome": {
+    "message": "invalid_argument: MAC must be lower-case aa:bb:cc:dd:ee:ff",
+    "raised": "ValueError"
+   }
+  },
+  "clients_by_mac_ip": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "filters": {
+      "mac": "00:00:5e:00:53:01"
+     },
+     "ok": true,
+     "records": [
+      {
+       "ap": "lobby",
+       "ap_detail": {
+        "fetched_at": "2026-12-15T10:00:00+00:00",
+        "local_addr": "198.51.100.1",
+        "name": "lobby",
+        "radio": [
+         {
+          "band": "5ghz",
+          "channel_width_mhz": 80,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 36,
+          "radio_id": 1
+         }
+        ],
+        "serial": "FAP1",
+        "wtp_id": "w1"
+       },
+       "ap_id": "FAP1",
+       "ap_name": "lobby",
+       "ap_serial": "FAP1",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "PC",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "laptop1",
+       "identity_sources": {
+        "device_type": "/api/v2/monitor/user/device/query",
+        "hostname": "/api/v2/monitor/user/device/query",
+        "os": "/api/v2/monitor/user/device/query",
+        "vendor": "/api/v2/monitor/user/device/query"
+       },
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "Windows",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "Dell"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-172",
+       "endpoint": "/api/v2/monitor/user/device/query",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "clients_by_name": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "filters": {
+      "name": "PHONE"
+     },
+     "identity_trust": "client_supplied",
+     "ok": true,
+     "records": [
+      {
+       "ap": "hall",
+       "ap_detail": {
+        "fetched_at": "2026-12-15T10:00:00+00:00",
+        "local_addr": "198.51.100.1",
+        "name": "hall",
+        "radio": [
+         {
+          "band": "5ghz",
+          "channel_width_mhz": null,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 100,
+          "radio_id": 1
+         },
+         {
+          "band": "24ghz",
+          "channel_width_mhz": 20,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 6,
+          "radio_id": 2
+         }
+        ],
+        "serial": "FAP2",
+        "wtp_id": "w2"
+       },
+       "ap_id": "FAP2",
+       "ap_name": "hall",
+       "ap_serial": "FAP2",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "Phone",
+       "identity_sources": {},
+       "ip": "192.0.2.6",
+       "mac": "00:00:5e:00:53:02",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "guest",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-172",
+       "endpoint": "/api/v2/monitor/user/device/query",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "clients_filtered_ssid_ap": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ]
+   ],
+   "outcome": {
+    "message": "'ap_serial'",
+    "raised": "KeyError"
+   }
+  },
+  "clients_identity_fails": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "filters": {},
+     "identity_missing": {
+      "error_code": "authorization_failed",
+      "failed_step": "/api/v2/monitor/user/device/query",
+      "http_status": 403,
+      "reason": "rest_unavailable",
+      "step": "device_identity"
+     },
+     "ok": true,
+     "records": [
+      {
+       "ap": "lobby",
+       "ap_detail": {
+        "fetched_at": "2026-12-15T10:00:00+00:00",
+        "local_addr": "198.51.100.1",
+        "name": "lobby",
+        "radio": [
+         {
+          "band": "5ghz",
+          "channel_width_mhz": 80,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 36,
+          "radio_id": 1
+         }
+        ],
+        "serial": "FAP1",
+        "wtp_id": "w1"
+       },
+       "ap_id": "FAP1",
+       "ap_name": "lobby",
+       "ap_serial": "FAP1",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "unknown"
+      },
+      {
+       "ap": "hall",
+       "ap_detail": {
+        "fetched_at": "2026-12-15T10:00:00+00:00",
+        "local_addr": "198.51.100.1",
+        "name": "hall",
+        "radio": [
+         {
+          "band": "5ghz",
+          "channel_width_mhz": null,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 100,
+          "radio_id": 1
+         },
+         {
+          "band": "24ghz",
+          "channel_width_mhz": 20,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 6,
+          "radio_id": 2
+         }
+        ],
+        "serial": "FAP2",
+        "wtp_id": "w2"
+       },
+       "ap_id": "FAP2",
+       "ap_name": "hall",
+       "ap_serial": "FAP2",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "Phone",
+       "identity_sources": {},
+       "ip": "192.0.2.6",
+       "mac": "00:00:5e:00:53:02",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "guest",
+       "vendor": "unknown"
+      },
+      {
+       "ap": null,
+       "ap_id": null,
+       "ap_name": null,
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.7",
+       "mac": "00:00:5e:00:53:03",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "clients_joined": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "filters": {},
+     "ok": true,
+     "records": [
+      {
+       "ap": "lobby",
+       "ap_detail": {
+        "fetched_at": "2026-12-15T10:00:00+00:00",
+        "local_addr": "198.51.100.1",
+        "name": "lobby",
+        "radio": [
+         {
+          "band": "5ghz",
+          "channel_width_mhz": 80,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 36,
+          "radio_id": 1
+         }
+        ],
+        "serial": "FAP1",
+        "wtp_id": "w1"
+       },
+       "ap_id": "FAP1",
+       "ap_name": "lobby",
+       "ap_serial": "FAP1",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "PC",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "laptop1",
+       "identity_sources": {
+        "device_type": "/api/v2/monitor/user/device/query",
+        "hostname": "/api/v2/monitor/user/device/query",
+        "os": "/api/v2/monitor/user/device/query",
+        "vendor": "/api/v2/monitor/user/device/query"
+       },
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "Windows",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "Dell"
+      },
+      {
+       "ap": "hall",
+       "ap_detail": {
+        "fetched_at": "2026-12-15T10:00:00+00:00",
+        "local_addr": "198.51.100.1",
+        "name": "hall",
+        "radio": [
+         {
+          "band": "5ghz",
+          "channel_width_mhz": null,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 100,
+          "radio_id": 1
+         },
+         {
+          "band": "24ghz",
+          "channel_width_mhz": 20,
+          "fetched_at": "2026-12-15T10:00:00+00:00",
+          "oper_chan": 6,
+          "radio_id": 2
+         }
+        ],
+        "serial": "FAP2",
+        "wtp_id": "w2"
+       },
+       "ap_id": "FAP2",
+       "ap_name": "hall",
+       "ap_serial": "FAP2",
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "Phone",
+       "identity_sources": {},
+       "ip": "192.0.2.6",
+       "mac": "00:00:5e:00:53:02",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "guest",
+       "vendor": "unknown"
+      },
+      {
+       "ap": null,
+       "ap_id": null,
+       "ap_name": null,
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "device_type": "unknown",
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.7",
+       "mac": "00:00:5e:00:53:03",
+       "measurement_age_note": "Source gives no RSSI/SNR measurement timestamp; fetched_at is retrieval time.",
+       "measurement_age_seconds": null,
+       "os": "unknown",
+       "radio": 1,
+       "rate_note": "Link RX/TX are negotiated PHY rates, not measured throughput; bandwidth units/interval are not specified by this source.",
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-172",
+       "endpoint": "/api/v2/monitor/user/device/query",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "get_budget": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/wifi/client",
+     [
+      "budget_seconds"
+     ]
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/wifi/client",
+     false
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "a7300e3eb299fd8755fa9977a78aa4e4929dd4a772b25c22821a5e3a6bae3d99",
+     "endpoint": "/api/v2/monitor/wifi/client",
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "vlan": false
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "get_plain": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/wifi/client",
+     []
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/wifi/client",
+     false
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "a7300e3eb299fd8755fa9977a78aa4e4929dd4a772b25c22821a5e3a6bae3d99",
+     "endpoint": "/api/v2/monitor/wifi/client",
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "vlan": false
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "get_planned_cancel": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/wifi/client",
+     [
+      "cancelled"
+     ]
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/wifi/client",
+     true
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "c8cc14af869a6939bcffe3cfb94d148370282892d112825105396df073eda7a1",
+     "endpoint": "/api/v2/monitor/wifi/client",
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "vlan": true
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "get_planned_no_budget": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/wifi/client",
+     []
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/wifi/client",
+     true
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "c8cc14af869a6939bcffe3cfb94d148370282892d112825105396df073eda7a1",
+     "endpoint": "/api/v2/monitor/wifi/client",
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "vlan": true
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "get_policy_no_version": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/firewall/policy",
+     []
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/firewall/policy",
+     false
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "46115f2b44fb2a367c543fc17741e88f09518090a5ab69bf316eb1284a264330",
+     "endpoint": "/api/v2/monitor/firewall/policy",
+     "firmware_support": {
+      "device_version": null,
+      "message": "the FortiOS version of the device could not be read; tested versions: 8.0.2.",
+      "model": null,
+      "platform": "FortiOS",
+      "status": "unknown",
+      "tested_versions": [
+       "8.0.2"
+      ]
+     },
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/firewall/policy",
+       "vlan": false
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "get_policy_tested": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/firewall/policy",
+     []
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/firewall/policy",
+     false
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "46115f2b44fb2a367c543fc17741e88f09518090a5ab69bf316eb1284a264330",
+     "endpoint": "/api/v2/monitor/firewall/policy",
+     "firmware_support": {
+      "device_version": "8.0.2",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "8.0.2"
+      ]
+     },
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/firewall/policy",
+       "vlan": false
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "get_policy_untested": {
+   "log": [
+    [
+     "wifi_rest.get",
+     "/api/v2/monitor/firewall/policy",
+     []
+    ],
+    [
+     "wifi_rest.parse_counted",
+     "/api/v2/monitor/firewall/policy",
+     false
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "content_sha256": "46115f2b44fb2a367c543fc17741e88f09518090a5ab69bf316eb1284a264330",
+     "endpoint": "/api/v2/monitor/firewall/policy",
+     "firmware_support": {
+      "device_version": "7.6.0",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "untested",
+      "tested_versions": [
+       "8.0.2"
+      ]
+     },
+     "ok": true,
+     "records": [
+      {
+       "endpoint": "/api/v2/monitor/firewall/policy",
+       "vlan": false
+      }
+     ],
+     "unparsed_rows": 3
+    }
+   }
+  },
+  "hits_all": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/firewall/policy",
+     {}
+    ],
+    [
+     "page",
+     [],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counter_note": "Counters cover the device counter lifetime; reset, reboot and HA changes can affect them. Zero hits are candidates for investigation, not proof a policy is safe to remove. Only policies returned by the root VDOM monitor are included; policy 0 is implicit. Each page reads current counters and sorts by policy ID.",
+      "counts": {
+       "incomplete": 1,
+       "policies": 3,
+       "unused_candidates": 1
+      },
+      "device_output_trust": "untrusted",
+      "firmware_support": {
+       "status": "tested"
+      },
+      "ok": true,
+      "records": [
+       {
+        "policy_id": 1,
+        "state": "ok",
+        "unused_candidate": false
+       },
+       {
+        "policy_id": 2,
+        "state": "incomplete",
+        "unused_candidate": false
+       },
+       {
+        "policy_id": 3,
+        "state": "ok",
+        "unused_candidate": true
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-187",
+        "endpoint": "/api/v2/monitor/firewall/policy",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "state": "incomplete",
+      "target": "fg1",
+      "unparsed_rows": 1,
+      "unused_only": false,
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "hits_bad_page": {
+   "log": [
+    [
+     "validate",
+     0,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "message": "limit must be positive",
+    "raised": "ValueError"
+   }
+  },
+  "hits_empty": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/firewall/policy",
+     {}
+    ],
+    [
+     "page",
+     [],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counter_note": "Counters cover the device counter lifetime; reset, reboot and HA changes can affect them. Zero hits are candidates for investigation, not proof a policy is safe to remove. Only policies returned by the root VDOM monitor are included; policy 0 is implicit. Each page reads current counters and sorts by policy ID.",
+      "counts": {
+       "incomplete": 0,
+       "policies": 0,
+       "unused_candidates": 0
+      },
+      "device_output_trust": "untrusted",
+      "ok": true,
+      "records": [],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-2",
+        "endpoint": "/api/v2/monitor/firewall/policy",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "state": "empty",
+      "target": "fg1",
+      "unused_only": false,
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "hits_not_bool": {
+   "log": [],
+   "outcome": {
+    "message": "unused_only must be boolean",
+    "raised": "ValueError"
+   }
+  },
+  "hits_read_fails": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/firewall/policy",
+     {}
+    ],
+    [
+     "page",
+     [],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "device_output_trust": "untrusted",
+      "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+      "error_code": "rate_limited",
+      "error_subcode": "rate_limited",
+      "failed_step": "/api/v2/monitor/firewall/policy",
+      "http_status": 429,
+      "ok": false,
+      "sources": [],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "hits_unused": {
+   "log": [
+    [
+     "validate",
+     5,
+     1,
+     2000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/firewall/policy",
+     {}
+    ],
+    [
+     "page",
+     [],
+     5,
+     1,
+     2000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [],
+     "limit": 5,
+     "max_bytes": 2000,
+     "offset": 1,
+     "paged": {
+      "counter_note": "Counters cover the device counter lifetime; reset, reboot and HA changes can affect them. Zero hits are candidates for investigation, not proof a policy is safe to remove. Only policies returned by the root VDOM monitor are included; policy 0 is implicit. Each page reads current counters and sorts by policy ID.",
+      "counts": {
+       "incomplete": 1,
+       "policies": 3,
+       "unused_candidates": 1
+      },
+      "device_output_trust": "untrusted",
+      "firmware_support": {
+       "status": "tested"
+      },
+      "ok": true,
+      "records": [
+       {
+        "policy_id": 3,
+        "state": "ok",
+        "unused_candidate": true
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-187",
+        "endpoint": "/api/v2/monitor/firewall/policy",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "state": "incomplete",
+      "target": "fg1",
+      "unparsed_rows": 1,
+      "unused_only": true,
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rest_auth_status": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "authentication_failed",
+     "error_subcode": "http_status",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "http_status": 401,
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_budget_seconds": {
+   "log": [
+    [
+     "before",
+     "/api/v2/monitor/wifi/client"
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {
+      "budget_seconds": 1.5
+     }
+    ],
+    [
+     "before",
+     "/api/v2/monitor/wifi/managed_ap"
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {
+      "budget_seconds": 1.5
+     }
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "access_points": [
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "local_addr": "198.51.100.1",
+       "name": "lobby",
+       "radio": [
+        {
+         "band": "5ghz",
+         "channel_width_mhz": 80,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 36,
+         "radio_id": 1
+        }
+       ],
+       "serial": "FAP1",
+       "wtp_id": "w1"
+      },
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "local_addr": "198.51.100.1",
+       "name": "hall",
+       "radio": [
+        {
+         "band": "5ghz",
+         "channel_width_mhz": null,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 100,
+         "radio_id": 1
+        },
+        {
+         "band": "24ghz",
+         "channel_width_mhz": 20,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 6,
+         "radio_id": 2
+        }
+       ],
+       "serial": "FAP2",
+       "wtp_id": "w2"
+      },
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "local_addr": "198.51.100.3",
+       "name": "lobby",
+       "radio": [
+        {
+         "band": "5ghz",
+         "channel_width_mhz": 80,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 44,
+         "radio_id": 1
+        }
+       ],
+       "serial": "FAP3",
+       "wtp_id": "w3"
+      }
+     ],
+     "device_output_trust": "untrusted",
+     "ok": true,
+     "records": [
+      {
+       "ap_id": "FAP1",
+       "ap_name": "FAP1",
+       "device_type": "unknown",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      },
+      {
+       "ap_id": "FAP2",
+       "ap_name": "FAP2",
+       "device_type": "unknown",
+       "hostname": "Phone",
+       "identity_sources": {},
+       "ip": "192.0.2.6",
+       "mac": "00:00:5e:00:53:02",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "guest",
+       "vendor": "unknown"
+      },
+      {
+       "ap_id": null,
+       "ap_name": null,
+       "device_type": "unknown",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.7",
+       "mac": "00:00:5e:00:53:03",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_budget_stops": {
+   "log": [
+    [
+     "before",
+     "/api/v2/monitor/wifi/client"
+    ]
+   ],
+   "outcome": {
+    "message": "shared budget exhausted",
+    "raised": "RuntimeError"
+   }
+  },
+  "rest_egress": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "egress_denied",
+     "error_subcode": "egress_denied",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_no_token": {
+   "log": [],
+   "outcome": {
+    "result": {
+     "error": "Enroll helper.fortios_rest_credential (api-token) and certificate pin or CA; see docs/fortios-wifi-rest.md",
+     "error_code": "unsupported",
+     "ok": false,
+     "target": "fg1"
+    }
+   }
+  },
+  "rest_oserror": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "transport_error",
+     "error_subcode": "transport_or_response_error",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_other_code": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "unparsed_envelope",
+     "error_subcode": "transport_or_response_error",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "http_status": 200,
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_policy_with_firmware": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/firewall/policy",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "firmware_support": {
+      "status": "tested"
+     },
+     "ok": true,
+     "records": [
+      {
+       "policy_id": 3,
+       "state": "ok",
+       "unused_candidate": true
+      },
+      {
+       "policy_id": 1,
+       "state": "ok",
+       "unused_candidate": false
+      },
+      {
+       "policy_id": 2,
+       "state": "incomplete",
+       "unused_candidate": false
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-187",
+       "endpoint": "/api/v2/monitor/firewall/policy",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "unparsed_rows": 1,
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_second_fails": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "http_server_error",
+     "error_subcode": "http_status",
+     "failed_step": "/api/v2/monitor/wifi/managed_ap",
+     "http_status": 500,
+     "ok": false,
+     "records": [
+      {
+       "ap_id": "FAP1",
+       "ap_name": "FAP1",
+       "device_type": "unknown",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      },
+      {
+       "ap_id": "FAP2",
+       "ap_name": "FAP2",
+       "device_type": "unknown",
+       "hostname": "Phone",
+       "identity_sources": {},
+       "ip": "192.0.2.6",
+       "mac": "00:00:5e:00:53:02",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "guest",
+       "vendor": "unknown"
+      },
+      {
+       "ap_id": null,
+       "ap_name": null,
+       "device_type": "unknown",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.7",
+       "mac": "00:00:5e:00:53:03",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_timeout": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "timeout",
+     "error_subcode": "timeout",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_tls_pin": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "tls_pin_mismatch",
+     "error_subcode": "tls_pin_mismatch",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_two_reads": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "access_points": [
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "local_addr": "198.51.100.1",
+       "name": "lobby",
+       "radio": [
+        {
+         "band": "5ghz",
+         "channel_width_mhz": 80,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 36,
+         "radio_id": 1
+        }
+       ],
+       "serial": "FAP1",
+       "wtp_id": "w1"
+      },
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "local_addr": "198.51.100.1",
+       "name": "hall",
+       "radio": [
+        {
+         "band": "5ghz",
+         "channel_width_mhz": null,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 100,
+         "radio_id": 1
+        },
+        {
+         "band": "24ghz",
+         "channel_width_mhz": 20,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 6,
+         "radio_id": 2
+        }
+       ],
+       "serial": "FAP2",
+       "wtp_id": "w2"
+      },
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "local_addr": "198.51.100.3",
+       "name": "lobby",
+       "radio": [
+        {
+         "band": "5ghz",
+         "channel_width_mhz": 80,
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "oper_chan": 44,
+         "radio_id": 1
+        }
+       ],
+       "serial": "FAP3",
+       "wtp_id": "w3"
+      }
+     ],
+     "device_output_trust": "untrusted",
+     "ok": true,
+     "records": [
+      {
+       "ap_id": "FAP1",
+       "ap_name": "FAP1",
+       "device_type": "unknown",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      },
+      {
+       "ap_id": "FAP2",
+       "ap_name": "FAP2",
+       "device_type": "unknown",
+       "hostname": "Phone",
+       "identity_sources": {},
+       "ip": "192.0.2.6",
+       "mac": "00:00:5e:00:53:02",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "guest",
+       "vendor": "unknown"
+      },
+      {
+       "ap_id": null,
+       "ap_name": null,
+       "device_type": "unknown",
+       "hostname": "unknown",
+       "identity_sources": {},
+       "ip": "192.0.2.7",
+       "mac": "00:00:5e:00:53:03",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-667",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-584",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rest_unsupported_platform": {
+   "log": [],
+   "outcome": {
+    "message": "unsupported_platform: Wi-Fi REST supports FortiOS only",
+    "raised": "ValueError"
+   }
+  },
+  "rest_valueerror": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "transport_error",
+     "error_subcode": "transport_or_response_error",
+     "failed_step": "/api/v2/monitor/wifi/client",
+     "ok": false,
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "rogue_bad_limit": {
+   "log": [],
+   "outcome": {
+    "message": "limit must be an integer from 1 to 500",
+    "raised": "ValueError"
+   }
+  },
+  "rogue_bad_mac": {
+   "log": [],
+   "outcome": {
+    "message": "invalid_argument: MAC must be lower-case aa:bb:cc:dd:ee:ff",
+    "raised": "ValueError"
+   }
+  },
+  "rogue_bad_signal": {
+   "log": [],
+   "outcome": {
+    "message": "min_signal must be an integer dBm from -150 to 0",
+    "raised": "ValueError"
+   }
+  },
+  "rogue_context_fails": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 0,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 0
+       },
+       "rogue": {
+        "matched": 0,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 0
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": null,
+       "full": false,
+       "limit": 100,
+       "mac": null,
+       "min_signal": -75
+      },
+      "interfering": [],
+      "ok": true,
+      "relevance": {
+       "contexts": [],
+       "error_code": "tls_verification_failed",
+       "error_subcode": "tls_verification_failed",
+       "failed_step": "/api/v2/monitor/wifi/managed_ap",
+       "observer_scope": "AP/radio observers with spectral overlap; otherwise controller-wide observation",
+       "overlap": "possible spectral overlap; neighbor width unknown means primary channel only; no DFS inference",
+       "status": "context_read_failed"
+      },
+      "rogue": [],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-667",
+        "endpoint": "/api/v2/monitor/wifi/client",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_full": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 2,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 2
+       },
+       "rogue": {
+        "matched": 3,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 3
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": null,
+       "full": true,
+       "limit": 100,
+       "mac": null,
+       "min_signal": null
+      },
+      "interfering": [
+       {
+        "band": "24ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:14",
+        "signal_strength": -40,
+        "ssid": "n"
+       },
+       {
+        "band": "5ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:11",
+        "signal_strength": -70,
+        "ssid": "evil"
+       }
+      ],
+      "ok": true,
+      "rogue": [
+       {
+        "band": "24ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:13",
+        "signal_strength": -50,
+        "ssid": "other"
+       },
+       {
+        "band": "5ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:11",
+        "signal_strength": -60,
+        "ssid": "evil"
+       },
+       {
+        "band": "5ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:12",
+        "signal_strength": -90,
+        "ssid": "far"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_full_min_signal": {
+   "log": [
+    [
+     "validate",
+     100,
+     2,
+     3000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     2,
+     3000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 3000,
+     "offset": 2,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 1,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 1
+       },
+       "rogue": {
+        "matched": 2,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 2
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": null,
+       "full": true,
+       "limit": 100,
+       "mac": null,
+       "min_signal": -60
+      },
+      "interfering": [
+       {
+        "band": "24ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:14",
+        "signal_strength": -40,
+        "ssid": "n"
+       }
+      ],
+      "ok": true,
+      "rogue": [
+       {
+        "band": "24ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:13",
+        "signal_strength": -50,
+        "ssid": "other"
+       },
+       {
+        "band": "5ghz",
+        "grouped": true,
+        "mac": "00:00:5e:00:53:11",
+        "signal_strength": -60,
+        "ssid": "evil"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_full_not_bool": {
+   "log": [],
+   "outcome": {
+    "message": "full must be boolean",
+    "raised": "ValueError"
+   }
+  },
+  "rogue_read_fails": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "device_output_trust": "untrusted",
+      "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+      "error_code": "transport_error",
+      "error_subcode": "transport_or_response_error",
+      "failed_step": "/api/v2/monitor/wifi/interfering_ap",
+      "ok": false,
+      "rogue": [
+       {
+        "band": "5ghz",
+        "mac": "00:00:5e:00:53:11",
+        "signal_strength": -60,
+        "ssid": "evil"
+       },
+       {
+        "band": "5ghz",
+        "mac": "00:00:5e:00:53:12",
+        "signal_strength": -90,
+        "ssid": "far"
+       },
+       {
+        "band": "24ghz",
+        "mac": "00:00:5e:00:53:13",
+        "signal_strength": -50,
+        "ssid": "other"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_scoped": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 1,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 1
+       },
+       "rogue": {
+        "matched": 1,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 1
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": null,
+       "full": false,
+       "limit": 100,
+       "mac": null,
+       "min_signal": -75
+      },
+      "interfering": [
+       {
+        "band": "5ghz",
+        "contexts": 2,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "interfering",
+        "signal_strength": -70,
+        "ssid": "evil"
+       }
+      ],
+      "ok": true,
+      "relevance": {
+       "contexts": [
+        {
+         "ap_id": "FAP1",
+         "ap_ids": [
+          "FAP1",
+          "lobby",
+          "w1"
+         ],
+         "band": "5ghz",
+         "channel": 36,
+         "channel_width_mhz": 80,
+         "radio": 1
+        },
+        {
+         "ap_id": "FAP2",
+         "ap_ids": [
+          "FAP2",
+          "hall",
+          "w2"
+         ],
+         "band": "5ghz",
+         "channel": 100,
+         "channel_width_mhz": null,
+         "radio": 1
+        }
+       ],
+       "observer_scope": "AP/radio observers with spectral overlap; otherwise controller-wide observation",
+       "overlap": "width_unknown",
+       "status": "ok"
+      },
+      "rogue": [
+       {
+        "band": "5ghz",
+        "contexts": 2,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "rogue",
+        "signal_strength": -60,
+        "ssid": "evil"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-667",
+        "endpoint": "/api/v2/monitor/wifi/client",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-584",
+        "endpoint": "/api/v2/monitor/wifi/managed_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_scoped_ap_mac": {
+   "log": [
+    [
+     "validate",
+     10,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     10,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 10,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 0,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 0
+       },
+       "rogue": {
+        "matched": 1,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 1
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": "FAP1",
+       "full": false,
+       "limit": 10,
+       "mac": "00:00:5e:00:53:01",
+       "min_signal": -65
+      },
+      "interfering": [],
+      "ok": true,
+      "relevance": {
+       "contexts": [
+        {
+         "ap_id": "FAP1",
+         "ap_ids": [
+          "FAP1",
+          "lobby",
+          "w1"
+         ],
+         "band": "5ghz",
+         "channel": 36,
+         "channel_width_mhz": 80,
+         "radio": 1
+        }
+       ],
+       "observer_scope": "AP/radio observers with spectral overlap; otherwise controller-wide observation",
+       "overlap": "possible spectral overlap; neighbor width unknown means primary channel only; no DFS inference",
+       "status": "ok"
+      },
+      "rogue": [
+       {
+        "band": "5ghz",
+        "contexts": 1,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "rogue",
+        "signal_strength": -60,
+        "ssid": "evil"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-667",
+        "endpoint": "/api/v2/monitor/wifi/client",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-584",
+        "endpoint": "/api/v2/monitor/wifi/managed_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_scoped_ap_only": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 1,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 1
+       },
+       "rogue": {
+        "matched": 1,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 1
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": "lobby",
+       "full": false,
+       "limit": 100,
+       "mac": null,
+       "min_signal": -75
+      },
+      "interfering": [
+       {
+        "band": "5ghz",
+        "contexts": 2,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "interfering",
+        "signal_strength": -70,
+        "ssid": "evil"
+       }
+      ],
+      "ok": true,
+      "relevance": {
+       "contexts": [
+        {
+         "ap_id": "FAP1",
+         "ap_ids": [
+          "FAP1",
+          "lobby",
+          "w1"
+         ],
+         "band": "5ghz",
+         "channel": 36,
+         "channel_width_mhz": 80,
+         "radio": 1
+        },
+        {
+         "ap_id": "FAP3",
+         "ap_ids": [
+          "FAP3",
+          "lobby",
+          "w3"
+         ],
+         "band": "5ghz",
+         "channel": 44,
+         "channel_width_mhz": 80,
+         "radio": 1
+        }
+       ],
+       "observer_scope": "AP/radio observers with spectral overlap; otherwise controller-wide observation",
+       "overlap": "possible spectral overlap; neighbor width unknown means primary channel only; no DFS inference",
+       "status": "ok"
+      },
+      "rogue": [
+       {
+        "band": "5ghz",
+        "contexts": 2,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "rogue",
+        "signal_strength": -60,
+        "ssid": "evil"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-667",
+        "endpoint": "/api/v2/monitor/wifi/client",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-584",
+        "endpoint": "/api/v2/monitor/wifi/managed_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "rogue_scoped_mac_other_radio": {
+   "log": [
+    [
+     "validate",
+     100,
+     0,
+     16000
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/rogue_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/interfering_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "page",
+     [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     100,
+     0,
+     16000
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "keys": [
+      [
+       "rogue",
+       "interfering"
+      ]
+     ],
+     "limit": 100,
+     "max_bytes": 16000,
+     "offset": 0,
+     "paged": {
+      "counts": {
+       "interfering": {
+        "matched": 1,
+        "returned": 0,
+        "total": 2,
+        "unique_bssid": 1
+       },
+       "rogue": {
+        "matched": 1,
+        "returned": 0,
+        "total": 3,
+        "unique_bssid": 1
+       }
+      },
+      "device_output_trust": "untrusted",
+      "filters": {
+       "ap": null,
+       "full": false,
+       "limit": 100,
+       "mac": "00:00:5e:00:53:02",
+       "min_signal": -75
+      },
+      "interfering": [
+       {
+        "band": "5ghz",
+        "contexts": 1,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "interfering",
+        "signal_strength": -70,
+        "ssid": "evil"
+       }
+      ],
+      "ok": true,
+      "relevance": {
+       "contexts": [
+        {
+         "ap_id": "FAP2",
+         "ap_ids": [
+          "FAP2",
+          "hall",
+          "w2"
+         ],
+         "band": "5ghz",
+         "channel": 100,
+         "channel_width_mhz": null,
+         "radio": 1
+        }
+       ],
+       "observer_scope": "AP/radio observers with spectral overlap; otherwise controller-wide observation",
+       "overlap": "width_unknown",
+       "status": "ok"
+      },
+      "rogue": [
+       {
+        "band": "5ghz",
+        "contexts": 1,
+        "grouped": false,
+        "mac": "00:00:5e:00:53:11",
+        "scoped": "rogue",
+        "signal_strength": -60,
+        "ssid": "evil"
+       }
+      ],
+      "sources": [
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-259",
+        "endpoint": "/api/v2/monitor/wifi/rogue_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-170",
+        "endpoint": "/api/v2/monitor/wifi/interfering_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-667",
+        "endpoint": "/api/v2/monitor/wifi/client",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       },
+       {
+        "captured_at": "2026-12-15T10:00:00+00:00",
+        "content_sha256": "sha-584",
+        "endpoint": "/api/v2/monitor/wifi/managed_ap",
+        "fetched_at": "2026-12-15T10:00:00+00:00"
+       }
+      ],
+      "target": "fg1",
+      "vantage": "FortiOS REST monitor, root VDOM"
+     }
+    }
+   }
+  },
+  "switch_both": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/switch-controller/managed-switch/status",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/switch-controller/managed-switch/health-status",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "counts": {
+      "not_connected": 1,
+      "switches": 2,
+      "up": 1
+     },
+     "device_output_trust": "untrusted",
+     "join_time_note": "join_time_local is the FortiGate wall clock without a time zone, as the device prints it.",
+     "ok": true,
+     "records": [
+      {
+       "health": "good",
+       "ip": "192.0.2.2",
+       "serial": "S1",
+       "state": "Authorized",
+       "status": "Connected",
+       "switch_id": "S1",
+       "temperature_sensors": [
+        {
+         "celsius": 40.0,
+         "sensor": "A"
+        }
+       ],
+       "uptime_seconds": 100
+      },
+      {
+       "health": null,
+       "ip": null,
+       "serial": "S2",
+       "state": "Authorized",
+       "status": "Disconnected",
+       "switch_id": "S2",
+       "temperature_sensors": null,
+       "uptime_seconds": null
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-200",
+       "endpoint": "/api/v2/monitor/switch-controller/managed-switch/status",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-118",
+       "endpoint": "/api/v2/monitor/switch-controller/managed-switch/health-status",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "switch_health_fails": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/switch-controller/managed-switch/status",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/switch-controller/managed-switch/health-status",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "counts": {
+      "not_connected": 1,
+      "switches": 2,
+      "up": 1
+     },
+     "device_output_trust": "untrusted",
+     "health_missing": {
+      "error_code": "http_server_error",
+      "failed_step": "/api/v2/monitor/switch-controller/managed-switch/health-status",
+      "http_status": 503,
+      "reason": "rest_unavailable"
+     },
+     "join_time_note": "join_time_local is the FortiGate wall clock without a time zone, as the device prints it.",
+     "ok": true,
+     "records": [
+      {
+       "health": null,
+       "ip": "192.0.2.2",
+       "serial": "S1",
+       "state": "Authorized",
+       "status": "Connected",
+       "switch_id": "S1",
+       "temperature_sensors": null,
+       "uptime_seconds": null
+      },
+      {
+       "health": null,
+       "ip": null,
+       "serial": "S2",
+       "state": "Authorized",
+       "status": "Disconnected",
+       "switch_id": "S2",
+       "temperature_sensors": null,
+       "uptime_seconds": null
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-200",
+       "endpoint": "/api/v2/monitor/switch-controller/managed-switch/status",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "switch_status_fails": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/switch-controller/managed-switch/status",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "device_output_trust": "untrusted",
+     "error": "Wi-Fi REST read failed; check error_code for TLS, authentication, timeout, HTTP, JSON, configuration or egress",
+     "error_code": "timeout",
+     "error_subcode": "timeout",
+     "failed_step": "/api/v2/monitor/switch-controller/managed-switch/status",
+     "ok": false,
+     "records": [],
+     "sources": [],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  },
+  "triage_bad_history": {
+   "log": [
+    [
+     "validate_history",
+     0,
+     0
+    ]
+   ],
+   "outcome": {
+    "message": "history_limit invalid",
+    "raised": "ValueError"
+   }
+  },
+  "triage_bad_ip": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ]
+   ],
+   "outcome": {
+    "message": "invalid_argument: exactly one of mac (lower-case aa:bb:cc:dd:ee:ff), ip (IPv4) or name (hostname) is required",
+    "raised": "ValueError"
+   }
+  },
+  "triage_bad_mac": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ]
+   ],
+   "outcome": {
+    "message": "invalid_argument: exactly one of mac (lower-case aa:bb:cc:dd:ee:ff), ip (IPv4) or name (hostname) is required",
+    "raised": "ValueError"
+   }
+  },
+  "triage_bad_name": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ]
+   ],
+   "outcome": {
+    "message": "invalid_argument: name must be bounded printable text",
+    "raised": "ValueError"
+   }
+  },
+  "triage_denied_query": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ],
+    [
+     "run_triage",
+     "wifi_triage"
+    ],
+    [
+     "read_query",
+     "client_list",
+     {
+      "mac": "00:00:5e:00:53:07"
+     }
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01",
+     {}
+    ]
+   ],
+   "outcome": {
+    "message": "'/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01'",
+    "raised": "KeyError"
+   }
+  },
+  "triage_failed_run": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ],
+    [
+     "run_triage",
+     "wifi_triage"
+    ],
+    [
+     "read_query",
+     "client_list",
+     {
+      "mac": "00:00:5e:00:53:09"
+     }
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01",
+     {}
+    ]
+   ],
+   "outcome": {
+    "message": "'/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01'",
+    "raised": "KeyError"
+   }
+  },
+  "triage_ip_summary": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ],
+    [
+     "run_triage",
+     "wifi_triage"
+    ],
+    [
+     "read_query",
+     "client_list",
+     {
+      "mac": null
+     }
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01",
+     {}
+    ]
+   ],
+   "outcome": {
+    "message": "'/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01'",
+    "raised": "KeyError"
+   }
+  },
+  "triage_mac": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ],
+    [
+     "run_triage",
+     "wifi_triage"
+    ],
+    [
+     "read_query",
+     "client_list",
+     {
+      "mac": "00:00:5e:00:53:01"
+     }
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/user/device/query",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01",
+     {}
+    ]
+   ],
+   "outcome": {
+    "message": "'/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless&filter=stamac%3D%3D00%3A00%3A5e%3A00%3A53%3A01'",
+    "raised": "KeyError"
+   }
+  },
+  "triage_name_no_token": {
+   "log": [
+    [
+     "validate_history",
+     5,
+     2
+    ],
+    [
+     "run_triage",
+     "wifi_triage"
+    ],
+    [
+     "read_query",
+     "client_list",
+     {
+      "mac": null
+     }
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "full": {
+      "alias": "fg1",
+      "enabled": [
+       "client_list"
+      ],
+      "ip": null,
+      "mac": null,
+      "name": "laptop1",
+      "ok": true,
+      "probes": {
+       "checked": {
+        "ok": true,
+        "query": "client_list"
+       },
+       "events": null,
+       "live": null,
+       "neighbors": null,
+       "sample": null
+      },
+      "stamp": "datetime",
+      "thresholds": null
+     },
+     "limit": 5,
+     "offset": 2
+    }
+   }
+  },
+  "triage_no_selector": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ]
+   ],
+   "outcome": {
+    "message": "invalid_argument: exactly one of mac (lower-case aa:bb:cc:dd:ee:ff), ip (IPv4) or name (hostname) is required",
+    "raised": "ValueError"
+   }
+  },
+  "triage_other_platform": {
+   "log": [],
+   "outcome": {
+    "message": "unsupported_platform: wifi_triage supports FortiOS, Ruckus Unleashed and Catalyst 9800 targets",
+    "raised": "ValueError"
+   }
+  },
+  "triage_two_selectors": {
+   "log": [
+    [
+     "validate_history",
+     100,
+     0
+    ]
+   ],
+   "outcome": {
+    "message": "invalid_argument: exactly one of mac (lower-case aa:bb:cc:dd:ee:ff), ip (IPv4) or name (hostname) is required",
+    "raised": "ValueError"
+   }
+  },
+  "rest_secrets_in_records": {
+   "log": [
+    [
+     "get",
+     "/api/v2/monitor/wifi/client",
+     {}
+    ],
+    [
+     "get",
+     "/api/v2/monitor/wifi/managed_ap",
+     {}
+    ]
+   ],
+   "outcome": {
+    "result": {
+     "access_points": [
+      {
+       "fetched_at": "2026-12-15T10:00:00+00:00",
+       "name": "FAP1",
+       "radio": [
+        {
+         "fetched_at": "2026-12-15T10:00:00+00:00",
+         "id": 1,
+         "label": "r-<REDACTED>"
+        }
+       ]
+      }
+     ],
+     "device_output_trust": "untrusted",
+     "ok": true,
+     "records": [
+      {
+       "ap_id": "FAP1",
+       "ap_name": "FAP1",
+       "device_type": "unknown",
+       "hostname": "host-<REDACTED>-x",
+       "identity_sources": {},
+       "ip": "192.0.2.5",
+       "mac": "00:00:5e:00:53:01",
+       "nested": {
+        "list": [
+         "<REDACTED>",
+         "keep-me",
+         {
+          "deep": "<REDACTED>"
+         }
+        ]
+       },
+       "note": "<REDACTED>",
+       "os": "unknown",
+       "radio": 1,
+       "ssid": "corp",
+       "vendor": "unknown"
+      }
+     ],
+     "sources": [
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-345",
+       "endpoint": "/api/v2/monitor/wifi/client",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      },
+      {
+       "captured_at": "2026-12-15T10:00:00+00:00",
+       "content_sha256": "sha-69",
+       "endpoint": "/api/v2/monitor/wifi/managed_ap",
+       "fetched_at": "2026-12-15T10:00:00+00:00"
+      }
+     ],
+     "target": "fg1",
+     "vantage": "FortiOS REST monitor, root VDOM"
+    }
+   }
+  }
+ }
+}

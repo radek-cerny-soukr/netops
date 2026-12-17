@@ -14,6 +14,7 @@ import pytest
 
 from fastmcp import Client
 
+from netops_core import progress_tools, tools
 from netops_core.audit import Recorder
 import netops_helper.audit as audit
 import netops_helper.engine as engine
@@ -46,6 +47,8 @@ def collect():
 def test_every_triage_has_a_plan_and_the_proxy_charges_exactly_that_plan():
     assert set(progress.TRIAGE_READS) == {"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
                                           "history_capture", "topology"}
+    # The plans of the Helper cover exactly the tools that the gateway and the worker let stream progress.
+    assert set(progress.TRIAGE_READS) == progress_tools.PROGRESS_TOOLS == progress_tools.TRIAGE_PROGRESS | progress_tools.TARGET_PROGRESS
     assert (progress.TRIAGE_READS["history_capture"], progress.TRIAGE_READS["topology"]) == (16, 10)
     assert progress.TRIAGE_READS["network_overview"] == 30
     assert proxy_module.TRIAGE_READS == {**progress.TRIAGE_READS, "triage_flow": 5, "wifi_triage": 7, "triage_port": 16}
@@ -223,16 +226,16 @@ def test_a_worker_transport_receives_ordered_reports_and_is_unbound_afterwards(r
         got.append((done, total))
 
     async def go():
-        token = progress.bind_transport(sink)
+        token = tools.bind_transport(sink)
         try:
             return await real_server.call_tool("triage_vpn", {"target": "t", "tunnel": "T1"})
         finally:
-            progress.unbind_transport(token)
+            tools.unbind_transport(token)
 
     result = asyncio.run(go())
     assert result.structured_content["ok"] is True
     assert got == [(0, 6), (1, 6), (2, 6), (3, 6)]
-    assert progress.transport() is None
+    assert tools.transport() is None
 
 
 def test_a_failing_sink_never_fails_the_triage(real_server):
@@ -240,11 +243,11 @@ def test_a_failing_sink_never_fails_the_triage(real_server):
         raise RuntimeError("client went away")
 
     async def go():
-        token = progress.bind_transport(sink)
+        token = tools.bind_transport(sink)
         try:
             return await real_server.call_tool("triage_vpn", {"target": "t", "tunnel": "T1"})
         finally:
-            progress.unbind_transport(token)
+            tools.unbind_transport(token)
 
     assert asyncio.run(go()).structured_content["ok"] is True
 

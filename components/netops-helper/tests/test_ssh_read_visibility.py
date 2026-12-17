@@ -17,6 +17,7 @@ from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_core.platforms import normalize as core_platform
 from netops_helper import disclosure, engine, read_visibility, server
+from netops_helper.plugin_host import read_catalogue
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.query_catalog.model import VISIBILITY_CLASSES, Query
 from support import ssh_read_fixtures
@@ -117,7 +118,8 @@ def assert_facts_page(standard, strict):
 
 
 def _classify(monkeypatch, profile, query, value):
-    monkeypatch.setitem(READ_QUERIES[profile], query, replace(READ_QUERIES[profile][query], visibility=value))
+    queries = read_catalogue().fortinet if profile == "fortinet" else READ_QUERIES[profile]
+    monkeypatch.setitem(queries, query, replace(queries[query], visibility=value))
 
 
 @pytest.mark.parametrize(("profile", "query", "body"), REAL, ids=[f"{p}-{q}" for p, q, _ in REAL])

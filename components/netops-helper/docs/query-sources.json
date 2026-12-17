@@ -1559,11 +1559,23 @@
       "baseline": "FortiOS 7.6.x and 8.0.x",
       "url": "https://docs.fortinet.com/document/fortigate/7.6.4/cli-reference/612620721"
     },
+    "F-FEX-LIST-80": {
+      "vendor": "Fortinet",
+      "title": "FortiOS 8.0.0 CLI Reference: config extension-controller extender",
+      "baseline": "FortiOS 8.0.0",
+      "url": "https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/278860181/config-extension-controller-extender"
+    },
     "F-FEX-MODEM-80": {
       "vendor": "Fortinet",
       "title": "FortiOS 8.0.0 Administration Guide: Adding a FortiExtender",
       "baseline": "FortiOS 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/78353/adding-a-fortiextender"
+    },
+    "F-FEX-SHOW-80": {
+      "vendor": "Fortinet",
+      "title": "FortiOS 8.0.0 Administration Guide: Subcommands (show)",
+      "baseline": "FortiOS 8.0.0",
+      "url": "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/627485/subcommands"
     },
     "F-FEX-SYSINFO-723": {
       "vendor": "Fortinet",
@@ -10218,6 +10230,15 @@
       "source_type": "official_vendor",
       "source_ids": [
         "F-FEX-SYSINFO-723"
+      ]
+    },
+    "fortinet/extender_list": {
+      "profile": "fortinet",
+      "query": "extender_list",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-FEX-LIST-80",
+        "F-FEX-SHOW-80"
       ]
     },
     "fortinet/extender_modem_status": {

@@ -95,47 +95,20 @@ def settled(entries: list[store.Entry]) -> list[store.Entry]:
     return [entry for entry in entries if entry.complete or completion_id(entry.snapshot_id) not in listed]
 
 
+def _plugin(name: str, request: dict[str, Any]) -> Any:
+    """A rule of the history that the Fortinet plugin holds once for every profile (the same code as of 1.0.23)."""
+    from .. import plugin_host
+    return plugin_host.plugin_call("history." + name, "fortinet", request)
+
+
 def _data_scope(auth: TargetAuth):
     """The output scope a stored FortiOS source may still have: no-VDOM root, or a VDOM enrolled now."""
-    enrolled = tuple(auth.read_inventory.get("diagnostic_vdoms", ()))
-
-    def current(source: dict[str, Any]) -> object:
-        stored = source.get("data_scope")
-        if not isinstance(stored, dict):
-            return None
-        if stored.get("vdom_mode") == "disable" and stored.get("vdom") == "root":
-            return stored
-        if stored.get("vdom_mode") == "multiple" and stored.get("vdom") in enrolled:
-            return stored
-        return None
-    return current
-
-
-def _sources(record: dict[str, Any]) -> dict[str, Any]:
-    found = {}
-    for source in record["source_scope"]:
-        handle = json.dumps({"profile": source["profile"], "query": source["query"],
-                             "parameters": source["parameters"], "transport": source.get("transport", "ssh")},
-                            sort_keys=True)
-        found[handle] = source.get("data_scope")
-    return found
+    return _plugin("data_scope", dict(read_inventory=auth.read_inventory))
 
 
 def comparable(one: dict[str, Any], two: dict[str, Any]) -> bool:
-    """Whether two snapshots of a unit measured the same thing: the same step and the same executed sources with
-    the same parameters, transport and proven output scope. A different catalogue source, join, VLAN or VDOM
-    coverage is not comparable. The only accepted difference: an empty table skips the joins of its rows, so a
-    snapshot without rows may have a subset of the other's sources (with equal scopes where both have one)."""
-    if one["step"] != two["step"]:
-        return False
-    first, second = _sources(one), _sources(two)
-    if any(first[handle] != second[handle] for handle in first.keys() & second.keys()):
-        return False
-    if first.keys() == second.keys():
-        return True
-    if not one["rows"] and first.keys() < second.keys():
-        return True
-    return not two["rows"] and second.keys() < first.keys()
+    """Whether two snapshots of a unit measured the same thing (the rule is `history.comparable` of the plugin)."""
+    return _plugin("comparable", dict(one=one, two=two))
 
 
 class _Reader:
@@ -463,48 +436,17 @@ def _units(auth: TargetAuth, platform: str, wanted: list[str], steps: dict[str, 
            explicit: frozenset[str]) -> tuple[list[tuple[str, str | None]], list[tuple[tuple[str, str | None], str]]]:
     """(units to evaluate, units with a public reason) of the selected kinds for this enrolled identity.
 
-    Evaluated: every authorized unit that is stored, every authorized unit of a default kind, and with kinds every
-    authorized unit of an explicitly named kind (no snapshot yet = no_baseline). Reasons: an explicitly named kind
-    that the platform or the current policy does not serve on this target keeps its reason (unsupported_platform,
-    source_limit, policy_scope), as does an available unit the policy refuses; a stored unit that is no longer authorized is policy_scope of its kind, with its managed switch
-    only when that switch is enrolled now (else by kind only, next to any other reason of that kind).
-    """
+    The decision is `history.window_units` of the plugin; the role supplies what it holds: the units of the
+    authorized steps, the capture plan of the explicitly named kinds, the stored units and the enrolled switches."""
     from .capture import _scope
     scope = _scope(auth, platform)
     enrolled = set(scope.read_inventory.get("managed_switches", ())) if platform == "fortinet" else set()
-    authorized = set(map(kinds.parse_step_id, steps))
-    found = {item for item in authorized if item[0] in explicit or item[0] in kinds.DEFAULT_KINDS}
-    reasons: dict[tuple[str, str | None], str] = {}
-    if explicit:
-        served = {name for name, _ in authorized}
-        for name, serial, reason in kinds.units(scope, {"kinds": sorted(explicit)}):
-            if (name, serial) in authorized:
-                found.add((name, serial))
-            elif name not in served or reason is None:
-                # A kind this target serves through other units (FortiGate counters per FortiLink switch) does not
-                # report its unavailable local unit; a kind it does not serve at all keeps the reason.
-                reasons[(name, serial)] = reason or "policy_scope"
-    withheld: set[str] = set()
-    for unit in store.units(auth, platform):
-        item = (unit.kind, unit.managed_switch)
-        if unit.kind not in wanted:
-            continue
-        if item in authorized:
-            found.add(item)
-        elif item[1] is None or item[1] in enrolled:
-            reasons.setdefault(item, "policy_scope")
-        else:
-            withheld.add(unit.kind)  # a serial that is not enrolled now: reported by kind only
-    order = {name: index for index, name in enumerate(kinds.KINDS)}
-
-    def position(item):
-        return order[item[0]], item[1] or ""
-    evaluated = sorted((item for item in found if item[0] in wanted), key=position)
-    listed = [((item[0], item[1]), reasons[item]) for item in sorted(reasons, key=position)
-              if item[0] in wanted and item not in found]
-    listed += [((kind, None), "policy_scope") for kind in sorted(withheld, key=order.get)
-               if reasons.get((kind, None)) != "policy_scope"]
-    return evaluated, sorted(listed, key=lambda pair: position(pair[0]))
+    requested = kinds.units(scope, {"kinds": sorted(explicit)}) if explicit else []
+    stored = [(unit.kind, unit.managed_switch) for unit in store.units(auth, platform)]
+    return _plugin("window_units", dict(
+        authorized=set(map(kinds.parse_step_id, steps)), explicit=explicit, wanted=wanted,
+        default_kinds=kinds.DEFAULT_KINDS, kind_order=kinds.KINDS, requested=requested, stored=stored,
+        enrolled_switches=enrolled))
 
 
 def _capacity() -> bool:

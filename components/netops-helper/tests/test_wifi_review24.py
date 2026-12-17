@@ -12,6 +12,7 @@ import pytest
 
 from netops import worker
 from netops_helper import engine, proxy, server, triage_wifi, wifi_rest as rest
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_proxy_contracts import _device, _inventory, _section, _vault_document, _write
 from test_wifi_rest import fixture, PIN, TOKEN
 from test_triage_wifi import outputs, CLIENT
@@ -70,7 +71,7 @@ def neighbor_documents():
 @pytest.mark.parametrize('threshold', [None, -90])
 def test_nonoverlapping_ap_never_supplies_summary_signal(call, monkeypatch, selector, threshold):
     docs = neighbor_documents()
-    monkeypatch.setattr(rest, 'get', lambda auth, path: copy.deepcopy(docs[path.rsplit('/', 1)[-1]]))
+    patch_get(monkeypatch, lambda auth, path: copy.deepcopy(docs[path.rsplit('/', 1)[-1]]))
     args = {} if selector == 'all' else {'ap': docs['managed_ap']['results'][1]['name']} if selector == 'ap' else {
         'mac': docs['client']['results'][1]['mac']}
     if threshold is not None:
@@ -95,7 +96,7 @@ def test_full_retains_controller_observations_and_scoped_groups_order_by_signal(
     other.update(mac='00:00:5e:00:53:99', signal_strength=-42)
     other['detected_by_wtp'][1]['signal_strength'] = -82
     docs['rogue_ap']['results'] += [stronger, other]
-    monkeypatch.setattr(rest, 'get', lambda auth, path: copy.deepcopy(docs[path.rsplit('/', 1)[-1]]))
+    patch_get(monkeypatch, lambda auth, path: copy.deepcopy(docs[path.rsplit('/', 1)[-1]]))
     scoped = call('wifi_rogue', {'min_signal': -90})['rogue']
     assert [row['signal_strength'] for row in scoped] == [-80, -82]
     assert scoped[0]['deduplicated_bssid'] and scoped[0]['observation_count'] == 2

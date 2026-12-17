@@ -113,8 +113,10 @@ def commands(item, inventory):
 
 
 def needs_fortios_scope(item):
-    return item["profile"] == "fortinet" and (
-        item["transport"] == "https" or item["query"] != "system_status")
+    """Whether a planned source needs the proved VDOM scope: the plugin's rule (`triage_plan.needs_fortios_scope`)."""
+    from . import plugin_host
+
+    return plugin_host.plugin_call("triage_plan.needs_fortios_scope", "fortios", dict(item=item))
 
 
 def session_scope(item):

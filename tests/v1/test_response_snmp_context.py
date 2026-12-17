@@ -54,9 +54,9 @@ class SnmpResponseContext(unittest.TestCase):
 
     def test_clean_response_does_not_repeat_the_whole_chain(self):
         from unittest.mock import patch
-        from netops_helper import sanitize
-        original = sanitize._settle_response
-        with patch.object(sanitize, '_settle_response', wraps=original) as settle:
+        from netops_core.disclosure import response_chain
+        original = response_chain._settle_response   # the response chain is the Core's
+        with patch.object(response_chain, '_settle_response', wraps=original) as settle:
             self.assertEqual(redact_response('ordinary diagnostic output\n'), 'ordinary diagnostic output\n')
             self.assertEqual(settle.call_count, 1)
 

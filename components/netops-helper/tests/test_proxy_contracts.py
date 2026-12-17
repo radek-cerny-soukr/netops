@@ -779,7 +779,7 @@ def check_query_authority_and_typed_pre_auth(
     }
     expected_counts = {
         "linux": 16,
-        "fortinet": 160,
+        "fortinet": 161,
         "extreme_exos": 119,
         "fabric_engine": 97,
         "cisco_ios": 152,
@@ -803,8 +803,25 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "a75e49c373d744768c4f6c4803385ddef91aa94b9f38b162a5ad05820ddff94b"
+        "6314e1104647ca89bdfa3d5e7d8acb8e05cb8fafc9816e598320919fa54fa0bd"
     )
+
+    # The slot tables as they were before the proxy derived them from the catalogue: platform, query, slot,
+    # inventory, kind and the optional flag, in canonical JSON.
+    slot_contract = json.dumps(
+        {platform: {query: {slot: dict(spec) for slot, spec in sorted(slots.items())}
+                    for query, slots in sorted(queries.items())}
+         for platform, queries in sorted(module.READ_QUERY_SLOTS.items())},
+        sort_keys=True, separators=(",", ":"))
+    assert hashlib.sha256(slot_contract.encode()).hexdigest() == (
+        "04c38edbdd5ec2ccf4ab9410354e21c0b36067ba8caf89251af007a20783aade"
+    )
+    assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1301
+    # The fixed Linux overview read is declared in the catalogue but is not a general query name of the proxy.
+    from netops_helper.query_catalog import READ_QUERIES
+    assert "overview_link_statistics" in READ_QUERIES["linux"]
+    assert "overview_link_statistics" not in module.READ_QUERY_NAMES["linux"]
+    assert "overview_link_statistics" not in module.READ_QUERY_SLOTS["linux"]
 
     expected_kind_inventory = {
         "vr": "virtual_routers",
@@ -938,6 +955,24 @@ def check_query_authority_and_typed_pre_auth(
 
     assert "ports_configuration" in module.READ_QUERY_NAMES["extreme_exos"]
     assert "ports_configuration" not in module.READ_QUERY_SLOTS["extreme_exos"]
+
+    # Optional slots come from Query and SequenceQuery alike; a query without slots has no entry.
+    from netops_helper.query_catalog import proxy_read_tables
+    from netops_helper.query_catalog.model import Query, SequenceQuery, Slot
+    declared = {"demo": {
+        "plain": Query("show a", {}, "A.", visibility="facts"),
+        "one": Query("show b {x} {y}", {"x": Slot("interfaces", "interface"), "y": Slot(None, "mac_literal")},
+                     "B.", optional_slots={"y"}, visibility="facts"),
+        "steps": SequenceQuery("show c {x}", {"x": Slot("interfaces", "interface")}, "C.",
+                               optional_slots={"x"}, visibility="facts"),
+    }}
+    names, slots = proxy_read_tables(declared)
+    assert names == {"demo": {"plain", "one", "steps"}}
+    assert slots == {"demo": {
+        "one": {"x": {"inventory": "interfaces", "kind": "interface"},
+                "y": {"inventory": None, "kind": "mac_literal", "optional": True}},
+        "steps": {"x": {"inventory": "interfaces", "kind": "interface", "optional": True}},
+    }}
 
     query_by_platform = {
         "linux": "hostname",
@@ -3572,3 +3607,59 @@ def test_nxos_address_inventory_through_proxy(tmp_path, monkeypatch, vrf, interf
     if vrf:
         command += " vrf " + vrf
     assert calls == ["show version", command]
+
+
+def test_extender_list_requires_explicit_enrollment_without_parameters(tmp_path):
+    from netops_helper import proxy
+
+    inventory, _, _, _ = _configure(proxy, tmp_path)
+    args = {"target": "device-a", "platform": "fortios", "query": "extender_list"}
+    _assert_policy_error(proxy.Proxy(), _request(1, "ssh_read", args))
+    section = dict(_section(), enabled_queries=["extender_list"])
+    _write(inventory, _inventory(_device(section)))
+    assert proxy.Proxy().request(_request(2, "ssh_read", args)) is not None
+    _assert_policy_error(proxy.Proxy(), _request(3, "ssh_read", {**args, "parameters": {"serial": "FXE11FTQ00000001"}}))
+
+
+def test_proxy_family_from_the_helper_registry():
+    from netops_helper import plugin_host, proxy
+
+    for platform in ("fortinet", "fortiadc"):
+        family = plugin_host.capability("proxy.family", platform, services=())
+        assert proxy.TRIAGE_SLB_REQUIRED_QUERIES == family.proxy_tools.TRIAGE_SLB_REQUIRED_QUERIES
+        assert proxy.WIFI_REST_TOOLS == family.proxy_tools.WIFI_REST_TOOLS
+        assert not proxy._SLOT_RULES.template_kinds & family.slots.TEMPLATE_KINDS
+        assert proxy._SLOT_RULES.validators is family.slots.VALIDATORS
+
+
+def test_proxy_translates_refusals_of_the_registered_family():
+    from types import SimpleNamespace
+    from netops_helper import proxy
+
+    section = SimpleNamespace(catalog_platform=lambda: "fortinet", egress={}, account_role="read",
+                              enabled_queries=(), read_inventory={}, fortios_output_standard_verified=False)
+    with pytest.raises(proxy.PolicyScopeError) as scope:
+        proxy.Proxy._authorize_tool("triage_slb", {}, None, section)
+    assert scope.value.data == {"field": "platform"}
+    with pytest.raises(proxy.PolicyScopeError):
+        proxy.Proxy()._overview_cost(SimpleNamespace(transport="ssh"), None, section, None)
+    with pytest.raises(proxy.AuthenticationMaterialError) as invalid:
+        proxy.Proxy._check_rest_token("invalid value")
+    assert invalid.value.data == {"hint": ("Replace the referenced api-token credential with a valid FortiOS REST token; "
+                                          "see docs/fortios-wifi-rest.md")}
+    sample = "x" * 32
+    assert proxy.Proxy._check_rest_token(sample) == sample
+    assert "invalid value" not in repr(invalid.value.data)
+
+
+def test_proxy_keeps_the_ssh_read_input_and_role_hint():
+    from netops_helper import proxy
+
+    args = {"target": "one", "platform": "fortios", "query": "system_status"}
+    assert proxy.Proxy._validate_tool_arguments("ssh_read", args)["platform"] == "fortinet"
+    assert args["platform"] == "fortios"
+    with pytest.raises(proxy.ToolArgumentsError) as rejected:
+        proxy.Proxy._validate_tool_arguments("triage_flow", {
+            "target": "one", "interface": "invalid name", "src": "192.0.2.1",
+            "dst": "192.0.2.2", "port": 443, "proto": "tcp"})
+    assert rejected.value.data == {"field": "interface", "hint": proxy.ARGUMENT_HINTS["interface"]}

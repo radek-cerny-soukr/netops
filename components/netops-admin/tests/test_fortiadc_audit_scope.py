@@ -12,11 +12,16 @@ from pathlib import Path
 import pytest
 
 import fortiadc_audit_fixture as fx
-from netops_admin import audit_gate, fortiadc, fortiadc_plan, fortiadc_snmp
+from netops_admin import audit_gate, fortiadc
+from netops_admin.fortinet_execution import fortiadc_snmp
+from netops_admin import plugin_host
+
 from netops_admin.profiles import load_profiles
 from netops_auditor import checks_fortiadc, l1_fortios
 from netops_auditor.engine import evaluate, load_catalog
 from netops_core.fortiadc_https import Management
+
+fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 
 LOGIN = "netops-rw"
 # every rule reads the visibility of the collecting account from its own row and access profile
@@ -70,10 +75,10 @@ def _static_reads(source):
     contextual = {node.value.args[0].value: node.value.args[1:] for node in module.body
                   if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                   and isinstance(node.value.func, ast.Name) and node.value.func.id == "_contextual"}
-    factory = bindings["fortiadc_factory_certificate"]
-    registration = bindings[factory.func.id]
-    assert registration.func.id == "check"
-    factory_check = registration.args[0].value
+    factory_check = "fortiadc_factory_certificate"
+    registration, = (node for node in ast.walk(functions["checks"]) if isinstance(node, ast.Call)
+                     and isinstance(node.func, ast.Name) and node.func.id == "Check"
+                     and isinstance(node.args[0], ast.Constant) and node.args[0].value == factory_check)
     factory_status = next(keyword.value for keyword in registration.keywords if keyword.arg == "status")
     presence_guard = ast.dump(ast.parse('"load-balance" in areas', mode="eval").body)
     reads = {}
@@ -181,8 +186,7 @@ def _static_reads(source):
             for callback in (hits, undetermined, live_format):
                 scan_callback(callback, load_balance)
         elif rule.check == factory_check:
-            evaluate_callback, = factory.args
-            scan_callback(evaluate_callback)
+            scan_callback(registration.args[1])
             scan_callback(factory_status)
         else:
             visit(rule.check)
@@ -362,13 +366,20 @@ def test_low_rule_dependency_invalidates_the_import_exception(import_target, mon
     rule = next(rule for rule in audit_gate._configuration_rules("fortiadc") if rule.severity == "low")
     from netops_auditor import engine
 
-    check = engine._CHECKS[rule.check]
+    from dataclasses import replace
+    from netops_core.rules import RuleEngine
+
+    original = engine.rule_engine()
+    check = original.checks[rule.check]
 
     def reads_certificate_table(tree, policy):
         tree.section(import_target)
-        yield from check(tree, policy)
+        yield from check.function(tree, policy)
 
-    monkeypatch.setitem(engine._CHECKS, rule.check, reads_certificate_table)
+    checks = dict(original.checks)
+    checks[rule.check] = replace(check, function=reads_certificate_table)
+    modified = RuleEngine(original.catalogs, checks.values(), original.schema)
+    monkeypatch.setattr(engine, "rule_engine", lambda: modified)
     reads = _observed_rule_reads(monkeypatch)
     assert overlap(WRITES & {import_target}, reads) == set()
     assert overlap(WRITES & {import_target}, reads, severities=None) == {import_target}

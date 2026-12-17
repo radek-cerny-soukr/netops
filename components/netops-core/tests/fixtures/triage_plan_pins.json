@@ -1,0 +1,1760 @@
+{
+ "flow_stub": {
+  "result": {
+   "alias": "wire-test",
+   "answers": [
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "reason": "permission_denied"
+    },
+    {
+     "ok": false,
+     "reason": "not_enrolled"
+    }
+   ],
+   "evidence": false,
+   "flow": {
+    "dst": "203.0.113.88",
+    "port": 443,
+    "proto": "tcp",
+    "source_port": 40000,
+    "src": "192.0.2.11"
+   },
+   "match": false,
+   "ok": true,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "the packet itself; the lookup sends none",
+    "kind": "device_cli_lookup",
+    "packets_sent": false,
+    "sees": "the routes, the policy lookup and the sessions of the FortiGate"
+   }
+  },
+  "sent": [
+   "get system status"
+  ]
+ },
+ "flow_stub_policy_routes_ipv4": {
+  "result": {
+   "alias": "wire-test",
+   "answers": [
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "reason": "permission_denied"
+    },
+    {
+     "ok": false,
+     "reason": "not_enrolled"
+    }
+   ],
+   "evidence": true,
+   "flow": {
+    "dst": "203.0.113.88",
+    "port": 443,
+    "proto": "tcp",
+    "source_port": 40000,
+    "src": "192.0.2.11"
+   },
+   "match": false,
+   "ok": true,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "the packet itself; the lookup sends none",
+    "kind": "device_cli_lookup",
+    "packets_sent": false,
+    "sees": "the routes, the policy lookup and the sessions of the FortiGate"
+   }
+  },
+  "sent": [
+   "get system status"
+  ]
+ },
+ "flow_stub_policy_routes_ipv4_policy_route_match_ipv4": {
+  "result": {
+   "alias": "wire-test",
+   "answers": [
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "reason": "permission_denied"
+    },
+    {
+     "ok": false,
+     "reason": "not_enrolled"
+    }
+   ],
+   "evidence": true,
+   "flow": {
+    "dst": "203.0.113.88",
+    "port": 443,
+    "proto": "tcp",
+    "source_port": 40000,
+    "src": "192.0.2.11"
+   },
+   "match": true,
+   "ok": true,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "the packet itself; the lookup sends none",
+    "kind": "device_cli_lookup",
+    "packets_sent": false,
+    "sees": "the routes, the policy lookup and the sessions of the FortiGate"
+   }
+  },
+  "sent": [
+   "get system status"
+  ]
+ },
+ "health_stub": {
+  "result": {
+   "answers": [
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "reason": "permission_denied"
+    }
+   ],
+   "ok": true,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "traffic of a client and the path beyond the firewall",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the status, resources, sessions, HA and routing summaries the FortiGate reports"
+   },
+   "when": 1
+  },
+  "sent": [
+   "get system status"
+  ]
+ },
+ "health_stub_failed": {
+  "answers": [
+   {
+    "ok": false,
+    "reason": "device_cli_error"
+   },
+   {
+    "ok": false,
+    "reason": "permission_denied"
+   }
+  ],
+  "error": "Triage read failed; inspect missing steps and check SSH access, account permissions and target scope",
+  "error_code": "device_cli_error",
+  "failed_step": "system_status",
+  "ok": false,
+  "target": "wire-test",
+  "vantage": {
+   "device": "wire-test",
+   "does_not_see": "traffic of a client and the path beyond the firewall",
+   "kind": "device_cli_read",
+   "packets_sent": false,
+   "sees": "the status, resources, sessions, HA and routing summaries the FortiGate reports"
+  },
+  "when": 1
+ },
+ "planned_disable": [
+  {
+   "data_scope": {
+    "data_scope": "device",
+    "vdom": "root",
+    "vdom_mode": "disable"
+   },
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "planned_https": [
+  {
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "data_scope": {
+    "data_scope": "vdom",
+    "projection": "p",
+    "vdom": "lan",
+    "vdom_mode": "multiple"
+   },
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "planned_no_vdom": [
+  {
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "planned_other_params": [
+  {
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "planned_other_profile": [
+  {
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "planned_route": [
+  {
+   "data_scope": {
+    "data_scope": "vdom",
+    "projection": "p",
+    "vdom": "lan",
+    "vdom_mode": "multiple"
+   },
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "planned_status_needs_none": [
+  {
+   "parameters": {
+    "address": "192.0.2.1"
+   },
+   "profile": "fortinet",
+   "query": "route_lookup",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "system_status",
+   "required": true,
+   "transport": "ssh"
+  },
+  {
+   "parameters": {},
+   "profile": "fortinet",
+   "query": "managed_ap",
+   "required": true,
+   "transport": "https"
+  }
+ ],
+ "rest_ap_status_bad_results_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/ap_status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_ap_status_bad_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_bad_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_bad_status_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/ap_status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_ap_status_bad_status_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_bad_status_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_bad_vdom_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/ap_status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_ap_status_bad_vdom_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_bad_vdom_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_dict_results_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": {
+     "a": 1
+    },
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/wifi/ap_status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_ap_status_dict_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_dict_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_not_dict_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/ap_status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_ap_status_not_dict_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_not_dict_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_ok_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": [
+     {
+      "key": "s",
+      "name": "S1"
+     }
+    ],
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/wifi/ap_status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_ap_status_ok_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_ap_status_ok_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_bad_results_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/managed_ap",
+    12.5
+   ]
+  ]
+ ],
+ "rest_managed_ap_bad_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_bad_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_bad_status_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/managed_ap",
+    12.5
+   ]
+  ]
+ ],
+ "rest_managed_ap_bad_status_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_bad_status_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_bad_vdom_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/managed_ap",
+    12.5
+   ]
+  ]
+ ],
+ "rest_managed_ap_bad_vdom_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_bad_vdom_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_dict_results_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": {
+     "a": 1
+    },
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/wifi/managed_ap",
+    12.5
+   ]
+  ]
+ ],
+ "rest_managed_ap_dict_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_dict_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_not_dict_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/wifi/managed_ap",
+    12.5
+   ]
+  ]
+ ],
+ "rest_managed_ap_not_dict_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_not_dict_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_ok_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": [
+     {
+      "key": "s",
+      "name": "S1"
+     }
+    ],
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/wifi/managed_ap",
+    12.5
+   ]
+  ]
+ ],
+ "rest_managed_ap_ok_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_managed_ap_ok_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_bad_results_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/health-status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_health_bad_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_bad_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_bad_status_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/health-status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_health_bad_status_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_bad_status_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_bad_vdom_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/health-status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_health_bad_vdom_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_bad_vdom_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_dict_results_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": {
+     "a": 1
+    },
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/health-status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_health_dict_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_dict_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_not_dict_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/health-status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_health_not_dict_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_not_dict_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_ok_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": [
+     {
+      "key": "s",
+      "name": "S1"
+     }
+    ],
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/health-status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_health_ok_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_health_ok_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_bad_results_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_status_bad_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_bad_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_bad_status_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_status_bad_status_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_bad_status_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_bad_vdom_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_status_bad_vdom_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_bad_vdom_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_dict_results_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": {
+     "a": 1
+    },
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_status_dict_results_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_dict_results_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_not_dict_full": [
+  "RestError",
+  "expected successful root VDOM GET",
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_status_not_dict_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_not_dict_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_ok_full": [
+  "ok",
+  {
+   "redacted": {
+    "http_method": "GET",
+    "results": [
+     {
+      "key": "s",
+      "name": "S1"
+     }
+    ],
+    "status": "success",
+    "vdom": "root"
+   }
+  },
+  [
+   [
+    "/api/v2/monitor/switch-controller/managed-switch/status",
+    12.5
+   ]
+  ]
+ ],
+ "rest_switch_status_ok_no_pin": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "rest_switch_status_ok_no_token": [
+  "RestError",
+  "overview requires an enrolled REST token and pin",
+  []
+ ],
+ "routing_stub": {
+  "result": {
+   "alias": "wire-test",
+   "answers": [
+    {
+     "ok": true
+    },
+    {
+     "ok": false,
+     "reason": "permission_denied"
+    },
+    {
+     "ok": false,
+     "reason": "permission_denied"
+    }
+   ],
+   "ok": true,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "packets on the path; ping and traceroute are separate fortios_diagnostics calls",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the route lookup, routing table and neighbour state of the FortiGate"
+   }
+  },
+  "sent": [
+   "get system status"
+  ]
+ },
+ "scoped_disable": {
+  "calls": [
+   "system_status",
+   "ipsec_summary"
+  ],
+  "result": {
+   "first": true,
+   "ok": true,
+   "scope": {
+    "vdom": "root",
+    "vdom_mode": "disable"
+   },
+   "second": true
+  }
+ },
+ "scoped_multi_enrolled": {
+  "calls": [
+   "system_status",
+   "ipsec_summary"
+  ],
+  "result": {
+   "first": true,
+   "ok": true,
+   "scope": {
+    "vdom": "lan",
+    "vdom_mode": "multiple"
+   },
+   "second": true
+  }
+ },
+ "scoped_multi_no_inventory": {
+  "calls": [
+   "system_status"
+  ],
+  "result": {
+   "current_vdom": "lan",
+   "error": "The FortiGate runs multiple VDOMs and the VDOM of this session is not enrolled in the target's diagnostic_vdoms; per-VDOM data is not presented as data of the whole device, so nothing was read. Enroll the VDOM to read it in its own VDOM context",
+   "error_code": "vdom_scope_required",
+   "failed_step": "system_status",
+   "missing": [
+    {
+     "reason": "vdom_unverified",
+     "step": "system_status"
+    }
+   ],
+   "ok": false,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": "lan",
+   "vdom_mode": "multiple",
+   "verdict": "incomplete"
+  }
+ },
+ "scoped_multi_not_enrolled": {
+  "calls": [
+   "system_status"
+  ],
+  "result": {
+   "current_vdom": "lan",
+   "error": "The FortiGate runs multiple VDOMs and the VDOM of this session is not enrolled in the target's diagnostic_vdoms; per-VDOM data is not presented as data of the whole device, so nothing was read. Enroll the VDOM to read it in its own VDOM context",
+   "error_code": "vdom_scope_required",
+   "failed_step": "system_status",
+   "missing": [
+    {
+     "reason": "vdom_unverified",
+     "step": "system_status"
+    }
+   ],
+   "ok": false,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": "lan",
+   "vdom_mode": "multiple",
+   "verdict": "incomplete"
+  }
+ },
+ "scoped_multi_only_session_vdom": {
+  "calls": [
+   "system_status"
+  ],
+  "result": {
+   "current_vdom": "lan",
+   "error": "The FortiGate runs multiple VDOMs but its status counts exactly one VDOM, the VDOM of this session, so no VDOM enrolled in the target's diagnostic_vdoms exists on the device; nothing per-VDOM was read. Enroll the session VDOM or correct diagnostic_vdoms",
+   "error_code": "vdom_not_found",
+   "failed_step": "system_status",
+   "missing": [
+    {
+     "reason": "vdom_unverified",
+     "step": "system_status"
+    }
+   ],
+   "ok": false,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": "lan",
+   "vdom_mode": "multiple",
+   "verdict": "incomplete"
+  }
+ },
+ "scoped_status_failed": {
+  "calls": [
+   "system_status",
+   "ipsec_summary"
+  ],
+  "result": {
+   "first": false,
+   "ok": true,
+   "scope": null,
+   "second": true
+  }
+ },
+ "scoped_unverified": {
+  "calls": [
+   "system_status"
+  ],
+  "result": {
+   "current_vdom": null,
+   "error": "The FortiGate status does not name exactly one VDOM mode and current VDOM (a missing 'Virtual domain configuration' or 'Current virtual domain' line is unverified, never assumed to be no-VDOM); no per-VDOM data was read",
+   "error_code": "vdom_unverified",
+   "failed_step": "system_status",
+   "missing": [
+    {
+     "reason": "vdom_unverified",
+     "step": "system_status"
+    }
+   ],
+   "ok": false,
+   "target": "wire-test",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": null,
+   "vdom_mode": null,
+   "verdict": "incomplete"
+  }
+ },
+ "session_device_error": {
+  "result": {
+   "ok": false,
+   "reason": "device_cli_error"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_invalid_input": {
+  "result": {
+   "content_sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+   "ok": true,
+   "text": "x"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_no_status": {
+  "result": {
+   "ok": false,
+   "reason": "permission_denied"
+  },
+  "run": []
+ },
+ "session_not_enrolled_interface": {
+  "result": {
+   "ok": false,
+   "reason": "not_enrolled"
+  },
+  "run": []
+ },
+ "session_not_enrolled_inventory": {
+  "result": {
+   "ok": false,
+   "reason": "not_enrolled"
+  },
+  "run": []
+ },
+ "session_not_enrolled_recipe": {
+  "result": {
+   "ok": false,
+   "reason": "not_enrolled"
+  },
+  "run": []
+ },
+ "session_ok": {
+  "result": {
+   "content_sha256": "0f1258a4b053acbe0e587faec37bfe7aa73c5d9c24fdb87f4a26be1e893b7871",
+   "ok": true,
+   "text": "session info: proto=6\ntotal session: 1\n"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_ok_secret": {
+  "result": {
+   "content_sha256": "09ff3bbfd77eefebe27d4c5aad5b3c861d60ef6c3cb6f0e99f77def01b8d67ab",
+   "ok": true,
+   "text": "banner <REDACTED>\ntotal session: 0"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_ok_unknown_port": {
+  "result": {
+   "content_sha256": "2e3e71a3b8680acdf86ffdac085744c4d5f68573228f8b4aa9353751c0d00c47",
+   "ok": true,
+   "text": "total session: 0"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['any_source_port', 'destination_port', 'protocol', 'reconnect', 'source_address']"
+   ]
+  ]
+ },
+ "session_restore_unverified": {
+  "result": {
+   "detail": "Diagnostic state restoration could not be verified: check 'diagnose sys session filter' on the device; if a filter is set, run 'diagnose sys session filter clear'",
+   "failed_step": "session",
+   "ok": false,
+   "reason": "restore_unverified"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_scope_refused": {
+  "result": {
+   "detail": "The enrolled interface belongs to another VDOM",
+   "failed_step": "session",
+   "ok": false,
+   "reason": "scope_refused"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_timeout": {
+  "result": {
+   "ok": false,
+   "reason": "timeout"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_transport_refused": {
+  "result": {
+   "error": "The target is reachable but refused the SSH connection; check that SSH is enabled on the enrolled port and that administrative access from the Helper is allowed (trusted hosts)",
+   "error_code": "connection_refused",
+   "ok": false,
+   "reason": "transport_error"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_transport_timeout": {
+  "result": {
+   "error": "The target did not answer in time (no connection, or no complete answer before the deadline); check that it is up and reachable from the Helper (routing, firewall, SSH port) before changing the account or the pinned host key",
+   "error_code": "timeout",
+   "ok": false,
+   "reason": "timeout"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_truncated": {
+  "result": {
+   "ok": false,
+   "reason": "truncated"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_udp": {
+  "result": {
+   "content_sha256": "2e3e71a3b8680acdf86ffdac085744c4d5f68573228f8b4aa9353751c0d00c47",
+   "ok": true,
+   "text": "total session: 0"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "session_unsupported": {
+  "result": {
+   "ok": false,
+   "reason": "unsupported"
+  },
+  "run": [
+   [
+    "'sessions'",
+    "'203.0.113.88'",
+    "'LAN-test'",
+    "8",
+    "5",
+    "None",
+    "['destination_port', 'protocol', 'reconnect', 'source_address', 'source_port']"
+   ]
+  ]
+ },
+ "ssh_adc_seq": {
+  "ok": true,
+  "rc": 0,
+  "status": "ok",
+  "text": "Version: FortiADC-VM v7.6.7,build0001\nget system status\nVersion: FortiADC-VM v7.6.7,build0001\nget system performance"
+ },
+ "ssh_adc_seq_denied": {
+  "ok": true,
+  "rc": 0,
+  "status": "ok",
+  "text": "Unknown action 0\nUnknown action 0"
+ },
+ "ssh_adc_seq_empty": {
+  "ok": false,
+  "rc": 0,
+  "reason": "empty"
+ },
+ "ssh_adc_seq_rc": {
+  "ok": false,
+  "rc": 0,
+  "reason": "device_cli_error"
+ },
+ "ssh_egress_refused": [
+  "EgressScopeError",
+  "TCP port is outside the target egress allowlist"
+ ],
+ "ssh_status": {
+  "content_sha256": "73cc6283eb6b6de59d76bb4fb3f45c75063d211f5c976a61092f0fd1d12faab3",
+  "ok": true,
+  "platform": "fortinet",
+  "query": "system_status",
+  "rc": 0,
+  "status": "ok",
+  "text": "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n",
+  "total_bytes": 92
+ },
+ "ssh_status_big": {
+  "ok": false,
+  "platform": "fortinet",
+  "query": "system_status",
+  "rc": 0,
+  "reason": "truncated"
+ },
+ "ssh_status_empty": {
+  "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "ok": false,
+  "platform": "fortinet",
+  "query": "system_status",
+  "rc": 0,
+  "reason": "empty",
+  "text": "",
+  "total_bytes": 0
+ },
+ "ssh_status_multi": {
+  "content_sha256": "7dbf52024d70e08a0b33d235a13167d2249c2e0af5b30ed3c0e17e7c964c4c55",
+  "ok": true,
+  "platform": "fortinet",
+  "query": "system_status",
+  "rc": 0,
+  "status": "ok",
+  "text": "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: multiple\nCurrent virtual domain: lan\n",
+  "total_bytes": 121
+ },
+ "ssh_status_rc": {
+  "ok": false,
+  "platform": "fortinet",
+  "query": "system_status",
+  "rc": 1,
+  "reason": "device_cli_error"
+ },
+ "ssh_status_secret": {
+  "content_sha256": "c7b45146af87bd2a0a0ba9a5aa25e8b144bc19d216f9416100bcaeca49917213",
+  "ok": true,
+  "platform": "fortinet",
+  "query": "system_status",
+  "rc": 0,
+  "status": "ok",
+  "text": "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n<REDACTED>\n",
+  "total_bytes": 103
+ },
+ "transport": [
+  [
+   "enter",
+   "B",
+   {}
+  ],
+  [
+   "body",
+   "reader",
+   "B",
+   {}
+  ],
+  [
+   "leave",
+   "B",
+   {}
+  ],
+  [
+   "raised",
+   null,
+   null
+  ]
+ ],
+ "vpn_detail_refused": {
+  "result": {
+   "chain": {
+    "detail": {
+     "last_error": {
+      "reason": "detail_incomplete",
+      "status": "unavailable"
+     },
+     "phase1": [],
+     "phase2": null,
+     "status": "incomplete"
+    },
+    "ike_errors": {
+     "context": {},
+     "counters": 4,
+     "nonzero": {}
+    },
+    "routes": [
+     {
+      "code": "S",
+      "interface": "T1",
+      "prefix": "198.51.100.0/25"
+     },
+     {
+      "code": "B",
+      "interface": "T1",
+      "prefix": "198.51.100.128/25"
+     }
+    ],
+    "tunnel": {
+     "instances": [
+      {
+       "name": "T1",
+       "peer": "203.0.113.2:0",
+       "rx_errors": 0,
+       "rx_packets": 1200,
+       "selectors_total": 1,
+       "selectors_up": 1,
+       "tx_errors": 0,
+       "tx_packets": 1180
+      }
+     ],
+     "name": "T1"
+    }
+   },
+   "checked": [
+    "system_status",
+    "ipsec_summary",
+    "routing_table",
+    "ike_errors",
+    "ike_gateway_detail"
+   ],
+   "current_vdom": "root",
+   "findings": [],
+   "firmware_support": {
+    "device_version": "7.6.8 build3744",
+    "message": null,
+    "model": "FortiGate-60F",
+    "platform": "FortiOS",
+    "status": "tested",
+    "tested_versions": [
+     "FortiGate-60F 7.6.8 build3744"
+    ]
+   },
+   "hypotheses": [],
+   "identity": {
+    "build": "3744",
+    "product": "FortiGate-60F",
+    "version": "7.6.8"
+   },
+   "missing": [
+    {
+     "reason": "unparsed",
+     "step": "ipsec_tunnel_detail"
+    }
+   ],
+   "next_steps": [],
+   "ok": true,
+   "target": "wire-test",
+   "tunnel": "T1",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": "root",
+   "vdom_mode": "disable",
+   "verdict": "incomplete"
+  },
+  "sent": [
+   "get system status",
+   "get vpn ipsec tunnel summary",
+   "get router info routing-table all",
+   "diagnose vpn ike errors",
+   "diagnose vpn ike gateway list name T1",
+   "diagnose vpn tunnel list name T1"
+  ]
+ },
+ "vpn_name": "invalid_argument: tunnel must match [A-Za-z0-9][A-Za-z0-9_.-]{0,34}",
+ "vpn_no_routes": {
+  "result": {
+   "chain": {
+    "detail": {
+     "last_error": {
+      "reason": "detail_not_enrolled",
+      "status": "unavailable"
+     },
+     "phase1": null,
+     "phase2": null,
+     "status": "not_enrolled"
+    },
+    "ike_errors": {
+     "context": {},
+     "counters": 4,
+     "nonzero": {}
+    },
+    "routes": null,
+    "tunnel": {
+     "instances": [
+      {
+       "name": "T1",
+       "peer": "203.0.113.2:0",
+       "rx_errors": 0,
+       "rx_packets": 1200,
+       "selectors_total": 1,
+       "selectors_up": 1,
+       "tx_errors": 0,
+       "tx_packets": 1180
+      }
+     ],
+     "name": "T1"
+    }
+   },
+   "checked": [
+    "system_status",
+    "ipsec_summary",
+    "ike_errors"
+   ],
+   "current_vdom": "root",
+   "findings": [],
+   "firmware_support": {
+    "device_version": "7.6.8 build3744",
+    "message": null,
+    "model": "FortiGate-60F",
+    "platform": "FortiOS",
+    "status": "tested",
+    "tested_versions": [
+     "FortiGate-60F 7.6.8 build3744",
+     "FortiGate-80F 8.0.2 build0251"
+    ]
+   },
+   "hypotheses": [],
+   "identity": {
+    "build": "3744",
+    "product": "FortiGate-60F",
+    "version": "7.6.8"
+   },
+   "missing": [
+    {
+     "reason": "permission_denied",
+     "step": "routing_table"
+    }
+   ],
+   "next_steps": [],
+   "ok": true,
+   "target": "wire-test",
+   "tunnel": "T1",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": "root",
+   "vdom_mode": "disable",
+   "verdict": "incomplete"
+  },
+  "sent": [
+   "get system status",
+   "get vpn ipsec tunnel summary",
+   "diagnose vpn ike errors"
+  ]
+ },
+ "vpn_not_enrolled": "tunnel is not enrolled in target inventory",
+ "vpn_ok": {
+  "result": {
+   "chain": {
+    "detail": {
+     "last_error": {
+      "reason": "detail_not_enrolled",
+      "status": "unavailable"
+     },
+     "phase1": null,
+     "phase2": null,
+     "status": "not_enrolled"
+    },
+    "ike_errors": {
+     "context": {},
+     "counters": 4,
+     "nonzero": {}
+    },
+    "routes": [
+     {
+      "code": "S",
+      "interface": "T1",
+      "prefix": "198.51.100.0/25"
+     },
+     {
+      "code": "B",
+      "interface": "T1",
+      "prefix": "198.51.100.128/25"
+     }
+    ],
+    "tunnel": {
+     "instances": [
+      {
+       "name": "T1",
+       "peer": "203.0.113.2:0",
+       "rx_errors": 0,
+       "rx_packets": 1200,
+       "selectors_total": 1,
+       "selectors_up": 1,
+       "tx_errors": 0,
+       "tx_packets": 1180
+      }
+     ],
+     "name": "T1"
+    }
+   },
+   "checked": [
+    "system_status",
+    "ipsec_summary",
+    "routing_table",
+    "ike_errors"
+   ],
+   "current_vdom": "root",
+   "findings": [],
+   "firmware_support": {
+    "device_version": "7.6.8 build3744",
+    "message": null,
+    "model": "FortiGate-60F",
+    "platform": "FortiOS",
+    "status": "tested",
+    "tested_versions": [
+     "FortiGate-60F 7.6.8 build3744",
+     "FortiGate-80F 8.0.2 build0251"
+    ]
+   },
+   "hypotheses": [],
+   "identity": {
+    "build": "3744",
+    "product": "FortiGate-60F",
+    "version": "7.6.8"
+   },
+   "missing": [],
+   "next_steps": [],
+   "ok": true,
+   "target": "wire-test",
+   "tunnel": "T1",
+   "vantage": {
+    "device": "wire-test",
+    "does_not_see": "data flow through the tunnel; an established SA is not proof of traffic",
+    "kind": "device_cli_read",
+    "packets_sent": false,
+    "sees": "the IPsec tunnel state, its routes and IKE error counters of the FortiGate"
+   },
+   "vdom": "root",
+   "vdom_mode": "disable",
+   "verdict": "no_fault_in_checked_data"
+  },
+  "sent": [
+   "get system status",
+   "get vpn ipsec tunnel summary",
+   "get router info routing-table all",
+   "diagnose vpn ike errors"
+  ]
+ },
+ "vpn_platform": "unsupported_platform: triage_vpn supports FortiOS targets only"
+}

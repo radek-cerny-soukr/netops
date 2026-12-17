@@ -8,9 +8,10 @@ import types
 import pytest
 
 from netops_core import hostkey as hostkey_module
-from netops_core import session as session_module
+from netops_core import transport_session as session_module
 from netops_core import sftp as sftp_module
 from netops_core import ssh as ssh_module
+from netops_core import transport_sftp
 from netops_core.session import Session, SessionError
 from netops_core.ssh import STDERR_MAX_BYTES, SshError, run_command
 
@@ -184,7 +185,7 @@ def test_sftp_stops_a_flooding_client_before_it_parses(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     binary.chmod(0o755)
-    monkeypatch.setattr(sftp_module, "SFTP_BINARY", str(binary))
+    monkeypatch.setattr(transport_sftp, "SFTP_BINARY", str(binary))
     with pytest.raises(sftp_module.SftpError) as caught:
         sftp_module.stat(
             HOST, PORT, LOGIN, FakeCredential(), HOST_KEY_LINE, "/safe",

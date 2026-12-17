@@ -10,7 +10,8 @@ import pytest
 
 from approved_apply import approved_apply
 from conftest import request_bytes
-from netops_admin import cli, config, engine, exec_fortios, exec_schema_fortios, fortios, fortios_redact
+from netops_admin import cli, config, engine, fortios, fortios_redact
+from netops_admin.fortinet_execution import exec_fortios, exec_schema_fortios
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from test_af2_fortios_context import CANARY, assert_hidden
@@ -114,20 +115,20 @@ def test_noncredential_url_parameters_stay_public(url):
     f"config example-table {CANARY}",
 ])
 def test_unknown_table_does_not_log_unverified_words(line, caplog):
-    with caplog.at_level(logging.DEBUG, logger=fortios_redact.__name__):
+    with caplog.at_level(logging.DEBUG, logger="netops_core.plugins.ft.disclosure.fortios_redact"):
         with pytest.raises(fortios_redact.UnknownTable):
             fortios_redact.public_text(line + "\nend\n")
-    assert not [record for record in caplog.records if record.name == fortios_redact.__name__]
+    assert not [record for record in caplog.records if record.name == "netops_core.plugins.ft.disclosure.fortios_redact"]
 
 
 @pytest.mark.parametrize("prefix", ["", "config system global\n"])
 def test_unknown_table_diagnostic_logs_only_namespace(prefix, caplog):
     table = "system 8c1f0e9a7b2d" if not prefix else "8c1f0e9a7b2d"
-    with caplog.at_level(logging.DEBUG, logger=fortios_redact.__name__):
+    with caplog.at_level(logging.DEBUG, logger="netops_core.plugins.ft.disclosure.fortios_redact"):
         with pytest.raises(fortios_redact.UnknownTable) as caught:
             fortios_redact.public_text(f"{prefix}config {table}\nend\n")
     assert caught.value.reason_codes == ["fortios_unknown_table"]
-    assert [record.getMessage() for record in caplog.records if record.name == fortios_redact.__name__] == ["system"]
+    assert [record.getMessage() for record in caplog.records if record.name == "netops_core.plugins.ft.disclosure.fortios_redact"] == ["system"]
 
 
 @pytest.mark.parametrize("surface", ["cli", "mcp"])
@@ -138,7 +139,7 @@ def test_unknown_table_debug_reaches_stderr_only(surface, tmp_path, monkeypatch,
     assert approved_apply(runtime, "lab", previous)["result"] == "confirmed"
     device.snapshot_extra += ["config system example-table", f"set password {CANARY}", "end"]
 
-    logger = logging.getLogger(fortios_redact.__name__)
+    logger = logging.getLogger("netops_core.plugins.ft.disclosure.fortios_redact")
     handler = logging.StreamHandler()
     previous_level = logger.level
     logger.setLevel(logging.DEBUG)
@@ -269,13 +270,14 @@ def test_nested_profile_keeps_its_path_before_and_after_planning(monkeypatch):
     from test_fortios_dhcp_dns import ADDRESS, DHCP, INTERFACE, MAC, FortiOSG20, ask
 
     calls = []
-    original = fortios_redact.plan_refusal
+    redaction = engine.plugin_host.capability("plan.secrets", "fortios").fortios_redact
+    original = redaction.plan_refusal
 
-    def observe(before, after, changes, section, references=(), secret_table=False, levels=()):
+    def observe(before, after, changes, section, references=(), secret_table=False, levels=(), *, configuration):
         calls.append((section, tuple(levels), after is not None))
-        return original(before, after, changes, section, references, secret_table, levels)
+        return original(before, after, changes, section, references, secret_table, levels, configuration=configuration)
 
-    monkeypatch.setattr(fortios_redact, "plan_refusal", observe)
+    monkeypatch.setattr(redaction, "plan_refusal", observe)
     request = ask(DHCP, f"{INTERFACE}@{MAC}", "create", {"ip": ADDRESS})
     plan = engine.build_plan("fortios", FortiOSG20().snapshot().encode(), request)
     assert plan["key"] == "3:1"

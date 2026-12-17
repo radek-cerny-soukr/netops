@@ -417,3 +417,11 @@ def test_other_offsets_see_the_same_boundary(tmp_path):
     local = timezone(timedelta(hours=2))
     assert one.is_active(BEFORE.astimezone(local)) is True
     assert one.is_active(EXPIRES_AT.astimezone(local)) is False
+
+
+def test_invalid_fingerprint_is_not_quoted_in_the_error(tmp_path):
+    item = entry()
+    item["fingerprint"] = "FINGERPRINT_CANARY"
+    with pytest.raises(SuppressionError, match="does not match components") as caught:
+        load(write(tmp_path, [item]))
+    assert "FINGERPRINT_CANARY" not in str(caught.value)

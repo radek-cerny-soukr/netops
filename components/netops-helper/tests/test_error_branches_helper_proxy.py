@@ -337,6 +337,37 @@ def _terminated(emitted: list, request_id, reason: str) -> None:
     assert emitted[0]["error"]["data"] == {"category": "session_terminated", "reason": reason}
 
 
+def test_transport_closing_during_request_does_not_spawn_again(monkeypatch, capsys):
+    proxy, emitted = _proxy(monkeypatch)
+    started = []
+
+    def spawn():
+        connection = _connection(proxy, "import sys; sys.stdin.readline(); sys.exit(1)")
+        started.append(connection)
+        return connection if connection.start() else None
+
+    controller = MODULE._SessionController(proxy, spawn)
+    request = proxy.request
+
+    def prepare(line):
+        data = request(line)
+        # Release the child while forward() holds the controller lock. Its response thread observes EOF.
+        started[0].write(b"\n")
+        assert _until(lambda: not proxy.accepting())
+        return data
+
+    monkeypatch.setattr(proxy, "request", prepare)
+    assert controller.start()
+    try:
+        forwarded = controller.forward(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n')
+    finally:
+        controller.stop()
+    assert len(started) == 1
+    assert not forwarded and not controller.restartable
+    _terminated(emitted, 1, "transport_closed")
+    assert capsys.readouterr().err.count("netops_proxy_transport") == 1
+
+
 @pytest.mark.skipif(not LINUX, reason="reads /proc")
 def test_a_request_the_server_can_no_longer_receive_ends_the_session(monkeypatch, capsys) -> None:
     proxy, emitted = _proxy(monkeypatch)

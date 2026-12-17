@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cli, execute, exec_fortiadc, fortiadc, fortiadc_certificate_import, readiness
+from netops_admin import cli, execute, fortiadc, fortinet_execution, readiness
+from netops_admin.fortinet_execution import exec_fortiadc
 from netops_admin.errors import Rejected
 from netops_core.fortiadc_https import RequestError
 from test_fortiadc_admin_runtime import make_runtime, request
@@ -146,12 +147,13 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         assert credential in (wire.credential, wire.check_credential)
         yield HTTPSWire()
 
-    monkeypatch.setattr(fortiadc_certificate_import, "certificate_https", login)
-    preview = fortiadc_certificate_import.import_certificate(runtime, device, "import-test", cert_path, key_path)
+    from netops_admin import plugin_host
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_certificate_import", "fortiadc"), "certificate_https", login)
+    preview = fortinet_execution.import_certificate(runtime, device, "import-test", cert_path, key_path)
     assert preview["result"] == "ready" and not uploads
     if scenario in ("not_enrolled", "export_blocked"):
         with pytest.raises(Rejected) as denied:
-            fortiadc_certificate_import.import_certificate(runtime, device, "import-test", cert_path, key_path,
+            fortinet_execution.import_certificate(runtime, device, "import-test", cert_path, key_path,
                                                            preview["plan_sha256"])
         if scenario == "not_enrolled":
             assert denied.value.reason_codes == ["enrollment_required"]
@@ -160,11 +162,11 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         assert not uploads and not runtime.store.records()
         return
     with pytest.raises(Rejected) as changed:
-        fortiadc_certificate_import.import_certificate(runtime, device, "import-test", cert_path, key_path, "0" * 64)
+        fortinet_execution.import_certificate(runtime, device, "import-test", cert_path, key_path, "0" * 64)
     assert changed.value.reason_codes == ["plan_changed"] and not uploads
     if scenario == "interrupted_import":
         with pytest.raises(Interrupted):
-            fortiadc_certificate_import.import_certificate(runtime, device, "import-test", cert_path, key_path,
+            fortinet_execution.import_certificate(runtime, device, "import-test", cert_path, key_path,
                                                            preview["plan_sha256"])
         running, = runtime.store.running("adc")
         pending, = execute.recover(runtime, "adc")
@@ -197,7 +199,7 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         transition = json.loads(new_events[0])
         assert (transition["device"], transition["action"]) == ("lab", "lab-measurement: enabled")
     else:
-        confirmed = fortiadc_certificate_import.import_certificate(
+        confirmed = fortinet_execution.import_certificate(
             runtime, device, "import-test", cert_path, key_path, preview["plan_sha256"])
     if scenario == "lost_readback":
         assert confirmed["result"] == "unknown" and uploads == [1]
@@ -209,7 +211,7 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         assert status["result"] == "unknown" and status["change_id"] == change_id
         assert runtime.store.blocked("adc")["change_id"] == change_id
         with pytest.raises(Rejected) as unfinished:
-            fortiadc_certificate_import.import_certificate(runtime, device, "import-test", cert_path, key_path)
+            fortinet_execution.import_certificate(runtime, device, "import-test", cert_path, key_path)
         assert unfinished.value.reason_codes == ["operation_unfinished"]
         assert execute.recover(runtime, "adc")[0]["result"] == "unknown"
         readback_unavailable = False
@@ -231,7 +233,7 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
     assert stored_plan["key"] == "import-test"  # the object name; the key file is never part of the plan
     assert getattr(wire, "audit_reads", 0) == 0
     with pytest.raises(Rejected) as already:
-        fortiadc_certificate_import.import_certificate(runtime, device, "IMPORT-TEST", cert_path, key_path)
+        fortinet_execution.import_certificate(runtime, device, "IMPORT-TEST", cert_path, key_path)
     assert already.value.reason_codes == ["fortiadc_certificate_exists"] and uploads == [1]
     assert "PRIVATE KEY" not in json.dumps(confirmed)
     events = [item for line in runtime.audit.path.read_text().splitlines()

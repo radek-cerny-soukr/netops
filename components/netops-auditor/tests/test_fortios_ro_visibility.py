@@ -7,7 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_auditor import cli, collect, engine, fortios_audit, l1_fortios, platforms
+from netops_core.plugins.ft.audit import collect_ssh as fortios_ssh
+
+from netops_auditor import cli, collect, engine, l1_fortios, platforms
+from netops_core.plugins.ft.audit import fortios_audit
 from test_cli import audit, clean_text, write_config
 from test_channel_events_on_failure import (
     DEVICE, HOST, KEY_BLOB, KEY_PIN, TENANT, Credential, targeted, write_inventory, write_vault,
@@ -153,7 +156,7 @@ def test_cli_store_and_mcp_cover_ro_gaps_and_visible_objects(tmp_path, monkeypat
     inventory["devices"][0]["host_key"] = "ssh-ed25519 " + KEY_BLOB
     path.write_text(json.dumps(inventory))
     replay = Replay(fixture("ro.txt"), {"show full-configuration system api-user": "Permission denied\n"})
-    monkeypatch.setattr(collect, "fortinet_session", lambda *a, **kw: nullcontext(replay))
+    monkeypatch.setattr(fortios_ssh, "fortinet_session", lambda *a, **kw: nullcontext(replay))
     db = tmp_path / "audit.sqlite"
     rc = cli.main(["collect", "--inventory", str(path), "--vault", str(write_vault(tmp_path)),
                    "--device", DEVICE, "--tenant", TENANT, "--store", str(db), "--json"])

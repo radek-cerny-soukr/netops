@@ -14,7 +14,7 @@ from netops_admin import execute, fortios
 from netops_admin.access import AccessError
 from netops_admin.changeset import run
 from netops_admin.errors import Rejected
-from netops_admin.exec_fortios import SWITCH_INFO
+from netops_admin.fortinet_execution import SWITCH_INFO
 from netops_admin.request import parse_request
 from netops_core.fortios import tokenize
 from test_execute import make_runtime as fortios_runtime

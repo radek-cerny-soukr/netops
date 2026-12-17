@@ -12,7 +12,8 @@ from fake_fortios import FakeFortiOS
 from test_access import Shell, device_access
 from test_execute import make_runtime, request
 
-from netops_admin import engine, exec_fortios, execute, fortios, schema_runtime
+from netops_admin import engine, execute, fortios, schema_runtime
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile

@@ -3,38 +3,38 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 
 import fnmatch
-import hashlib
 import ipaddress
-import json
 import re
 
+from netops_core.config import policy as shared_policy
+from netops_core.config.policy import (
+    MAX_POLICY_BYTES, SYSLOG_LEVELS, PolicyError, _intent_list, _names, _prefix, _require, policy_digest,
+)
 from netops_core.port_protection import EXOS_PORT as PORT, FABRIC_ENGINE_PORT, valid_protected_port
 from netops_core.port_protection import vlan_identifier
 
-from .engine import EVALUATED, NOT_EVALUATED, POLICY_NOT_CONFIGURED, UNSUPPORTED, check
-from .fortiswitch_audit import SERIAL as FORTISWITCH_SERIAL
-from .checks_fortiadc import CERTIFICATE_WARNING_FIELD, MAX_CERTIFICATE_WARNING_DAYS
-from .inputs import InputError, read_regular
+from .engine import EVALUATED, NOT_EVALUATED, POLICY_NOT_CONFIGURED, CheckError, check
 from .l1_ruckus import VERSION as RUCKUS_VERSION
 from .platforms import PLATFORMS
+from .plugin_host import capability, converting
 
+FORTISWITCH_SERIAL = capability("serial", "fortiswitch")
+checks_fortiadc = capability("checks_fortiadc", "fortiadc")
+CERTIFICATE_WARNING_FIELD = checks_fortiadc.CERTIFICATE_WARNING_FIELD
+MAX_CERTIFICATE_WARNING_DAYS = checks_fortiadc.MAX_CERTIFICATE_WARNING_DAYS
+
+
+def _fortios_checks():
+    engine = capability("rule_engine", "fortios")
+    prefix = "fortios.management."
+    return {rule.id.removeprefix(prefix): engine.checks[rule.check] for rule in engine.load_catalog("fortios")
+            if rule.id.startswith(prefix)}
+
+
+_FORTIOS = _fortios_checks()
 RULES = {
-    "fortios": {
-        "address-unused": ("info", "firewall address"),
-        "address-policy": ("medium", "firewall address"),
-        "group-empty": ("medium", "firewall addrgrp"),
-        "group-dangling": ("high", "firewall addrgrp"),
-        "group-cycle": ("high", "firewall addrgrp"),
-        "dhcp-conflict": ("high", "system dhcp server"),
-        "dhcp-subnet": ("high", "system dhcp server"),
-    },
-    "exos": {
-        "vlan-empty": ("info", "vlan"),
-        "vlan-policy": ("medium", "vlan"),
-        "port-policy": ("high", "vlan"),
-        "port-native": ("high", "vlan"),
-        "port-description": ("low", "ports"),
-    },
+    "fortios": tuple(_FORTIOS),
+    "exos": ("vlan-empty", "vlan-policy", "port-policy", "port-native", "port-description"),
 }
 PORT_PROTECTION_PLATFORMS = frozenset({"eos", "junos", "ios", "iosxe", "nxos"})
 PORT_PROTECTION_FIELDS = {"protected_ports", "management_vlans"}
@@ -48,11 +48,8 @@ POLICY_FIELDS = {
     "ruckus": RUCKUS_FLAGS | {"minimum_firmware", "management_prefixes"},
     **dict.fromkeys(PORT_PROTECTION_PLATFORMS, PORT_PROTECTION_FIELDS),
 }
-MAX_POLICY_BYTES = 262144
 POLICY_FIELD = {"address-policy": "address_networks", "vlan-policy": "vlan_tags",
                 "port-policy": "port_vlans", "port-description": "description_glob"}
-SCOPE_REASON = "fortios.scope.vdom-unsupported"
-FACTORY_ADDRESSES = {"all": ipaddress.IPv4Network("0.0.0.0/0"), "none": ipaddress.IPv4Network("0.0.0.0/32")}
 RESERVED_VLANS = {"default": "1", "mgmt": None}
 ALL_PORTS = "all"
 MEMBERSHIP_LIST = "membership-list"
@@ -70,138 +67,6 @@ EXOS_NEEDS = {
 }
 
 
-class PolicyError(ValueError):
-    pass
-
-
-def _require(ok, message):
-    if not ok:
-        raise PolicyError(message)
-
-
-def _names(value, pattern=r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"):
-    return isinstance(value, list) and len(value) <= 4096 and all(
-        isinstance(item, str) and re.fullmatch(pattern, item)
-        for item in value
-    ) and len(value) == len(set(value))
-
-
-def _networks(value):
-    _require(isinstance(value, list) and value and len(value) <= 1024, "networks must be a nonempty list")
-    for item in value:
-        _require(isinstance(item, str), "network must be a string")
-        try:
-            net = ipaddress.ip_network(item, strict=True)
-        except ValueError:
-            raise PolicyError("invalid policy network") from None
-        _require(net.version == 4, "only IPv4 policy networks are supported")
-
-
-def validate_policy(data, platform):
-    _require(platform in POLICY_FIELDS, "unsupported policy platform")
-    _require(isinstance(data, dict), "policy must be an object")
-    _require(set(data) <= {"version", "platform", "required_rules"} | POLICY_FIELDS[platform],
-             "unknown policy fields")
-    _require(type(data.get("version")) is int and data["version"] == 1, "policy version must be 1")
-    _require(data.get("platform") == platform, "policy platform mismatch")
-    required = data.get("required_rules", [])
-    _require(_names(required) and set(required) <= RULES.get(platform, {}).keys(), "unknown required rules")
-    if platform == "ruckus":
-        for field in RUCKUS_FLAGS & data.keys():
-            _require(type(data[field]) is bool, "Ruckus policy " + field + " must be boolean")
-        if "minimum_firmware" in data:
-            version = data["minimum_firmware"]
-            _require(isinstance(version, str) and RUCKUS_VERSION.fullmatch(version),
-                     "minimum_firmware must have five numeric components")
-        if "management_prefixes" in data:
-            _intent_list(data["management_prefixes"], _prefix, "management_prefixes")
-    if CERTIFICATE_WARNING_FIELD in data:
-        days = data[CERTIFICATE_WARNING_FIELD]
-        _require(type(days) is int and 0 <= days <= MAX_CERTIFICATE_WARNING_DAYS,
-                 "certificate_expiry_warning_days must be an integer from 0 to %d" % MAX_CERTIFICATE_WARNING_DAYS)
-    if "protected_ports" in data:
-        protected = data["protected_ports"]
-        problem = "invalid protected port list"
-        if platform == "fortios":
-            problem += "; FortiOS protected_ports requires a nonempty list of unique FortiSwitch SERIAL:portN keys"
-        _require(isinstance(protected, list) and 0 < len(protected) <= 4096
-                 and all(isinstance(port, str) and len(port) <= 128 and valid_protected_port("fabric_engine" if platform == "fabric-engine" else platform, port)
-                         for port in protected)
-                 and len(set(protected)) == len(protected), problem)
-    if "management_vlans" in data:
-        vlans = data["management_vlans"]
-        _require(isinstance(vlans, list) and 0 < len(vlans) <= 4096, "invalid management VLAN list")
-        vlans = [_management_vlan(vlan, platform) for vlan in vlans]
-        _require(len(set(vlans)) == len(vlans), "duplicate management VLAN")
-        data = {**data, "management_vlans": vlans}
-    if "protected_groups" in data:
-        _require(_names(data["protected_groups"]), "invalid protected object list")
-    if "address_networks" in data:
-        _networks(data["address_networks"])
-    if "dhcp_networks" in data:
-        _require(isinstance(data["dhcp_networks"], dict) and len(data["dhcp_networks"]) <= 4096,
-                 "dhcp_networks must map server IDs to networks")
-        for server, networks in data["dhcp_networks"].items():
-            _require(isinstance(server, str) and re.fullmatch(r"[1-9][0-9]{0,9}", server), "invalid DHCP server ID")
-            _networks(networks)
-    if "vlan_tags" in data:
-        ranges = data["vlan_tags"]
-        _require(isinstance(ranges, list) and 0 < len(ranges) <= 4096, "vlan_tags must be nonempty")
-        for pair in ranges:
-            _require(isinstance(pair, list) and len(pair) == 2 and all(type(v) is int for v in pair)
-                     and 1 <= pair[0] <= pair[1] <= 4094, "invalid VLAN tag range")
-    if "port_vlans" in data:
-        mapping = data["port_vlans"]
-        _require(isinstance(mapping, dict) and len(mapping) <= 4096, "invalid port_vlans")
-        for port, modes in mapping.items():
-            _require(isinstance(port, str) and re.fullmatch(PORT, port),
-                     "invalid policy port")
-            _require(isinstance(modes, dict) and set(modes) == {"tagged", "untagged"}
-                     and all(_names(names) for names in modes.values()), "invalid port VLAN allowlist")
-    if "description_glob" in data:
-        _require(isinstance(data["description_glob"], str) and 0 < len(data["description_glob"]) <= 128,
-                 "description_glob must be a bounded glob")
-    return json.loads(json.dumps(data))
-
-
-def _management_vlan(value, platform):
-    if platform == "exos":
-        _require(isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", value),
-                 "invalid management VLAN name")
-        return value
-    if type(value) is int or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}", value)):
-        number = int(value)
-        _require(_vlan(number), "invalid management VLAN ID")
-        return vlan_identifier(number)
-    _require(platform == "junos" and isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,62}", value)
-             and value.casefold() not in {"all", "none"}, "invalid management VLAN name")
-    return vlan_identifier(value)
-
-
-def _read_policy(path):
-    try:
-        data = read_regular(path, MAX_POLICY_BYTES)
-    except InputError as error:
-        raise PolicyError("policy is %s" % error) from None
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            _require(key not in result, "duplicate policy field")
-            result[key] = value
-        return result
-    try:
-        document = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
-    except RecursionError:
-        raise PolicyError("policy nesting is too deep") from None
-    return document
-
-
-def load_policy(path, platform):
-    return validate_policy(_read_policy(path), platform)
-
-
-INTENT_FLAGS = frozenset({"external_aaa_required", "ntp_auth_required"})
-PORT_FLAGS = frozenset({"discovery_allowed", "storm_control_required", "default_vlan_allowed"})
 EXOS_INTENT = frozenset({"compare_saved", "lag_members"})
 FABRIC_ENGINE_FLAGS = frozenset({"ntp_synchronization_required", "routing_required", "vist_required"})
 FABRIC_ENGINE_ROLES = frozenset({"ro", "l1", "l2", "l3", "rw", "rwa"})
@@ -219,39 +84,9 @@ FORTISWITCH_INTENT = FORTISWITCH_FLAGS | {"fortiswitch_uplink_ports", "unused_po
 FORTISWITCH_PORT = re.compile(r"port[1-9][0-9]{0,2}")
 FORTISWITCH_MODEL = re.compile(r"FortiSwitch-[0-9A-Za-z-]{1,40}")
 FORTISWITCH_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
-INTENT_FIELDS = INTENT_FLAGS | FABRIC_ENGINE_INTENT | {"syslog_severity", "management_prefixes", "trusted_dhcp_ports",
-                               "dhcp_snooping_vlans", "account_lockout_required", "ports"} | EXOS_INTENT | LINUX_INTENT \
-    | FORTISWITCH_INTENT
-SYSLOG_LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
-INTENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 
 
-def _vlan(value):
-    return type(value) is int and 1 <= value <= 4094
-
-
-def _intent_list(value, valid, field):
-    _require(isinstance(value, list) and len(value) <= 4096 and all(map(valid, value)),
-             "invalid audit_intent " + field)
-    _require(len(set(value)) == len(value), "duplicate audit_intent " + field)
-
-
-def _intent_name(value):
-    return isinstance(value, str) and INTENT_NAME.fullmatch(value) is not None
-
-
-def _prefix(value):
-    if not isinstance(value, str) or "/" not in value:
-        return False
-    try:
-        ipaddress.ip_network(value, strict=True)
-    except ValueError:
-        return False
-    return True
-
-
-def validate_intent(intent, platform):
-    _require(isinstance(intent, dict) and set(intent) <= INTENT_FIELDS, "invalid audit_intent fields")
+def _platform_intent(intent, platform):
     _require(platform == "exos" or not EXOS_INTENT & intent.keys(), "Switch Engine audit_intent fields require the Extreme Switch Engine (EXOS) platform")
     _require(platform == "fabric-engine" or not FABRIC_ENGINE_INTENT & intent.keys(),
              "Fabric Engine audit_intent fields require Fabric Engine")
@@ -308,36 +143,8 @@ def validate_intent(intent, platform):
             _intent_list(members, _exos_port, "lag_members")
             _require(master in members and not assigned.intersection(members), "invalid audit_intent LAG membership")
             assigned.update(members)
-    for field in (INTENT_FLAGS | FABRIC_ENGINE_FLAGS) & intent.keys():
+    for field in FABRIC_ENGINE_FLAGS & intent.keys():
         _require(type(intent[field]) is bool, "audit_intent " + field + " must be boolean")
-    if "syslog_severity" in intent:
-        _require(intent["syslog_severity"] in SYSLOG_LEVELS, "invalid audit_intent syslog_severity")
-    for field, valid in (("management_prefixes", _prefix), ("trusted_dhcp_ports", _intent_name),
-                         ("dhcp_snooping_vlans", _vlan), ("account_lockout_required", _intent_name)):
-        if field in intent:
-            _intent_list(intent[field], valid, field)
-    _require("account_lockout_required" not in intent or platform == "exos",
-             "audit_intent account_lockout_required applies to Extreme Switch Engine (EXOS)")
-    ports = intent.get("ports", {})
-    _require(isinstance(ports, dict) and len(ports) <= 4096, "invalid audit_intent ports")
-    poe_ports = 0
-    for name, settings in ports.items():
-        _require(_intent_name(name) and isinstance(settings, dict)
-                 and settings.keys() <= PORT_FLAGS | {"role", "native_vlan", "poe_enabled"}
-                 and (settings.get("role") in ("edge", "trunk", "unused") or settings.keys() == {"poe_enabled"}),
-                 "invalid audit_intent port")
-        if platform == "fabric-engine":
-            _require(re.fullmatch(FABRIC_ENGINE_PORT, name) is not None, "invalid Fabric Engine audit_intent port")
-        if "poe_enabled" in settings:
-            _require(platform == "exos" and _exos_port(name) and type(settings["poe_enabled"]) is bool,
-                     "invalid Switch Engine audit_intent poe_enabled")
-            poe_ports += 1
-        if "native_vlan" in settings:
-            _require(_vlan(settings["native_vlan"]), "invalid audit_intent native_vlan")
-        for flag in PORT_FLAGS & settings.keys():
-            _require(type(settings[flag]) is bool, "audit_intent " + flag + " must be boolean")
-    _require(poe_ports <= 32, "audit_intent allows at most 32 PoE ports")
-    return intent
 
 
 def _linux_server(value):
@@ -419,51 +226,82 @@ def _exos_port(value):
     return isinstance(value, str) and re.fullmatch(PORT, value) is not None
 
 
+class _PolicyAdapter:
+    intent_fields = EXOS_INTENT | FABRIC_ENGINE_INTENT | LINUX_INTENT | FORTISWITCH_INTENT
+
+    def __init__(self, platform):
+        self.platform = platform
+        self.audit_supported = platform in PLATFORMS
+        self.policy_fields = frozenset(POLICY_FIELDS[platform]) if platform in POLICY_FIELDS else None
+        self.rules = frozenset(RULES[platform]) if platform in RULES else None
+        self.protected_port_error = "invalid protected port list"
+        if platform == "fortios":
+            self.protected_port_error += "; FortiOS protected_ports requires a nonempty list of unique FortiSwitch SERIAL:portN keys"
+
+    def validate_policy(self, data):
+        if self.platform == "ruckus":
+            for field in RUCKUS_FLAGS & data.keys():
+                _require(type(data[field]) is bool, "Ruckus policy " + field + " must be boolean")
+            if "minimum_firmware" in data:
+                version = data["minimum_firmware"]
+                _require(isinstance(version, str) and RUCKUS_VERSION.fullmatch(version),
+                         "minimum_firmware must have five numeric components")
+            if "management_prefixes" in data:
+                _intent_list(data["management_prefixes"], _prefix, "management_prefixes")
+        if CERTIFICATE_WARNING_FIELD in data:
+            days = data[CERTIFICATE_WARNING_FIELD]
+            _require(type(days) is int and 0 <= days <= MAX_CERTIFICATE_WARNING_DAYS,
+                     "certificate_expiry_warning_days must be an integer from 0 to %d" % MAX_CERTIFICATE_WARNING_DAYS)
+
+    def valid_protected_port(self, port):
+        key = "fabric_engine" if self.platform == "fabric-engine" else self.platform
+        return valid_protected_port(key, port)
+
+    def valid_policy_port(self, port):
+        return _exos_port(port)
+
+    def management_vlan(self, value):
+        if self.platform == "exos":
+            _require(isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", value),
+                     "invalid management VLAN name")
+            return value
+        numeric = shared_policy.numeric_management_vlan(value)
+        if numeric is not None:
+            return numeric
+        _require(self.platform == "junos" and isinstance(value, str)
+                 and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,62}", value)
+                 and value.casefold() not in {"all", "none"}, "invalid management VLAN name")
+        return vlan_identifier(value)
+
+    def validate_intent(self, intent):
+        _platform_intent(intent, self.platform)
+
+    def validate_account_lockout(self):
+        _require(self.platform == "exos",
+                 "audit_intent account_lockout_required applies to Extreme Switch Engine (EXOS)")
+
+    def validate_port(self, name, settings):
+        if self.platform == "fabric-engine":
+            _require(re.fullmatch(FABRIC_ENGINE_PORT, name) is not None, "invalid Fabric Engine audit_intent port")
+        if "poe_enabled" in settings:
+            _require(self.platform == "exos" and _exos_port(name) and type(settings["poe_enabled"]) is bool,
+                     "invalid Switch Engine audit_intent poe_enabled")
+
+
+def validate_policy(data, platform):
+    return shared_policy.validate_policy(data, _PolicyAdapter(platform))
+
+
+def validate_intent(intent, platform):
+    return shared_policy.validate_intent(intent, _PolicyAdapter(platform))
+
+
+def load_policy(path, platform):
+    return shared_policy.load_policy(path, _PolicyAdapter(platform))
+
+
 def load_audit_policy(path, platform):
-    document = _read_policy(path)
-    _require(isinstance(document, dict), "policy must be an object")
-    if "audit_intent" not in document:
-        return validate_policy(document, platform), {}
-    intent = validate_intent(document.pop("audit_intent"), platform)
-    _require(platform in PLATFORMS, "unsupported policy platform")
-    if not document or document.keys() == {"version", "platform"}:
-        if document:
-            _require(type(document["version"]) is int and document["version"] == 1, "policy version must be 1")
-            _require(document["platform"] == platform, "policy platform mismatch")
-        policy = validate_policy(document, platform) if document and platform in RULES else None
-        return policy, intent
-    return validate_policy(document, platform), intent
-
-
-def policy_digest(policy):
-    return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-UNNAMED_PARTS = ("password", "passwd", "passphrase", "pwd", "secret", "psk", "key", "community", "token",
-                 "comment", "description")
-UNNAMED_ATTRIBUTES = {("system snmp community",): ("name",)}
-
-
-def named_values(node):
-    for name, attr in node.attrs.items():
-        folded = name.casefold()
-        if any(part in folded for part in UNNAMED_PARTS) or name in UNNAMED_ATTRIBUTES.get(node.path[:1], ()):
-            continue
-        yield from attr.values
-
-
-def entries(tree, name):
-    section = tree.section(name)
-    return {} if section is None else section.entries
-
-
-def walk(tree):
-    stack = [tree]
-    while stack:
-        node = stack.pop()
-        yield node
-        stack.extend(node.sub.values())
-        stack.extend(node.entries.values())
+    return shared_policy.load_audit_policy(path, _PolicyAdapter(platform))
 
 
 def _port_order(port):
@@ -586,136 +424,6 @@ def _hit(key, section, line, code, count=1):
             "evidence": {"code": code, "count": count}}
 
 
-def _network(value):
-    parts = value.split()
-    return ipaddress.IPv4Network("/".join(parts), strict=False)
-
-
-
-def _cyclic_edges(graph):
-    edges = {key: members & graph.keys() for key, members in graph.items()}
-    reverse = {key: set() for key in graph}
-    for key, members in edges.items():
-        for member in members:
-            reverse[member].add(key)
-    seen, order = set(), []
-    for key in edges:
-        if key in seen:
-            continue
-        stack = [(key, False)]
-        while stack:
-            node, finishing = stack.pop()
-            if finishing:
-                order.append(node)
-            elif node not in seen:
-                seen.add(node)
-                stack.append((node, True))
-                stack.extend((child, False) for child in edges[node] if child not in seen)
-    components = {}
-    for key in reversed(order):
-        if key in components:
-            continue
-        pending = [key]
-        while pending:
-            node = pending.pop()
-            if node in components:
-                continue
-            components[node] = key
-            pending.extend(child for child in reverse[node] if child not in components)
-    return {(key, member) for key, members in edges.items() for member in members
-            if components[key] == components[member]}
-
-
-def _fortios(name, tree, policy):
-    addresses = entries(tree, "firewall address")
-    groups = entries(tree, "firewall addrgrp")
-    if name == "address-unused":
-        owners = {}
-        for other in walk(tree):
-            for value in named_values(other):
-                seen = owners.setdefault(value, set())
-                if len(seen) < 2:
-                    seen.add(other.path[:2])
-        for key, node in addresses.items():
-            if key in ("all", "none"):
-                continue
-            if not owners.get(key, set()) - {("firewall address", key)}:
-                yield _hit("firewall address/" + key, "firewall address", node.line, "no-visible-reference")
-    elif name == "address-policy":
-        allowed = [ipaddress.ip_network(n) for n in policy.get("address_networks", [])]
-        for key, node in addresses.items():
-            if node.value("type", "ipmask") != "ipmask" or not allowed:
-                continue
-            try:
-                network = _network(node.value("subnet", "0.0.0.0 0.0.0.0"))
-            except ValueError:
-                yield _hit("firewall address/" + key, "firewall address", node.line, "invalid-subnet")
-                continue
-            if FACTORY_ADDRESSES.get(key) == network:
-                continue
-            if not any(network.subnet_of(n) for n in allowed):
-                yield _hit("firewall address/" + key, "firewall address", node.line, "outside-address-policy")
-    elif name.startswith("group-"):
-        graph = {key: set(node.values("member")) for key, node in groups.items()
-                 if node.value("type", "default") == "default"}
-        cyclic_edges = _cyclic_edges(graph) if name == "group-cycle" else set()
-        known = set(addresses) | set(groups) | {"all"} if name == "group-dangling" else set()
-        for key, node in groups.items():
-            if key not in graph:
-                continue
-            members = graph[key]
-            prefix = "firewall addrgrp/" + key
-            if name == "group-empty" and not members:
-                yield _hit(prefix, "firewall addrgrp", node.line, "empty-static-group")
-            if name == "group-dangling":
-                for member in sorted(members - known):
-                    yield _hit(prefix + "/member/" + member, "firewall addrgrp", node.line, "missing-member")
-            if name == "group-cycle":
-                for member in sorted(members):
-                    if (key, member) in cyclic_edges:
-                        yield _hit(prefix + "/member/" + member, "firewall addrgrp", node.line, "membership-cycle")
-    elif name.startswith("dhcp-"):
-        for sid, server in entries(tree, "system dhcp server").items():
-            if server.value("status", "enable") == "disable":
-                continue
-            reservations = entries(server, "reserved-address")
-            active = [(key, node) for key, node in reservations.items()
-                      if node.value("action", "reserved") == "reserved"
-                      and node.value("type", "mac") == "mac"]
-            macs = [re.sub("[:-]", "", node.value("mac", "")).lower() for _key, node in active]
-            by_ip, by_mac = {}, {}
-            if name == "dhcp-conflict":
-                for position, (_key, node) in enumerate(active):
-                    if node.value("ip"):
-                        by_ip.setdefault(node.value("ip"), []).append(position)
-                    if macs[position]:
-                        by_mac.setdefault(macs[position], []).append(position)
-            for position, (key, node) in enumerate(active):
-                prefix = "system dhcp server/" + sid + "/reserved-address/" + key
-                if name == "dhcp-conflict":
-                    others = set(by_ip.get(node.value("ip"), ()) if node.value("ip") else ()) | set(by_mac.get(macs[position], ()))
-                    for other_key, other in (active[index] for index in sorted(others)):
-                        if key >= other_key:
-                            continue
-                        yield _hit(prefix + "/conflict/" + other_key, "system dhcp server", node.line,
-                                   "reservation-conflict")
-                else:
-                    try:
-                        address = ipaddress.IPv4Address(node.value("ip", ""))
-                        networks = policy.get("dhcp_networks", {}).get(sid)
-                        subnet = _network(server.value("default-gateway", "") + " " +
-                                          server.value("netmask", ""))
-                        allowed = [ipaddress.IPv4Network(n) for n in networks] if networks else [subnet]
-                        valid = (address in subnet and address not in (subnet.network_address, subnet.broadcast_address)
-                                 and any(address in net for net in allowed))
-                        valid = valid and str(address) != server.value("default-gateway")
-                    except ValueError:
-                        yield _hit(prefix, "system dhcp server", node.line, "subnet-not-evaluable")
-                        continue
-                    if not valid:
-                        yield _hit(prefix, "system dhcp server", node.line, "reservation-outside-subnet")
-
-
 def _lag_masters(tree, inventory):
     """Master port of every port of a link aggregation (the switch prints the VLANs of a group on its master)."""
     masters = {}
@@ -784,15 +492,11 @@ def _exos(name, tree, policy):
 
 def hits(platform, name, tree, policy=None):
     policy = policy or {}
-    yield from (_fortios if platform == "fortios" else _exos)(name, tree, policy)
-
-
-def _fortios_status(name, tree, policy) -> tuple:
-    if "vdom" in tree.sub or "global" in tree.sub:
-        return UNSUPPORTED, SCOPE_REASON
-    if POLICY_FIELD.get(name) and POLICY_FIELD[name] not in policy:
-        return NOT_EVALUATED, POLICY_NOT_CONFIGURED
-    return EVALUATED, ""
+    if platform == "fortios":
+        with converting(default=CheckError):
+            yield from _FORTIOS[name].function(tree, policy)
+    else:
+        yield from _exos(name, tree, policy)
 
 
 def _exos_status(name, tree, policy) -> tuple:
@@ -810,7 +514,10 @@ def _exos_status(name, tree, policy) -> tuple:
 
 
 def rule_status(platform, name, tree, policy=None) -> tuple:
-    return (_fortios_status if platform == "fortios" else _exos_status)(name, tree, policy or {})
+    if platform == "fortios":
+        with converting(default=CheckError):
+            return _FORTIOS[name].status(tree, policy or {})
+    return _exos_status(name, tree, policy or {})
 
 
 def coverage(platform, tree, policy=None):
@@ -837,6 +544,5 @@ def _register(platform, name):
     globals()[evaluate.__name__] = evaluate
 
 
-for _platform, _rules in RULES.items():
-    for _name in _rules:
-        _register(_platform, _name)
+for _name in RULES["exos"]:
+    _register("exos", _name)

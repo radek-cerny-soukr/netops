@@ -1,0 +1,584 @@
+{
+    "tagged": {
+        "marks": {
+            "passphrase": "enc",
+            "sae-password": null
+        },
+        "rest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "names": [
+            "passphrase"
+        ],
+        "known": [
+            "passphrase",
+            "sae-password"
+        ],
+        "trust": "3d5b7e1f81b258b8fd7372b9874beea3f9d8a465db8383d3a68eb137fc2d97ca",
+        "commands": [
+            "config vdom",
+            "edit \"blue\"",
+            "config wireless-controller vap",
+            "    delete \"demo\"",
+            "end",
+            "end"
+        ],
+        "changed": "secret_object_changed",
+        "active": "secret_object_active",
+        "in_use": "fortios_derived_object_in_use",
+        "unverified": "secret_readback_unverified",
+        "unusable": "secret_ref_unusable"
+    },
+    "admin_text": "config system admin\nedit \"other\"\nnext\nend\n",
+    "binding": {
+        "reasons": [
+            "the administrator slots differ between the inventory and configuration readback"
+        ],
+        "codes": [
+            "plan_changed"
+        ]
+    },
+    "fresh": {
+        "reasons": [
+            "a new administrator SSH session did not see the expected slots"
+        ],
+        "codes": [
+            "fortios_session_source_unknown"
+        ]
+    },
+    "checked": [
+        {},
+        {
+            "passphrase": null,
+            "sae-password": null
+        },
+        []
+    ],
+    "target": [
+        {},
+        null,
+        null
+    ],
+    "matched": null,
+    "cases": [
+        [
+            "fortios_write",
+            {
+                "accprofile": "limited"
+            },
+            {},
+            null,
+            "see the FortiOS row \"Admin write, firewall policy (FortiOS 7.6.8, cli-script safeguard)\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "ok",
+                "access profile limited"
+            ]
+        ],
+        [
+            "fortios_write",
+            {
+                "accprofile": "super_admin"
+            },
+            {},
+            "7.6.8 build3744",
+            "see the FortiOS row \"Admin write, firewall policy (FortiOS 7.6.8, cli-script safeguard)\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "warning",
+                "the write account example has access profile super_admin, more than Admin needs on FortiOS 7.6.8; see the FortiOS row \"Admin write, firewall policy (FortiOS 7.6.8, cli-script safeguard)\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
+            ]
+        ],
+        [
+            "fortios_write",
+            {
+                "accprofile": "prof_admin"
+            },
+            {},
+            null,
+            "see the FortiOS row \"Admin write, firewall policy (FortiOS 7.6.8, cli-script safeguard)\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "cannot verify",
+                "access profile prof_admin; the firmware is unknown, so it cannot be told whether the webhook safeguard of FortiOS 8.0.1 and later needs it"
+            ]
+        ],
+        [
+            "fortios_write",
+            {
+                "accprofile": "super_admin"
+            },
+            {},
+            "8.0.1 build1234",
+            "see the FortiOS row \"Admin write, firewall policy (FortiOS 7.6.8, cli-script safeguard)\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "ok",
+                "access profile super_admin; the webhook safeguard of FortiOS 8.0.1 and later needs super_admin"
+            ]
+        ],
+        [
+            "fortios_check",
+            {},
+            {},
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            {
+                "reasons": [
+                    "the administrator entry of example shows no local access profile (a wildcard, RADIUS, TACACS+ or VDOM administrator cannot be verified)"
+                ],
+                "codes": [
+                    "unspecified_refusal"
+                ]
+            }
+        ],
+        [
+            "fortios_check",
+            {
+                "accprofile": "monitor"
+            },
+            {
+                "wifi": "read"
+            },
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            [
+                "ok",
+                "access profile monitor: read only"
+            ]
+        ],
+        [
+            "fortios_check",
+            {
+                "accprofile": "monitor"
+            },
+            {
+                "wifi": "custom"
+            },
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            [
+                "cannot verify",
+                "access profile monitor has wifi custom; the permissions inside a custom group are not read"
+            ]
+        ],
+        [
+            "fortios_check",
+            {
+                "accprofile": "monitor"
+            },
+            {
+                "wifi": "read-write",
+                "cli-config": "enable"
+            },
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            [
+                "warning",
+                "the check account example has access profile monitor with cli-config enable, wifi read-write; it only reads, see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
+            ]
+        ],
+        [
+            "fortios_check",
+            {
+                "accprofile": "monitor"
+            },
+            {},
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            {
+                "reasons": [
+                    "the check account example does not see its own access profile monitor"
+                ],
+                "codes": [
+                    "unspecified_refusal"
+                ]
+            }
+        ],
+        [
+            "fortios_check",
+            {
+                "accprofile": "super_admin"
+            },
+            {},
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "warning",
+                "the check account example has access profile super_admin; it only reads, see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
+            ]
+        ],
+        [
+            "fortios_oneshot_write",
+            {
+                "accprofile": "limited"
+            },
+            {
+                "wifi": "read-write",
+                "cli-config": "enable",
+                "cli-exec": "enable"
+            },
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show full-configuration system accprofile \"limited\""
+            ],
+            null
+        ],
+        [
+            "fortios_oneshot_write",
+            {
+                "accprofile": "limited"
+            },
+            {},
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show full-configuration system accprofile \"limited\""
+            ],
+            {
+                "reasons": [
+                    "FortiSwitch one-shot enrollment needs WiFi & Switch Controller read/write, cli-config and cli-exec"
+                ],
+                "codes": [
+                    "fortiswitch_write_permission_required"
+                ]
+            }
+        ],
+        [
+            "fortios_oneshot_write",
+            {
+                "accprofile": "super_admin"
+            },
+            {},
+            null,
+            "see the FortiOS row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            null
+        ],
+        [
+            "fortiadc_write",
+            {
+                "is-system-admin": "yes"
+            },
+            {},
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "ok",
+                "system administrator, which the pool member health precheck (vs_stat) and pool-member need"
+            ]
+        ],
+        [
+            "fortiadc_write",
+            {
+                "access-profile": "limited"
+            },
+            {},
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "ok",
+                "access profile limited"
+            ]
+        ],
+        [
+            "fortiadc_write",
+            {},
+            {},
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            {
+                "reasons": [
+                    "the administrator entry of example shows no local access profile"
+                ],
+                "codes": [
+                    "unspecified_refusal"
+                ]
+            }
+        ],
+        [
+            "fortiadc_check",
+            {
+                "is-system-admin": "yes"
+            },
+            {},
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            [
+                "warning",
+                "the check account example is a system administrator (is-system-admin yes); it only reads, see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
+            ]
+        ],
+        [
+            "fortiadc_check",
+            {
+                "access-profile": "monitor"
+            },
+            {
+                "network": "read"
+            },
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            [
+                "ok",
+                "access profile monitor: read only"
+            ]
+        ],
+        [
+            "fortiadc_check",
+            {
+                "access-profile": "monitor"
+            },
+            {
+                "network": "read-write"
+            },
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            [
+                "warning",
+                "the check account example has access profile monitor with network read-write; it only reads, see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
+            ]
+        ],
+        [
+            "fortiadc_check",
+            {
+                "access-profile": "monitor"
+            },
+            {},
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\"",
+                "show system accprofile \"monitor\""
+            ],
+            {
+                "reasons": [
+                    "the check account example does not see its own access profile monitor"
+                ],
+                "codes": [
+                    "unspecified_refusal"
+                ]
+            }
+        ],
+        [
+            "fortiadc_check",
+            {},
+            {},
+            null,
+            "see the FortiADC row \"Admin check\" in Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)",
+            [
+                "show system admin \"example\""
+            ],
+            {
+                "reasons": [
+                    "the administrator entry of example shows no local access profile"
+                ],
+                "codes": [
+                    "unspecified_refusal"
+                ]
+            }
+        ]
+    ],
+    "plan": {
+        "table": "wireless-controller vap",
+        "key": "demo",
+        "op": "create",
+        "platform": "fortios",
+        "firmware": "7.6.8 build3744",
+        "admin_version": "1.0.23",
+        "device": "example",
+        "predicted": {
+            "after": {}
+        }
+    },
+    "snapshot": "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=example\nconfig wireless-controller vap\nedit \"demo\"\nnext\nend\n",
+    "state": [
+        {},
+        []
+    ],
+    "rest": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce",
+    "references": [
+        "system zone / other: interface"
+    ],
+    "ref_text": "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=example\nconfig wireless-controller vap\nedit \"demo\"\nnext\nend\nconfig system zone\nedit other\nset interface DEMO\nnext\nend\n",
+    "removal": {
+        "format": "netops-admin-plan/1",
+        "safeguard_id": null,
+        "admin_version": "1.0.23",
+        "platform": "fortios",
+        "firmware": "7.6.8 build3744",
+        "firmware_support": null,
+        "table": "wireless-controller vap",
+        "op": "delete",
+        "key": "demo",
+        "device": "example",
+        "request_id": "request",
+        "request_sha256": "283e0dd0d4f5b12a8059d816c4ec2adce30292acfbe42543526be8fca675d003",
+        "reason_characters": 6,
+        "user_request_characters": 4,
+        "snapshot_sha256": "3951b6fd7950d77bbc86abf443aed8440a052a43e73de1f6a2adc8b7e7276f8a",
+        "rest_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce",
+        "prechecks": [
+            "the object keeps the identity of its create (secret tags and state)",
+            "no attribute of the configuration names the object or its interface",
+            "the removal has no inverse: the object and its secret do not return"
+        ],
+        "commands": [
+            "config wireless-controller vap",
+            "    delete \"demo\"",
+            "end"
+        ],
+        "inverse": [],
+        "predicted": {
+            "before": {},
+            "after": null
+        },
+        "ignored_attributes": [],
+        "inverse_identity_changes": [],
+        "rollback_evidence": "A secret-create creates an unassigned VAP (no wtp-profile and no override of a wtp names it). Both accounts read the encrypted credentials for the selected security mode. Undo removes the VAP and its derived interface only while their identities still match the create and nothing names them. Security mode and credentials never change.",
+        "plan_sha256": "635e381a26b00790e589ef51417a5cc9740726453a0f33cdde676ab7d740be82",
+        "secret_operation": "secret-remove",
+        "secret_identity": "c09805cab4c7c0692481d502b0d2406d57a586dea68cf441c41fbe0d954e91f5",
+        "undo_of": "example",
+        "snapshot_input": "redacted-v2",
+        "secret_digest": null
+    },
+    "targets": [
+        [
+            0,
+            "config wireless-controller vap\nedit \"demo\"\nnext\nend\n",
+            "show wireless-controller vap \"demo\"",
+            [
+                {},
+                "config wireless-controller vap\nedit \"demo\"\nnext\nend\n"
+            ]
+        ],
+        [
+            0,
+            "config wireless-controller vap\nedit \"demo\"\nnext\n",
+            "show wireless-controller vap \"demo\"",
+            {
+                "reasons": [
+                    "the targeted FortiOS read did not return a complete object or a confirmed absence"
+                ],
+                "codes": [
+                    "secret_target_read_unreadable"
+                ]
+            }
+        ],
+        [
+            1,
+            "entry is not found in table",
+            "show wireless-controller vap \"demo\"",
+            [
+                null,
+                "entry is not found in table"
+            ]
+        ],
+        [
+            1,
+            "config wireless-controller vap\nedit \"demo\"\nnext\nend\n",
+            "show wireless-controller vap \"demo\"",
+            {
+                "reasons": [
+                    "the targeted FortiOS read did not return a complete object or a confirmed absence"
+                ],
+                "codes": [
+                    "secret_target_read_unreadable"
+                ]
+            }
+        ]
+    ],
+    "derived": [
+        "system interface",
+        "vap-switch"
+    ],
+    "names": [
+        "passphrase",
+        "sae-password"
+    ],
+    "admin": {
+        "platform": "fortios",
+        "table": "system admin",
+        "key": "example",
+        "predicted": {
+            "before": {}
+        }
+    },
+    "before": [
+        "fortios.mgmt.admin-no-trusthost",
+        "example",
+        "b0fe4ee1c40abb06b85f29fcb1ce50a1bebf8176129ed824e186c4562d3ff176"
+    ],
+    "tolerance": true,
+    "pin": {
+        "reasons": [
+            "the configured SSH host key fingerprint differs from the approved trusthost plan"
+        ],
+        "codes": [
+            "plan_changed"
+        ]
+    },
+    "shown": "permission denied",
+    "tag": {
+        "reasons": [
+            "the SNMP community name could not be verified"
+        ],
+        "codes": [
+            "secret_readback_unverified"
+        ]
+    }
+}

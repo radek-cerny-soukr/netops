@@ -14,10 +14,13 @@ from functools import partial
 
 import pytest
 
+from netops_core import transport_rest
+
 from netops_core.session import fortinet_session
 
 import fortiadc_fake as fake
-from netops_auditor import cli, collect, fortiadc_audit, platforms
+from netops_auditor import cli, collect, platforms
+from support.fortinet import fortiadc_audit
 
 STATUS = fake.status_body()
 EXPORT = fake.with_account(fake.export_text())
@@ -172,7 +175,7 @@ def test_connection_warning_leaves_fortiadc_findings_and_scoring_unchanged(tmp_p
 
 
 def test_missing_audit_module_is_a_collect_error(monkeypatch):
-    monkeypatch.setattr(platforms, "optional_collector", lambda platform: None)
+    monkeypatch.setattr(platforms, "has_collector", lambda platform: False)
     with pytest.raises(collect.CollectError, match="needs its audit module"):
         collect.collect_ssh("adc-a", "fortiadc", fake.HOST, 22, fake.Credential(), fake.KEY_PIN,
                             host_key=fake.PUBLIC_KEY)
@@ -531,7 +534,7 @@ def test_review_factory_multi_token_binding_is_actionable(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("complete", [True, False])
 def test_review_live_export_is_parsed_once(tmp_path, monkeypatch, capsys, complete):
-    from netops_auditor import l1_fortios
+    from support.fortinet import l1_fortios
 
     body = EXPORT if complete else EXPORT.removesuffix(TAIL)
     fake.install(tmp_path, monkeypatch, answers(export=body))
@@ -565,7 +568,7 @@ import sys
 
 class BlockCollector(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, *args):
-        if fullname == "netops_auditor.fortiadc_audit":
+        if fullname == "netops_core.plugins.ft.audit.fortiadc_audit":
             raise ModuleNotFoundError(name=fullname)
 
 sys.meta_path.insert(0, BlockCollector())
@@ -651,7 +654,7 @@ def test_certificate_expiry_collection(tmp_path, monkeypatch, capsys, scenario):
     from urllib.parse import parse_qs, urlsplit
 
     from netops_core import fortiadc_https
-    from netops_auditor import checks_fortiadc
+    from support.fortinet import checks_fortiadc
 
     fixture = Path(__file__).with_name("fixtures") / "rules" / checks_fortiadc.CERTIFICATE_RULE / "rest-projection.json"
     replies = json.loads(fixture.read_text())
@@ -731,7 +734,7 @@ def test_certificate_expiry_collection(tmp_path, monkeypatch, capsys, scenario):
 
     monkeypatch.setattr(fortiadc_https.http.client, "HTTPSConnection", Connection)
     observed = datetime(2027, 3, 10, 19, 14, 27, tzinfo=timezone.utc)
-    monkeypatch.setattr(collect, "_clock", lambda _now: lambda: observed)
+    monkeypatch.setattr(transport_rest, "clock", lambda _now: lambda: observed)
     log = fake.install(tmp_path, monkeypatch, answers())
     days = 1 if scenario == "outside-window" else 2
     policy = tmp_path / "policy.json"
@@ -790,3 +793,25 @@ def test_certificate_warning_policy_refuses_invalid_threshold(days):
     with pytest.raises(PolicyError, match="certificate_expiry_warning_days"):
         validate_policy({"version": 1, "platform": "fortiadc",
                          "certificate_expiry_warning_days": days}, "fortiadc")
+
+@pytest.mark.parametrize("rows", [None, ()])
+def test_certificate_observation_preserves_unavailable_and_empty(tmp_path, monkeypatch, rows):
+    from datetime import datetime, timezone
+    from support.fortinet import fortiadc_certificates
+    from support.fortinet import checks_fortiadc
+
+    when = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    fake.install(tmp_path, monkeypatch, answers())
+    called = []
+
+    def read(address, tls_fingerprint, credential, identity):
+        called.append(address)
+        return rows
+
+    monkeypatch.setattr(fortiadc_certificates, "read", read)
+    snapshot, _ = collect.collect_ssh("adc-a", "fortiadc", fake.HOST, 22, fake.Credential(), fake.KEY_PIN,
+                                      host_key=fake.PUBLIC_KEY, now=lambda: when, fortiadc_tls_fingerprint="a" * 64)
+    assert called == [fake.HOST]
+    assert snapshot.metadata.auxiliary[checks_fortiadc.CERTIFICATE_AUXILIARY] == (
+        None if rows is None else (when, rows)
+    )

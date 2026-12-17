@@ -69,4 +69,6 @@ def test_anything_else_is_refused_and_the_message_says_why(profile):
         assert "per device" in said
         assert "no global switch" in said
         assert PROFILE in said
-        assert repr(profile) in said
+        assert said.endswith(f", got {type(profile).__name__}")
+        # A digit can already occur in a profile name such as rsa-sha1.
+        assert repr(profile) not in said.replace(", ".join(PROFILES), "")

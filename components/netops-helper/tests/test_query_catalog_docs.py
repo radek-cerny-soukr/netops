@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +49,78 @@ def _mutate_row(document: str, profile: str, query_name: str, mutation) -> str:
     assert mutated != lines[index]
     lines[index] = mutated
     return "".join(lines)
+
+
+def test_native_catalogue_uses_the_registered_query_objects() -> None:
+    catalog = RENDERER.load_catalog()
+    from netops_core.api import Family
+    from netops_core.platforms import MANIFEST
+    from netops_helper import legacy, plugin_host
+    from netops_helper.query_catalog import slot_contract
+
+    for spec in MANIFEST.values():
+        profile = spec.helper
+        if profile is None:
+            continue
+        for name, query in catalog[profile].items():
+            if Family[spec.vendor.upper()].adapted:
+                slots = plugin_host.plugin_call(name, spec.os, legacy.Slots())
+                assert slots == slot_contract(query), (profile, name)
+            else:
+                assert query is plugin_host.capability(name, spec.os), (profile, name)
+
+
+def test_renderer_rejects_reordered_native_queries() -> None:
+    RENDERER.load_catalog()
+    from netops_helper.query_catalog import fortinet
+
+    with patch.object(fortinet, "QUERIES", dict(reversed(fortinet.QUERIES.items()))):
+        with pytest.raises(RENDERER.RegistryError) as caught:
+            RENDERER.load_catalog()
+        assert str(caught.value) == "registered queries differ: fortinet"
+
+
+def test_renderer_rejects_an_adapted_slot_mismatch() -> None:
+    catalog = RENDERER.load_catalog()
+    from netops_helper import query_catalog
+
+    linux = dict(catalog["linux"])
+    linux["service_status"] = replace(linux["service_status"], slots={})
+    with patch.object(query_catalog, "READ_QUERIES", {**catalog, "linux": linux}):
+        with pytest.raises(RENDERER.RegistryError) as caught:
+            RENDERER.load_catalog()
+        assert str(caught.value) == "registered slots differ: linux/service_status"
+
+
+def test_renderer_reports_a_missing_native_declaration() -> None:
+    RENDERER.load_catalog()
+    from netops_core import platforms
+
+    spec = replace(platforms.MANIFEST["fortios"], helper="undeclared")
+    with patch.object(platforms, "MANIFEST", {spec.os: spec}):
+        with pytest.raises(RENDERER.RegistryError) as caught:
+            RENDERER.load_catalog()
+        assert str(caught.value) == "no independent declaration: undeclared"
+
+
+def test_renderer_rejects_a_mutated_plugin_slot(tmp_path) -> None:
+    helper = tmp_path / "components/netops-helper"
+    core = Path("components/netops-core/src")
+    shutil.copytree(ROOT.parents[1] / core, tmp_path / core)
+    (tmp_path / "src").symlink_to(ROOT.parents[1] / "src")
+    (helper / "tests/support").mkdir(parents=True)
+    for name in ("src", "docs"):
+        (helper / name).symlink_to(ROOT / name)
+    script = helper / "tests/support" / SCRIPT.name
+    shutil.copyfile(SCRIPT, script)
+    source = tmp_path / core / "netops_core/plugins/ft/read/query_catalog/fortinet.py"
+    text = source.read_text(encoding="utf-8")
+    assert 'Slot("interfaces", "fortios_interface")' in text
+    source.write_text(text.replace('Slot("interfaces", "fortios_interface")',
+                                   'Slot("interfaces", "fortios_physical_interface")', 1), encoding="utf-8")
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", str(script), "--check"],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1 and "registered slots differ: fortinet/" in result.stderr, result
 
 
 def test_registry_has_exact_profile_and_composite_keysets() -> None:

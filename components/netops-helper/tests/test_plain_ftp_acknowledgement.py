@@ -216,7 +216,7 @@ def test_reciprocal_ftp_accepts_complete_bounded_listing(monkeypatch, count):
 
 
 def test_reciprocal_ftp_rejects_byte_budget(monkeypatch):
-    monkeypatch.setattr(engine, "_FTP_LIST_MAX_BYTES", 32, raising=False)
+    monkeypatch.setattr(engine.transport_probe, "_FTP_LIST_MAX_BYTES", 32, raising=False)
     result, data, client = listed(monkeypatch, b"x" * 64)
     assert not result["ok"]
     assert "budget" in result["error"].lower()
@@ -254,7 +254,7 @@ def test_reciprocal_ftp_watchdog_interrupts_blocked_control_read(monkeypatch):
     reader, writer = socket.socketpair()
     budget = None
     try:
-        monkeypatch.setattr(engine, "_FTP_TOTAL_TIMEOUT_SECONDS", 0.1)
+        monkeypatch.setattr(engine.transport_probe, "_FTP_TOTAL_TIMEOUT_SECONDS", 0.1)
         budget = engine._FTPBudget(SimpleNamespace(sock=reader))
         # The verdict is the end of stream from the watchdog's shutdown; without the watchdog the
         # read would block until this hard stop (200x the 0.1 s budget) and raise instead.
@@ -301,3 +301,34 @@ def test_reciprocal_ftps_protects_and_closes_bounded_data(monkeypatch, count):
     assert result["ok"] and result["tls"] and data.closed
     assert result["truncated"] == (count > 500)
     assert plain.closed == (count <= 500)
+
+
+@pytest.mark.parametrize("use_tls", [False, True])
+def test_ftp_list_closes_client_and_translates_passive_host_refusal(monkeypatch, use_tls):
+    from netops_core import api
+
+    class FakeFTPS(FakePlainFTP):
+        def __init__(self, timeout, context):
+            super().__init__(timeout)
+            self.makepasv = lambda: ("other.example", 50_005)
+            clients.append(self)
+
+        def auth(self):
+            self.secured = True
+
+        def prot_p(self):
+            assert self.secured and self.logged_in
+
+    clients = []
+    client = FakePlainFTP(30)
+    monkeypatch.setattr(engine, "_ftps_context", lambda alias: (object(), None))
+    monkeypatch.setattr(engine.ftplib, "FTP_TLS", FakeFTPS)
+    client.makepasv = lambda: ("other.example", 50_005)
+    monkeypatch.setattr(engine.ftplib, "FTP", lambda timeout: client)
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    with pytest.raises(EgressScopeError) as caught:
+        engine.ftp_list(target_auth(), "/safe", use_tls=use_tls, port=21, acknowledge_unencrypted=not use_tls)
+    client = clients[0] if use_tls else client
+    assert client.logged_in and client.closed
+    assert isinstance(caught.value.__cause__, api.PolicyScopeError)
+    assert str(caught.value) == str(caught.value.__cause__) == "FTP passive host differs from the enrolled control target"

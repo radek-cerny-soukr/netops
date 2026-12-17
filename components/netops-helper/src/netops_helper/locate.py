@@ -5,12 +5,14 @@ import re
 import ipaddress
 import time
 import threading
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
+from netops_core.read import locate as correlation
 from netops_core.firmware_warnings import firmware_context
 
 from .audit import AuditPersistenceError
-from . import tables, port_vlan
+from . import port_vlan
 from .normalization import normalize_mac, normalize_port, response_envelope, source_record
 
 MAX_TARGETS = 64
@@ -20,10 +22,6 @@ MAX_SECONDS = 59.5
 # IOS and IOS XE list their own interface addresses in the ARP cache (age "-"); a complete ARP
 # read of these profiles without such an entry rules the target out as the owner.
 ARP_LISTS_OWN = ('cisco_ios', 'cisco_xe')
-# A FortiSwitch MAC table shows the switch's own address on its internal (CPU) port.
-MANAGED_OWN_PORT = 'internal'
-# FortiAP system names ("FortiAP-231K", "FAP-221E"); the LLDP tables carry no system description.
-AP_NAME = re.compile(r'(?:fortiap|fap)(?![a-z])', re.IGNORECASE)
 
 
 # Readers are chosen by the inventory device type, never by the SSH profile:
@@ -57,9 +55,23 @@ def profile_of(target):
     return catalog_platform(target.ssh_platform)
 
 
+def fortinet(operation, **request):
+    from . import plugin_host
+    return plugin_host.plugin_call('locate.' + operation, 'fortinet', request)
+
+
 def managed_switch_reader(target):
     return ('firewall' in target.device_types and profile_of(target) == 'fortinet'
             and 'managed_switch_mac' in target.enabled_queries)
+
+
+def _enrollment(target):
+    """Only policy fields needed by FortiLink may cross the plugin boundary."""
+    keys = ('managed_switches', 'managed_switch_ports', 'managed_switch_trunks',
+            'managed_switch_trunk_bindings')
+    return SimpleNamespace(alias=target.alias, ssh_platform=profile_of(target), device_types=target.device_types,
+                           enabled_queries=target.enabled_queries,
+                           read_inventory={k: target.read_inventory.get(k, ()) for k in keys})
 
 
 def is_reader(target):
@@ -77,6 +89,7 @@ def selector(value):
     """Parse a literal or a DNS-style hostname without resolving it."""
     if not isinstance(value, str):
         raise ValueError('endpoint must be an IP, MAC or hostname')
+    from . import tables
     try:
         return tables.literal(value)
     except ValueError:
@@ -92,13 +105,11 @@ def name_reads(auth, name):
     queries = auth.enabled_queries
     inventory = auth.read_inventory
     profile = profile_of(auth)
-    if profile == 'fortinet' and 'firewall' in auth.device_types:
-        if 'dhcp_leases' in queries:
-            for interface in inventory.get('interfaces', ()):
-                if interface != 'any':
-                    yield 'dhcp_lease', 'dhcp_leases', {'interface': interface}
-        if 'user_devices' in queries:
-            yield 'device_name', 'user_devices', None
+    if profile == 'fortinet':
+        # The proxy also plans reads from an inventory section, before it resolves a target.
+        section = SimpleNamespace(ssh_platform=profile, device_types=auth.device_types, enabled_queries=queries,
+                                  read_inventory={'interfaces': inventory.get('interfaces', ())})
+        yield from fortinet('name_reads', auth=section)
     if (profile == 'extreme_exos' and 'dns_lookup' in queries
             and name in inventory.get('diagnostic_names', ())):
         yield 'dns', 'dns_lookup', {'name': name}
@@ -163,11 +174,7 @@ def parse_name_read(profile, table, query, text, state, parameters):
         elif table == 'dns':
             records, unknown = _dns_rows(text, parameters['name'])
         else:
-            from .fortigate_tables import user_devices
-            found = user_devices(text, 0, len(text.encode()))
-            records = [{k: row[k] for k in ('hostname', 'ip', 'ipv6', 'mac', 'interface')}
-                       for row in found['devices']]
-            unknown = found['unreadable_lines'] + found['devices_without_seen_line']
+            records, unknown = fortinet('parse_name_read', text=text)
         state = 'unparsed' if unknown else 'ok' if records else 'empty'
     result = response_envelope(profile, state, [source_record(query, text, state)])
     result.update(ok=state in ('ok', 'empty'), table=table, records=records,
@@ -245,33 +252,35 @@ def resolve_name(auths, name, budget, read, progress):
             if table == 'dhcp_lease':
                 leases.extend(rows)
             evidence.extend(row for row in rows if table == 'dns' or matches(row))
-    ips = {row['ip'] for row in evidence if row.get('ip')}
-    macs = {row['mac'] for row in evidence if row.get('mac')}
-    # A DNS answer or device inventory can name the address of a lease with no hostname.
-    for lease in leases:
-        if lease in evidence or not (lease['ip'] in ips or lease['mac'] in macs):
-            continue
-        evidence.append(lease)
-    ips.update(row['ip'] for row in evidence if row.get('ip'))
-    macs.update(row['mac'] for row in evidence if row.get('mac'))
-    if len(ips) > 1 or len(macs) > 1:
-        result['verdict'] = 'ambiguous'
-        miss(None, 'hostname', 'conflicting_address_bindings')
-    elif not any(row['table'] == 'dhcp_lease' for row in evidence):
-        miss(None, 'dhcp_lease', 'matching_lease_not_observed')
+    has_fortinet = any(profile_of(auth) == 'fortinet' for auth in auths)
+    if has_fortinet:
+        try:
+            expanded, binding, reason = fortinet('resolve_name', evidence=evidence, leases=leases)
+        except ValueError:
+            miss(None, 'hostname', 'read_failed')
+            emit(budget.reads)
+            return result
     else:
-        ip, mac = next(iter(ips)), next(iter(macs))
+        expanded, binding, reason = correlation.resolve_name(evidence, leases)
+    evidence[:] = expanded
+    if reason == 'conflicting_address_bindings':
+        result['verdict'] = 'ambiguous'
+        miss(None, 'hostname', reason)
+    elif reason:
+        miss(None, 'dhcp_lease', reason)
+    else:
+        ip, mac = binding
         for auth in auths:
             if not {'arp_table', 'neighbors'}.intersection(l3_queries(auth)):
                 continue
             evidence.extend(row for row in capture(auth, 'neighbor_l3', ip=ip)
                             if row.get('ip') == ip and row.get('mac'))
-        observed_macs = {row['mac'] for row in evidence if row['table'] == 'neighbor_l3'}
-        if observed_macs - {mac}:
-            result['verdict'] = 'ambiguous'
-            miss(None, 'neighbor_l3', 'lease_arp_mismatch')
-        elif not observed_macs:
-            miss(None, 'neighbor_l3', 'matching_arp_not_observed')
+        reason = (fortinet('verify_lease', evidence=evidence, mac=mac) if has_fortinet
+                  else correlation.verify_lease(evidence, mac))
+        if reason:
+            if reason == 'lease_arp_mismatch':
+                result['verdict'] = 'ambiguous'
+            miss(None, 'neighbor_l3', reason)
         else:
             result['resolution'].update(ip=ip, mac=mac)
     unfinished = [alias for alias in aliases if any(item['vantage'] == alias for item in missing)]
@@ -330,27 +339,8 @@ def _peer_addresses(neighbor):
 
 
 def peer_kind(neighbor, aliases, hosts=frozenset()):
-    """What an LLDP neighbour is, from its advertised capabilities and the enrolled targets.
-
-    switch: an enrolled target (alias or management address) or a bridge/router;
-    phone / ap: telephone (T) or WLAN AP (W) without router (R): clients sit behind it;
-    a WLAN AP that is also a station (FortiAP advertises B,W,R,S) or is named FortiAP/FAP is an ap too;
-    unknown: a neighbour that advertises no capabilities cannot be classified;
-    endpoint: anything else (station only, other).
-    """
-    if neighbor.get('neighbor') in aliases or any(address in hosts for address in _peer_addresses(neighbor)):
-        return 'switch'
-    codes = set((tables.capabilities(neighbor.get('capabilities')) or '').split(','))
-    codes.discard('')
-    if AP_NAME.match(neighbor.get('neighbor') or '') or 'W' in codes and ('R' not in codes or 'S' in codes):
-        return 'ap'
-    if not codes:
-        return 'unknown'
-    if 'R' not in codes and 'T' in codes:
-        return 'phone'
-    if codes & {'B', 'R'}:
-        return 'switch'
-    return 'endpoint'
+    from . import tables
+    return correlation.peer_kind(neighbor, aliases, hosts, addresses=_peer_addresses(neighbor), tables=tables)
 
 
 def system_name(value):
@@ -374,6 +364,7 @@ def is_switch_peer_port(peers, aliases, hosts=frozenset()):
 def run(auths, endpoint, read, budget=None, progress=lambda result: None, identify=None, *, port_vlan_id=None,
         ap_backhaul=False, client_mac=None):
     """`identify(auth)` answers the host names of an enrolled target from its identity reads (or nothing)."""
+    from . import tables
     kind, value = tables.literal(endpoint)
     if not 1 <= len(auths) <= MAX_TARGETS or len({a.alias for a in auths}) != len(auths):
         raise ValueError(f'locate_endpoint requires 1 to {MAX_TARGETS} distinct enrolled targets')
@@ -581,20 +572,21 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         for auth in auths:
             scopes = [(None, auth.alias)] if mac_reader(auth) else []
             if managed_switch_reader(auth):
-                for serial in auth.read_inventory.get('managed_switches', ()):
-                    if target_count >= MAX_TARGETS:
-                        miss(auth.alias, 'mac_entry', 'target_limit')
-                        break
-                    target_count += 1
-                    scopes.append((serial, auth.alias + '/' + serial))
+                managed, limited = fortinet('managed_scopes', auth=_enrollment(auth),
+                                             remaining=MAX_TARGETS - target_count)
+                target_count += len(managed)
+                scopes.extend(managed)
+                if limited:
+                    miss(auth.alias, 'mac_entry', 'target_limit')
             for serial, vantage in scopes:
                 switch_count += 1
                 if not macs:
                     continue
                 mac_scopes.append((auth, serial, vantage))
+        managed_tables = fortinet('TABLES') if any(serial for _, serial, _ in mac_scopes) else {}
         def read_mac(scope):
             auth, serial, vantage = scope
-            query = 'managed_switch_mac' if serial else None
+            query = managed_tables['mac_entry'] if serial else None
             parameters = {'managed_switch': serial} if serial else None
             rows, mac_complete = capture(auth, 'mac_entry', query, parameters, vantage)
             with state_lock:
@@ -605,23 +597,20 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                 read_details((auth, serial, vantage, parameters, matches, mac_complete))
         def read_details(item):
             auth, serial, vantage, parameters, matches, mac_complete = item[:6]
-            if serial and mac_complete:
-                # The switch's own address on its internal port: nothing behind it to read.
-                for row in matches:
-                    if row['port'] == MANAGED_OWN_PORT and row.get('type') == 'static':
-                        own(vantage, row['port'], None, row['mac'], 'mac_entry')
-                matches = [row for row in matches if not (row['port'] == MANAGED_OWN_PORT and row.get('type') == 'static')]
-                if not matches:
+            if serial:
+                owned, matches, ports = fortinet('managed_matches', matches=matches, complete=mac_complete)
+                for row in owned:
+                    own(vantage, row['port'], None, row['mac'], 'mac_entry')
+                if mac_complete and not matches:
                     progress(result)
                     return
-            # The MAC table names a FortiLink/ICL trunk, LLDP and port reads only its member ports:
-            # such a row is transit whatever they say, so it costs no further read.
-            ports = [row for row in matches if not (serial and row.get('type') == 'trunk')]
+            else:
+                ports = matches
             lldp, lldp_complete = [], True
             if len(item) == 8:
                 lldp, lldp_complete = item[6:]
             elif ports:
-                lldp_query = 'managed_switch_lldp' if serial else None
+                lldp_query = managed_tables['lldp_neighbor'] if serial else None
                 lldp, lldp_complete = detail_capture(auth, 'lldp_neighbor', lldp_query, parameters, vantage)
             peers_of = {}
             for row in matches:
@@ -641,12 +630,15 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
             candidates = any(not is_switch_peer_port(peers_of[physical(row['port'])], aliases, hosts) for row in ports)
             vlan_rows, interfaces = [], []
             memberships, memberships_complete = [], False
+            def managed_detail(table):
+                query, reason = fortinet('managed_detail', table=table, enabled_queries=auth.enabled_queries)
+                if reason:
+                    miss(vantage, table, reason)
+                    return [], False
+                return detail_capture(auth, table, query, parameters, vantage)
+
             if serial and candidates:
-                from . import fortiswitch_ports
-                if fortiswitch_ports.STATS in auth.enabled_queries:
-                    interfaces, _ = detail_capture(auth, 'interface', fortiswitch_ports.STATS, parameters, vantage)
-                else:
-                    miss(vantage, 'interface', 'managed_switch_port_stats_not_enabled')
+                interfaces, _ = managed_detail('interface')
             if not serial and candidates:
                 interfaces, _ = detail_capture(auth, 'interface')
                 if port_vlan.BINDINGS.get(profile_of(auth)) in auth.enabled_queries:
@@ -697,11 +689,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                 judged.append((row, local, peers, interface, vlan_id, behind, uplink, unknown_peer, through_ap, edge))
             # FortiLink VLAN configuration only describes a confirmed edge port: one read, then.
             if serial and any(item[-1] for item in judged):
-                from . import fortiswitch_ports
-                if all(q in auth.enabled_queries for q in (fortiswitch_ports.CONFIG, fortiswitch_ports.VLAN_IDS)):
-                    memberships, memberships_complete = detail_capture(auth, 'port_vlan', fortiswitch_ports.CONFIG, parameters, vantage)
-                else:
-                    miss(vantage, 'port_vlan', 'configured_vlan_reads_not_enabled')
+                memberships, memberships_complete = managed_detail('port_vlan')
             for row, local, peers, interface, vlan_id, behind, uplink, unknown_peer, through_ap, edge in judged:
                 if through_ap and not uplink:
                     miss(vantage, 'wifi_station', 'client_ap_association_unverified', row['port'])
@@ -743,15 +731,27 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                 read_details((auth, serial, vantage, {'managed_switch': serial} if serial else None, matches, complete))
         parallel(captures, correlate_late)
         parallel(deferred, read_details)
-        trunk_paths, trunk_ambiguous = follow_managed_trunks(
-            captures, macs, capture, detail_capture, miss)
+        trunk_paths, trunk_ambiguous = [], False
+        if managed_tables:
+            targets = {a.alias: a for a in auths}
+            managed = [(_enrollment(a), serial, *data) for a, serial, *data in captures if serial]
+
+            def read_trunk(target, *args):
+                return capture(targets[target.alias], *args)
+
+            def read_detail(target, *args):
+                return detail_capture(targets[target.alias], *args)
+
+            trunk_paths, trunk_ambiguous = fortinet(
+                'follow_managed_trunks', captures=managed, macs=macs, capture=read_trunk,
+                detail_capture=read_detail, miss=miss)
         if trunk_paths:
             result['trunk_paths'] = trunk_paths
         if client_mac:
             ap_ports = {(item['vantage'], physical(item['port'])) for item in result['findings'] if item['edge']}
             result['client_mac_observations'] = [
                 {'vantage': vantage, 'mac': client_mac, 'port': row['port'], 'vlan_id': row['vlan_id'],
-                 'source': 'managed_switch_mac' if serial else 'mac_table'}
+                 'source': managed_tables['mac_entry'] if serial else 'mac_table'}
                 for _, serial, vantage, rows, complete, _ in sorted(captures, key=lambda capture: capture[2]) if complete
                 for row in rows if row['mac'] == client_mac and (vantage, physical(row['port'])) in ap_ports]
         if not switch_count:
@@ -837,108 +837,3 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                           'completed_targets': [a.alias for a in auths if a.alias not in unfinished],
                           'unfinished_targets': unfinished}
     return result
-
-
-def follow_managed_trunks(captures, macs, capture, detail_capture, miss):
-    """Resolve a trunk using scoped operational membership and a neighbour's explicit serial."""
-    from . import fortilink_tables as fl
-
-    required = {fl.TRUNK_STATUS, fl.LLDP_DETAIL, 'managed_switch_lldp'}
-    fdb = {(auth.alias, serial): (rows, complete) for auth, serial, _, rows, complete, _ in captures if serial}
-    paths, answers, details = [], {}, {}
-
-    def peers(auth, serial, name):
-        key = auth.alias, serial, name
-        if key in answers:
-            return answers[key]
-        vantage = f'{auth.alias}/{serial}'
-        params = {'managed_switch': serial}
-        answers[key] = ([], False)
-        if name not in fl.enrollments(auth.read_inventory, serial):
-            miss(vantage, 'lag', 'permission_denied', name)
-            return answers[key]
-        trunks, complete = capture(auth, 'lag', fl.TRUNK_STATUS, {**params, 'mclag_trunk': name}, vantage)
-        if not complete or len(trunks) != 1 or trunks[0]['status'] != 'up':
-            miss(vantage, 'lag', 'trunk_membership_unverified', name)
-            return answers[key]
-        lldp, complete = detail_capture(auth, 'lldp_neighbor', 'managed_switch_lldp', params, vantage)
-        if not complete:
-            return answers[key]
-        eligible = {member['port'] for member in trunks[0]['members'] if member['status'] == 'up'}
-        enrolled_ports = set(auth.read_inventory.get('managed_switch_ports', ()))
-        enrolled_switches = set(auth.read_inventory.get('managed_switches', ()))
-        hops = []
-        for local in sorted(eligible):
-            neighbors = {(row['neighbor'], row['neighbor_port']) for row in lldp if row['local_port'] == local}
-            if not neighbors:
-                continue
-            if local not in enrolled_ports:
-                miss(vantage, 'lldp_neighbor', 'permission_denied', local)
-                continue
-            detail_key = auth.alias, serial, local
-            if detail_key not in details:
-                details[detail_key] = capture(auth, 'lldp_neighbor', fl.LLDP_DETAIL,
-                                              {**params, 'port': local}, vantage)
-            detail, proven = details[detail_key]
-            if not proven or len(detail) != 1:
-                continue
-            remote, remote_port = detail[0]['neighbor'], detail[0]['neighbor_port']
-            if remote not in enrolled_switches:
-                miss(vantage, 'lldp_neighbor', 'permission_denied', local)
-                continue
-            if neighbors == {(remote, remote_port)}:
-                hops.append({'from_switch': serial, 'trunk': name, 'local_port': local,
-                             'to_switch': remote, 'remote_port': remote_port})
-        verified = bool(eligible) and len(hops) == len(eligible)
-        if not verified:
-            miss(vantage, 'lag', 'trunk_members_unverified', name)
-        answers[key] = hops, verified
-        return answers[key]
-
-    ambiguous = False
-    for auth, serial, vantage, rows, complete, _ in captures:
-        if not serial or not complete or not required <= set(auth.enabled_queries):
-            continue
-        for row in rows:
-            if row['type'] != 'trunk' or row['mac'] not in macs or row['vlan_id'] is None:
-                continue
-            path = {'vantage': vantage, 'mac': row['mac'], 'vlan_id': row['vlan_id'], 'hops': []}
-            visited = {serial}
-            current, trunks = serial, {row['port']}
-            while trunks and len(path['hops']) < 4:
-                results = [peers(auth, current, trunk) for trunk in sorted(trunks)]
-                hops = [hop for observed, _ in results for hop in observed]
-                targets = {hop['to_switch'] for hop in hops}
-                if len(targets) > 1 or len(trunks) > 1 or targets & visited:
-                    path.update(status='ambiguous', branches=hops,
-                                reason='loop' if targets & visited else 'multiple_branches')
-                    ambiguous = True
-                    break
-                if not targets or not all(verified for _, verified in results):
-                    path.update(status='source_limit', branches=hops)
-                    break
-                current = next(iter(targets))
-                visited.add(current)
-                path['hops'].append(hops)
-                remote_rows, verified = fdb.get((auth.alias, current), ([], False))
-                matches = [r for r in remote_rows if r['mac'] == row['mac'] and r['vlan_id'] == row['vlan_id']]
-                inbound = {hop['remote_port'] for hop in hops}
-                trunks = {r['port'] for r in matches if r['type'] == 'trunk'}
-                if not verified or not matches:
-                    path['status'] = 'source_limit'
-                    break
-                ports = {r['port'] for r in matches if r['type'] != 'trunk' and r['port'] not in inbound}
-                if ports:
-                    conflict = len(ports) > 1 or bool(trunks)
-                    path['status'] = 'ambiguous' if conflict else 'fdb_port_observed'
-                    if conflict:
-                        path['reason'] = 'multiple_branches'
-                        path['observed_ports'] = sorted(ports)
-                    ambiguous |= conflict
-                    break
-            else:
-                path['status'] = 'read_limit' if trunks else 'source_limit'
-            if path['status'] in ('read_limit', 'source_limit'):
-                miss(vantage, 'lag', path['status'], row['port'])
-            paths.append(path)
-    return sorted(paths, key=lambda path: (path['vantage'], path['mac'], path['vlan_id'])), ambiguous

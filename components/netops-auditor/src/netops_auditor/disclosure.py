@@ -25,34 +25,24 @@ strict mode.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from contextvars import ContextVar
 import json
 from typing import Any, Mapping
 
-from netops_core.disclosure_strict import Projection, Provenance, markers, project, strict_layer
+from netops_core.disclosure_channels import (
+    CLASSES, CONFIG, COVERAGE_ORDER, FACTS, LOG, MODES, OPAQUE, STANDARD, STRICT, UNCLASSIFIED,
+    Scope, annotate, opaque as _opaque, replaced as _replaced, requested_mode, same as _same, weakest as _weakest,
+)
+from netops_core.disclosure_strict import Projection, Provenance, markers, project
 from netops_core.disclosure_strict.projection import split_lines
 from netops_core.disclosure_strict.tables.forti import TABLES as FORTI_TABLES
 
 from . import l1_linux, l1_ruckus
 
-STRICT = "strict"
-STANDARD = "standard"
-MODES = (STRICT, STANDARD)
-
 NO_DEVICE_TEXT_TOOLS = frozenset({"audit_status", "list_rules", "rule_detail", "findings_summary"})
 STRICT_TOOLS = NO_DEVICE_TEXT_TOOLS | {"audit_collect", "list_findings", "finding_detail", "compare", "schema_report"}
 
-FACTS = "facts"
-CONFIG = "config"
-LOG = "log"
-OPAQUE = "opaque"
-CLASSES = (FACTS, CONFIG, LOG, OPAQUE)
-UNCLASSIFIED = "unclassified"
 SCHEMA_REFERENCE = "fortios.schema.reference"
 DANGLING_REFERENCE = "fortios.ref.dangling"
-
-# Coverage of a response: the weakest coverage of any projected field, weakest first.
-COVERAGE_ORDER = (UNCLASSIFIED, "none", OPAQUE, LOG, "allowlist", FACTS)
 
 # The platform names of the strict layer for the Auditor catalogs.
 CORE_PLATFORMS = {
@@ -154,28 +144,17 @@ FORTI_FIRMWARE = {
     "fortiadc": (tuple(FORTI_TABLES["fortiadc"]["supported_firmware"]),),
 }
 
-_MODE: ContextVar[str] = ContextVar("netops_auditor_disclosure", default=STRICT)
-
-
-def requested_mode(security_modes: Mapping[str, Any] | None) -> str:
-    """The disclosure mode of a worker message: standard only when it says so, strict otherwise."""
-    if not isinstance(security_modes, Mapping):
-        return STRICT
-    return STANDARD if security_modes.get("disclosure") == STANDARD else STRICT
+_MODE = Scope("netops_auditor_disclosure", default=STRICT)
 
 
 @contextmanager
 def disclosure_scope(security_modes: Mapping[str, Any] | None):
-    """Answer the calls inside the scope in the disclosure mode of ``security_modes``."""
-    token = _MODE.set(requested_mode(security_modes))
-    try:
+    with _MODE.use(requested_mode(security_modes)):
         yield
-    finally:
-        _MODE.reset(token)
 
 
 def mode() -> str:
-    return _MODE.get()
+    return _MODE.current()
 
 
 def evidence_class(platform: str, rule_id: str, field: str) -> str | None:
@@ -186,23 +165,6 @@ def evidence_class(platform: str, rule_id: str, field: str) -> str | None:
         return {"attribute": FACTS, "reason": FACTS, "vdom": FACTS, "value": CONFIG}.get(field)
     override = RULE_CLASSES.get(rule_id, {}).get(field)
     return override if override is not None else EVIDENCE_CLASSES.get(platform, {}).get(field)
-
-
-def _same(text: str, coverage: str, reason: str) -> Projection:
-    lines = split_lines(text)
-    return Projection(text, tuple(Provenance("same", (number, number + 1), reason) for number in range(len(lines))),
-                      (), strict_layer(), coverage)
-
-
-def _opaque(text: str, coverage: str) -> Projection:
-    """Every line becomes the opaque line marker; a line that is already hidden stays."""
-    out, provenance = [], []
-    for number, (body, ending) in enumerate(split_lines(text)):
-        hidden = markers.is_placeholder_line(body) or body in markers.CLASS_MARKERS
-        out.append((body if hidden or not body.strip() else markers.OPAQUE_LINE) + ending)
-        provenance.append(Provenance("same", (number, number + 1), "blank") if not body.strip() and not hidden
-                          else Provenance("marker", (number, number + 1), "placeholder" if hidden else coverage))
-    return Projection("".join(out), tuple(provenance), (), strict_layer(), coverage)
 
 
 def _forti_field(source: Any, finding: Mapping[str, Any], evidence: Mapping[str, Any]) -> str | None:
@@ -245,18 +207,6 @@ def _forti_value(platform: str, section: Any, field: str | None, value: str) -> 
                 marker = shown[len(prefix):]
             return _replaced(value, marker)
     return _same(value, "allowlist", "allowlist")
-
-
-def _replaced(value: str, marker: str) -> Projection:
-    """Every line of the value becomes the marker; a line that is only a placeholder stays."""
-    out, provenance = [], []
-    for number, (body, ending) in enumerate(split_lines(value)):
-        hidden = markers.is_placeholder_line(body)
-        out.append((body if hidden or not body.strip() else marker) + ending)
-        provenance.append(Provenance("same", (number, number + 1), "blank") if not body.strip() and not hidden
-                          else Provenance("marker", (number, number + 1),
-                                          "placeholder" if hidden else "not-allowlisted"))
-    return Projection("".join(out), tuple(provenance), (), strict_layer(), "allowlist")
 
 
 def _ruckus_value(finding: Mapping[str, Any], value: str) -> Projection:
@@ -316,22 +266,12 @@ def project_evidence(platform: str, finding: Mapping[str, Any]) -> tuple[dict, d
     return shown, projections
 
 
-def _weakest(coverages) -> str:
-    present = set(coverages)
-    return next((name for name in COVERAGE_ORDER if name in present), FACTS)
-
-
 def _projected_entry(platform: str, entry: Mapping[str, Any], coverages: list) -> dict:
     if not isinstance(entry.get("evidence"), Mapping):
         return entry
     evidence, projections = project_evidence(platform, entry)
     coverages.extend(item.coverage for item in projections.values())
     return {**entry, "evidence": evidence}
-
-
-def annotate(result: dict, coverage: str = FACTS) -> dict:
-    """The strict layer markers of a strict response."""
-    return {**result, "strict_layer": strict_layer(), "strict_coverage": coverage}
 
 
 def annotate_entries(result: dict, coverages: list) -> dict:

@@ -1,0 +1,96 @@
+"""The generic intent check of a planned read: the decisions of a family arrive as parameters (no family module)."""
+
+from netops_core.read import intent
+
+
+class Steps:
+    def __init__(self, total):
+        self.total, self.seen = total, []
+
+    def read(self, label):
+        self.seen.append(label)
+
+
+def normalize(value):
+    if " " in value:
+        raise ValueError("refused")
+    return {"name": value.lower()}
+
+
+def membership(record, vlan_id):
+    return {"carries_vlan": vlan_id in record["vlans"], "tagging": "tagged"}
+
+
+FLAGS = (("P", "bundled"), ("D", "down"))
+COMPLETE = {"complete": True}
+
+
+def check(plans, payloads, **hooks):
+    asked = []
+
+    def read_switch(args):
+        asked.append(args)
+        return payloads[(args["target"], args["table"], args.get("interface"))]
+
+    options = dict(lag_selector=lambda platform, name: None, complete_vlan=lambda payload, coverage, complete: complete)
+    options.update(hooks)
+    result = intent.check_intent("plan", plans, read_switch, steps=Steps, normalize_port=normalize, membership=membership,
+                                 lag_flags=FLAGS, max_bytes=100, max_limit=5, **options)
+    return result, asked
+
+
+LAG_PLAN = [("a", "family_x", {"lag": [{"name": "Agg_1", "active_members": ["P1"]}]})]
+LAG_PAYLOAD = {"status": "ok", "coverage": COMPLETE, "has_more": False, "records": [
+    {"name": "agg_1", "members": [{"port": "p1", "state": "bundled"}, {"port": "p2", "state": "down"}]}]}
+
+
+def test_the_lag_selector_of_the_family_decides_what_the_read_names():
+    result, asked = check(LAG_PLAN, {("a", "lag", None): LAG_PAYLOAD})
+    assert asked == [{"target": "a", "table": "lag", "max_bytes": 100, "limit": 5}]
+    assert [check_["status"] for check_ in result["checks"]] == ["pass"] and result["status"] == "pass"
+    seen = []
+
+    def selector(platform, name):
+        seen.append((platform, name))
+        return name
+
+    result, asked = check(LAG_PLAN, {("a", "lag", "Agg_1"): LAG_PAYLOAD}, lag_selector=selector)
+    assert asked == [{"target": "a", "table": "lag", "max_bytes": 100, "limit": 5, "interface": "Agg_1"}]
+    assert seen == [("family_x", "Agg_1")] and result["status"] == "pass"
+
+
+def test_a_vlan_read_with_incomplete_coverage_is_complete_only_where_the_family_says_so():
+    plans = [("a", "family_x", {"vlan": [{"port": "P1", "vlan_id": 10, "membership": "tagged"}]})]
+    payload = {"status": "ok", "source": "configuration", "has_more": False,
+               "coverage": {"complete": False, "missing_fields": ["oper_status"]},
+               "records": [{"port": "p1", "vlans": [10]}]}
+    result, _ = check(plans, {("a", "port_vlan", "P1"): payload})
+    assert result["checks"][0]["status"] == "incomplete" and result["checks"][0]["reason"] == "read_incomplete"
+    seen = []
+
+    def complete_vlan(read, coverage, complete):
+        seen.append((read is payload, coverage, complete))
+        return True
+
+    result, _ = check(plans, {("a", "port_vlan", "P1"): payload}, complete_vlan=complete_vlan)
+    assert result["checks"][0]["status"] == "pass" and result["checks"][0]["actual"] == "tagged"
+    assert seen == [(True, payload["coverage"], False)]
+
+
+def test_the_hooks_are_not_asked_for_the_other_kinds_of_checks():
+    plans = [("a", "family_x", {"poe": [{"port": "P1", "min_w": 1, "max_w": 3}]})]
+    payload = {"status": "ok", "coverage": COMPLETE, "has_more": False, "records": [{"port": "p1", "power_w": 2}]}
+
+    def fail(*args):
+        raise AssertionError("not asked")
+
+    result, _ = check(plans, {("a", "poe_port", "P1"): payload}, lag_selector=fail, complete_vlan=fail)
+    assert result["status"] == "pass"
+
+
+def test_a_name_the_port_grammar_refuses_keeps_its_text():
+    plans = [("a", "family_x", {"lag": [{"name": "agg x", "active_members": ["P1"]}]})]
+    payload = {"status": "ok", "coverage": COMPLETE, "has_more": False, "records": [
+        {"name": "agg x", "members": [{"port": "p1", "state": "bundled"}]}]}
+    result, _ = check(plans, {("a", "lag", None): payload})
+    assert result["status"] == "pass"

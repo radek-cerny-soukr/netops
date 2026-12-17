@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import execute, fortios_maintenance as maintenance, mcp_server
+from netops_admin import execute, fortios_maintenance as maintenance, mcp_server, plugin_host
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.config import Config, DEFAULT_LIMITS, Device
 from netops_admin.errors import Rejected
@@ -550,7 +550,7 @@ def test_managed_restart_reports_observed_impact_and_confirms_a_new_join_without
     original = gate.transcript[command]
     state = maintenance._switch(gate, serial)
     target = {key: state[key] for key in ("model", "version", "build", "serial_sha256")}
-    monkeypatch.setattr(maintenance, "_managed", lambda *_: (
+    monkeypatch.setattr(plugin_host.native("admin.fortios_maintenance"), "_managed", lambda *_: (
         target, {"ports": state["ports"], "poe_ports": state["poe_ports"], "fortilink": "fortilink"}, state["joined"]))
     devices = bench.runtime.config.devices
     devices["gate"] = replace(devices["gate"], protected={"interface": [serial + ":port3"]})
@@ -599,7 +599,9 @@ def test_firmware_dialog_preserves_complete_lines_before_disconnect(fragment, st
                             _prompt_pattern=re.compile(rb"gate # "), _last_prompt=b"gate # ",
                             _expected_prompt=lambda *_, **__: b"gate # ",
                             _write_input=lambda data, _: sent.append(data), _read_output=output)
-    transport = SimpleNamespace(_fortinet=lambda _: nullcontext(shell), credential=object())
+    transport = DeviceAccess.__new__(DeviceAccess)
+    transport.credential = object()
+    transport._fortinet = lambda _: nullcontext(shell)
     command = "execute restore image tftp image.out 192.0.2.19"
     assert DeviceAccess.fortios_maintenance_command(transport, command,
         question=maintenance.QUESTIONS["firmware"], required=True) == (status, reply)
@@ -612,13 +614,15 @@ def test_unexpected_dialog_is_never_answered_affirmatively(monkeypatch):
 
     lines = []
     shell = SimpleNamespace(context=None, close=lambda: lines.append("closed"))
-    transport = SimpleNamespace(_fortinet=lambda _: nullcontext(shell), credential=object())
+    transport = DeviceAccess.__new__(DeviceAccess)
+    transport.credential = object()
+    transport._fortinet = lambda _: nullcontext(shell)
 
     def dialog(_shell, command, *args, **kwargs):
         lines.append(command)
         return fortinet_cli.Reply(0, b"Unexpected prompt line\n", None, False, False, confirmation=True)
 
-    monkeypatch.setattr(fortinet_cli, "dialog", dialog)
+    monkeypatch.setattr(plugin_host.native("admin.fortinet_cli"), "dialog", dialog)
     with pytest.raises(AccessError):
         access.DeviceAccess.fortios_maintenance_command(transport, "execute reboot",
             question=maintenance.QUESTIONS["restart"], required=True)

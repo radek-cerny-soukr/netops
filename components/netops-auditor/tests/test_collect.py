@@ -169,6 +169,19 @@ def test_failed_event_never_carries_the_configuration(tmp_path):
         assert CANARY not in value
 
 
+@pytest.mark.parametrize("value, shown", [
+    (b"set password TEST_SECRET_9f31c2\n", "bytes"),
+    (bytearray(b"set password TEST_SECRET_9f31c2\n"), "bytearray"),
+    (["set password TEST_SECRET_9f31c2"], "list"),
+    (None, "None"),
+])
+def test_missing_sections_names_only_the_type_of_a_refused_text(value, shown):
+    with pytest.raises(CollectError) as caught:
+        missing_sections(value, REQUIRED, PLATFORM)
+    assert str(caught.value) == "text must be a string, got %s" % shown
+    assert "TEST_SECRET" not in str(caught.value) and "TEST_SECRET" not in repr(caught.value.args)
+
+
 def test_missing_sections_keeps_the_order_of_the_request():
     text = "config system global\nend\n"
     assert missing_sections(text, REQUIRED, PLATFORM) == ("system interface", "firewall policy", "firewall address")
@@ -205,7 +218,7 @@ def test_missing_sections_needs_a_platform_it_knows():
     with pytest.raises(CollectError) as caught:
         missing_sections(config_text(), REQUIRED, "junos")
     assert "fortios, exos" in str(caught.value)
-    assert "'junos'" in str(caught.value)
+    assert str(caught.value).endswith("got platform str")
     with pytest.raises(CollectError):
         missing_sections(config_text(), REQUIRED, None)
 
@@ -237,9 +250,9 @@ def test_missing_sections_refuses_a_section_written_as_a_fortios_header():
     with pytest.raises(CollectError) as caught:
         missing_sections(config_text(), ("config system global",), PLATFORM)
     said = str(caught.value)
-    assert "'config system global'" in said
+    assert "config system global" not in said
     assert "config <section>" in said
-    assert "'system global'" in said
+    assert "section alone" in said
 
 
 def test_missing_sections_refuses_a_section_written_as_an_exos_header():
@@ -247,13 +260,13 @@ def test_missing_sections_refuses_a_section_written_as_an_exos_header():
         missing_sections(exos_config_text(), ("# Module vlan configuration.",), EXOS_PLATFORM)
     said = str(caught.value)
     assert "# Module <section> configuration." in said
-    assert "'vlan'" in said
+    assert "vlan" not in said
 
 
 def test_missing_sections_refuses_a_half_written_exos_header():
     with pytest.raises(CollectError) as caught:
         missing_sections(exos_config_text(), ("# Module vlan",), EXOS_PLATFORM)
-    assert "'vlan'" in str(caught.value)
+    assert "section alone" in str(caught.value)
 
 
 def test_a_prefixed_section_is_refused_instead_of_reported_as_missing():
@@ -450,22 +463,19 @@ from netops_auditor.collect import (
     CHANNEL_REST,
     CHANNEL_SSH,
     PLATFORM_FORTIOS,
-    READ_CHUNK_BYTES,
-    REST_ERROR_HEAD_BYTES,
-    REST_MAX_BODY_BYTES,
-    REST_METHOD,
-    REST_TARGET,
-    REST_TIMEOUT_SECONDS,
     SSH_STEPS,
     SSH_TIMEOUT_SECONDS,
-    ResponseTooLarge,
-    _RestConnection,
     collect_fortios_rest,
     collect_ssh,
 )
+from netops_core.transport_rest import (
+    READ_CHUNK_BYTES, REST_ERROR_HEAD_BYTES, REST_MAX_BODY_BYTES, REST_TIMEOUT_SECONDS, RestConnection, ResponseTooLarge,
+)
+from netops_core.plugins.ft.audit.collect_rest import REST_METHOD, REST_TARGET
 from unittest import mock
 
-from netops_auditor import fortios_audit, platforms
+from netops_auditor import platforms
+from netops_core.plugins.ft.audit import fortios_audit
 from netops_core.hostkey import PREFIX as HOST_KEY_PREFIX
 from netops_core.legacy_ssh import OPENSSH_OPTIONS, PROFILES
 from netops_core.session import FortinetResult, SessionError
@@ -480,8 +490,14 @@ REST_SOURCE = "https://192.0.2.10"
 REST_URL = REST_SOURCE + REST_TARGET
 REST_REQUEST = "%s %s" % (REST_METHOD, REST_URL)
 SSH_SOURCE = "%s@%s" % (LOGIN, HOST)
-PREFLIGHT_COMMAND = SSH_STEPS["fortios"][0].command
-SSH_COMMAND = SSH_STEPS["fortios"][1].command
+# The two-step table exercises the field preflight separately from the full live audit.
+PREFLIGHT_STEPS = (
+    platforms.SSHStep("get system console", field="output", expect="standard", known=("more",),
+                      remedy="set console output to standard first", prompt=True),
+    platforms.SSHStep("show", snapshot=True, prompt=True),
+)
+PREFLIGHT_COMMAND = PREFLIGHT_STEPS[0].command
+SSH_COMMAND = PREFLIGHT_STEPS[1].command
 SSH_REQUEST = "%s %s" % (SSH_SOURCE, SSH_COMMAND)
 PREFLIGHT_REQUEST = "%s %s" % (SSH_SOURCE, PREFLIGHT_COMMAND)
 EXOS_REQUEST = "%s show configuration" % SSH_SOURCE
@@ -987,7 +1003,7 @@ class FakeRunner:
         error=None,
         version=None,
     ):
-        self.steps = SSH_STEPS[platform]
+        self.steps = PREFLIGHT_STEPS if platform == "fortios" else SSH_STEPS[platform]
         self.scan = ("%s ssh-ed25519 %s\n" % (HOST, blob)).encode("utf-8") if scan is None else scan
         self.scan_code = scan_code
         self.scan_error = scan_error
@@ -1084,10 +1100,7 @@ def ssh_call(
     if platform == "fortios":
         kwargs.setdefault("session", runner)
         if not audit_table:
-            # These tests specify the generic SSH step engine with its own FortiOS table
-            # (console preflight, then show: SSH_STEPS["fortios"]). The shipped FortiOS collector
-            # supplies the longer fortios_audit.SSH_STEPS instead; audit_table=True runs that one.
-            with mock.patch.object(platforms, "optional_collector", lambda name: None):
+            with mock.patch.object(fortios_audit, "SSH_STEPS", PREFLIGHT_STEPS):
                 return collect_ssh(
                     DEVICE, platform, address, port, holder, pin, run=runner, keyscan=runner, **kwargs
                 )
@@ -1119,17 +1132,20 @@ LEGACY_OPTIONS = ("HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedAlgorithms=+ssh-r
 
 
 def test_ssh_steps_are_a_table_per_platform():
+    assert SSH_STEPS["fortios"] == fortios_audit.SSH_STEPS
     assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos",
                               "fortiadc", "fortiswitch", "fabric-engine", "linux", "ruckus"}
     # FortiADC takes its steps from the mandatory audit module only, FortiSwitch from fortiswitch_audit.
     assert SSH_STEPS["fortiadc"] == () == SSH_STEPS["fortiswitch"]
-    assert [step.command for step in SSH_STEPS["fortios"]] == ["get system console", "show"]
+    # Core test_ft_collect_ssh pins the entire command sequence against FORTIOS_COMMANDS.
+    status, console, dump = SSH_STEPS["fortios"][:3]
+    assert (status.command, console.command, dump.command) == ("get system status", "get system console", "show")
+    assert (console.field, console.expect, console.section) == ("", "", "system console")
+    assert not console.snapshot and not console.prompt
+    assert dump.snapshot and dump.prompt
     assert [step.command for step in SSH_STEPS["exos"]] == ["show configuration", "show version", "show switch"]
-    assert (SSH_STEPS["fortios"][0].field, SSH_STEPS["fortios"][0].expect) == ("output", "standard")
     assert (SSH_STEPS["exos"][0].field, SSH_STEPS["exos"][0].expect) == ("", "")
-    assert [step.snapshot for step in SSH_STEPS["fortios"]] == [False, True]
     assert [step.snapshot for step in SSH_STEPS["exos"]] == [True, False, False]
-    assert [step.prompt for step in SSH_STEPS["fortios"]] == [True, True]
     assert [step.prompt for step in SSH_STEPS["exos"]] == [True, False, False]
     # Version and model determine whether the end of the captured dump can be verified.
     assert SSH_STEPS["exos"][1].section == "version"
@@ -1141,13 +1157,13 @@ def test_ssh_steps_are_a_table_per_platform():
             continue
         if platform == "fortiswitch":
             # Identity, then the switch's configuration and operational reads; no dump step.
-            from netops_auditor import fortiswitch_audit
+            from netops_core.plugins.ft.audit import fortiswitch_audit
             steps = fortiswitch_audit.ssh_steps("S000SSSS00000002")
             assert [step.identity for step in steps].count(True) == 1 and steps[0].identity
             assert not any(step.snapshot for step in steps) and all(step.section for step in steps)
             continue
         if platform == "fortiadc":
-            from netops_auditor import fortiadc_audit
+            from netops_core.plugins.ft.audit import fortiadc_audit
             steps = fortiadc_audit.SSH_STEPS
             assert [step.identity for step in steps] == [True, False]
         if platform == "linux":
@@ -1243,37 +1259,26 @@ def test_ssh_fortios_pager_stops_the_collection_and_changes_nothing():
 
 
 @pytest.mark.parametrize(("field", "value"), [("model", "Switch-7400"), ("version", "9.6.1 build 208")])
-def test_unrecognized_diagnostic_field_preserves_the_value(field, value):
+def test_unrecognized_diagnostic_field_omits_the_value(field, value):
     from netops_auditor.collect import _described
 
-    assert _described(value, field) == repr(value)
+    assert _described(value, field) == "an unrecognized value (%d bytes)" % len(value.encode())
 
 
-def test_ssh_preflight_error_preserves_the_value_with_credentials_masked():
-    console = CONSOLE_MORE.replace(b": more", b": alternate ENC " + CANARY.encode() + b" for 192.0.2.9")
-    error = ssh_failure(FakeRunner(console=console))
-    assert "'alternate ENC NETOPS_REDACTED for 192.0.2.9'" in str(error)
-    assert CANARY not in str(error)
-
-
-def test_diagnostic_masks_proxy_userinfo_with_delimiters():
-    from netops_auditor.collect import _described
-
-    url = "http://audit:pa?ss#1@extra@proxy.example.org:3128"
-    assert _described(url, "proxy") == repr("http://NETOPS_REDACTED@proxy.example.org:3128")
-
-
-@pytest.mark.parametrize(("value", "described"), [
-    ("https://api.example.test?to=ops@example.org", "https://api.example.test?to=ops@example.org"),
-    ("https://api.example.test:8443?user=ops@example.org", "https://api.example.test:8443?user=ops@example.org"),
-    ("https://api.example.test#ops@example.org", "https://api.example.test#ops@example.org"),
-    ("https://T0KEN@api.example.test?to=ops@example.org", "https://NETOPS_REDACTED@api.example.test?to=ops@example.org"),
-    ("https://user:pa?ss#1@api.example.test", "https://NETOPS_REDACTED@api.example.test"),
+@pytest.mark.parametrize("value", [
+    "alternate ENC " + CANARY + " for 192.0.2.9",
+    "http://audit:pa?ss#1@extra@proxy.example.org:3128",
+    "https://api.example.test?to=ops@example.org",
+    "https://api.example.test:8443?user=ops@example.org",
+    "https://api.example.test#ops@example.org",
+    "https://T0KEN@api.example.test?to=ops@example.org",
+    "https://user:pa?ss#1@api.example.test",
 ])
-def test_diagnostic_field_url_keeps_the_rfc_authority(value, described):
-    from netops_auditor.collect import _described
-
-    assert _described(value, "url") == repr(described)
+def test_preflight_summarizes_an_unknown_console_value(value):
+    console = CONSOLE_MORE.replace(b": more", b": " + value.encode())
+    error = ssh_failure(FakeRunner(console=console))
+    assert "an unrecognized value (%d bytes)" % len(value.encode()) in str(error)
+    assert value not in str(error) and CANARY not in str(error)
 
 
 def test_ssh_console_answer_without_the_output_field_stops_the_collection():
@@ -1478,7 +1483,7 @@ def test_ssh_shipped_fortios_table_marks_a_failed_readback_and_keeps_the_snapsho
 def test_ssh_shipped_fortios_table_reads_each_step_verbatim_without_leaking():
     # The table the product uses for FortiOS: every step in one held session, in order, with
     # one event per step; no credential, console answer or configuration text in any event.
-    assert platforms.optional_collector(PLATFORM) is fortios_audit
+    assert platforms.has_collector(PLATFORM)
     credential = SshCredential()
     text = config_text()
     runner = FakeRunner(stdout=text.encode("utf-8"))
@@ -1607,6 +1612,16 @@ def test_ssh_non_utf8_answer_keeps_hash_and_length():
     assert error.event.response_sha256 == hashlib.sha256(body).hexdigest()
 
 
+def test_adapted_snapshot_decode_failure_marks_only_the_snapshot_event():
+    body = b"invalid \xff"
+    version = b"Image : ExtremeXOS version 33.7.1.6\nModel : EXOS-VM\n"
+    error = ssh_failure(FakeRunner(platform="exos", stdout=body, version=version), platform="exos")
+    assert "not valid UTF-8" in str(error)
+    assert error.event.response_sha256 == hashlib.sha256(body).hexdigest()
+    assert error.events[0] == error.event
+    assert [event.outcome for event in error.events] == ["failed", "ok"]
+
+
 def test_ssh_answer_is_never_logged():
     text = config_text(canary=True)
     snapshot, events = ssh_call(FakeRunner(stdout=text.encode("utf-8")))
@@ -1703,9 +1718,9 @@ def test_ssh_sends_the_commands_of_the_table_verbatim(platform):
     runner = FakeRunner(platform=platform, stdout=EXOS_CONFIG, version=b"Image : ExtremeXOS version 33.7.1.6\n")
     _, events = ssh_call(runner, platform=platform)
     sent = [command for command in runner.commands() if command != "ssh-keyscan"]
-    assert sent == [step.command for step in SSH_STEPS[platform]]
+    assert sent == [step.command for step in runner.steps]
     assert [event.request for event in events] == [
-        "%s %s" % (SSH_SOURCE, step.command) for step in SSH_STEPS[platform]
+        "%s %s" % (SSH_SOURCE, step.command) for step in runner.steps
     ]
 
 
@@ -1942,6 +1957,17 @@ def test_ssh_refuses_a_legacy_profile_the_family_does_not_name(profile):
     assert "legacy_ssh must be null for a device that speaks current algorithms" in str(caught.value)
 
 
+@pytest.mark.parametrize("platform", ["exos", "fortiswitch"])
+def test_profile_refusal_precedes_controller_or_adapted_collection(platform):
+    from netops_auditor.inventory import FortiLink
+
+    runner = FakeRunner(platform=platform)
+    link = FortiLink("controller", "S12345678901") if platform == "fortiswitch" else None
+    error = ssh_failure(runner, platform=platform, legacy_ssh="unknown", fortilink=link)
+    assert "legacy_ssh must be null" in str(error)
+    assert error.event is None and not error.events and not runner.calls
+
+
 def test_ssh_exit_code_carries_a_recognized_reason_and_not_the_client_words():
     runner = FakeRunner(
         platform="exos",
@@ -2042,7 +2068,7 @@ def http_blocks(count, size=READ_CHUNK_BYTES):
 
 
 def rest_connection(response, timeout=REST_TIMEOUT_SECONDS):
-    return _RestConnection(FakeHttpConnection(response), timeout)
+    return RestConnection(FakeHttpConnection(response), timeout)
 
 
 def test_rest_body_within_the_budget_is_assembled_whole():
@@ -2179,7 +2205,7 @@ def trickling_call(status, headers, drips):
     peer.sock = peer.left
     try:
         with pytest.raises(TimeoutError):
-            _RestConnection(peer, TRICKLE_BUDGET).request(REST_METHOD, REST_TARGET, {})
+            RestConnection(peer, TRICKLE_BUDGET).request(REST_METHOD, REST_TARGET, {})
     finally:
         peer.close()
     return peer.complete
@@ -2222,7 +2248,7 @@ def real_http_peer():
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         try:
-            yield _RestConnection(connection, timeout)
+            yield RestConnection(connection, timeout)
         finally:
             finished.set()
             connection.close()
@@ -2358,7 +2384,7 @@ def test_rest_real_http_identical_content_length_reads_the_body_without_eof(line
         # Waiting for an EOF would end in the 10 s timeout (the peer holds the connection for
         # 60 s); a complete snapshot shows the body was read by its length. Nothing is timed.
         snapshot, event = rest_call(
-            lambda *args: _RestConnection(connection, 10.0), fingerprint=None
+            lambda *args: RestConnection(connection, 10.0), fingerprint=None
         )
         assert snapshot.text.encode() == body
         assert event.outcome == "ok"

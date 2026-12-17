@@ -140,9 +140,9 @@ class Result:
     stderr: bytes = b""
 
 
-def _checked_text(name, value) -> str:
+def _checked_text(name, value, error=SshError) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise SshError("%s must be a non-empty string, got %r" % (name, value))
+        raise error("%s must be a non-empty string, got %s" % (name, type(value).__name__))
     return value
 
 
@@ -155,8 +155,8 @@ def _checked_host(value) -> str:
         or any(mark in host for mark in ("/", "?", "#", " ", "\t"))
     ):
         raise SshError(
-            "host must be a bare host name or address, the login is a separate argument, got %r"
-            % (value,)
+            "host must be a bare host name or address, the login is a separate argument, got %s"
+            % type(value).__name__
         )
     return host
 
@@ -167,18 +167,18 @@ def _checked_client_path(name, value) -> str:
         character.isspace() or not character.isprintable() for character in path
     ):
         raise SshError(
-            "%s %r cannot be handed to the OpenSSH client, which expands %% and ${...} in the"
+            "%s cannot be handed to the OpenSSH client, which expands %% and ${...} in the"
             " paths of its file options, splits UserKnownHostsFile on whitespace and reads quotes"
             " and backslashes there; the path lies in the temporary directory, so set TMPDIR to a"
             " directory whose path holds none of %s, no whitespace and no control character"
-            % (name, path, " ".join(CLIENT_PATH_MARKS))
+            % (name, " ".join(CLIENT_PATH_MARKS))
         )
     return path
 
 
 def _checked_port(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
-        raise SshError("port must be a whole number between 1 and 65535, got %r" % (value,))
+        raise SshError("port must be a whole number between 1 and 65535, got %s" % type(value).__name__)
     return value
 
 
@@ -190,24 +190,24 @@ def _checked_login(value) -> str:
         or any(character.isspace() for character in login)
     ):
         raise SshError(
-            "login must be a plain user name without @, : or whitespace, got %r" % (value,)
+            "login must be a plain user name without @, : or whitespace, got %s" % type(value).__name__
         )
     return login
 
 
-def _checked_command(value) -> str:
-    command = _checked_text("command", value)
+def _checked_command(value, error=SshError) -> str:
+    command = _checked_text("command", value, error)
     if any(mark in command for mark in ("\n", "\r", "\x00")):
-        raise SshError("command must be a single line, got %r" % (value,))
+        raise error("command must be a single line, got %s" % type(value).__name__)
     return command
 
 
-def _checked_timeout(value) -> float:
+def _checked_timeout(value, error=SshError) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise SshError("timeout must be a positive number of seconds, got %r" % (value,))
+        raise error("timeout must be a positive number of seconds, got %s" % type(value).__name__)
     seconds = float(value)
     if not 0 < seconds < float("inf"):
-        raise SshError("timeout must be a positive number of seconds, got %r" % (value,))
+        raise error("timeout must be a positive number of seconds, got %s" % type(value).__name__)
     return seconds
 
 
@@ -220,26 +220,26 @@ def _checked_credential(value):
         )
     if kind not in AUTH_KINDS:
         raise SshError(
-            "ssh authenticates with a credential of kind %s, got %r"
-            % (" or ".join(AUTH_KINDS), kind)
+            "ssh authenticates with a credential of kind %s, got %s"
+            % (" or ".join(AUTH_KINDS), type(kind).__name__)
         )
     return kind
 
 
-def _clock(now):
+def _clock(now, error=SshError):
     if now is None:
         return lambda: datetime.now(timezone.utc)
     if callable(now):
         return now
-    raise SshError("now must be a callable returning an aware datetime, got %r" % (now,))
+    raise error("now must be a callable returning an aware datetime, got %r" % (now,))
 
 
-def _moment(clock) -> str:
+def _moment(clock, error=SshError) -> str:
     value = clock()
     if not isinstance(value, datetime):
-        raise SshError("clock must return a datetime, got %r" % (value,))
+        raise error("clock must return a datetime, got %r" % (value,))
     if value.tzinfo is None or value.utcoffset() is None:
-        raise SshError("clock must return a timezone aware datetime, got %r" % (value,))
+        raise error("clock must return a timezone aware datetime, got %r" % (value,))
     return value.astimezone(timezone.utc).strftime(MOMENT_FORMAT)
 
 
@@ -336,7 +336,7 @@ def _env(workspace) -> dict:
 
 def _checked_capture(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise SshError("capture_max_bytes must be a whole number of at least 1, got %r" % (value,))
+        raise SshError("capture_max_bytes must be a whole number of at least 1, got %s" % type(value).__name__)
     return value
 
 
@@ -553,21 +553,21 @@ def _named_askpass(named) -> str:
         information = os.stat(named)
     except OSError:
         raise SshError(
-            "%s names %r, which is not a file this process can read"
-            % (ASKPASS_PROGRAM_ENV, named)
+            "%s names a path which is not a file this process can read"
+            % ASKPASS_PROGRAM_ENV
         ) from None
     if not stat.S_ISREG(information.st_mode):
         raise SshError(
-            "%s names %r, which is not a regular file" % (ASKPASS_PROGRAM_ENV, named)
+            "%s names a path which is not a regular file" % ASKPASS_PROGRAM_ENV
         )
     if information.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise SshError(
-            "%s names %r, which is writable by group or other; the program that is handed the"
-            " password must not be" % (ASKPASS_PROGRAM_ENV, named)
+            "%s names a path which is writable by group or other; the program that is handed the"
+            " password must not be" % ASKPASS_PROGRAM_ENV
         )
     if not os.access(named, os.X_OK):
         raise SshError(
-            "%s names %r, which this process cannot execute" % (ASKPASS_PROGRAM_ENV, named)
+            "%s names a path which this process cannot execute" % ASKPASS_PROGRAM_ENV
         )
     return named
 

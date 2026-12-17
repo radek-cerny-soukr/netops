@@ -14,9 +14,14 @@ from fake_fortios import FakeFortiOS
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime as fortios_runtime, request as fortios_request
 from test_fortiadc_admin_runtime import Stub, make_runtime as adc_runtime, request as adc_request
-from netops_admin import access, enrollment, execute, exec_fortiadc, exec_fortios, fortiadc_plan, fortios, readiness
+from netops_admin import access, enrollment, execute, fortios, readiness
+from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios
+from netops_admin import plugin_host
+
 from netops_core import hostkey
 from approved_apply import approved_apply, preview_hash
+
+fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 
 
 @pytest.fixture(params=["fortios", "fortiadc"])
@@ -280,3 +285,21 @@ def test_completed_refusal_can_be_compensated_on_the_same_pty(wired):
     assert len(current.applied_blocks) == 2
     assert current.applied_blocks[-1][4] == "set status enable"
     count(wired, "compensated refusal")
+
+
+@pytest.mark.parametrize("wired", ["fortios"], indirect=True)
+@pytest.mark.parametrize("check", [False, True])
+def test_clear_transport_timeout_is_translated_on_both_accounts(wired, monkeypatch, check):
+    from netops_admin.errors import Rejected
+
+    runtime, name, *_ = wired
+    reader = runtime.access_factory(runtime.config.devices[name])
+
+    def timeout(credential, command, **options):
+        assert credential is (reader.check_credential if check else reader.credential)
+        raise access.AccessError("timed out")
+
+    monkeypatch.setattr(reader, "_query", timeout)
+    with pytest.raises(Rejected) as refused:
+        execute._adapter("fortios").clear_query(reader, "get system status", check=check)
+    assert refused.value.reason_codes == ["fortios_clear_read_timeout"]

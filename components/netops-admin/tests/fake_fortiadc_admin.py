@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fake_fortiadc import FakeFortiADC, VS_STAT, CHECK_ACCOUNT_REFUSAL
 
-from netops_admin import exec_fortiadc
+from netops_admin.fortinet_execution import exec_fortiadc
 
 FIXTURES = Path(__file__).with_name("fixtures") / "fortiadc_767_0676"
 PROMPT = "FortiADC-KVM # "

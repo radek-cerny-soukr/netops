@@ -708,31 +708,48 @@ def _installed_file(path):
             and not any(part.endswith((".dist-info", ".egg-info")) for part in parts))
 
 
-def installed_mismatches(source, installed, root):
-    """Differences between the source of a role and its installation, in both directions: a changed, missing or
-    extra (e.g. stale) file, and a package that is imported from elsewhere than the installation. An empty source
-    is an error, not a match."""
-    files = sorted(path.relative_to(source) for path in source.rglob("*") if _installed_file(path))
-    if not files:
+def _package_files(tree, base):
+    """Use the same recursive inventory for source and installation, including nested plugin data."""
+    paths = [tree] if tree.is_file() else tree.rglob("*")
+    return {path.relative_to(base) for path in paths if _installed_file(path)}
+
+
+def installed_file_mismatches(source, installed, root):
+    """Report changed, missing or extra installed files and imports outside the installation.
+
+    An empty source is an error.
+    """
+    expected = _package_files(source, source)
+    if not expected:
         raise RuntimeError("No source files of the role under " + str(source))
     mismatches = []
-    for relative in files:
+    for relative in sorted(expected):
         other = installed / relative
         if not other.is_file() or other.read_bytes() != (source / relative).read_bytes():
             mismatches.append(str(source.relative_to(root) / relative))
-    expected = set(files)
-    names = sorted({relative.parts[0] for relative in files})
+    names = sorted({relative.parts[0] for relative in expected})
     for name in names:
-        top = installed / name
-        found = [top.relative_to(installed)] if top.is_file() else sorted(
-            path.relative_to(installed) for path in top.rglob("*") if _installed_file(path))
-        mismatches += ["extra installed file " + str(path) for path in found
-                       if path not in expected and path not in GENERATED_INSTALLED_FILES]
+        found = _package_files(installed / name, installed)
+        extras = found - expected - GENERATED_INSTALLED_FILES
+        mismatches.extend("extra installed file " + str(path) for path in sorted(extras))
         module = Path(name).stem if name.endswith(".py") else name
         spec = importlib.util.find_spec(module)
         origin = None if spec is None or spec.origin is None else Path(spec.origin).resolve()
         if origin is None or not origin.is_relative_to(installed.resolve()):
             mismatches.append("import of %s from %s, not from the installation" % (module, origin))
+    return mismatches
+
+
+def installed_mismatches(source, installed, root):
+    """Check installed files and imports, then probe runtime gates for a matching Core installation."""
+    mismatches = installed_file_mismatches(source, installed, root)
+    if not mismatches and (source / "netops_core").is_dir():
+        # Probe the exact installation only after verifying its files in both directions.
+        path = Path(__file__).resolve().parents[1] / "components/netops-core/tests/support/check_gates.py"
+        spec = importlib.util.spec_from_file_location("core_check_gates", path)
+        gates = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gates)
+        mismatches.extend(gates.gate_runtime(source.parent, installed))
     return mismatches
 
 

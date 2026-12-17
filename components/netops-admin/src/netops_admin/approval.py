@@ -23,6 +23,7 @@ import re
 import secrets
 import unicodedata
 
+from netops_admin import plugin_host
 from netops_admin import state
 from netops_admin.errors import Rejected, StateUnreadable
 
@@ -43,7 +44,7 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 APPROVE_COMMAND = "docker compose exec netops netops admin approve "
 # the MCP apply tools and the field of their preview that carries the hash the apply binds
 APPLY_TOOLS = {"admin_apply": "plan_sha256", "admin_schema_apply": "plan_sha256",
-               "admin_fabric_engine_pair_apply": "plan_sha256", "admin_fortios_maintenance": "plan_sha256",
+               "admin_fabric_engine_pair_apply": "plan_sha256", **plugin_host.exports("state").APPLY_TOOLS,
                "admin_changeset_apply": "changeset_sha256"}
 RECORD_FIELDS = ("preview_id", "tool", "device", "subject", "plan_sha256")
 REASON_INVALID = "--reason must be text of 1 to %d characters without control characters" % MAX_REASON
@@ -76,12 +77,7 @@ def _reason(text) -> str:
     return text
 
 
-def _without_request_id(body: dict) -> dict:
-    """The request without its request_id, also the one inside a nested request (admin_fortios_maintenance)."""
-    request = {name: value for name, value in body.items() if name != "request_id"}
-    if isinstance(request.get("request"), dict):
-        request["request"] = {name: value for name, value in request["request"].items() if name != "request_id"}
-    return request
+_without_request_id = plugin_host.exports("state").without_request_id
 
 
 def subject(tool: str, body: dict) -> str:

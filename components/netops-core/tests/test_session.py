@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from netops_core import session as session_module, ssh
+from netops_core import transport_session as session_module, ssh
 from netops_core.legacy_ssh import LegacySshError
 from netops_core.session import TTY_OPTION, Session, SessionError, argv
 from netops_core.ssh import CONFIG_FILE, OPTIONS, PASSWORD_OPTIONS

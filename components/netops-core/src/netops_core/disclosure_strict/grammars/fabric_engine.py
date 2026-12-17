@@ -29,6 +29,7 @@ from typing import Any, Mapping, Sequence
 from .. import markers
 from ..projection import RECORD_VERBS, Decision, Refusal, drop, record
 from ..tables.fabric_engine import TABLES as _GENERATED
+from netops_core.disclosure.strict_projection import _no_duplicate_keys
 from netops_core.port_protection import FABRIC_ENGINE_PORT
 
 REDACTED = markers.FABRIC_REDACTED
@@ -144,13 +145,6 @@ def _typed(entry: Any) -> bool:
             and isinstance(path, list) and all(
                 isinstance(part, dict) and set(part) == {"kind", "key"}
                 and all(isinstance(value, str) for value in part.values()) for part in path))
-
-
-def _no_duplicate_keys(pairs):
-    keys = [key for key, _ in pairs]
-    if len(set(keys)) != len(keys):
-        raise ValueError("duplicate key")
-    return dict(pairs)
 
 
 def project_record(entry: Mapping[str, Any]) -> dict[str, Any]:

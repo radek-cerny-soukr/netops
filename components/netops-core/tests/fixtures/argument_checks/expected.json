@@ -1,0 +1,3955 @@
+{
+ "000-no_such_tool": {
+  "data": {
+   "field": "tool",
+   "hint": "Use a tool listed by tools/list"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "001-dns_probe": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "002-dns_probe": {
+  "data": {
+   "field": "target",
+   "hint": "Provide required fields only, plus documented optional fields"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "003-dns_probe": {
+  "data": {
+   "field": "arguments",
+   "hint": "Provide required fields only, plus documented optional fields"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "004-target_scope": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "005-dns_probe": {
+  "data": {
+   "field": "target",
+   "hint": "Provide one enrolled target alias: 1 to 128 printable characters without spaces"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "006-dns_probe": {
+  "data": {
+   "field": "target",
+   "hint": "Provide one enrolled target alias: 1 to 128 printable characters without spaces"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "007-dns_probe": {
+  "data": {
+   "field": "target",
+   "hint": "Provide one enrolled target alias: 1 to 128 printable characters without spaces"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "008-helper_status": {
+  "ok": {}
+ },
+ "009-tcp_probe": {
+  "ok": {
+   "port": 443,
+   "target": "fg-1"
+  }
+ },
+ "010-tcp_probe": {
+  "ok": {
+   "port": 443,
+   "target": "fg-1",
+   "timeout": 0.2
+  }
+ },
+ "011-tcp_probe": {
+  "ok": {
+   "port": 443,
+   "target": "fg-1",
+   "timeout": 15
+  }
+ },
+ "012-tcp_probe": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout must be a finite number within the tool bounds: tcp_probe 0.2..15, other tools 1..30"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "013-tcp_probe": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout must be a finite number within the tool bounds: tcp_probe 0.2..15, other tools 1..30"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "014-tcp_probe": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout must be a finite number within the tool bounds: tcp_probe 0.2..15, other tools 1..30"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "015-tcp_probe": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout must be a finite number within the tool bounds: tcp_probe 0.2..15, other tools 1..30"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "016-tcp_probe": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "017-tcp_probe": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "018-tcp_probe": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "019-tcp_probe": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "020-icmp_probe": {
+  "ok": {
+   "count": 8,
+   "target": "fg-1"
+  }
+ },
+ "021-icmp_probe": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 8"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "022-icmp_probe": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 8"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "023-icmp_probe": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 8"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "024-tls_probe": {
+  "ok": {
+   "port": 8443,
+   "server_name": null,
+   "target": "fg-1"
+  }
+ },
+ "025-tls_probe": {
+  "ok": {
+   "server_name": "example.test",
+   "target": "fg-1"
+  }
+ },
+ "026-tls_probe": {
+  "data": {
+   "field": "server_name",
+   "hint": "server_name is null or 1 to 253 printable characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "027-tls_probe": {
+  "data": {
+   "field": "server_name",
+   "hint": "server_name is null or 1 to 253 printable characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "028-tls_probe": {
+  "data": {
+   "field": "server_name",
+   "hint": "server_name is null or 1 to 253 printable characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "029-sftp_stat": {
+  "ok": {
+   "remote_path": "/etc/hosts",
+   "target": "fg-1"
+  }
+ },
+ "030-sftp_stat": {
+  "data": {
+   "field": "remote_path",
+   "hint": "remote_path is 1 to 2000 printable characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "031-sftp_stat": {
+  "data": {
+   "field": "remote_path",
+   "hint": "remote_path is 1 to 2000 printable characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "032-sftp_stat": {
+  "data": {
+   "field": "remote_path",
+   "hint": "remote_path is 1 to 2000 printable characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "033-ftp_list": {
+  "ok": {
+   "remote_path": "/",
+   "target": "fg-1",
+   "use_tls": true
+  }
+ },
+ "034-ftp_list": {
+  "data": {
+   "field": "use_tls",
+   "hint": "use_tls must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "035-ftp_list": {
+  "data": {
+   "field": "acknowledge_unencrypted",
+   "hint": "acknowledge_unencrypted must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "036-ssh_read": {
+  "ok": {
+   "max_bytes": 1000,
+   "offset": 0,
+   "platform": "fortinet",
+   "query": "system_status",
+   "target": "fg-1"
+  }
+ },
+ "037-ssh_read": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "038-ssh_read": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "039-ssh_read": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "040-ssh_read": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "041-ssh_read": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "042-ssh_read": {
+  "ok": {
+   "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "platform": "fortinet",
+   "query": "system_status",
+   "target": "fg-1"
+  }
+ },
+ "043-ssh_read": {
+  "ok": {
+   "content_sha256": null,
+   "platform": "fortinet",
+   "query": "system_status",
+   "target": "fg-1"
+  }
+ },
+ "044-ssh_read": {
+  "data": {
+   "field": "content_sha256",
+   "hint": "Copy content_sha256 of the first page: 64 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "045-ssh_read": {
+  "data": {
+   "field": "query",
+   "hint": "Use a query name listed by read_query_catalog for this platform"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "046-ssh_read": {
+  "data": {
+   "field": "query",
+   "hint": "Use a query name listed by read_query_catalog for this platform"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "047-ssh_read": {
+  "data": {
+   "field": "platform",
+   "hint": "Use a platform name listed by read_query_catalog"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "048-ssh_read": {
+  "data": {
+   "field": "platform",
+   "hint": "Use a platform name listed by read_query_catalog"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "049-ssh_read": {
+  "ok": {
+   "parameters": {
+    "a": "b"
+   },
+   "platform": "fortinet",
+   "query": "system_status",
+   "target": "fg-1"
+  }
+ },
+ "050-ssh_read": {
+  "data": {
+   "field": "parameters",
+   "hint": "parameters holds at most 16 names of 1 to 128 printable characters with string values of at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "051-ssh_read": {
+  "data": {
+   "field": "parameters",
+   "hint": "parameters holds at most 16 names of 1 to 128 printable characters with string values of at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "052-ssh_read": {
+  "data": {
+   "field": "parameters",
+   "hint": "parameters holds at most 16 names of 1 to 128 printable characters with string values of at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "053-ssh_read": {
+  "data": {
+   "field": "parameters",
+   "hint": "parameters holds at most 16 names of 1 to 128 printable characters with string values of at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "054-ssh_read": {
+  "ok": {
+   "parameters": null,
+   "platform": "fortinet",
+   "query": "system_status",
+   "target": "fg-1"
+  }
+ },
+ "055-read_query_catalog": {
+  "ok": {}
+ },
+ "056-read_query_catalog": {
+  "ok": {
+   "limit": 100,
+   "offset": 0,
+   "platform": "fortinet",
+   "query_prefix": "sys"
+  }
+ },
+ "057-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "058-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "059-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "060-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "061-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "062-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "063-read_query_catalog": {
+  "data": {
+   "field": "platform/query_prefix/offset/limit",
+   "hint": "platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "064-snmp_get": {
+  "ok": {
+   "oids": [
+    "1.3.6.1.2.1.1.1.0"
+   ],
+   "target": "fg-1"
+  }
+ },
+ "065-snmp_get": {
+  "data": {
+   "field": "oids",
+   "hint": "oids lists 1 to 20 printable OID strings of 1 to 200 characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "066-snmp_get": {
+  "data": {
+   "field": "oids",
+   "hint": "oids lists 1 to 20 printable OID strings of 1 to 200 characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "067-snmp_get": {
+  "data": {
+   "field": "oids",
+   "hint": "oids lists 1 to 20 printable OID strings of 1 to 200 characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "068-snmp_get": {
+  "data": {
+   "field": "oids",
+   "hint": "oids lists 1 to 20 printable OID strings of 1 to 200 characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "069-snmp_get": {
+  "data": {
+   "field": "oids",
+   "hint": "oids lists 1 to 20 printable OID strings of 1 to 200 characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "070-snmp_get": {
+  "data": {
+   "field": "oids",
+   "hint": "oids lists 1 to 20 printable OID strings of 1 to 200 characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "071-snmp_get": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "072-snmp_walk": {
+  "ok": {
+   "max_rows": 10,
+   "subtree": "1.3.6.1.2.1.2.2",
+   "target": "fg-1"
+  }
+ },
+ "073-snmp_walk": {
+  "ok": {
+   "subtree": "1.3.6.1.2.1.2.2",
+   "target": "fg-1"
+  }
+ },
+ "074-snmp_walk": {
+  "data": {
+   "field": "subtree",
+   "hint": "use a numeric OID for a supported SNMP table or one of its subtrees"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "075-snmp_walk": {
+  "data": {
+   "field": "max_rows",
+   "hint": "max_rows must be a whole number from 1 to 100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "076-snmp_walk": {
+  "data": {
+   "field": "max_rows",
+   "hint": "max_rows must be a whole number from 1 to 100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "077-snmp_walk": {
+  "data": {
+   "field": "max_rows",
+   "hint": "max_rows must be a whole number from 1 to 100"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "078-network_overview": {
+  "ok": {}
+ },
+ "079-network_overview": {
+  "ok": {
+   "after": "a",
+   "groups": [
+    "switch"
+   ],
+   "limit": 10,
+   "targets": [
+    "a",
+    "b"
+   ],
+   "timeout_seconds": 30
+  }
+ },
+ "080-network_overview": {
+  "data": {
+   "field": "targets",
+   "hint": "targets lists 1 to 64 distinct enrolled target aliases"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "081-network_overview": {
+  "data": {
+   "field": "targets",
+   "hint": "targets lists 1 to 64 distinct enrolled target aliases"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "082-network_overview": {
+  "data": {
+   "field": "targets",
+   "hint": "targets lists 1 to 64 distinct enrolled target aliases"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "083-network_overview": {
+  "data": {
+   "field": "targets",
+   "hint": "targets lists 1 to 64 distinct enrolled target aliases"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "084-network_overview": {
+  "ok": {
+   "targets": [
+    "t0",
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+    "t5",
+    "t6",
+    "t7",
+    "t8",
+    "t9",
+    "t10",
+    "t11",
+    "t12",
+    "t13",
+    "t14",
+    "t15",
+    "t16",
+    "t17",
+    "t18",
+    "t19",
+    "t20",
+    "t21",
+    "t22",
+    "t23",
+    "t24",
+    "t25",
+    "t26",
+    "t27",
+    "t28",
+    "t29",
+    "t30",
+    "t31",
+    "t32",
+    "t33",
+    "t34",
+    "t35",
+    "t36",
+    "t37",
+    "t38",
+    "t39",
+    "t40",
+    "t41",
+    "t42",
+    "t43",
+    "t44",
+    "t45",
+    "t46",
+    "t47",
+    "t48",
+    "t49",
+    "t50",
+    "t51",
+    "t52",
+    "t53",
+    "t54",
+    "t55",
+    "t56",
+    "t57",
+    "t58",
+    "t59",
+    "t60",
+    "t61",
+    "t62",
+    "t63"
+   ]
+  }
+ },
+ "085-network_overview": {
+  "data": {
+   "field": "targets",
+   "hint": "targets lists 1 to 64 distinct enrolled target aliases"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "086-network_overview": {
+  "ok": {
+   "groups": [
+    "switch",
+    "router",
+    "firewall"
+   ]
+  }
+ },
+ "087-network_overview": {
+  "data": {
+   "field": "groups",
+   "hint": "Choose distinct groups from switch, router and firewall"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "088-network_overview": {
+  "data": {
+   "field": "groups",
+   "hint": "Choose distinct groups from switch, router and firewall"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "089-network_overview": {
+  "ok": {
+   "limit": 64
+  }
+ },
+ "090-network_overview": {
+  "data": {
+   "field": "limit",
+   "hint": "Choose a whole number from 1 to 64"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "091-network_overview": {
+  "data": {
+   "field": "limit",
+   "hint": "Choose a whole number from 1 to 64"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "092-network_overview": {
+  "data": {
+   "field": "timeout_seconds",
+   "hint": "Choose a whole number of seconds from 5 to 120"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "093-network_overview": {
+  "data": {
+   "field": "timeout_seconds",
+   "hint": "Choose a whole number of seconds from 5 to 120"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "094-network_overview": {
+  "data": {
+   "field": "after",
+   "hint": "Copy selection.next_after from the previous overview page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "095-history_capture": {
+  "ok": {
+   "inventory_groups": [
+    "lab"
+   ],
+   "kinds": [
+    "config",
+    "mac"
+   ],
+   "managed_switches": []
+  }
+ },
+ "096-history_capture": {
+  "data": {
+   "field": "inventory_groups",
+   "hint": "inventory_groups lists 1 to 8 distinct inventory group names: a lower-case letter or digit, then up to 31 of a-z, 0-9, _, . or -; not switch, router or firewall"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "097-history_capture": {
+  "data": {
+   "field": "inventory_groups",
+   "hint": "inventory_groups lists 1 to 8 distinct inventory group names: a lower-case letter or digit, then up to 31 of a-z, 0-9, _, . or -; not switch, router or firewall"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "098-history_capture": {
+  "data": {
+   "field": "inventory_groups",
+   "hint": "inventory_groups lists 1 to 8 distinct inventory group names: a lower-case letter or digit, then up to 31 of a-z, 0-9, _, . or -; not switch, router or firewall"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "099-history_capture": {
+  "data": {
+   "field": "inventory_groups",
+   "hint": "inventory_groups lists 1 to 8 distinct inventory group names: a lower-case letter or digit, then up to 31 of a-z, 0-9, _, . or -; not switch, router or firewall"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "100-history_capture": {
+  "data": {
+   "field": "kinds",
+   "hint": "kinds lists 1 to 16 distinct snapshot kinds: lower-case letters, digits and _"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "101-history_capture": {
+  "data": {
+   "field": "kinds",
+   "hint": "kinds lists 1 to 16 distinct snapshot kinds: lower-case letters, digits and _"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "102-history_capture": {
+  "data": {
+   "field": "kinds",
+   "hint": "kinds lists 1 to 16 distinct snapshot kinds: lower-case letters, digits and _"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "103-history_capture": {
+  "ok": {
+   "managed_switches": [
+    "SAAAAAAAAAAA"
+   ]
+  }
+ },
+ "104-history_capture": {
+  "data": {
+   "field": "managed_switches",
+   "hint": "managed_switches accepts 0 to 16 distinct enrolled FortiSwitch serials. Use [] for local units on all selected targets."
+  },
+  "error": "ToolArgumentsError"
+ },
+ "105-history_capture": {
+  "data": {
+   "field": "managed_switches",
+   "hint": "managed_switches accepts 0 to 16 distinct enrolled FortiSwitch serials. Use [] for local units on all selected targets."
+  },
+  "error": "ToolArgumentsError"
+ },
+ "106-history_capture": {
+  "ok": {
+   "managed_switches": [
+    "SAAAAAAAAAAA"
+   ]
+  }
+ },
+ "107-history_changes": {
+  "ok": {
+   "since": "24h"
+  }
+ },
+ "108-history_changes": {
+  "data": {
+   "field": "since",
+   "hint": "Provide required fields only, plus documented optional fields"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "109-history_changes": {
+  "ok": {
+   "limit": 500,
+   "max_bytes": 1000,
+   "offset": 0,
+   "since": "2026-11-24T10:00:00Z",
+   "until": "2026-11-25T10:00:00Z"
+  }
+ },
+ "110-history_changes": {
+  "data": {
+   "field": "since",
+   "hint": "since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d (at most 90 days)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "111-history_changes": {
+  "data": {
+   "field": "since",
+   "hint": "since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d (at most 90 days)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "112-history_changes": {
+  "data": {
+   "field": "limit",
+   "hint": "Choose a whole number from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "113-history_changes": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "114-history_changes": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "115-history_changes": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "116-history_changes": {
+  "data": {
+   "field": "until",
+   "hint": "until is an RFC 3339 UTC time such as 2026-11-25T10:00:00Z; continue with as_of of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "117-history_changes": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with since=since_at, until=as_of and selection_sha256 of the first page (64 lower-case hexadecimal characters)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "118-history_changes": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with since=since_at, until=as_of and selection_sha256 of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "119-history_changes": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with since=since_at, until=as_of and selection_sha256 of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "120-history_changes": {
+  "ok": {
+   "offset": 10,
+   "selection_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "since": "2026-11-24T10:00:00Z",
+   "until": "2026-11-25T10:00:00Z"
+  }
+ },
+ "121-history_changes": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with since=since_at, until=as_of and selection_sha256 of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "122-topology": {
+  "ok": {
+   "max_age_seconds": 60,
+   "source": "snapshot"
+  }
+ },
+ "123-topology": {
+  "ok": {
+   "max_age_seconds": 7776000,
+   "source": "live"
+  }
+ },
+ "124-topology": {
+  "data": {
+   "field": "source",
+   "hint": "source is snapshot (stored snapshots, no device reads) or live"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "125-topology": {
+  "data": {
+   "field": "max_age_seconds",
+   "hint": "max_age_seconds is a whole number of seconds from 60 to 7776000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "126-topology": {
+  "data": {
+   "field": "max_age_seconds",
+   "hint": "max_age_seconds is a whole number of seconds from 60 to 7776000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "127-client_inventory": {
+  "ok": {}
+ },
+ "128-client_inventory": {
+  "ok": {
+   "limit": 500,
+   "mac": "00:00:5e:00:53:01",
+   "new_since": "24h",
+   "vlan_id": 10
+  }
+ },
+ "129-client_inventory": {
+  "data": {
+   "field": "vlan_id",
+   "hint": "vlan_id is one VLAN number from 1 to 4094 (an integer)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "130-client_inventory": {
+  "data": {
+   "field": "vlan_id",
+   "hint": "vlan_id is one VLAN number from 1 to 4094 (an integer)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "131-client_inventory": {
+  "data": {
+   "field": "vlan_id",
+   "hint": "vlan_id is one VLAN number from 1 to 4094 (an integer)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "132-client_inventory": {
+  "data": {
+   "field": "mac",
+   "hint": "mac is one MAC address literal, for example 00:00:5e:00:53:01 or 0000.5e00.5301"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "133-client_inventory": {
+  "data": {
+   "field": "limit",
+   "hint": "Choose a whole number from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "134-client_inventory": {
+  "data": {
+   "field": "new_since",
+   "hint": "new_since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "135-client_inventory": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with as_of and selection_sha256 of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "136-client_inventory": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with as_of and selection_sha256 of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "137-client_inventory": {
+  "ok": {
+   "as_of": "2026-11-25T10:00:00Z",
+   "offset": 5,
+   "selection_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+ },
+ "138-client_inventory": {
+  "data": {
+   "field": "as_of",
+   "hint": "as_of is an RFC 3339 UTC time such as 2026-11-25T10:00:00Z; copy as_of from the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "139-client_inventory": {
+  "data": {
+   "field": "selection_sha256",
+   "hint": "Continue with since=since_at, until=as_of and selection_sha256 of the first page (64 lower-case hexadecimal characters)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "140-config_backup": {
+  "ok": {
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "141-config_backup": {
+  "data": {
+   "field": "platform",
+   "hint": "Use a config_read platform of the target"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "142-config_backup": {
+  "data": {
+   "field": "platform",
+   "hint": "Use a config_read platform of the target"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "143-config_drift": {
+  "ok": {
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "144-config_drift": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "145-config_drift": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Give both base_snapshot and other_snapshot, or neither"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "146-config_drift": {
+  "data": {
+   "field": "other_snapshot",
+   "hint": "Give both base_snapshot and other_snapshot, or neither"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "147-config_drift": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "A stored backup ID cfg_ followed by 32 hex digits"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "148-config_drift": {
+  "data": {
+   "field": "other_snapshot",
+   "hint": "A stored backup ID cfg_ followed by 32 hex digits"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "149-config_drift": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "A continuation repeats both snapshot IDs of the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "150-config_drift": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "offset": 10,
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "151-config_drift": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "152-config_drift": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "153-config_drift": {
+  "data": {
+   "field": "limit",
+   "hint": "Choose a whole page size from 1 to 64"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "154-config_drift": {
+  "data": {
+   "field": "limit",
+   "hint": "Choose a whole page size from 1 to 64"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "155-config_drift": {
+  "ok": {
+   "limit": 1000,
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "156-config_read": {
+  "ok": {
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "157-config_read": {
+  "ok": {
+   "include_all": true,
+   "platform": "fortios",
+   "redaction": "full",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "158-config_read": {
+  "data": {
+   "field": "redaction",
+   "hint": "redaction minimal was removed; use redaction='full'"
+  },
+  "error": "RedactionProfileRemovedError"
+ },
+ "159-config_read": {
+  "data": {
+   "field": "redaction",
+   "hint": "Use full; FortiADC requires redaction full explicitly"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "160-config_read": {
+  "ok": {
+   "include_all": true,
+   "include_defaults": true,
+   "platform": "fortios",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "161-config_read": {
+  "data": {
+   "field": "include_defaults",
+   "hint": "include_defaults must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "162-config_read": {
+  "data": {
+   "field": "include_all",
+   "hint": "include_all must be true only for section all, false for a specific section"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "163-config_read": {
+  "data": {
+   "field": "include_all",
+   "hint": "include_all must be true only for section all, false for a specific section"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "164-config_read": {
+  "data": {
+   "field": "include_all",
+   "hint": "include_all must be true only for section all, false for a specific section"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "165-config_read": {
+  "ok": {
+   "include_all": true,
+   "platform": "fortinet",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "166-config_read": {
+  "data": {
+   "field": "redaction",
+   "hint": "Use full; FortiADC requires redaction full explicitly"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "167-config_read": {
+  "ok": {
+   "include_all": true,
+   "platform": "fortiadc",
+   "redaction": "full",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "168-config_read": {
+  "data": {
+   "field": "redaction",
+   "hint": "Use full; FortiADC requires redaction full explicitly"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "169-config_read": {
+  "ok": {
+   "include_all": true,
+   "include_defaults": true,
+   "platform": "fortiadc",
+   "redaction": "full",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "170-config_read": {
+  "data": {
+   "field": "section",
+   "hint": "Provide a documented configuration section; section all requires include_all true"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "171-config_read": {
+  "data": {
+   "field": "section",
+   "hint": "Provide a documented configuration section; section all requires include_all true"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "172-config_read": {
+  "ok": {
+   "include_all": false,
+   "platform": "fortios",
+   "section": "switch-controller managed-switch",
+   "target": "fg-1"
+  }
+ },
+ "173-config_read": {
+  "data": {
+   "field": "include_all",
+   "hint": "include_all must be true only for section all, false for a specific section"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "174-config_read": {
+  "ok": {
+   "contains": "vlan",
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "175-config_read": {
+  "data": {
+   "field": "contains",
+   "hint": "contains is 1 to 64 printable ASCII characters or null"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "176-config_read": {
+  "data": {
+   "field": "contains",
+   "hint": "contains is 1 to 64 printable ASCII characters or null"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "177-config_read": {
+  "data": {
+   "field": "contains",
+   "hint": "contains is 1 to 64 printable ASCII characters or null"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "178-config_read": {
+  "data": {
+   "field": "context",
+   "hint": "context is a whole number from 0 to 10 and requires contains when nonzero"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "179-config_read": {
+  "ok": {
+   "contains": "vlan",
+   "context": 3,
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "180-config_read": {
+  "data": {
+   "field": "context",
+   "hint": "context is a whole number from 0 to 10 and requires contains when nonzero"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "181-config_read": {
+  "data": {
+   "field": "context",
+   "hint": "context is a whole number from 0 to 10 and requires contains when nonzero"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "182-config_read": {
+  "ok": {
+   "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "snapshot_id": "cfg_0123456789abcdef0123456789abcdef",
+   "target": "fg-1"
+  }
+ },
+ "183-config_read": {
+  "data": {
+   "field": "snapshot_id",
+   "hint": "Configuration fingerprints require snapshot_id from the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "184-config_read": {
+  "ok": {
+   "filter_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "snapshot_id": "cfg_0123456789abcdef0123456789abcdef",
+   "target": "fg-1"
+  }
+ },
+ "185-config_read": {
+  "data": {
+   "field": "filter_sha256",
+   "hint": "Copy filter_sha256 from the first filtered page: 64 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "186-config_read": {
+  "ok": {
+   "include_all": true,
+   "offset": 100,
+   "platform": "fortios",
+   "section": "all",
+   "snapshot_id": "cfg_0123456789abcdef0123456789abcdef",
+   "target": "fg-1"
+  }
+ },
+ "187-config_read": {
+  "data": {
+   "field": "content_sha256",
+   "hint": "Copy content_sha256 of the first page: 64 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "188-config_read": {
+  "data": {
+   "field": "filter_sha256",
+   "hint": "Copy filter_sha256 from the first filtered page: 64 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "189-config_read": {
+  "ok": {
+   "contains": "vlan",
+   "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "filter_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "include_all": true,
+   "offset": 100,
+   "platform": "fortios",
+   "section": "all",
+   "snapshot_id": "cfg_0123456789abcdef0123456789abcdef",
+   "target": "fg-1"
+  }
+ },
+ "190-config_read": {
+  "data": {
+   "field": "snapshot_id",
+   "hint": "A continuation requires snapshot_id from the first page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "191-config_read": {
+  "data": {
+   "field": "snapshot_id",
+   "hint": "Copy snapshot_id from the first page (cfg_ and 32 lower-case hexadecimal characters)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "192-config_read": {
+  "data": {
+   "field": "limit",
+   "hint": "limit is a whole number from 1 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "193-config_read": {
+  "data": {
+   "field": "limit",
+   "hint": "limit is a whole number from 1 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "194-config_read": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "195-config_read": {
+  "data": {
+   "field": "approve_baseline",
+   "hint": "Approve an existing unfiltered snapshot with its content_sha256"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "196-config_read": {
+  "data": {
+   "field": "approve_baseline",
+   "hint": "approve_baseline is a boolean"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "197-config_read": {
+  "ok": {
+   "approve_baseline": true,
+   "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "snapshot_id": "cfg_0123456789abcdef0123456789abcdef",
+   "target": "fg-1"
+  }
+ },
+ "198-config_read": {
+  "data": {
+   "field": "approve_baseline",
+   "hint": "Approve an existing unfiltered snapshot with its content_sha256"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "199-config_read": {
+  "ok": {
+   "approve_baseline": false,
+   "include_all": true,
+   "platform": "fortios",
+   "section": "all",
+   "target": "fg-1"
+  }
+ },
+ "200-config_read": {
+  "data": {
+   "field": "arguments",
+   "hint": "Provide required fields only, plus documented optional fields"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "201-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "202-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortiadc",
+   "target": "fg-1"
+  }
+ },
+ "203-config_diff": {
+  "data": {
+   "field": "platform",
+   "hint": "config_read/config_diff supports fortios, fortinet and fortiadc"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "204-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "205-config_diff": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "206-config_diff": {
+  "data": {
+   "field": "other_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "207-config_diff": {
+  "data": {
+   "field": "other_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "208-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortios",
+   "secret_offset": 5,
+   "target": "fg-1"
+  }
+ },
+ "209-config_diff": {
+  "data": {
+   "field": "secret_offset",
+   "hint": "secret_offset is a whole number from 0 to 1073741824"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "210-config_diff": {
+  "data": {
+   "field": "secret_offset",
+   "hint": "secret_offset is a whole number from 0 to 1073741824"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "211-config_diff": {
+  "data": {
+   "field": "secret_offset",
+   "hint": "secret_offset is a whole number from 0 to 1073741824"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "212-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "offset": 5,
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "fortios",
+   "target": "fg-1"
+  }
+ },
+ "213-config_diff": {
+  "data": {
+   "field": "arguments",
+   "hint": "Provide required fields only, plus documented optional fields"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "214-config_diff": {
+  "data": {
+   "field": "arguments",
+   "hint": "Provide required fields only, plus documented optional fields"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "215-config_diff": {
+  "data": {
+   "field": "limit",
+   "hint": "limit is a whole number from 1 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "216-triage_flow": {
+  "ok": {
+   "dst": "192.0.2.2",
+   "port": 443,
+   "proto": "tcp",
+   "src": "192.0.2.1",
+   "target": "fg-1"
+  }
+ },
+ "217-triage_flow": {
+  "ok": {
+   "dst": "192.0.2.2",
+   "port": 443,
+   "proto": "tcp",
+   "source_port": 1024,
+   "src": "192.0.2.1",
+   "target": "fg-1"
+  }
+ },
+ "218-triage_flow": {
+  "data": {
+   "field": "src/dst/port/proto/source_port",
+   "hint": "Provide canonical IPv4 src/dst, port 1..65535, proto tcp, udp or icmp and, for tcp or udp, an optional source_port 1..65535 (omit it when unknown)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "219-triage_flow": {
+  "ok": {
+   "dst": "192.0.2.2",
+   "port": 443,
+   "proto": "icmp",
+   "src": "192.0.2.1",
+   "target": "fg-1"
+  }
+ },
+ "220-triage_flow": {
+  "data": {
+   "field": "src/dst/port/proto/source_port",
+   "hint": "Provide canonical IPv4 src/dst, port 1..65535, proto tcp, udp or icmp and, for tcp or udp, an optional source_port 1..65535 (omit it when unknown)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "221-triage_flow": {
+  "data": {
+   "field": "src/dst/port/proto/source_port",
+   "hint": "Provide canonical IPv4 src/dst, port 1..65535, proto tcp, udp or icmp and, for tcp or udp, an optional source_port 1..65535 (omit it when unknown)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "222-triage_flow": {
+  "data": {
+   "field": "src/dst/port/proto/source_port",
+   "hint": "Provide canonical IPv4 src/dst, port 1..65535, proto tcp, udp or icmp and, for tcp or udp, an optional source_port 1..65535 (omit it when unknown)"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "223-triage_flow": {
+  "ok": {
+   "dst": "2001:db8::1",
+   "port": 443,
+   "proto": "tcp",
+   "src": "192.0.2.1",
+   "target": "fg-1"
+  }
+ },
+ "224-triage_flow": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "225-triage_flow": {
+  "data": {
+   "field": "port",
+   "hint": "port is a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "226-triage_flow": {
+  "ok": {
+   "dst": "192.0.2.2",
+   "interface": "port1",
+   "port": 443,
+   "proto": "tcp",
+   "src": "192.0.2.1",
+   "target": "fg-1"
+  }
+ },
+ "227-triage_flow": {
+  "data": {
+   "field": "interface",
+   "hint": "interface is one interface name of 1 to 64 letters, digits and _.:/- characters; it selects one port of interface_errors (on Junos an enrolled interface) or filters port_vlan and ip_interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "228-triage_flow": {
+  "data": {
+   "field": "interface",
+   "hint": "interface is one interface name of 1 to 64 letters, digits and _.:/- characters; it selects one port of interface_errors (on Junos an enrolled interface) or filters port_vlan and ip_interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "229-triage_vpn": {
+  "ok": {
+   "target": "fg-1",
+   "tunnel": "vpn-1"
+  }
+ },
+ "230-triage_vpn": {
+  "data": {
+   "field": "tunnel",
+   "hint": "tunnel is 1 to 35 letters, digits or _.- and starts with a letter or digit"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "231-triage_vpn": {
+  "data": {
+   "field": "tunnel",
+   "hint": "tunnel is 1 to 35 letters, digits or _.- and starts with a letter or digit"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "232-triage_vpn": {
+  "ok": {
+   "target": "fg-1",
+   "tunnel": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+ },
+ "233-triage_vpn": {
+  "data": {
+   "field": "tunnel",
+   "hint": "tunnel is 1 to 35 letters, digits or _.- and starts with a letter or digit"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "234-wifi_clients": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "235-wifi_clients": {
+  "ok": {
+   "ap": "ap-1",
+   "limit": 500,
+   "mac": "00:00:5e:00:53:01",
+   "max_bytes": 1000,
+   "name": "laptop",
+   "offset": 0,
+   "ssid": "corp",
+   "target": "fg-1"
+  }
+ },
+ "236-wifi_clients": {
+  "data": {
+   "field": "mac",
+   "hint": "MAC must use lower-case aa:bb:cc:dd:ee:ff"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "237-wifi_clients": {
+  "data": {
+   "field": "mac",
+   "hint": "MAC must use lower-case aa:bb:cc:dd:ee:ff"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "238-wifi_clients": {
+  "data": {
+   "field": "ssid",
+   "hint": "SSID/AP/name must be 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "239-wifi_clients": {
+  "data": {
+   "field": "ssid",
+   "hint": "SSID/AP/name must be 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "240-wifi_clients": {
+  "data": {
+   "field": "ap",
+   "hint": "SSID/AP/name must be 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "241-wifi_clients": {
+  "data": {
+   "field": "name",
+   "hint": "SSID/AP/name must be 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "242-wifi_clients": {
+  "data": {
+   "field": "ssid",
+   "hint": "SSID/AP/name must be 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "243-wifi_clients": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "244-wifi_clients": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "245-wifi_clients": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "246-wifi_clients": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "247-wifi_clients": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "248-wifi_aps_live": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "249-wifi_aps_live": {
+  "ok": {
+   "limit": 10,
+   "summary": true,
+   "target": "fg-1"
+  }
+ },
+ "250-wifi_aps_live": {
+  "data": {
+   "field": "summary",
+   "hint": "summary must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "251-wifi_aps_live": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "252-wifi_aps_live": {
+  "data": {
+   "field": "offset",
+   "hint": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "253-fortiswitch_overview": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "254-firewall_policy_hits": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "255-firewall_policy_hits": {
+  "ok": {
+   "limit": 10,
+   "max_bytes": 2000,
+   "offset": 0,
+   "target": "fg-1",
+   "unused_only": true
+  }
+ },
+ "256-firewall_policy_hits": {
+  "data": {
+   "field": "unused_only",
+   "hint": "unused_only must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "257-firewall_policy_hits": {
+  "data": {
+   "field": "unused_only",
+   "hint": "unused_only must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "258-firewall_policy_hits": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "259-firewall_policy_hits": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 48000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "260-wifi_rogue": {
+  "ok": {
+   "target": "fg-1"
+  }
+ },
+ "261-wifi_rogue": {
+  "ok": {
+   "ap": "ap-1",
+   "full": true,
+   "limit": 10,
+   "mac": "00:00:5e:00:53:01",
+   "min_signal": -70,
+   "target": "fg-1"
+  }
+ },
+ "262-wifi_rogue": {
+  "data": {
+   "field": "ap/mac",
+   "hint": "AP must be 1..128 bytes of printable text; MAC must be lower-case aa:bb:cc:dd:ee:ff"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "263-wifi_rogue": {
+  "data": {
+   "field": "ap/mac",
+   "hint": "AP must be 1..128 bytes of printable text; MAC must be lower-case aa:bb:cc:dd:ee:ff"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "264-wifi_rogue": {
+  "data": {
+   "field": "full",
+   "hint": "full must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "265-wifi_rogue": {
+  "data": {
+   "field": "min_signal",
+   "hint": "limit: 1..500; min_signal: -150..0 dBm"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "266-wifi_rogue": {
+  "data": {
+   "field": "min_signal",
+   "hint": "limit: 1..500; min_signal: -150..0 dBm"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "267-wifi_rogue": {
+  "data": {
+   "field": "min_signal",
+   "hint": "limit: 1..500; min_signal: -150..0 dBm"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "268-wifi_rogue": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "269-wifi_rogue": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "270-wifi_rogue": {
+  "data": {
+   "field": "limit",
+   "hint": "limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "271-wifi_triage": {
+  "ok": {
+   "mac": "00:00:5e:00:53:01",
+   "target": "fg-1"
+  }
+ },
+ "272-wifi_triage": {
+  "ok": {
+   "ip": "192.0.2.5",
+   "target": "fg-1"
+  }
+ },
+ "273-wifi_triage": {
+  "ok": {
+   "history_limit": 10,
+   "history_offset": 5,
+   "name": "laptop",
+   "summary": true,
+   "target": "fg-1"
+  }
+ },
+ "274-wifi_triage": {
+  "data": {
+   "field": "mac/ip/name",
+   "hint": "Provide exactly one of mac/ip/name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "275-wifi_triage": {
+  "data": {
+   "field": "mac/ip/name",
+   "hint": "Provide exactly one of mac/ip/name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "276-wifi_triage": {
+  "data": {
+   "field": "mac",
+   "hint": "MAC must use lower-case aa:bb:cc:dd:ee:ff"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "277-wifi_triage": {
+  "data": {
+   "field": "ip",
+   "hint": "Provide one canonical IPv4 address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "278-wifi_triage": {
+  "data": {
+   "field": "ip",
+   "hint": "Provide one canonical IPv4 address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "279-wifi_triage": {
+  "data": {
+   "field": "name",
+   "hint": "name must be bounded printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "280-wifi_triage": {
+  "data": {
+   "field": "summary",
+   "hint": "summary must be true or false"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "281-wifi_triage": {
+  "data": {
+   "field": "history_limit",
+   "hint": "history_limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "282-wifi_triage": {
+  "data": {
+   "field": "history_limit",
+   "hint": "history_limit must be an integer from 1 to 500"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "283-wifi_triage": {
+  "data": {
+   "field": "history_offset",
+   "hint": "history_offset must be an integer from 0 to 8000000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "284-triage_slb": {
+  "ok": {
+   "target": "fg-1",
+   "virtual_server": "vs-1"
+  }
+ },
+ "285-triage_slb": {
+  "ok": {
+   "target": "fg-1",
+   "vdom": "root",
+   "virtual_server": "vs-1"
+  }
+ },
+ "286-triage_slb": {
+  "ok": {
+   "target": "fg-1",
+   "vdom": "v1",
+   "virtual_server": "vs-1"
+  }
+ },
+ "287-triage_slb": {
+  "data": {
+   "field": "virtual_server",
+   "hint": "virtual_server must be a documented enrolled FortiADC object name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "288-triage_slb": {
+  "data": {
+   "field": "virtual_server",
+   "hint": "virtual_server must be a documented enrolled FortiADC object name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "289-triage_slb": {
+  "data": {
+   "field": "virtual_server",
+   "hint": "virtual_server must be a documented enrolled FortiADC object name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "290-triage_slb": {
+  "data": {
+   "field": "vdom",
+   "hint": "vdom must be a documented enrolled FortiADC object name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "291-schema_read": {
+  "ok": {
+   "path": "firewall address",
+   "target": "fg-1"
+  }
+ },
+ "292-schema_read": {
+  "ok": {
+   "max_bytes": 1000,
+   "offset": 0,
+   "owners": [
+    "a",
+    "b"
+   ],
+   "path": "firewall address",
+   "target": "fg-1",
+   "vdom": "root",
+   "view": "get"
+  }
+ },
+ "293-schema_read": {
+  "data": {
+   "field": "path",
+   "hint": "path contains at most 32 schema words using letters, digits and _.+-; total length at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "294-schema_read": {
+  "data": {
+   "field": "path",
+   "hint": "path contains at most 32 schema words using letters, digits and _.+-; total length at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "295-schema_read": {
+  "data": {
+   "field": "path",
+   "hint": "path contains at most 32 schema words using letters, digits and _.+-; total length at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "296-schema_read": {
+  "data": {
+   "field": "path",
+   "hint": "path contains at most 32 schema words using letters, digits and _.+-; total length at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "297-schema_read": {
+  "data": {
+   "field": "path",
+   "hint": "path contains at most 32 schema words using letters, digits and _.+-; total length at most 128"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "298-schema_read": {
+  "data": {
+   "field": "view",
+   "hint": "view must be show or get"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "299-schema_read": {
+  "data": {
+   "field": "vdom",
+   "hint": "vdom is null or 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "300-schema_read": {
+  "data": {
+   "field": "vdom",
+   "hint": "vdom is null or 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "301-schema_read": {
+  "data": {
+   "field": "vdom",
+   "hint": "vdom is null or 1..128 bytes of printable text"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "302-schema_read": {
+  "data": {
+   "field": "owners",
+   "hint": "owners is null or a list of at most 64 nonempty printable names of at most 128 bytes each"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "303-schema_read": {
+  "data": {
+   "field": "owners",
+   "hint": "owners is null or a list of at most 64 nonempty printable names of at most 128 bytes each"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "304-schema_read": {
+  "data": {
+   "field": "owners",
+   "hint": "owners is null or a list of at most 64 nonempty printable names of at most 128 bytes each"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "305-schema_read": {
+  "data": {
+   "field": "owners",
+   "hint": "owners is null or a list of at most 64 nonempty printable names of at most 128 bytes each"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "306-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "307-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1",
+   "vdom": "VD1"
+  }
+ },
+ "308-fortios_diagnostics": {
+  "data": {
+   "field": "vdom",
+   "hint": "vdom is null or 1..31 letters, digits or _.- starting with a letter or digit"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "309-fortios_diagnostics": {
+  "data": {
+   "field": "vdom",
+   "hint": "vdom is null or 1..31 letters, digits or _.- starting with a letter or digit"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "310-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "Use a diagnostic recipe listed in the tool schema"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "311-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "Use a diagnostic recipe listed in the tool schema"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "312-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one IPv4 or IPv6 address literal or an enrolled DNS name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "313-fortios_diagnostics": {
+  "ok": {
+   "address": "2001:db8::1",
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "314-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one IPv4 or IPv6 address literal or an enrolled DNS name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "315-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one IPv4 or IPv6 address literal or an enrolled DNS name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "316-fortios_diagnostics": {
+  "ok": {
+   "address": "example.test",
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "317-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one IPv4 or IPv6 address literal or an enrolled DNS name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "318-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one IPv4 or IPv6 address literal or an enrolled DNS name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "319-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "Provide an allowed FortiOS interface; ADC-only recipes require an empty interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "320-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "Provide an allowed FortiOS interface; ADC-only recipes require an empty interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "321-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "Provide an allowed FortiOS interface; ADC-only recipes require an empty interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "322-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "Provide an allowed FortiOS interface; ADC-only recipes require an empty interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "323-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "count": 3,
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "324-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "count": 8,
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "325-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 8 for recipe ping"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "326-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 8 for recipe ping"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "327-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1",
+   "timeout": 10
+  }
+ },
+ "328-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 10 for recipe ping"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "329-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 10 for recipe ping"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "330-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "interface": "port2",
+   "max_bytes": 16000,
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "331-fortios_diagnostics": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 16000 for recipe ping"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "332-fortios_diagnostics": {
+  "data": {
+   "field": "max_bytes",
+   "hint": "max_bytes is a whole number from 1000 to 16000 for recipe ping"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "333-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "interface": "port2",
+   "recipe": "ping",
+   "source_address": "192.0.2.184",
+   "target": "fg-1"
+  }
+ },
+ "334-fortios_diagnostics": {
+  "data": {
+   "field": "source_address",
+   "hint": "source_address of ping or traceroute is one IPv4 address literal and needs an IPv4 or DNS name target"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "335-fortios_diagnostics": {
+  "data": {
+   "field": "source_address",
+   "hint": "source_address of ping or traceroute is one IPv4 address literal and needs an IPv4 or DNS name target"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "336-fortios_diagnostics": {
+  "data": {
+   "field": "source_address",
+   "hint": "source_address of ping or traceroute is one IPv4 address literal and needs an IPv4 or DNS name target"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "337-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "interface": "port2",
+   "recipe": "ping",
+   "since": "2026-01-01 00:00:00",
+   "target": "fg-1"
+  }
+ },
+ "338-fortios_diagnostics": {
+  "data": {
+   "field": "since/until",
+   "hint": "Timestamps must use YYYY-MM-DD HH:MM:SS"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "339-fortios_diagnostics": {
+  "data": {
+   "field": "source_address/source_port/destination_port/protocol",
+   "hint": "Provide all four tuple fields only for sessions, sniffer or flow"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "340-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "log_category, log_subtype and log_action apply to the logs recipe only"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "341-fortios_diagnostics": {
+  "data": {
+   "field": "health_check",
+   "hint": "health_check is required only for health_check_verify"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "342-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.183",
+   "count": 3,
+   "interface": "port2",
+   "recipe": "traceroute",
+   "target": "fg-1",
+   "timeout": 60
+  }
+ },
+ "343-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 3 for recipe traceroute"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "344-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 60 for recipe traceroute"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "345-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "Provide an allowed FortiOS interface; ADC-only recipes require an empty interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "346-fortios_diagnostics": {
+  "ok": {
+   "address": "host.example.test",
+   "interface": "",
+   "recipe": "nslookup",
+   "target": "fg-1"
+  }
+ },
+ "347-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one enrolled diagnostic DNS name or HTTP endpoint for this recipe"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "348-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "health_check": "hc-1",
+   "interface": "",
+   "recipe": "health_check_verify",
+   "target": "fg-1"
+  }
+ },
+ "349-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "count": 5,
+   "health_check": "hc-1",
+   "interface": "",
+   "recipe": "health_check_verify",
+   "target": "fg-1",
+   "timeout": 60
+  }
+ },
+ "350-fortios_diagnostics": {
+  "data": {
+   "field": "health_check",
+   "hint": "health_check is required only for health_check_verify"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "351-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "interface": "",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "352-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "count": 3,
+   "interface": "",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "353-fortios_diagnostics": {
+  "data": {
+   "field": "recipe/interface",
+   "hint": "An empty interface selects FortiADC and supports ping, traceroute, nslookup, http_probe or health_check_verify"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "354-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "These filters apply only to FortiOS logs, sessions and sniffer recipes"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "355-fortios_diagnostics": {
+  "data": {
+   "field": "health_check",
+   "hint": "health_check is required only for health_check_verify"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "356-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.0/24",
+   "interface": "port2",
+   "recipe": "sessions",
+   "target": "fg-1"
+  }
+ },
+ "357-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.0/24",
+   "destination_port": 443,
+   "interface": "port2",
+   "protocol": 6,
+   "recipe": "sessions",
+   "source_address": "192.0.2.5",
+   "source_port": 1000,
+   "target": "fg-1"
+  }
+ },
+ "358-fortios_diagnostics": {
+  "data": {
+   "field": "source_port/destination_port/protocol",
+   "hint": "Ports are whole numbers 0..65535; protocol is 6 or 17"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "359-fortios_diagnostics": {
+  "data": {
+   "field": "source_address/source_port/destination_port/protocol",
+   "hint": "Provide all four tuple fields only for sessions, sniffer or flow"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "360-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "recipe": "sessions",
+   "source_address": "192.0.2.5",
+   "target": "fg-1"
+  }
+ },
+ "361-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "destination_port": 443,
+   "interface": "port2",
+   "recipe": "sessions",
+   "source_address": "192.0.2.5",
+   "target": "fg-1"
+  }
+ },
+ "362-fortios_diagnostics": {
+  "data": {
+   "field": "destination_port",
+   "hint": "destination_port is a whole number 1..65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "363-fortios_diagnostics": {
+  "data": {
+   "field": "source_address",
+   "hint": "source_address must be a valid recipe address literal"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "364-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one address literal or an allowed recipe filter"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "365-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one address literal or an allowed recipe filter"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "366-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "policy_id is a firewall policy number 1-4294967294 and applies to the sessions recipe and to the logs recipe with log_category traffic only"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "367-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.0/24",
+   "destination_port": 443,
+   "interface": "port2",
+   "protocol": 17,
+   "recipe": "flow",
+   "source_address": "192.0.2.5",
+   "source_port": 1000,
+   "target": "fg-1"
+  }
+ },
+ "368-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.5",
+   "interface": "port2",
+   "recipe": "sniffer",
+   "target": "fg-1"
+  }
+ },
+ "369-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.5",
+   "interface": "port2",
+   "recipe": "sniffer",
+   "sniffer_filter": "host",
+   "target": "fg-1"
+  }
+ },
+ "370-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.5",
+   "interface": "port2",
+   "recipe": "sniffer",
+   "sniffer_filter": "icmp",
+   "target": "fg-1"
+  }
+ },
+ "371-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "recipe": "sniffer",
+   "sniffer_filter": "arp",
+   "target": "fg-1"
+  }
+ },
+ "372-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "any",
+   "recipe": "sniffer",
+   "sniffer_filter": "arp",
+   "target": "fg-1"
+  }
+ },
+ "373-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "destination_port": 443,
+   "interface": "port2",
+   "recipe": "sniffer",
+   "sniffer_filter": "port",
+   "target": "fg-1"
+  }
+ },
+ "374-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "destination_port": 443,
+   "interface": "port2",
+   "protocol": 6,
+   "recipe": "sniffer",
+   "sniffer_filter": "port",
+   "target": "fg-1"
+  }
+ },
+ "375-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "The sniffer on the interface any needs an enrolled host address, except for arp"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "376-fortios_diagnostics": {
+  "data": {
+   "field": "destination_port/protocol",
+   "hint": "The sniffer port filter needs destination_port 1..65535; protocol is null, 6 or 17"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "377-fortios_diagnostics": {
+  "data": {
+   "field": "destination_port/protocol",
+   "hint": "The sniffer port filter needs destination_port 1..65535; protocol is null, 6 or 17"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "378-fortios_diagnostics": {
+  "data": {
+   "field": "source_address/source_port",
+   "hint": "A host, port or ARP sniffer filter takes no source address or source port"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "379-fortios_diagnostics": {
+  "data": {
+   "field": "destination_port/protocol",
+   "hint": "destination_port and protocol apply to the sniffer port filter only"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "380-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.5",
+   "interface": "any",
+   "recipe": "sniffer",
+   "target": "fg-1"
+  }
+ },
+ "381-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "sniffer_filter is icmp, host, port or arp and applies to the sniffer recipe only"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "382-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "log_category": "traffic",
+   "recipe": "logs",
+   "target": "fg-1"
+  }
+ },
+ "383-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "log_action": "deny",
+   "log_category": "traffic",
+   "recipe": "logs",
+   "since": "2026-01-01 00:00:00",
+   "target": "fg-1",
+   "until": "2026-01-02 00:00:00"
+  }
+ },
+ "384-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "log_action": "deny",
+   "log_category": "traffic",
+   "recipe": "logs",
+   "since": "2026-02-30 00:00:00",
+   "target": "fg-1"
+  }
+ },
+ "385-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "log_category": "event",
+   "log_subtype": "vpn",
+   "recipe": "logs",
+   "target": "fg-1"
+  }
+ },
+ "386-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "log_subtype is system, vpn, ha, router, user or sdwan and needs log_category event"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "387-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "log_category is one of traffic, event, utm-virus, utm-webfilter, utm-ips"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "388-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "log_subtype is system, vpn, ha, router, user or sdwan and needs log_category event"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "389-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "port2",
+   "log_category": "traffic",
+   "policy_id": 5,
+   "recipe": "logs",
+   "target": "fg-1"
+  }
+ },
+ "390-fortios_diagnostics": {
+  "data": {
+   "field": "log_category/log_subtype/log_action/policy_id/sniffer_filter",
+   "hint": "log_category, log_subtype and log_action apply to the logs recipe only"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "391-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "count": 3,
+   "destination_port": 5201,
+   "interface": "port2",
+   "max_bytes": 2000,
+   "recipe": "speedtest",
+   "source_address": "192.0.2.8",
+   "target": "fg-1",
+   "timeout": 5
+  }
+ },
+ "392-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "destination_port": 5201,
+   "interface": "port2",
+   "recipe": "speedtest",
+   "source_address": "192.0.2.8",
+   "target": "fg-1"
+  }
+ },
+ "393-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/destination_port/count/timeout/max_bytes",
+   "hint": "speedtest requires distinct non-loopback IPv4 addresses and one concrete interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "394-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/destination_port/count/timeout/max_bytes",
+   "hint": "speedtest requires distinct non-loopback IPv4 addresses and one concrete interface"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "395-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "speedtest accepts a source address and destination port"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "396-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/destination_port/count/timeout/max_bytes",
+   "hint": "speedtest requires count 3, timeout from 5 to 10 seconds, and max_bytes from 1000 to 16000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "397-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/destination_port/count/timeout/max_bytes",
+   "hint": "destination_port is a whole number 1-65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "398-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/destination_port/count/timeout/max_bytes",
+   "hint": "speedtest requires a local IPv4 source address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "399-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/destination_port/count/timeout/max_bytes",
+   "hint": "speedtest requires count 3, timeout from 5 to 10 seconds, and max_bytes from 1000 to 16000"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "400-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "interface": "",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "401-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "interface": "",
+   "recipe": "traceroute",
+   "target": "fg-1"
+  }
+ },
+ "402-fortios_diagnostics": {
+  "ok": {
+   "address": "host.example.test",
+   "interface": "",
+   "recipe": "nslookup",
+   "target": "fg-1"
+  }
+ },
+ "403-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one enrolled diagnostic DNS name or HTTP endpoint for this recipe"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "404-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "recipe": "session_list",
+   "target": "fg-1"
+  }
+ },
+ "405-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "recipe": "session_list",
+   "source_address": "192.0.2.0/24",
+   "target": "fg-1"
+  }
+ },
+ "406-fortios_diagnostics": {
+  "data": {
+   "field": "source_address",
+   "hint": "source_address is one client IPv4 address or a canonical IPv4 prefix /16../32"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "407-fortios_diagnostics": {
+  "data": {
+   "field": "source_address",
+   "hint": "source_address is one client IPv4 address or a canonical IPv4 prefix /16../32"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "408-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "count": 50,
+   "interface": "",
+   "max_bytes": 16384,
+   "recipe": "session_list",
+   "target": "fg-1"
+  }
+ },
+ "409-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 50 for recipe session_list"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "410-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 10 for recipe session_list"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "411-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/vdom/since/until",
+   "hint": "session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "412-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/vdom/since/until",
+   "hint": "session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "413-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/vdom/since/until",
+   "hint": "session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "414-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/vdom/since/until",
+   "hint": "session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "415-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/vdom/since/until",
+   "hint": "session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "416-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "recipe": "persistence_list",
+   "target": "fg-1"
+  }
+ },
+ "417-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/vdom/since/until",
+   "hint": "session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "418-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "count": 3,
+   "interface": "",
+   "recipe": "disk_usage",
+   "target": "fg-1"
+  }
+ },
+ "419-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is 3 for recipe disk_usage"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "420-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC monitoring reads require empty address/interface and no filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "421-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC monitoring reads require empty address/interface and no filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "422-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "max_bytes": 16384,
+   "recipe": "disk_usage",
+   "target": "fg-1",
+   "timeout": 10
+  }
+ },
+ "423-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "ntp_status",
+   "target": "fg-1",
+   "timeout": 60
+  }
+ },
+ "424-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 60 for recipe ntp_status"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "425-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 10 for recipe disk_usage"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "426-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "admin_sessions",
+   "target": "fg-1"
+  }
+ },
+ "427-fortios_diagnostics": {
+  "data": {
+   "field": "start_line",
+   "hint": "start_line applies only to the FortiADC log recipes"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "428-fortios_diagnostics": {
+  "data": {
+   "field": "start_line",
+   "hint": "start_line applies only to the FortiADC log recipes"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "429-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "count": 5,
+   "interface": "port1",
+   "recipe": "packet_capture",
+   "target": "fg-1",
+   "timeout": 10
+  }
+ },
+ "430-fortios_diagnostics": {
+  "ok": {
+   "address": "192.0.2.9",
+   "destination_port": 443,
+   "interface": "port1",
+   "recipe": "packet_capture",
+   "source_address": "192.0.2.8",
+   "target": "fg-1"
+  }
+ },
+ "431-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 50 for recipe packet_capture"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "432-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 30 for recipe packet_capture"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "433-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "packet_capture requires one FortiADC interface name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "434-fortios_diagnostics": {
+  "data": {
+   "field": "interface",
+   "hint": "packet_capture requires one FortiADC interface name"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "435-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "packet_capture takes no VDOM, timestamps, health check, source port or protocol"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "436-fortios_diagnostics": {
+  "data": {
+   "field": "address/source_address/destination_port",
+   "hint": "packet_capture address must be one canonical unicast IPv4 address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "437-fortios_diagnostics": {
+  "data": {
+   "field": "address/source_address/destination_port",
+   "hint": "packet_capture source_address must differ from address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "438-fortios_diagnostics": {
+  "data": {
+   "field": "address/source_address/destination_port",
+   "hint": "packet_capture destination_port must be a whole number from 1 to 65535"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "439-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "system_event_logs",
+   "target": "fg-1"
+  }
+ },
+ "440-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "system_event_logs does not take a client source_address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "441-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "count": 20,
+   "interface": "",
+   "max_bytes": 16384,
+   "recipe": "system_event_logs",
+   "start_line": 20,
+   "target": "fg-1",
+   "timeout": 20
+  }
+ },
+ "442-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "system_event_logs",
+   "since": "2026-01-01 00:00:00",
+   "target": "fg-1",
+   "until": "2026-01-02 00:00:00"
+  }
+ },
+ "443-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "a log time window requires valid YYYY-MM-DD HH:MM:SS timestamps"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "444-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "system_event_logs",
+   "start_line": 0,
+   "target": "fg-1"
+  }
+ },
+ "445-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 20 for recipe system_event_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "446-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 20 for recipe system_event_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "447-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "448-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "449-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "system_event_logs requires an empty interface and accepts a virtual server only for WAF/traffic"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "450-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "waf_attack_logs",
+   "target": "fg-1"
+  }
+ },
+ "451-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "recipe": "waf_attack_logs",
+   "source_address": "192.0.2.5",
+   "target": "fg-1"
+  }
+ },
+ "452-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "count": 20,
+   "interface": "",
+   "max_bytes": 16384,
+   "recipe": "waf_attack_logs",
+   "start_line": 20,
+   "target": "fg-1",
+   "timeout": 20
+  }
+ },
+ "453-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "waf_attack_logs",
+   "since": "2026-01-01 00:00:00",
+   "target": "fg-1",
+   "until": "2026-01-02 00:00:00"
+  }
+ },
+ "454-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "a log time window requires valid YYYY-MM-DD HH:MM:SS timestamps"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "455-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "waf_attack_logs",
+   "start_line": 0,
+   "target": "fg-1"
+  }
+ },
+ "456-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 20 for recipe waf_attack_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "457-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 20 for recipe waf_attack_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "458-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "459-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "460-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "waf_attack_logs requires an empty interface and accepts a virtual server only for WAF/traffic"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "461-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "slb_http_traffic_logs requires an enrolled virtual server"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "462-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "recipe": "slb_http_traffic_logs",
+   "source_address": "192.0.2.5",
+   "target": "fg-1"
+  }
+ },
+ "463-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "slb_http_traffic_logs requires an enrolled virtual server"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "464-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "slb_http_traffic_logs requires an enrolled virtual server"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "465-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "slb_http_traffic_logs requires an enrolled virtual server"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "466-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "slb_http_traffic_logs requires an enrolled virtual server"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "467-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 20 for recipe slb_http_traffic_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "468-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 20 for recipe slb_http_traffic_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "469-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "470-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "471-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "slb_http_traffic_logs requires an empty interface and accepts a virtual server only for WAF/traffic"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "472-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "admin_event_logs",
+   "target": "fg-1"
+  }
+ },
+ "473-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "admin_event_logs does not take a client source_address"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "474-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "count": 20,
+   "interface": "",
+   "max_bytes": 16384,
+   "recipe": "admin_event_logs",
+   "start_line": 20,
+   "target": "fg-1",
+   "timeout": 20
+  }
+ },
+ "475-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "admin_event_logs",
+   "since": "2026-01-01 00:00:00",
+   "target": "fg-1",
+   "until": "2026-01-02 00:00:00"
+  }
+ },
+ "476-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "a log time window requires valid YYYY-MM-DD HH:MM:SS timestamps"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "477-fortios_diagnostics": {
+  "ok": {
+   "address": "",
+   "interface": "",
+   "recipe": "admin_event_logs",
+   "start_line": 0,
+   "target": "fg-1"
+  }
+ },
+ "478-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is a whole number from 1 to 20 for recipe admin_event_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "479-fortios_diagnostics": {
+  "data": {
+   "field": "timeout",
+   "hint": "timeout is a whole number from 1 to 20 for recipe admin_event_logs"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "480-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "481-fortios_diagnostics": {
+  "data": {
+   "field": "recipe",
+   "hint": "FortiADC logs do not accept VDOM, health checks or port/protocol filters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "482-fortios_diagnostics": {
+  "data": {
+   "field": "address/interface/source_address/since/until/start_line",
+   "hint": "admin_event_logs requires an empty interface and accepts a virtual server only for WAF/traffic"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "483-fortios_diagnostics": {
+  "ok": {
+   "address": "http://192.0.2.10/health",
+   "interface": "",
+   "recipe": "http_probe",
+   "target": "fg-1"
+  }
+ },
+ "484-fortios_diagnostics": {
+  "ok": {
+   "address": "http://192.0.2.10:8080/",
+   "interface": "",
+   "recipe": "http_probe",
+   "target": "fg-1"
+  }
+ },
+ "485-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one enrolled diagnostic DNS name or HTTP endpoint for this recipe"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "486-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is 3 for recipe http_probe"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "487-fortios_diagnostics": {
+  "data": {
+   "field": "count",
+   "hint": "count is 3 for recipe nslookup"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "488-fortios_diagnostics": {
+  "data": {
+   "field": "address",
+   "hint": "Provide one enrolled diagnostic DNS name or HTTP endpoint for this recipe"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "489-fortios_diagnostics": {
+  "ok": {
+   "address": "host.example.test",
+   "interface": "port2",
+   "recipe": "ping",
+   "target": "fg-1"
+  }
+ },
+ "490-fortios_diagnostics": {
+  "ok": {
+   "address": "host.example.test",
+   "interface": "port2",
+   "recipe": "ping",
+   "source_address": "192.0.2.8",
+   "target": "fg-1"
+  }
+ },
+ "491-fortios_diagnostics": {
+  "ok": {
+   "address": "host.example.test",
+   "interface": "port2",
+   "recipe": "traceroute",
+   "source_address": "192.0.2.8",
+   "target": "fg-1"
+  }
+ },
+ "492-config_diff": {
+  "ok": {
+   "base_snapshot": "startup",
+   "other_snapshot": "running",
+   "platform": "arista_eos",
+   "target": "fg-1"
+  }
+ },
+ "493-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "494-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "495-config_diff": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "496-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "arista_eos",
+   "target": "fg-1"
+  }
+ },
+ "497-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "arista_eos",
+   "target": "fg-1"
+  }
+ },
+ "498-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "offset": 5,
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "arista_eos",
+   "target": "fg-1"
+  }
+ },
+ "499-config_diff": {
+  "ok": {
+   "base_snapshot": "startup",
+   "other_snapshot": "running",
+   "platform": "cisco_ios",
+   "target": "fg-1"
+  }
+ },
+ "500-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "501-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "502-config_diff": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "503-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_ios",
+   "target": "fg-1"
+  }
+ },
+ "504-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_ios",
+   "target": "fg-1"
+  }
+ },
+ "505-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "offset": 5,
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_ios",
+   "target": "fg-1"
+  }
+ },
+ "506-config_diff": {
+  "ok": {
+   "base_snapshot": "startup",
+   "other_snapshot": "running",
+   "platform": "cisco_xe",
+   "target": "fg-1"
+  }
+ },
+ "507-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "508-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "509-config_diff": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "510-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_xe",
+   "target": "fg-1"
+  }
+ },
+ "511-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_xe",
+   "target": "fg-1"
+  }
+ },
+ "512-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "offset": 5,
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_xe",
+   "target": "fg-1"
+  }
+ },
+ "513-config_diff": {
+  "ok": {
+   "base_snapshot": "startup",
+   "other_snapshot": "running",
+   "platform": "cisco_nxos",
+   "target": "fg-1"
+  }
+ },
+ "514-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "515-config_diff": {
+  "data": {
+   "field": "offset",
+   "hint": "Start at offset 0 and use the returned snapshot IDs for later pages"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "516-config_diff": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "517-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_nxos",
+   "target": "fg-1"
+  }
+ },
+ "518-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_nxos",
+   "target": "fg-1"
+  }
+ },
+ "519-config_diff": {
+  "ok": {
+   "base_snapshot": "baseline",
+   "offset": 5,
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "cisco_nxos",
+   "target": "fg-1"
+  }
+ },
+ "520-config_diff": {
+  "data": {
+   "field": "base_snapshot",
+   "hint": "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters"
+  },
+  "error": "ToolArgumentsError"
+ },
+ "521-config_diff": {
+  "ok": {
+   "base_snapshot": "cfg_0123456789abcdef0123456789abcdef",
+   "other_snapshot": "cfg_fedcba9876543210fedcba9876543210",
+   "platform": "juniper_junos",
+   "target": "fg-1"
+  }
+ }
+}

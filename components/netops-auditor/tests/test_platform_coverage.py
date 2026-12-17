@@ -62,3 +62,54 @@ def test_marker_and_verified_prefix_for_new_platforms():
     assert coverage([{"rule_id": "unspecified.snapshot.incomplete"}])["complete"]
     assert engine.run_platform(version("arista-eos") + ":" + "c" * 64) == "arista-eos"
     assert engine.run_platform("fortios:1:not-a-digest") is None
+
+
+@pytest.mark.parametrize("alias,version", [
+    ("cisco_ios", "15.9"), ("cisco_xe", "17.18"),
+    ("juniper_junos", "26.2R1.7"), ("juniper_junos_els", "26.2R1.7"),
+])
+def test_shared_catalog_keeps_the_verified_snapshot_identity(alias, version):
+    from netops_core import platforms as core
+    from netops_auditor import platforms
+    from test_multiplatform_collect import Transport, _primary, payload
+
+    sample = "juniper_junos_els" if alias == "juniper_junos" else alias
+    transport = Transport(_primary(alias), payload(sample))
+    snapshot, events = transport.collect(alias)
+    assert snapshot.metadata.complete
+    assert snapshot.platform == core.MANIFEST[alias].auditor
+    assert snapshot.metadata.identity == core.device_identity(alias, version)
+    assert len(transport.commands) == len(events)
+    assert platforms.AuditContext(snapshot=snapshot.metadata, live=True).identity == snapshot.metadata.identity
+
+
+def test_file_does_not_inherit_the_last_live_model(tmp_path):
+    from netops_core import firmware_warnings
+    from netops_auditor import collect, platforms
+
+    path = tmp_path / "input.txt"
+    path.write_text("version 15.9\n!\nend\n")
+    with firmware_warnings.firmware_result():
+        firmware_warnings.observe("switch", "cisco_xe", "17.18.2", "test-model")
+        snapshot, event = collect.collect_file("switch", "cisco-ios", str(path), "reader")
+        assert snapshot.channel == collect.CHANNEL_FILE and snapshot.metadata is None
+        assert platforms.AuditContext(snapshot=snapshot.metadata, live=False).identity is None
+
+
+def test_only_the_reviewed_inventory_spellings_reach_each_audit_catalog():
+    from netops_core import platforms as core
+    from netops_auditor import platforms
+
+    expected = (
+        ("arista-eos", ("arista_eos",)), ("cisco-ios", ("cisco_ios", "cisco_xe")),
+        ("cisco-nxos", ("cisco_nxos",)), ("exos", ()), ("fabric-engine", ("fabric_engine", "voss")),
+        ("fortiadc", ()), ("fortios", ()), ("fortiswitch", ()),
+        ("juniper-junos", ("juniper_junos", "juniper_junos_els")), ("linux", ()),
+        ("ruckus", ("ruckus_unleashed", "ruckus_zoneflex")),
+    )
+    assert tuple(core.AUDITOR_CATALOGS.items()) == expected
+    assert tuple((name, item.aliases) for name, item in platforms.PLATFORMS.items()) == expected
+    for alias in ("voss", "ruckus_unleashed", "ruckus_zoneflex", "fortiswitch"):
+        assert platforms.catalog_key(alias) == core.MANIFEST[core.normalize(alias)].auditor
+    for alias in ("fortinet", "extreme_exos", "vsp", "iosxe", "Ruckus"):
+        assert platforms.catalog_key(alias) is None

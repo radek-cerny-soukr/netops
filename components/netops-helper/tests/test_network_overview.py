@@ -17,6 +17,7 @@ import pytest
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
+from netops_core.read import overview as core_overview
 from netops_helper import audit, engine, proxy, server, wifi_rest
 from netops_helper.overview import model, runner
 from conftest import FORTIOS_STATUS, HOST_KEY_BLOB, HOST_KEY_PIN
@@ -96,6 +97,19 @@ def setup(tmp_path, monkeypatch):
 
     return SimpleNamespace(configure=configure, calls=calls, call=lambda args: asyncio.run(call(args)), async_call=call,
                            handlers=handlers, bridge=bridge, audit=audit_path)
+
+
+@pytest.mark.parametrize("reason", ["policy_scope", "auth_failed"])
+def test_overview_stops_before_transport_on_invalid_target_access(setup, reason):
+    setup.configure(device("dns", 20, host="switch.example"))
+    if reason == "policy_scope":
+        _write(proxy.EGRESS_POLICY, dict(_egress_policy(), dns_resolvers=[]))
+    else:
+        proxy.VAULT.unlink()
+    result = setup.call({"targets": ["dns"]})["structuredContent"]
+    row, = result["devices"]
+    assert row["missing"][0]["reason"] == reason
+    assert not setup.calls
 
 
 def test_selection_pagination_and_bounded_operational_facts(setup):
@@ -470,7 +484,8 @@ def test_fortinet_retains_one_session_and_redacts_rest_document_before_assembly(
                 "results": [{"nested": {"uptime": 72, "remark": "sample-" + OTHER_SECRET}}]}
 
     monkeypatch.setattr(engine.core_session, "fortinet_session", terminal)
-    monkeypatch.setattr(wifi_rest, "get", monitor)
+    from support.wifi_plugin import plugin as ft_rest
+    monkeypatch.setattr(ft_rest, "get", monitor)
     result = setup.call({})["structuredContent"]["devices"][0]
     assert result["status"] == ("complete" if available else "partial"), result
     assert events == ["connect", "get system status", *(["GET"] if available else ()),
@@ -500,7 +515,9 @@ def test_expired_queue_does_not_attempt_to_connect(setup, monkeypatch):
     setup.configure(*(device(f"unit-{number}", number) for number in range(10, 15)))
     started, lock, occupied, release = set(), Lock(), Event(), Event()
     offset = [0.0]
-    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0]))
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + offset[0])
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(core_overview, "time", clock)  # the Budget of the Core reads the clock of its module
 
     def block(host):
         def read(command, timeout):
@@ -543,8 +560,9 @@ def test_expired_queue_does_not_attempt_to_connect(setup, monkeypatch):
     lambda facts: facts.findings.append({"code": "x", "severity": {"bad": 1}, "field": "cpu"}),
     lambda facts: facts.fields.update(managed=[{"status": "complete"}, 3]),
     lambda facts: setattr(facts, "incomplete_reads", ("unknown-read",)),
+    lambda facts: facts.missing.append({"field": "cpu", "reason": "unparsed", "detail": "free text"}),
 ], ids=["object", "nan", "set", "missing-field", "missing-reason", "finding-field", "finding-severity",
-        "managed", "incomplete-read"])
+        "managed", "incomplete-read", "missing-free-key"])
 def test_invalid_adapter_output_stays_in_its_own_row(setup, monkeypatch, damage):
     setup.configure(device("broken", 11), device("good", 12))
 
@@ -571,6 +589,35 @@ def test_invalid_adapter_output_stays_in_its_own_row(setup, monkeypatch, damage)
     assert good["status"] == "complete" and good["version"]
     assert result["status"] == "partial" and result["summary"]["partial"] == 1
     assert json.loads(answer["content"][0]["text"]) == result
+
+
+@pytest.mark.parametrize("entry", [
+    {"field": "cpu", "reason": "unparsed", "detail": SECRET},
+    {"field": "cpu", "reason": "unparsed", "detail": {"note": ["x", SECRET]}},
+    {"field": "cpu", "reason": "rate_limited", "retry_after_seconds": SECRET},
+    {"field": "cpu", "reason": "rate_limited", "retry_after_seconds": [SECRET]},
+    {"field": "cpu", "reason": "output_limit", "omitted_count": SECRET},
+    {"field": "cpu", "reason": "output_limit", "omitted_count": {"note": SECRET}},
+    {"field": "cpu", "reason": "output_limit", "omitted_count": True},
+], ids=["value", "nested-value", "retry-value", "retry-list", "omitted-value", "omitted-dict", "omitted-bool"])
+def test_free_value_of_an_adapter_missing_entry_never_reaches_the_page(setup, monkeypatch, entry):
+    """An enrolled secret in a free field of an adapter's `missing` entry is not carried to the output."""
+    setup.configure(device("leaky", 11))
+
+    def leaky(scope, reads):
+        facts = overview_fake_linux.assemble(scope, reads)
+        facts.missing.append(dict(entry))
+        return facts
+
+    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
+                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=leaky))
+    answer = setup.call({})
+    assert not answer["isError"], answer
+    assert SECRET not in json.dumps(answer)
+    row = answer["structuredContent"]["devices"][0]
+    assert model.missing("device", "unparsed") in row["missing"]
+    assert all(set(item) <= {"field", "reason", "read_id", "retry_after_seconds", "omitted_count"}
+               for item in row["missing"])
 
 
 STDIO_SERVER = r'''
@@ -770,3 +817,52 @@ def test_ssh_lane_uses_one_wait_window_for_both_locks(monkeypatch, locating):
     code, elapsed = outcome
     assert code == "timeout"
     assert 0.5 <= elapsed < 0.85
+
+
+def test_two_fortios_overviews_keep_their_own_physical_identity(setup, monkeypatch):
+    from netops_helper import triage_health
+    from test_network_overview_fortinet import controller
+    from test_fortigate_tables import fixture
+
+    def entry(number):
+        item = controller(enabled=("system_status", "system_interfaces", "physical_interfaces"), rest=False)
+        address = f"192.0.2.{number}"
+        item.update(name=f"controller-{number}", credential=f"reader-{number}", address=address)
+        item["helper"]["egress"]["addresses"] = [address]
+        return item
+
+    setup.configure(entry(21), entry(22))
+    barrier = Barrier(2)
+    seen = []
+    original = triage_health.physical_interfaces
+
+    def parse(text, *, identity=None):
+        seen.append((identity, text.endswith("extra\n")))
+        return original(text, identity=identity)
+
+    @contextmanager
+    def terminal(target, *args, **kwargs):
+        first = target.address == "192.0.2.21"
+        model_name, build = ("60F", "0251") if first else ("80F", "0999")
+
+        def read(command, **options):
+            if command == "get system status":
+                barrier.wait(timeout=5)
+                body = (f"Version: FortiGate-{model_name} v8.0.2,build{build},release\n"
+                        "Virtual domain configuration: disable\n")
+            elif command == "get system interface":
+                body = "name: internal1 status: up type: physical\n"
+            else:
+                assert command == "get system interface physical"
+                body = fixture("physical") + ("" if first else "\nextra\n")
+            return engine.core_session.FortinetResult(0, body.encode(), "", "", "")
+
+        yield SimpleNamespace(run=read)
+
+    monkeypatch.setattr(engine.core_session, "fortinet_session", terminal)
+    monkeypatch.setattr(triage_health, "physical_interfaces", parse)
+    rows = setup.call({})["structuredContent"]["devices"]
+    assert len(rows) == 2 and len(seen) == 2
+    assert {(item.model, item.build, extra) for item, extra in seen} == {
+        ("FortiGate-60F", "0251", False), ("FortiGate-80F", "0999", True)}
+    assert all(row["interfaces"]["admin_up_down"][0]["name"] == "internal1" for row in rows)

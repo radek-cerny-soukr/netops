@@ -29,10 +29,15 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from netops_core.tools import DISK_TOOLS, MULTI_TARGET, PlanArgumentError  # noqa: F401
+
+from netops_core import progress_tools
+
 from . import backup, clients, history, topology
 
 # Multi-target device reads and the most device reads (rate-limit slots) one call reserves on one target.
-MULTI_TARGET = {"network_overview": 30, "history_capture": 16, "topology": 10}
+if set(MULTI_TARGET) != progress_tools.TARGET_PROGRESS:
+    raise RuntimeError("the multi-target tools differ from netops_core.progress_tools")
 
 
 def multi_target_command_cap(tool: str, platform: str) -> int:
@@ -42,8 +47,6 @@ def multi_target_command_cap(tool: str, platform: str) -> int:
     return MULTI_TARGET[tool]
 
 
-# Tools that read only the snapshot store: they never charge a rate-limit slot and never contact a device.
-DISK_TOOLS = frozenset({"history_changes", "config_drift", "client_inventory"})
 # Single-target configuration tools and the existing tool whose authorization they reuse.
 CONFIGURATION_TOOLS = {"config_backup": "config_read", "config_drift": "config_diff"}
 SNMP_TOOLS = frozenset({"snmp_get", "snmp_walk"})
@@ -58,7 +61,7 @@ DISK_SELECTION_TOOLS = frozenset({"history_changes", "client_inventory"})
 # Tools whose public input schema refuses undeclared properties in the proxy and in the gateway worker.
 STRICT_SCHEMA_TOOLS = frozenset({"network_overview", "switch_read", "snmp_walk", *NEW_TOOLS})
 # Tools that report progress per processed target or device read.
-PROGRESS_TOOLS = frozenset({"network_overview", "history_capture", "topology"})
+PROGRESS_TOOLS = progress_tools.TARGET_PROGRESS
 # Calls that may run for minutes: device-wide configuration captures.
 CONFIGURATION_CALL_SECONDS = 650
 LONG_TOOLS = frozenset({"config_backup", "config_drift"})
@@ -88,14 +91,6 @@ MAX_AGE_SECONDS = 90 * 86400
 MIN_AGE_SECONDS = 60
 # Changes and client rows per page; a page of store results is at most this many records.
 MAX_RECORDS = 500
-
-class PlanArgumentError(ValueError):
-    """A planner refuses an argument of the whole call (for example an unknown snapshot kind)."""
-
-    def __init__(self, field: str, hint: str | None = None):
-        super().__init__(field)
-        self.field, self.hint = field, hint
-
 
 _INVENTORY_GROUP = re.compile(INVENTORY_GROUP_PATTERN)
 _KIND = re.compile(KIND_PATTERN)

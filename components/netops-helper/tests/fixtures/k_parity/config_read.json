@@ -1,0 +1,1960 @@
+{
+ "fortiadc_all": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show",
+   "get system status",
+   "show full-configuration"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "all",
+     "configuration_complete": false,
+     "content_sha256": "fd4a6cde88f63e5ed38e83f8262d390203716197c912039a9454c8e2f8b42cc3",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "0676",
+      "model": "FortiADC-KVM",
+      "version": "7.6.7"
+     },
+     "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": "FortiADC-KVM",
+      "platform": "FortiADC",
+      "status": "tested",
+      "tested_versions": [
+       "FortiADC-KVM 7.6.7 build0676"
+      ]
+     },
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortiadc",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortiadc-full-3:d3d0e8c6a2b99d149ff05d5fdcb8a32a2ec0a0a45daa01176176886cbcb5b582",
+     "redaction_version": 2,
+     "returned_bytes": 50,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "fd4a6cde88f63e5ed38e83f8262d390203716197c912039a9454c8e2f8b42cc3",
+     "target": "wire-test",
+     "total_bytes": 50,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system global\n    set hostname ADC-LAB\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "access-profile-unverified",
+      "vdom-unverified"
+     ]
+    }
+   },
+   {
+    "error": [
+     "ValueError",
+     "configuration stream-incomplete; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortiadc_compare": {
+  "kept": 2,
+  "sent": [
+   "get system status",
+   "show",
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "all",
+     "configuration_complete": false,
+     "content_sha256": "fd4a6cde88f63e5ed38e83f8262d390203716197c912039a9454c8e2f8b42cc3",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "0676",
+      "model": "FortiADC-KVM",
+      "version": "7.6.7"
+     },
+     "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": "FortiADC-KVM",
+      "platform": "FortiADC",
+      "status": "tested",
+      "tested_versions": [
+       "FortiADC-KVM 7.6.7 build0676"
+      ]
+     },
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortiadc",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortiadc-full-3:d3d0e8c6a2b99d149ff05d5fdcb8a32a2ec0a0a45daa01176176886cbcb5b582",
+     "redaction_version": 2,
+     "returned_bytes": 50,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "fd4a6cde88f63e5ed38e83f8262d390203716197c912039a9454c8e2f8b42cc3",
+     "target": "wire-test",
+     "total_bytes": 50,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system global\n    set hostname ADC-LAB\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "access-profile-unverified",
+      "vdom-unverified"
+     ]
+    }
+   },
+   [
+    "wire"
+   ],
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "all",
+     "configuration_complete": false,
+     "content_sha256": "49bafe59ffdac606d288aec06c2db3858a2a2e1bb714b8e0de980ec64dce3152",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "0676",
+      "model": "FortiADC-KVM",
+      "version": "7.6.7"
+     },
+     "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": "FortiADC-KVM",
+      "platform": "FortiADC",
+      "status": "tested",
+      "tested_versions": [
+       "FortiADC-KVM 7.6.7 build0676"
+      ]
+     },
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortiadc",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortiadc-full-3:d3d0e8c6a2b99d149ff05d5fdcb8a32a2ec0a0a45daa01176176886cbcb5b582",
+     "redaction_version": 2,
+     "returned_bytes": 48,
+     "section": "all",
+     "snapshot_id": "<S2>",
+     "snapshot_sha256": "49bafe59ffdac606d288aec06c2db3858a2a2e1bb714b8e0de980ec64dce3152",
+     "target": "wire-test",
+     "total_bytes": 48,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system global\n    set hostname ADC-2\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "access-profile-unverified",
+      "vdom-unverified"
+     ]
+    }
+   },
+   {
+    "value": {
+     "base_capture": {
+      "capture_complete": true,
+      "config_scope": "all",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "0676",
+       "model": "FortiADC-KVM",
+       "version": "7.6.7"
+      },
+      "include_defaults": false,
+      "redaction_profile": "fortiadc-full-3:d3d0e8c6a2b99d149ff05d5fdcb8a32a2ec0a0a45daa01176176886cbcb5b582",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "access-profile-unverified",
+       "vdom-unverified"
+      ]
+     },
+     "base_snapshot": "<S1>",
+     "content_sha256": "80b7c1ccae9674f50add9008d7569e0587e62e58f0fe01a2f9c58f4b852717e3",
+     "identical": false,
+     "next_offset": null,
+     "next_secret_offset": null,
+     "offset": 0,
+     "ok": true,
+     "other_capture": {
+      "capture_complete": true,
+      "config_scope": "all",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "0676",
+       "model": "FortiADC-KVM",
+       "version": "7.6.7"
+      },
+      "include_defaults": false,
+      "redaction_profile": "fortiadc-full-3:d3d0e8c6a2b99d149ff05d5fdcb8a32a2ec0a0a45daa01176176886cbcb5b582",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "access-profile-unverified",
+       "vdom-unverified"
+      ]
+     },
+     "other_snapshot": "<S2>",
+     "platform": "fortiadc",
+     "redaction_version": 2,
+     "returned_bytes": 69,
+     "secret_offset": 0,
+     "secrets_changed": [],
+     "secrets_changed_count": 0,
+     "target": "wire-test",
+     "total_bytes": 69,
+     "untrusted_device_output": "--- base\n+++ other\n-    set hostname ADC-LAB\n+    set hostname ADC-2\n"
+    }
+   }
+  ]
+ },
+ "fortiadc_identity_lost": {
+  "kept": 0,
+  "sent": [
+   "get system status"
+  ],
+  "steps": [
+   {
+    "value": {
+     "error": "The target closed the SSH connection; check its session limits and administrative access, then retry",
+     "error_code": "disconnected",
+     "ok": false,
+     "platform": "fortiadc",
+     "section": "all",
+     "target": "wire-test"
+    }
+   }
+  ]
+ },
+ "fortiadc_minimal_refused": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "all",
+     "configuration_complete": false,
+     "content_sha256": "fd4a6cde88f63e5ed38e83f8262d390203716197c912039a9454c8e2f8b42cc3",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "0676",
+      "model": "FortiADC-KVM",
+      "version": "7.6.7"
+     },
+     "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": "FortiADC-KVM",
+      "platform": "FortiADC",
+      "status": "tested",
+      "tested_versions": [
+       "FortiADC-KVM 7.6.7 build0676"
+      ]
+     },
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortiadc",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortiadc-full-3:d3d0e8c6a2b99d149ff05d5fdcb8a32a2ec0a0a45daa01176176886cbcb5b582",
+     "redaction_version": 2,
+     "returned_bytes": 50,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "fd4a6cde88f63e5ed38e83f8262d390203716197c912039a9454c8e2f8b42cc3",
+     "target": "wire-test",
+     "total_bytes": 50,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system global\n    set hostname ADC-LAB\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "access-profile-unverified",
+      "vdom-unverified"
+     ]
+    }
+   }
+  ]
+ },
+ "fortiadc_pager_prompt": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration stream-incomplete; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_all_defaults": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show full-configuration"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show full-configuration",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": true,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   }
+  ]
+ },
+ "fortios_all_full": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   }
+  ]
+ },
+ "fortios_capture_budget": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ConfigurationBudgetError",
+     "configuration memory budget exhausted for target; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_capture_control_character": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration redaction-unverifiable; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_capture_incomplete": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration stream-incomplete at line 2 in config system global; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_capture_limit": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration capture-limit-exceeded; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_capture_lost": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "error": "The target closed the SSH connection; check its session limits and administrative access, then retry",
+     "error_code": "disconnected",
+     "ok": false,
+     "platform": "fortios",
+     "section": "all",
+     "target": "wire-test"
+    }
+   }
+  ]
+ },
+ "fortios_capture_refused": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration device-refused during capture; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_capture_unparseable": {
+  "kept": 0,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration redaction-unverifiable at line 1; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_compare": {
+  "kept": 2,
+  "sent": [
+   "get system status",
+   "show",
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   [
+    "wire"
+   ],
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "7a2c5917a6789028f25e9a49705b42cde895138e3bd3227502d44f6703dab4ef",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S2>"
+      },
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S2>",
+     "snapshot_sha256": "7a2c5917a6789028f25e9a49705b42cde895138e3bd3227502d44f6703dab4ef",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.9 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "value": {
+     "base_capture": {
+      "capture_complete": true,
+      "config_scope": "single-vdom-device",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "3744",
+       "model": "FortiGate-VM64-KVM",
+       "version": "7.6.8"
+      },
+      "identity_scope_verified": true,
+      "include_defaults": false,
+      "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "account-rights-not-verified"
+      ]
+     },
+     "base_snapshot": "<S1>",
+     "content_sha256": "d80fae501976c9349c0835981d7c585e53edbcd75d13edd5c7402e10f5d99661",
+     "identical": false,
+     "next_offset": null,
+     "next_secret_offset": null,
+     "offset": 0,
+     "ok": true,
+     "other_capture": {
+      "capture_complete": true,
+      "config_scope": "single-vdom-device",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "3744",
+       "model": "FortiGate-VM64-KVM",
+       "version": "7.6.8"
+      },
+      "identity_scope_verified": true,
+      "include_defaults": false,
+      "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "account-rights-not-verified"
+      ]
+     },
+     "other_snapshot": "<S2>",
+     "platform": "fortios",
+     "redaction_version": 2,
+     "returned_bytes": 91,
+     "secret_offset": 0,
+     "secrets_changed": [],
+     "secrets_changed_count": 0,
+     "target": "wire-test",
+     "total_bytes": 91,
+     "untrusted_device_output": "--- base\n+++ other\n-    set ip 192.0.2.1 255.255.255.0\n+    set ip 192.0.2.9 255.255.255.0\n"
+    }
+   },
+   {
+    "value": {
+     "base_capture": {
+      "capture_complete": true,
+      "config_scope": "single-vdom-device",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "3744",
+       "model": "FortiGate-VM64-KVM",
+       "version": "7.6.8"
+      },
+      "identity_scope_verified": true,
+      "include_defaults": false,
+      "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "account-rights-not-verified"
+      ]
+     },
+     "base_snapshot": "<S2>",
+     "content_sha256": "5b447e7d96e0ee7135ea9ce71d4707239fcfca4fc49d6cc8f466c412a30f06b6",
+     "identical": false,
+     "next_offset": 19,
+     "next_secret_offset": null,
+     "offset": 0,
+     "ok": true,
+     "other_capture": {
+      "capture_complete": true,
+      "config_scope": "single-vdom-device",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "3744",
+       "model": "FortiGate-VM64-KVM",
+       "version": "7.6.8"
+      },
+      "identity_scope_verified": true,
+      "include_defaults": false,
+      "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "account-rights-not-verified"
+      ]
+     },
+     "other_snapshot": "<S1>",
+     "platform": "fortios",
+     "redaction_version": 2,
+     "returned_bytes": 19,
+     "secret_offset": 0,
+     "secrets_changed": [],
+     "secrets_changed_count": 0,
+     "target": "wire-test",
+     "total_bytes": 91,
+     "untrusted_device_output": "--- base\n+++ other\n"
+    }
+   },
+   {
+    "value": {
+     "base_capture": {
+      "capture_complete": true,
+      "config_scope": "single-vdom-device",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "3744",
+       "model": "FortiGate-VM64-KVM",
+       "version": "7.6.8"
+      },
+      "identity_scope_verified": true,
+      "include_defaults": false,
+      "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "account-rights-not-verified"
+      ]
+     },
+     "base_snapshot": "<S1>",
+     "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "identical": true,
+     "next_offset": null,
+     "next_secret_offset": null,
+     "offset": 0,
+     "ok": true,
+     "other_capture": {
+      "capture_complete": true,
+      "config_scope": "single-vdom-device",
+      "configuration_complete": false,
+      "credential_redactions": 0,
+      "firmware": {
+       "build": "3744",
+       "model": "FortiGate-VM64-KVM",
+       "version": "7.6.8"
+      },
+      "identity_scope_verified": true,
+      "include_defaults": false,
+      "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+      "redaction_version": 2,
+      "section": "all",
+      "unsupported_format_count": 0,
+      "unverified_count": 0,
+      "unverified_fields": [],
+      "unverified_truncated": false,
+      "visibility_limitations": [
+       "account-rights-not-verified"
+      ]
+     },
+     "other_snapshot": "<S1>",
+     "platform": "fortios",
+     "redaction_version": 2,
+     "returned_bytes": 0,
+     "secret_offset": 0,
+     "secrets_changed": [],
+     "secrets_changed_count": 0,
+     "target": "wire-test",
+     "total_bytes": 0,
+     "untrusted_device_output": ""
+    }
+   }
+  ]
+ },
+ "fortios_compare_secret_added": {
+  "kept": 2,
+  "sent": [
+   "get system status",
+   "show",
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   [
+    "wire"
+   ],
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "7a2c5917a6789028f25e9a49705b42cde895138e3bd3227502d44f6703dab4ef",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S2>"
+      },
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S2>",
+     "snapshot_sha256": "7a2c5917a6789028f25e9a49705b42cde895138e3bd3227502d44f6703dab4ef",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.9 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   [
+    "secret",
+    "port1"
+   ],
+   {
+    "error": [
+     "PaginationRefused",
+     "configuration snapshot does not match the current redaction policy. Please take a new config_read capture at offset 0 without snapshot_id, and for config_diff compare two new captures",
+     "config_snapshot_redaction_changed"
+    ]
+   }
+  ]
+ },
+ "fortios_compare_unknown": {
+  "kept": 0,
+  "sent": [],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration snapshot not found or expired"
+    ]
+   }
+  ]
+ },
+ "fortios_filter_changed": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "error": [
+     "ValueError",
+     "configuration filter changed; restart at offset 0"
+    ]
+   },
+   {
+    "error": [
+     "ValueError",
+     "configuration content changed; restart at offset 0"
+    ]
+   }
+  ]
+ },
+ "fortios_filtered": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "8aab691a8e5401f7ac27ec6be0ae304bccab9db3177453062ca6954a9dabe936",
+     "credential_redactions": 0,
+     "filter_sha256": "<F>",
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "matched_lines": 1,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 70,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 70,
+     "total_lines": 5,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "8aab691a8e5401f7ac27ec6be0ae304bccab9db3177453062ca6954a9dabe936",
+     "credential_redactions": 0,
+     "filter_sha256": "<F>",
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "matched_lines": 1,
+     "next_offset": 24,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 24,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 70,
+     "total_lines": 5,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "8aab691a8e5401f7ac27ec6be0ae304bccab9db3177453062ca6954a9dabe936",
+     "credential_redactions": 0,
+     "filter_sha256": "<F>",
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "matched_lines": 1,
+     "next_offset": 35,
+     "offset": 24,
+     "ok": true,
+     "platform": "fortios",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 11,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 70,
+     "total_lines": 5,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "edit port1\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   }
+  ]
+ },
+ "fortios_fortinet_name": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   }
+  ]
+ },
+ "fortios_fresh_with_offset": {
+  "kept": 0,
+  "sent": [],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "a nonzero page offset requires an existing snapshot"
+    ]
+   }
+  ]
+ },
+ "fortios_identity_adc": {
+  "kept": 0,
+  "sent": [
+   "get system status"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration identity-unverifiable; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_identity_ambiguous": {
+  "kept": 0,
+  "sent": [
+   "get system status"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration identity-unverifiable; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_identity_lost": {
+  "kept": 0,
+  "sent": [
+   "get system status"
+  ],
+  "steps": [
+   {
+    "value": {
+     "error": "The target closed the SSH connection; check its session limits and administrative access, then retry",
+     "error_code": "disconnected",
+     "ok": false,
+     "platform": "fortios",
+     "section": "all",
+     "target": "wire-test"
+    }
+   }
+  ]
+ },
+ "fortios_identity_refused": {
+  "kept": 0,
+  "sent": [
+   "get system status"
+  ],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration device-refused during identity read; output withheld"
+    ]
+   }
+  ]
+ },
+ "fortios_minimal_removed": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "error": [
+     "ValueError",
+     "redaction_profile_removed: redaction minimal was removed on FortiOS; use redaction='full'"
+    ]
+   },
+   {
+    "error": [
+     "ValueError",
+     "invalid configuration capture options"
+    ]
+   },
+   {
+    "error": [
+     "ValueError",
+     "invalid configuration capture options"
+    ]
+   }
+  ]
+ },
+ "fortios_pages": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": 35,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 35,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 35,
+     "ok": true,
+     "platform": "fortios",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 44,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   }
+  ]
+ },
+ "fortios_section": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show system interface"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show system interface",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "system interface",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified",
+      "requested-section-only"
+     ]
+    }
+   }
+  ]
+ },
+ "fortios_session_secret_added": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "3744",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.6.8"
+     },
+     "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   },
+   [
+    "secret",
+    "port1"
+   ],
+   {
+    "error": [
+     "PaginationRefused",
+     "configuration snapshot does not match the current redaction policy. Please take a new config_read capture at offset 0 without snapshot_id, and for config_diff compare two new captures",
+     "config_snapshot_redaction_changed"
+    ]
+   },
+   {
+    "error": [
+     "PaginationRefused",
+     "configuration snapshot does not match the current redaction policy. Please take a new config_read capture at offset 0 without snapshot_id, and for config_diff compare two new captures",
+     "config_snapshot_redaction_changed"
+    ]
+   }
+  ]
+ },
+ "fortios_unknown_snapshot": {
+  "kept": 0,
+  "sent": [],
+  "steps": [
+   {
+    "error": [
+     "ValueError",
+     "configuration snapshot not found or expired"
+    ]
+   }
+  ]
+ },
+ "fortios_untested_firmware": {
+  "kept": 1,
+  "sent": [
+   "get system status",
+   "show"
+  ],
+  "steps": [
+   {
+    "value": {
+     "capture_complete": true,
+     "command": "show",
+     "config_scope": "single-vdom-device",
+     "configuration_complete": false,
+     "content_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "credential_redactions": 0,
+     "firmware": {
+      "build": "2463",
+      "model": "FortiGate-VM64-KVM",
+      "version": "7.4.1"
+     },
+     "firmware_support": {
+      "device_version": "7.4.1 build2463",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "untested",
+      "tested_versions": [
+       "7.6.8 build3744",
+       "8.0.2 build0251"
+      ]
+     },
+     "history_retained": true,
+     "identity_scope_verified": true,
+     "include_defaults": false,
+     "next_offset": null,
+     "offset": 0,
+     "ok": true,
+     "platform": "fortios",
+     "policy_firmware": "7.6.8",
+     "recent_snapshots": [
+      {
+       "captured_at": null,
+       "snapshot_id": "<S1>"
+      }
+     ],
+     "redacted_count": 0,
+     "redaction": "full",
+     "redaction_profile": "fortios-full-3:b2e56b343c56757f5fbfeda83581819cf6cc1cbd3586817bbdfe0b47d90d1f7d",
+     "redaction_version": 2,
+     "returned_bytes": 79,
+     "section": "all",
+     "snapshot_id": "<S1>",
+     "snapshot_sha256": "97a26e3a6be258ea4e46cb5ef9dcbfe37a5653c46391f60203f00d41604e0630",
+     "target": "wire-test",
+     "total_bytes": 79,
+     "unsupported_format_count": 0,
+     "untrusted_device_output": "config system interface\nedit port1\n    set ip 192.0.2.1 255.255.255.0\nnext\nend\n",
+     "unverified_count": 0,
+     "unverified_fields": [],
+     "unverified_truncated": false,
+     "view": "running",
+     "visibility_limitations": [
+      "account-rights-not-verified"
+     ]
+    }
+   }
+  ]
+ }
+}

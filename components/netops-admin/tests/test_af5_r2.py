@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from netops_admin import execute, exec_fortios, fortios_ntp, profiles
+from netops_admin import execute, fortios_ntp, plugin_host, profiles
 from netops_admin.errors import Rejected
 from netops_admin.fortios_tab_ntp import TABLE_NAMES
 from test_fortios_ntp import (
@@ -169,7 +169,7 @@ def test_r5_verified_return_with_leftovers_points_to_operator_unblock(run_ntp, m
     runtime = run_ntp()
     interrupted_apply(runtime, monkeypatch, "change_applied")
     # Provide verified completion as an input to settlement. The product reader is covered in G1.
-    monkeypatch.setattr(exec_fortios, "ntp_completion_observed", lambda *_: True)
+    monkeypatch.setattr(plugin_host.native("admin.exec_fortios"), "ntp_completion_observed", lambda *_: True)
     [row] = execute.recover(runtime, "lab")
     assert row["result"] == "reverted" and row["device_blocked"]
     assert runtime.lab.device.stitches
@@ -282,7 +282,7 @@ def test_g2_spent_one_shot_with_hidden_start_event_cannot_guard_a_write(run_ntp)
 def test_g2_objects_and_future_time_alone_would_guard_a_spent_one_shot(run_ntp, monkeypatch):
     # Control for the test above: an implementation that took the safeguard objects plus a future time for `pending`
     # (positive evidence replaced by True) writes under the spent one-shot, so this scenario detects it.
-    monkeypatch.setattr(exec_fortios, "ntp_pending_observed", lambda *_: True)
+    monkeypatch.setattr(plugin_host.native("admin.exec_fortios"), "ntp_pending_observed", lambda *_: True)
     runtime, row = spent_one_shot(run_ntp, prove_pending=False)
     assert "change_start" in steps(row)
     assert any(block[0] == "config system ntp" for block in runtime.lab.device.applied_blocks)

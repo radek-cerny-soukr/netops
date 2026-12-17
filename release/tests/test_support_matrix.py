@@ -18,6 +18,30 @@ def categories(findings):
 
 
 ACCEPTED_RELEASE = "1.0.22"
+COMPONENTS = ("netops-helper", "netops-core", "netops-auditor", "netops-admin")
+
+
+def setUpModule():
+    """Share real registry probes across evidence and documentation changes only."""
+    probe = sm._probe
+    results = {}
+
+    def shared_probe(root, role, source, python=None):
+        root = Path(root)
+        # check_tree links the checkout's components. Tests that change a catalogue
+        # or a profile replace a link with their own copy and need a fresh probe.
+        if root != ROOT and any((root / "components" / name).resolve() != ROOT / "components" / name
+                                for name in COMPONENTS):
+            return probe(root, role, source, python)
+        # Under src/netops these fixtures vary only the release version. If a test
+        # changes other probe inputs there, bypass the cache or extend this key.
+        key = (role, source, python, sm.current_release(root))
+        if key not in results:
+            results[key] = probe(root, role, source, python)
+        return copy.deepcopy(results[key])
+
+    unittest.addModuleCleanup(setattr, sm, "_probe", probe)
+    sm._probe = shared_probe
 
 
 class SupportMatrixTest(unittest.TestCase):
@@ -42,7 +66,7 @@ class SupportMatrixTest(unittest.TestCase):
 
     def check_tree(self, data=None):
         root = self.tree(data)
-        for name in ("netops-helper", "netops-core", "netops-auditor", "netops-admin"):
+        for name in COMPONENTS:
             (root / "components").mkdir(exist_ok=True)
             (root / "components" / name).symlink_to(ROOT / "components" / name)
         for item in (ROOT / "src/netops").iterdir():
@@ -182,15 +206,55 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(sm.qualification_release(root, data), "1.0.23")
         self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.23"), self.copies(root, data))
 
-    def test_qualification_rejects_a_gap_in_evidence(self):
+    def test_history_without_a_row_for_the_release_in_between_keeps_its_exact_dates(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.24"\n', encoding="utf-8")
-        self.assertEqual(sm.qualification_release(root, self.data), "1.0.24")
+        # Skip one release after the latest acceptance to exercise a gap in history.
+        series, patch = ACCEPTED_RELEASE.rsplit(".", 1)
+        version = f"{series}.{int(patch) + 2}"
+        (root / "src/netops/__init__.py").write_text(f'__version__ = "{version}"\n', encoding="utf-8")
+        for name in (sm.README, sm.VERIFIED):
+            shutil.copyfile(ROOT / name, root / name)
+        self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
+        hosts = sm.render_hosts(self.data, version, ACCEPTED_RELEASE)
+        self.assertNotIn("| current release |", hosts)
+        self.assertIn(f"| previous release | {ACCEPTED_RELEASE} | 2026-12-13 | Claude Code |", hosts)
+        self.assertEqual({name: text.encode("utf-8") for name, text in sm.render_documents(root, self.data).items()},
+                         {sm.README: (ROOT / sm.README).read_bytes(), sm.VERIFIED: (ROOT / sm.VERIFIED).read_bytes()})
+        self.assertEqual(self.copies(root), [])
         rc, output = self.cli(root, enforce=True)
+        self.assertEqual(rc, 0, output)
+        data = copy.deepcopy(self.data)
+        for group in ("hosts", "clients"):
+            data[group]["rows"] = [row for row in data[group]["rows"] if row["release"] != ACCEPTED_RELEASE]
+        self.assertEqual(sm.qualification_release(root, data), "1.0.21")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.0"\n', encoding="utf-8")
+        self.assertEqual(sm.qualification_release(root, self.data), "1.0.0")
+
+    def test_qualification_rejects_missing_evidence(self):
+        root = self.check_tree()
+        version = sm.current_release(root)
+        data = copy.deepcopy(self.data)
+        data["hosts"]["rows"] = []
+        data["clients"]["rows"] = []
+        self.assertEqual(sm.qualification_release(root, data), version)
+        rc, output = self.cli(root, data, enforce=True)
         self.assertEqual(rc, 1, output)
-        self.assertIn("the overview has no host qualification for 1.0.24", output)
+        self.assertIn(f"the overview has no host qualification for {version}", output)
         for client in ("Codex CLI", "Claude Code"):
-            self.assertIn(f"the overview needs one version of {client} for 1.0.24", output)
+            self.assertIn(f"the overview needs one version of {client} for {version}", output)
+
+    def test_auditor_registry_is_read_from_the_derived_catalogs(self):
+        registered = sm.role_platforms(ROOT)
+        self.assertEqual(registered["Auditor"], {
+            "arista-eos", "cisco-ios", "cisco-nxos", "exos", "fabric-engine", "fortiadc", "fortios", "fortiswitch",
+            "juniper-junos", "linux", "ruckus"})
+        aliases = sm.role_aliases(ROOT)["Auditor"]
+        self.assertEqual({name: aliases[name] for name in ("cisco-ios", "cisco_xe", "ruckus_zoneflex", "juniper_junos_els",
+                                                           "voss", "arista_eos")},
+                         {"cisco-ios": "cisco-ios", "cisco_xe": "cisco-ios", "ruckus_zoneflex": "ruckus",
+                          "juniper_junos_els": "juniper-junos", "voss": "fabric-engine", "arista_eos": "arista-eos"})
+        self.assertEqual(set(sm.role_platforms(ROOT)), {"Auditor", "Admin"})
+        self.assertEqual(set(sm.role_aliases(ROOT)), {"Auditor", "Admin"})
 
     def test_helper_qualification_is_generated_and_checked(self):
         root = self.tree()
@@ -305,6 +369,14 @@ class SupportMatrixTest(unittest.TestCase):
         sm.check_device_roles(broken, self.data, findings)
         self.assertIn("devices", categories(findings))
         self.assertTrue(any("role registry unreadable" in message for _, message in findings))
+
+        # A later platform probe failure must not discard the tools we already read.
+        data["evidence"].append({"id": "misclassified", "function": {"tool": "switch_read", "admin_profile": {}}})
+        findings = sm.Findings()
+        sm.check_device_roles(broken, data, findings, helper=sm.helper_registry(ROOT))
+        self.assertTrue(any("role registry unreadable" in message for _, message in findings))
+        self.assertIn(("devices", "evidence misclassified: counted for Admin, but the code registers "
+                       "switch_read for Helper"), findings)
 
     def test_readme_summary_shows_every_role_column(self):
         summary = sm.render_readme_summary(self.data, ACCEPTED_RELEASE)
@@ -496,6 +568,17 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn(("evidence", "operational qualification: duplicate reference to example.capture"), findings)
         self.assertIn(("evidence", "operational qualification: unknown evidence row unknown.capture"), findings)
 
+    def test_composed_proxy_and_native_profiles_are_registered(self):
+        tools = sm.tool_names_by_role(ROOT)
+        for role in sm.ROLES:
+            self.assertTrue(tools[role], role)
+        helper = tools["Helper"]
+        profiles = sm.admin_profiles(ROOT)
+        self.assertIn("switch_read", helper)
+        self.assertIn("fortios_diagnostics", helper)
+        self.assertIn(("fortios", "port-bounce"), profiles)
+        self.assertFalse(profiles["fortiadc", "system dns"]["measured"])
+
     def test_registry_disagreement_is_reported(self):
         data = copy.deepcopy(self.data)
         rows = {row["key"]: row for row in data["matrix"]["rows"]}
@@ -593,11 +676,10 @@ class SupportMatrixTest(unittest.TestCase):
         self.assert_cli_finding(self.check_tree(data), f"the overview has no host qualification for {ACCEPTED_RELEASE}", data)
 
     def test_admin_list_disagreement_is_reported(self):
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        shutil.copytree(ROOT / "components/netops-admin/src/netops_admin/profiles",
-                        directory / "components/netops-admin/src/netops_admin/profiles")
-        (directory / "docs").mkdir()
+        directory = self.check_tree()
+        admin = directory / "components/netops-admin"
+        admin.unlink()
+        shutil.copytree(ROOT / "components/netops-admin/src", admin / "src")
         original = (ROOT / sm.VERIFIED).read_text(encoding="utf-8")
         junos, (start, end) = sm.paragraph_starting(original, "- Juniper Junos:")
         self.assertIn("`poe`", junos)

@@ -101,8 +101,38 @@ def load_catalog() -> Mapping[str, Mapping[str, Any]]:
     for source_root in (ROOT / "src", ROOT.parent / "netops-core" / "src", ROOT.parents[1] / "src"):
         if str(source_root) not in sys.path:
             sys.path.insert(0, str(source_root))
-    from netops_helper.query_catalog import READ_QUERIES
+    from netops_core.api import Family
+    from netops_core.domain import Operation, Role
+    from netops_core.platforms import MANIFEST
+    from netops_helper import legacy, plugin_host
+    from netops_helper.query_catalog import READ_QUERIES, fortiadc, fortinet, slot_contract
 
+    # Native catalogues come from the plugin. Keep the original Helper declarations
+    # independent of both the registered operation and the object used for rendering.
+    originals = {"fortinet": fortinet.QUERIES, "fortiadc": fortiadc.QUERIES}
+    registry = plugin_host.registry()
+    for spec in MANIFEST.values():
+        profile = spec.helper
+        if profile is None:
+            continue
+        original = None
+        if not Family[spec.vendor.upper()].adapted:
+            _fail(profile in originals, f"no independent declaration: {profile}")
+            original = originals[profile]
+            _fail(list(original) == list(READ_QUERIES[profile]), f"registered queries differ: {profile}")
+        for name, query in READ_QUERIES[profile].items():
+            if original is None:
+                # Slot metadata needs no host services. The release renderer runs with -I -S.
+                slots = plugin_host.plugin_call(name, spec.os, legacy.Slots(), services=())
+                _fail(slots == slot_contract(query), f"registered slots differ: {profile}/{name}")
+            else:
+                capability = registry.select(Operation(Role.HELPER, spec.os, name))
+                expected = original[name]
+                _fail(capability.slots == tuple(expected.slots)
+                      and query.slots == expected.slots
+                      and query.optional_slots == expected.optional_slots
+                      and query.filter_slots == expected.filter_slots,
+                      f"registered slots differ: {profile}/{name}")
     return READ_QUERIES
 
 

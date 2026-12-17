@@ -1,20 +1,25 @@
 from __future__ import annotations
 
 import hashlib
-import json
+from netops_core.rules import signature
 from dataclasses import dataclass
 
 from netops_auditor import (
-    checks_exos, checks_fabric_engine, checks_fortiadc, checks_fortios,
-    l1_exos, l1_fabric_engine, l1_fortios, management,
+    checks_exos, checks_fabric_engine, checks_fortiadc as legacy_adc,
+    l1_exos, l1_fabric_engine, management,
 )
 from netops_auditor.engine import EVALUATED, NOT_EVALUATED, SECTION_MISSING, evaluate as evaluate_rules, load_catalog
 from netops_auditor.platforms import AuditContext
 from netops_auditor.state import evaluation_complete
 
-from netops_admin import exos
+from netops_admin import exos, plugin_host
 from netops_admin.errors import Rejected
 
+checks_fortiadc = plugin_host.exports("checks_fortiadc", "fortiadc")
+checks_fortios = plugin_host.exports("checks_fortios")
+l1_fortios = plugin_host.ConvertingObject(plugin_host.exports("fortios").l1_fortios, plugin_host.to_role)
+FT_ENGINES = {os: plugin_host.ConvertingObject(plugin_host.native("audit.engine", os), plugin_host.to_role)
+              for os in ("fortios", "fortiadc")}
 PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios, "fabric_engine": l1_fabric_engine}
 # These platforms use the port protection policy in Admin prechecks and have no Auditor rule catalog.
 WITHOUT_RULES = management.PORT_PROTECTION_PLATFORMS
@@ -121,7 +126,18 @@ def _with_context(platform, text, policy, context):
     """The policy the FortiADC rules read: its snapshot context, which must belong to exactly this text."""
     if platform != FORTIADC:
         return policy
-    if context is None or not isinstance(context, checks_fortiadc.SnapshotContext) or not isinstance(text, str) \
+    # During the Auditor migration a role collector can still supply its validated type.
+    if isinstance(context, legacy_adc.SnapshotContext) and not isinstance(context, checks_fortiadc.SnapshotContext):
+        if context.live:
+            context = checks_fortiadc.build_live_context(context.identity, context.limitations,
+                                                         context.sha256, context.duplicates)
+        else:
+            context = checks_fortiadc.build_context({
+                "version": 1, "sha256": context.sha256,
+                "identity": dict(zip(("platform", "version", "build"), context.identity)),
+                "configuration_complete": context.complete, "visibility_limitations": sorted(context.limitations),
+            }, context.sha256)
+    if not isinstance(context, checks_fortiadc.SnapshotContext) or not isinstance(text, str) \
             or context.sha256 != _sha256(text):
         raise Rejected(["the FortiADC export has no snapshot context of its own; the auditor rules were not evaluated"],
                        reason_codes=[AUDIT_UNREADABLE],
@@ -157,7 +173,8 @@ def _without_rules(platform, policy) -> bool:
 
 
 def _configuration_rules(platform):
-    rules = load_catalog("fabric-engine" if platform == FABRIC_ENGINE else platform)
+    load = FT_ENGINES[platform].load_catalog if platform in FT_ENGINES else load_catalog
+    rules = load("fabric-engine" if platform == FABRIC_ENGINE else platform)
     if platform == FORTIADC:
         # The Admin gate compares configuration snapshots and has no HTTPS certificate inventory.
         return tuple(rule for rule in rules if rule.id != checks_fortiadc.CERTIFICATE_RULE)
@@ -175,7 +192,8 @@ def rule_status(platform: str, text: str, device: str, policy=None, table=None, 
     tree = _fabric_engine_tree(text, context) if fabric else parser.parse(text)
     rules = _configuration_rules(platform)
     context = AuditContext(management_policy=policy, intent_read=False) if fabric else None
-    found, states = evaluate_rules(tree, TENANT, device, rules, rules_policy, context=context)
+    run = FT_ENGINES[platform].evaluate if platform in FT_ENGINES else evaluate_rules
+    found, states = run(tree, TENANT, device, rules, rules_policy, context=context)
     required, prefix = _required(policy, table), "%s.management." % platform
     statuses = {}
     for rule in rules:
@@ -204,10 +222,6 @@ def rule_status(platform: str, text: str, device: str, policy=None, table=None, 
 def _own(finding, own) -> bool:
     return (own is not None and finding.rule_id == OWN_SAFEGUARD_RULE
             and dict(finding.evidence).get("name", "").startswith(own))
-
-
-def signature(evidence) -> str:
-    return hashlib.sha256(json.dumps(dict(evidence), sort_keys=True).encode()).hexdigest()
 
 
 def findings(platform: str, text: str, device: str, policy=None, before=None, own=None, evidence=None, *, context=None) -> dict:
@@ -316,7 +330,7 @@ def check_policy(plan, policy, text, prior=None):
         snapshot = exos.Snapshot(text, plan["firmware"])
         ports = exos_vlan_vr.affected_ports(snapshot, exos_vlan_vr.vlan_ports(snapshot, key))
         if ports.intersection(policy.get("protected_ports", [])):
-            raise Rejected(["the requested object is protected by the audit policy"])
+            raise Rejected(["the requested object is protected by the audit policy"], reason_codes=["port_protected"])
     if plan["platform"] == "exos" and table == "vlan":
         before, after = plan["predicted"]["before"], plan["predicted"]["after"]
         if exos.changed_vlan_ports(before, after).intersection(policy.get("protected_ports", [])):

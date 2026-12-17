@@ -9,12 +9,13 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
-from types import ModuleType
+from netops_core.rules import Check
 import json
 import sqlite3
-import sys
 
 import pytest
+
+from support.rule_engine import substitute
 
 from netops_auditor import cli, collect, engine, platforms, query
 from netops_auditor.store import Store
@@ -208,25 +209,18 @@ def test_junos_unresolved_inheritance_keeps_direct_data():
 
 
 def install_catalog(tmp_path, monkeypatch, platform, callback, status=None, *, applies=None, partial=False):
-    spec = platforms.PLATFORMS[platform]
-    qualified = "netops_auditor." + spec.checks_module
     name = "u0_test_check"
-    engine.available_platforms()
-    monkeypatch.setitem(sys.modules, qualified, ModuleType(qualified))
-    monkeypatch.setattr(engine, "_CHECKS", dict(engine._CHECKS))
-    monkeypatch.setattr(engine, "_AUDITOR", dict(engine._AUDITOR))
-    monkeypatch.setattr(engine, "_STATUS", dict(engine._STATUS))
-    engine.check(name, status=status, audit_context=True, applies=applies, partial=partial)(callback)
+    check = Check(name, callback, status=status, audit_context=True, applies=applies, partial=partial)
     catalog = tmp_path / "catalog"
     catalog.mkdir()
-    for file in engine.CATALOG_DIR.glob("*.json"):
+    for file in (item.path for item in engine.rule_engine().catalogs.values()):
         (catalog / file.name).write_bytes(file.read_bytes())
     identifier = platform + ".mgmt.u0-test"
     document = {"rules": [{"id": identifier, "version": 1, "check": name, "class": "fakt", "severity": "medium",
                            "title": "Test rule", "remediation": "Test remediation", "sections": [],
                            "evidence_fields": ["count"]}]}
     (catalog / (platform + ".json")).write_text(json.dumps(document))
-    monkeypatch.setattr(engine, "CATALOG_DIR", catalog)
+    substitute(monkeypatch, catalog, check)
     return identifier
 
 
@@ -352,7 +346,7 @@ def test_pinned_fortios_session_handles_split_pager(tmp_path, monkeypatch, capsy
     replay._fake_client(tmp_path, monkeypatch, replay.CONSOLE, replay.DUMP.encode())
     rc, events = replay._cli_collect(tmp_path, host_key=replay.PUBLIC_KEY)
     out, err = capsys.readouterr()
-    assert rc == 0 and not err
+    assert rc == 0 and not err, err
     assert [row[1] for row in events] == ["ok"] * len(replay.fortios_audit.SSH_STEPS)
     assert "--More--" not in out
 

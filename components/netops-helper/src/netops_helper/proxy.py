@@ -48,7 +48,7 @@ if __name__ == "__main__" and not __package__:
 import argparse
 from base64 import urlsafe_b64encode
 from collections import deque
-import ipaddress
+from contextlib import contextmanager
 import json
 import math
 from pathlib import Path, PurePosixPath
@@ -61,21 +61,33 @@ import subprocess
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, Callable
 
-from netops_core import hostkey
+from netops_core import api, hostkey, tools
+from netops_core.host import HelperReadPolicy, bind_group
+from netops_core.read import argument_checks, authorize, proxy_contract as contract
+from netops_core.read.authorize import refuse, require
+from netops_core.read.proxy_contract import (
+    CONTROL_TOOLS, DISK_TOOLS, GENERIC_INVENTORY_KINDS, LOCATE_MAX_READS, LONG_CALL_SECONDS,
+    LOOKUP_SLOT_KINDS, MULTI_TARGET, SAFE_INTERFACE_VALUE, SAFE_QUERY_NAME, SAFE_SERVICE_VALUE,
+    SAFE_SWITCH_VALUE, STRICT_SCHEMA_TOOLS, TRIAGE_HEALTH_READS, TRIAGE_ROUTING_READS, TRIAGE_WIFI_READS,
+    WIFI_REST_READS, canonical_decimal as _canonical_decimal, lookup_enrolled as _lookup_enrolled,
+    lookup_network as _lookup_network,
+)
 from netops_core import vault as core_vault
 from netops_core.snmp import validate_snmp_usm
 from netops_core.inputs import InputError, read_regular
 from netops_helper.device_logs import is_log_recipe, strip_log_output
 from netops_helper import inventory as helper_inventory
+from netops_helper.query_catalog import proxy_read_tables
 from netops_helper.read_policy import CATALOG_PLATFORM_FILTER, LOG_WINDOW_KINDS, PLATFORM_MAP, check_log_range
 from netops_helper.read_policy import _validate_slot as validate_template_slot
 from netops_helper import legacy_configuration
 from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, PAGED_TOOLS, page_metadata, strip_page_metadata
 from netops_helper import registry
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
-from netops_helper import progress as progress_module
+from netops_helper import plugin_host
 from netops_helper.overview import adapter as overview_adapter
 from netops_helper.overview import model as overview
 from netops_helper.read_policy import overview_read_cost
@@ -130,2111 +142,22 @@ WITHHELD_CLIENT_CAPABILITIES = ("sampling", "elicitation", "roots")
 CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities"
 SSH_TRANSPORT_FAILURE_MESSAGE = "The remote MCP SSH transport failed."
 SSH_HOST_KEY_FAILURE_MESSAGE = "SSH host-key verification failed."
-SSH_TOOLS = {"network_overview", "history_capture", "topology", "config_backup", "triage_port", "locate_endpoint", "vpc_compare", "switch_read", "ssh_read", "sftp_stat", "schema_read", "fortios_diagnostics", "triage_health",
-             "triage_routing", "triage_vpn", "config_read", "config_diff", "triage_slb", "wifi_triage", "triage_flow", "triage_nxos_path"}
-TRIAGE_SLB_REQUIRED_QUERIES = ("slb_vs_stat", "slb_load", "system_performance")
-# A triage reserves its planned device reads on acceptance. They count against the target's total
-# rate_limit, which manual queries share, and against the triage sublimit of the same size.
-TRIAGE_READS = {**progress_module.TRIAGE_READS, "triage_flow": 5, "wifi_triage": 7, "triage_port": 16}
-# Multi-target and store-backed tools (registry.py): every branch below takes the tool names from these sets.
-MULTI_TARGET = registry.MULTI_TARGET
-DISK_TOOLS = registry.DISK_TOOLS
-STRICT_SCHEMA_TOOLS = registry.STRICT_SCHEMA_TOOLS
 # A store-backed call has no device read to wait for; this bounds the planning and the store read.
 DISK_TIMEOUT_SECONDS = registry.MAX_TIMEOUT_SECONDS
-# Configuration captures and comparisons may take up to this long before the proxy gives up on the answer.
-LONG_CALL_SECONDS = 670.0
-LONG_TOOLS = frozenset({"triage_port", "config_read", "config_diff", "triage_slb", "triage_health", "triage_routing",
-                        "triage_vpn", "wifi_triage", "triage_flow", "triage_nxos_path", *registry.LONG_TOOLS})
-TRIAGE_HEALTH_READS = TRIAGE_READS["triage_health"]
-TRIAGE_ROUTING_READS = TRIAGE_READS["triage_routing"]
-TRIAGE_VPN_READS = TRIAGE_READS["triage_vpn"]
-TRIAGE_SLB_RATE_COST = TRIAGE_READS["triage_slb"]
-TRIAGE_FLOW_READS = TRIAGE_READS["triage_flow"]
-TRIAGE_WIFI_READS = TRIAGE_READS["wifi_triage"]
-LOCATE_MAX_READS = 40
-WIFI_REST_TOOLS = {"wifi_clients", "wifi_aps_live", "wifi_rogue", "fortiswitch_overview", "firewall_policy_hits"}
-WIFI_REST_READS = 2
-CONTROL_TOOLS = {"helper_status", "read_query_catalog", "target_scope"}
 LOGGED_SERVER_METHODS = {"sampling/createMessage", "elicitation/create", "roots/list"}
 SERVER_REQUEST_REFUSAL_MESSAGE = (
     "The NetOps Helper proxy does not relay server requests to the client."
 )
 SUPPORTED_SSH_PLATFORMS = set(PLATFORM_MAP)
-READ_QUERY_NAMES = {
-    "linux": frozenset((
-        "addresses",
-        "bridge_fdb",
-        "filesystems",
-        "hostname",
-        "interface_addresses",
-        "interface_link",
-        "kernel",
-        "links",
-        "memory",
-        "neighbors",
-        "routes",
-        "running_services",
-        "service_logs_recent",
-        "service_status",
-        "sockets",
-        "uptime",
-    )),
-    "fortinet": frozenset((
-        "ping_options",
-        "traceroute_options",
-        "debug_state",
-        "session_filter_state",
-        "certificate_details",
-        "managed_switch_port_stats",
-        "managed_switch_port_vlans",
-        "interface_vlan_ids",
-        "managed_switch_status",
-        "managed_switch_poe",
-        "managed_switch_mac",
-        "managed_switch_stacking",
-        "managed_switch_lldp",
-        "switch_loop_guard",
-        "switch_bpdu_guard",
-        "switch_flap_guard",
-        "switch_dhcp_snooping",
-        "switch_dhcp_bindings",
-        "extender_modem_status",
-        "extender_firmware",
-        "user_devices",
-        "switch_fan_health",
-        "switch_source_guard",
-        "switch_lldp_port",
-        "switch_mac_limit",
-        "switch_mclag_icl",
-        "switch_trunk_status",
-        "switch_mclag_consistency",
-        "arp_table",
-        "autoupdate_status",
-        "autoupdate_versions",
-        "av_outbreak_stats",
-        "bfd_neighbors",
-        "bgp_summary",
-        "bgp_neighbor_detail",
-        "ipv6_bgp_neighbor_detail",
-        "ipv6_routing_table",
-        "routing_table_database",
-        "ipv6_routing_table_database",
-        "interface_list",
-        "local_stp_ports",
-        "local_switch_vlans",
-        "bgp_advertised_ipv4",
-        "bgp_received_ipv4",
-        "bgp_accepted_ipv4",
-        "bgp_advertised_ipv6",
-        "bgp_received_ipv6",
-        "bgp_accepted_ipv6",
-        "ospf_interfaces_ipv4",
-        "ospf_interfaces_ipv6",
-        "bridge_mac_table",
-        "disk_status",
-        "hardware_sensors",
-        "crash_log",
-        "config_error_log",
-        "firewall_auth_users",
-        "ha_checksum",
-        "ha_nonsync_checksum",
-        "ha_sync_statistics",
-        "ha_history",
-        "ha_status",
-        "conserve_state",
-        "cpu_cores",
-        "fortiguard_communication",
-        "hardware_memory",
-        "interface_details",
-        "interface_hardware",
-        "ips_anomaly_status",
-        "ips_filter_status",
-        "route_cache",
-        "ospf_database_brief_ipv4",
-        "ospf_database_ipv6",
-        "nat_pool_assignments",
-        "nat_pool_usage",
-        "fqdn_resolved_addresses",
-        "dns_cache",
-        "dns_proxy_status",
-        "configuration_revisions",
-        "log_pipeline_stats",
-        "fortianalyzer_delivery_stats",
-        "syslog_delivery_stats",
-        "fortiguard_service_expiries",
-        "forticare_contract_expiries",
-        "switch_module_dom",
-        "switch_poe_unit_temperature",
-        "local_transceivers",
-        "fqdn_cache",
-        "sdwan_zone",
-        "fqdn_object_detail",
-        "policy_lookup_ipv4",
-        "policy_route_match_ipv4",
-        "policy_lookup_ipv6",
-        "lacp_detail",
-        "ike_object_counts",
-        "ike_errors",
-        "ike_statistics",
-        "ipsec_status",
-        "ipsec_tunnel_statistics",
-        "dhcp_leases",
-        "dhcp_leases_all",
-        "dhcp_reservations",
-        "ipsec_summary",
-        "ipv6_bfd_neighbors",
-        "ipv6_bgp_summary",
-        "bgp_prefix_paths",
-        "ipv6_bgp_prefix_paths",
-        "admin_sessions",
-        "banned_ip_list",
-        "firmware_partitions",
-        "firmware_image_list",
-        "firmware_upgrade_matrix",
-        "certificate_inventory",
-        "ipv6_interface_addresses",
-        "ipv6_neighbors",
-        "ipv6_ospf_neighbors",
-        "ipv6_ospf_status",
-        "ipv6_route_protocols",
-        "lldp_details",
-        "lldp_summary",
-        "ntp_status",
-        "ospf_neighbors",
-        "ospf_status",
-        "performance",
-        "physical_interfaces",
-        "system_interfaces",
-        "policy_routes_ipv4",
-        "policy_routes_ipv6",
-        "route_lookup",
-        "ipv6_route_lookup",
-        "route_protocols",
-        "routing_table",
-        "sdwan_health",
-        "sdwan_interface_quality",
-        "sdwan_sla_history",
-        "link_monitor_status",
-        "ike_gateway_detail",
-        "ipsec_tunnel_detail",
-        "sdwan_member_detail",
-        "sdwan_service_ipv4",
-        "sdwan_service_ipv6",
-        "sdwan_routes_ipv4",
-        "sdwan_routes_ipv6",
-        "session_stats",
-        "sslvpn_sessions",
-        "sslvpn_statistics",
-        "system_status",
-        "system_top",
-        "wifi_ap_status",
-        "wifi_vap_status",
-        "wifi_neighbors",
-        "wifi_controller_status",
-        "wifi_controller_statistics",
-        "wifi_rf_analysis",
-        "wifi_events",
-        "wifi_clients",
-        "wifi_client_detail",
-        "wifi_client_signal",
-        "wifi_access_points",
-        "wifi_ap_detail",
-        "wifi_ssid_mapping",
-    )),
-    "extreme_exos": frozenset((
-        'access_lists',
-        'policies',
-        'policy_details',
-        'dhcp_server',
-        'bootprelay',
-        'bootprelay_configuration',
-        'radius',
-        'tacacs',
-        'accounts',
-        'netlogin',
-        'netlogin_port',
-        'dns_client',
-        'dns_lookup',
-        'management',
-        'snmp_engine',
-        'snmp_targets',
-        'dhcp_snooping',
-        'dhcp_snooping_violations',
-        'mac_address',
-        'mac_vlan',
-        'arp_vlan',
-        'port_utilization',
-        'port_packets',
-        'lacp_member',
-        'stp_domain_ports',
-        'stp_port_detail',
-        'port_qos',
-        'port_qos_drops',
-        'igmp_snooping',
-        'igmp_groups',
-        'ipconfig_ipv6',
-        "access_list_counters",
-        "arp_address",
-        "arp_interface",
-        "arp_table",
-        "cpu_monitoring",
-        "dhcp_snooping_entries",
-        "diagnostics",
-        "edp_neighbors",
-        "edp_ports",
-        "elrp",
-        "fans",
-        "inline_power",
-        "inline_power_port",
-        "inline_power_stats",
-        "interface_details",
-        "interface_rx_errors",
-        "interface_statistics",
-        "interface_transceiver",
-        "interface_tx_errors",
-        "ipconfig",
-        "ipv6_neighbor_address",
-        "ipv6_neighbors",
-        "ipv6_route_summary",
-        "ipv6_route_table",
-        "lacp",
-        "lag_summary",
-        "licenses",
-        "lldp_interface",
-        "lldp_interface_details",
-        "lldp_neighbors",
-        "lldp_neighbors_detail",
-        "log_configuration",
-        "log_history",
-        "log_messages",
-        "log_warnings",
-        "mac_interface",
-        "mac_table",
-        "mcast_cache_summary",
-        "memory",
-        "mirror",
-        "mlag_peer",
-        "mlag_ports",
-        "ntp",
-        "ntp_association",
-        "ports",
-        "ports_configuration",
-        "ports_description",
-        "ports_rx_errors",
-        "ports_tx_errors",
-        "power",
-        "processes",
-        "qos_profiles",
-        "route_summary",
-        "route_table",
-        "sessions",
-        "sntp_client",
-        "stacking",
-        "stacking_detail",
-        "stacking_ports",
-        "stack_slot_detail",
-        "stacking_support",
-        "stp_detail",
-        "stp_ports",
-        "stp_summary",
-        "switch",
-        "temperature",
-        "version",
-        "vlan_details",
-        "vlan_summary",
-        "vlan_detail",
-        'ping',
-        'ping_source',
-        'traceroute',
-        'traceroute_source',
-        'ospf_neighbors',
-        'ospf_interfaces',
-        'ospf_lsdb',
-        'ospfv3_neighbors',
-        'ospfv3_interfaces',
-        'bgp_summary',
-        'bgp_neighbor',
-        'bgp_routes',
-        'vrrp',
-        'bfd_sessions',
-        'route_table_vr',
-        'ipv6_route_table_vr',
-        'arp_table_vr',
-        'ipv6_neighbors_vr',
-    )),
-    "cisco_ios": frozenset((
-        "mac_table_address",
-        "mac_table_interface",
-        "mac_table_vlan",
-        "arp_lookup",
-        "arp_lookup_vrf",
-        "arp_table_vrf",
-        "ipv6_neighbors_interface",
-        "ipv6_neighbors_vrf",
-        "ipv6_neighbors_interface_vrf",
-        "ipv4_access_lists",
-        "ipv6_access_lists",
-        "dhcp_server_bindings",
-        "dhcp_server_binding_address",
-        "dhcp_server_pools",
-        "dhcp_server_conflicts",
-        "dhcp_server_statistics",
-        "dhcp_snooping_status",
-        "dhcp_snooping_binding",
-        "dhcp_snooping_statistics",
-        "port_security_interface",
-        "port_security_addresses",
-        "authentication_sessions_interface",
-        "dot1x_interface",
-        "arp_inspection_statistics",
-        "ip_source_guard",
-        "qos_policy",
-        "nat_translations",
-        "nat_statistics",
-        "ikev1_sa",
-        "ikev2_sa",
-        "ipsec_sa",
-        "qos_queues",
-        'ping',
-        'ping_source',
-        'ping_vrf',
-        'ping_vrf_source',
-        'ping_ipv6',
-        'ping_ipv6_source',
-        'traceroute',
-        'traceroute_source',
-        'traceroute_vrf',
-        'traceroute_vrf_source',
-        'stp_detail',
-        'stp_interface_detail',
-        'stp_mst',
-        'etherchannel_detail',
-        'lacp_internal',
-        'etherchannel_load_balance',
-        'power_inline_detail',
-        'lldp_neighbor_interface',
-        'cdp_neighbor_interface',
-
-        "aaa_servers",
-        "radius_statistics",
-        "tacacs_statistics",
-        "snmp_statistics",
-        "snmp_engine_id",
-        "dns_hosts",
-        "users",
-        "ssh_sessions",
-        "lines",
-        "arp_table",
-        "bgp_summary",
-        "cdp_neighbors",
-        "clock",
-        "cpu",
-        "environment",
-        "err_disabled",
-        "errdisable_recovery",
-        "hsrp_summary",
-        "interface_details",
-        "interface_errors",
-        "interface_switchport",
-        "interface_transceiver",
-        "interfaces",
-        "interfaces_counters_errors",
-        "interfaces_details",
-        "interfaces_description",
-        "interfaces_trunk",
-        "inventory",
-        "ip_interfaces",
-        "ipv6_interfaces",
-        "ipv6_neighbors",
-        "ipv6_route_lookup",
-        "lacp_neighbors",
-        "lag_summary",
-        "lldp_neighbors",
-        "log_messages",
-        "log_warnings",
-        "mac_table",
-        "memory",
-        "ntp_associations",
-        "ntp_status",
-        "ospf_interfaces",
-        "ospf_neighbors",
-        "power_inline",
-        "route_lookup",
-        "route_summary",
-        "route_table",
-        "stack_members",
-        "stack_ports",
-        "stp_inconsistent",
-        "stp_root",
-        "stp_summary",
-        "stp_tree",
-        "stp_vlan",
-        "version",
-        "vlan_details",
-        "vlans",
-        "vrrp_summary",
-        "vtp_status",
-        "adjacency_details",
-        "bfd_neighbors",
-        "bgp_advertised_routes",
-        "bgp_ipv6_summary",
-        "bgp_neighbor",
-        "bgp_prefix",
-        "bgp_routes",
-        "cef_lookup",
-        "ip_interface_details",
-        "ip_policy",
-        "ip_protocols",
-        "ipv6_interface_details",
-        "ipv6_route_table",
-        "ospf_database",
-        "ospf_interface",
-        "ospf_neighbor_detail",
-        "ospfv3_neighbors",
-        "route_maps",
-        "vrf_arp_table",
-        "vrf_ip_interfaces",
-        "vrf_cef_lookup",
-        "vrf_route_lookup",
-        "vrfs",
-    )),
-    "cisco_xe": frozenset((
-        "qos_policy",
-        "qos_queues",
-        "nat_translations",
-        "nat_statistics",
-        "ikev1_sa",
-        "ikev2_sa",
-        "ipsec_sa",
-        "stp_detail",
-        "stp_interface_detail",
-        "stp_mst",
-        "etherchannel_detail",
-        "lacp_internal",
-        "etherchannel_load_balance",
-        "power_inline_detail",
-        "lldp_neighbor_interface",
-        "cdp_neighbor_interface",
-        "ping",
-        "ping_ipv6",
-        "ping_ipv6_source",
-        "ping_ipv6_vrf",
-        "ping_ipv6_vrf_source",
-        "ping_source",
-        "ping_vrf",
-        "ping_vrf_source",
-        "traceroute",
-        "traceroute_ipv6",
-        "traceroute_ipv6_source",
-        "traceroute_ipv6_vrf",
-        "traceroute_ipv6_vrf_source",
-        "traceroute_source",
-        "traceroute_vrf",
-        "traceroute_vrf_source",
-        "aaa_servers",
-        "radius_statistics",
-        "tacacs_statistics",
-        "snmp_statistics",
-        "snmp_engine_id",
-        "dns_hosts",
-        "users",
-        "ssh_sessions",
-        "lines",
-        "arp_table",
-        "bgp_summary",
-        "cdp_neighbors",
-        "clock",
-        "cpu",
-        "environment",
-        "err_disabled",
-        "errdisable_recovery",
-        "hsrp_summary",
-        "hsrp_detail",
-        "vrrp_detail",
-        "object_tracking",
-        "ip_sla_statistics",
-        "log_history",
-        "interface_details",
-        "interface_errors",
-        "interface_switchport",
-        "interface_transceiver",
-        "interfaces",
-        "interfaces_counters_errors",
-        "interfaces_details",
-        "interfaces_description",
-        "interfaces_trunk",
-        "inventory",
-        "ip_interfaces",
-        "ipv6_interfaces",
-        "ipv6_neighbors",
-        "ipv6_route_lookup",
-        "lacp_neighbors",
-        "lag_summary",
-        "lldp_neighbors",
-        "log_messages",
-        "log_warnings",
-        "mac_table",
-        "memory",
-        "ntp_associations",
-        "ntp_status",
-        "ospf_interfaces",
-        "ospf_neighbors",
-        "platform_resources",
-        "power_inline",
-        "route_lookup",
-        "route_summary",
-        "route_table",
-        "stack_members",
-        "stack_ports",
-        "stp_inconsistent",
-        "stp_root",
-        "stp_summary",
-        "stp_tree",
-        "stp_vlan",
-        "version",
-        "vlan_details",
-        "vlans",
-        "vrrp_summary",
-        "vtp_status",
-        "adjacency_details",
-        "bfd_neighbors",
-        "bgp_advertised_routes",
-        "bgp_ipv6_summary",
-        "bgp_neighbor",
-        "bgp_prefix",
-        "bgp_routes",
-        "cef_lookup",
-        "ip_interface_details",
-        "ip_policy",
-        "ip_protocols",
-        "ipv6_interface_details",
-        "ipv6_route_table",
-        "ospf_database",
-        "ospf_interface",
-        "ospf_neighbor_detail",
-        "ospfv3_neighbors",
-        "route_maps",
-        "vrf_arp_table",
-        "vrf_ip_interfaces",
-        "vrf_cef_lookup",
-        "vrf_route_lookup",
-        "vrfs",
-    )),
-    "cisco_nxos": frozenset((
-        "qos_queues",
-        "qos_policy",
-        "priority_flow_control",
-        "tcam_utilization",
-        "hardware_capacity",
-        "mac_table_address",
-        "mac_table_vlan",
-        "arp_lookup",
-        "arp_lookup_vrf",
-        "ipv6_neighbor_lookup",
-        "ipv6_neighbor_lookup_vrf",
-        "ipv4_access_lists",
-        "ipv6_access_lists",
-        "mac_access_lists",
-        "ipv4_access_lists_summary",
-        "ipv6_access_lists_summary",
-        "mac_access_lists_summary",
-        "ip_interface_details",
-        "dhcp_snooping_status",
-        "dhcp_snooping_statistics",
-        "dhcp_relay_status",
-        "dhcp_relay_statistics",
-        "arp_inspection_statistics",
-        "arp_inspection_statistics_vlan",
-        "ping",
-        "ping_source",
-        "traceroute",
-        "traceroute_source",
-        "ping6",
-        "ping6_source",
-        "traceroute6",
-        "traceroute6_source",
-        "dns_hosts",
-        "snmp_statistics",
-        "snmp_engine_id",
-        "aaa_authentication",
-        "radius_statistics",
-        "tacacs_statistics",
-        "users",
-        "ssh_server",
-        "configuration_sessions",
-        "access_lists",
-        "arp_table",
-        "bfd_neighbors",
-        "bgp_sessions",
-        "bgp_summary",
-        "cdp_neighbors",
-        "clock",
-        "cpu",
-        "dhcp_snooping_binding",
-        "environment",
-        "err_disabled",
-        "errdisable_recovery",
-        "features",
-        "hsrp_summary",
-        "interface_details",
-        "interface_errors",
-        "interface_switchport",
-        "interface_transceiver",
-        "interfaces",
-        "interfaces_counters_errors",
-        "interfaces_description",
-        "interfaces_trunk",
-        "inventory",
-        "ip_interfaces",
-        "ipv6_interfaces",
-        "ipv6_neighbors",
-        "ipv6_route_lookup",
-        "lacp_neighbors",
-        "lag_summary",
-        "license_usage",
-        "lldp_neighbors",
-        "log_messages",
-        "mac_table",
-        "memory",
-        "modules",
-        "ntp_associations",
-        "ntp_status",
-        "ospf_interfaces",
-        "ospf_neighbors",
-        "redundancy_status",
-        "reset_reason",
-        "route_lookup",
-        "route_summary",
-        "route_table",
-        "stp_blocked",
-        "stp_inconsistent",
-        "stp_root",
-        "stp_summary",
-        "stp_tree",
-        "stp_vlan",
-        "system_resources",
-        "version",
-        "vlan_details",
-        "vlans",
-        "vpc_consistency",
-        "vpc_orphan_ports",
-        "vpc_peer_keepalive",
-        "vpc_role",
-        "cdp_neighbor_interface",
-        "lacp_interface",
-        "lldp_neighbor_interface",
-        "port_channel_database",
-        "port_channel_load_balance",
-        "stp_detail",
-        "stp_interface_detail",
-        "stp_mst",
-        "vpc_interface_consistency",
-        "vpc_member_consistency",
-        "vpc_status",
-        "nve_peers",
-        "nve_vni",
-        "nve_interface_detail",
-        "evpn_bgp_summary",
-        "evpn_bgp_prefix",
-        "evpn_mac_ip",
-        "vrfs",
-        "vrrp_summary",
-        "arp_table_vrf",
-        "bfd_neighbors_detail",
-        "bgp_advertised_routes",
-        "bgp_ipv6_summary",
-        "bgp_ipv6_summary_vrf",
-        "bgp_neighbor_detail",
-        "bgp_prefix_detail",
-        "bgp_received_routes",
-        "bgp_summary_vrf",
-        "forwarding_ipv4_route",
-        "ip_adjacency",
-        "ip_interfaces_vrf",
-        "ip_policy",
-        "ipv6_neighbors_vrf",
-        "ipv6_route_lookup_vrf",
-        "ipv6_route_table",
-        "ipv6_route_table_vrf",
-        "ospf_database",
-        "ospf_interface_detail",
-        "ospf_interfaces_vrf",
-        "ospf_neighbors_detail",
-        "ospf_neighbors_vrf",
-        "ospf_process",
-        "ospfv3_neighbors",
-        "ospfv3_neighbors_vrf",
-        "route_lookup_vrf",
-        "route_map_counters",
-        "route_maps",
-        "route_prefix_lookup",
-        "route_prefix_lookup_vrf",
-        "route_table_vrf",
-    )),
-    "arista_eos": frozenset((
-        "arp_entry",
-        "arp_table",
-        "bgp_summary",
-        "clock",
-        "cpu",
-        "environment",
-        "hostname",
-        "interface_details",
-        "interface_errors",
-        "interface_optics",
-        "interface_poe",
-        "interface_switchport",
-        "interfaces",
-        "interfaces_counters_discards",
-        "interfaces_counters_errors",
-        "interfaces_description",
-        "interfaces_errdisabled",
-        "interfaces_trunk",
-        "inventory",
-        "ip_interfaces",
-        "ipv6_bgp_summary",
-        "ipv6_interfaces",
-        "ipv6_neighbor",
-        "ipv6_neighbors",
-        "ipv6_route_lookup",
-        "ipv6_route_summary",
-        "lacp_peer_interface",
-        "lacp_peers",
-        "lag_summary",
-        "lldp_neighbors",
-        "lldp_neighbors_detail",
-        "lldp_neighbors_interface",
-        "log_messages",
-        "mac_table",
-        "mlag_config_sanity",
-        "mlag_detail",
-        "mlag_interfaces",
-        "ntp_associations",
-        "ntp_status",
-        "ospf_interfaces",
-        "ospf_neighbors",
-        "ospf_neighbors_interface",
-        "ospfv3_neighbors",
-        "reload_cause",
-        "route_lookup",
-        "route_summary",
-        "route_table",
-        "stp_blocked",
-        "stp_interface",
-        "stp_root",
-        "stp_tree",
-        "stp_vlan",
-        "version",
-        "vlan_details",
-        "vlans",
-    )),
-    "juniper_junos": frozenset((
-        "arp_interface",
-        "arp_table",
-        "bfd_sessions",
-        "bgp_summary",
-        "chassis_alarms",
-        "commit_history",
-        "environment",
-        "fpc",
-        "hardware",
-        "interface_details",
-        "interface_optics",
-        "interfaces",
-        "interfaces_descriptions",
-        "ipv6_neighbors",
-        "ipv6_neighbors_interface",
-        "ipv6_route_lookup",
-        "lacp_interface",
-        "lacp_interfaces",
-        "licenses",
-        "lldp_neighbors",
-        "lldp_neighbors_detail",
-        "lldp_neighbors_interface",
-        "log_interactive_commands",
-        "log_messages",
-        "ntp_associations",
-        "ntp_status",
-        "ospf_interfaces",
-        "ospf_neighbors",
-        "ospf_neighbors_interface",
-        "ospfv3_neighbors",
-        "ospfv3_neighbors_interface",
-        "route_instances",
-        "route_lookup",
-        "route_summary",
-        "route_table",
-        "routing_engine",
-        "storage",
-        "system_alarms",
-        "uptime",
-        "version",
-        "vrrp_summary",
-    )),
-    "juniper_junos_els": frozenset((
-        "arp_interface",
-        "arp_table",
-        "bfd_sessions",
-        "bgp_summary",
-        "chassis_alarms",
-        "commit_history",
-        "dhcp_security_bindings",
-        "dot1x_interfaces",
-        "environment",
-        "ethernet_switching_interface",
-        "ethernet_switching_interfaces",
-        "fpc",
-        "hardware",
-        "interface_details",
-        "interface_optics",
-        "interfaces",
-        "interfaces_descriptions",
-        "ipv6_neighbors",
-        "ipv6_neighbors_interface",
-        "ipv6_route_lookup",
-        "lacp_interface",
-        "lacp_interfaces",
-        "licenses",
-        "lldp_neighbors",
-        "lldp_neighbors_detail",
-        "lldp_neighbors_interface",
-        "log_interactive_commands",
-        "log_messages",
-        "mac_table",
-        "mac_table_address",
-        "mac_table_interface",
-        "ntp_associations",
-        "ntp_status",
-        "ospf_interfaces",
-        "ospf_neighbors",
-        "ospf_neighbors_interface",
-        "ospfv3_neighbors",
-        "ospfv3_neighbors_interface",
-        "poe_controller",
-        "poe_interfaces",
-        "route_instances",
-        "route_lookup",
-        "route_summary",
-        "route_table",
-        "routing_engine",
-        "storage",
-        "stp_bridge",
-        "stp_interfaces",
-        "system_alarms",
-        "uptime",
-        "version",
-        "virtual_chassis",
-        "virtual_chassis_ports",
-        "vlans",
-        "vrrp_summary",
-    )),
-    "ruckus_zoneflex": frozenset({"system_info", "ethernet_info", "management_ip", "wlans",
-                                "clients", "radios", "syslog", "snmp"}),
-    "ruckus_unleashed": frozenset((
-        "access_point",
-        "aaa_servers",
-        "access_point_by_name",
-        "access_points",
-        "client_detail",
-        "client_performance",
-        "clients",
-        "config_settings",
-        "ethernet_info",
-        "dhcp_relays",
-        "events",
-        "events_activities",
-        "l2_acls",
-        "l3_acls",
-        "mesh_topology",
-        "mgmt_acls",
-        "ping",
-        "radio_performance_24",
-        "radio_performance_5",
-        "rogue_devices",
-        "static_routes",
-        "system_info",
-        "wlan",
-        "wlans",
-    )),
-    "fortiadc": frozenset((
-        "certificate_inventory",
-        "ha_standby_status",
-        "arp_table",
-        "autoupdate_contract",
-        "bgp_neighbors",
-        "bgp_summary",
-        "cpu_info",
-        "dos_access_limit",
-        "dos_conn_limit",
-        "dos_req_limit",
-        "firewall_timeouts",
-        "ha_status",
-        "interface_counters",
-        "interface_list",
-        "interface_state",
-        "interface_state_all",
-        "interface_summary",
-        "ipv6_neighbors",
-        "llb_policy",
-        "lldp_neighbors",
-        "log_files",
-        "log_list_attack",
-        "log_list_traffic",
-        "nic_detail",
-        "nic_detail_all",
-        "ospf_neighbors",
-        "persistence_sessions",
-        "routing_table",
-        "slb_load",
-        "slb_sessions",
-        "slb_vs_stat",
-        "slb_vs_overview",
-        "slb_rs_stat",
-        "system_date",
-        "system_performance",
-        "system_status",
-        "tls_handshake_stats",
-        "tls_session_reuse",
-        "traffic_group_status",
-        "traffic_group_detail",
-        "vm_license",
-        "waf_block_ip",
-        "waf_signature_status",
-    )),
-}
-SAFE_QUERY_NAME = re.compile(r"[a-z][a-z0-9_]{0,127}")
-READ_QUERY_SLOTS = {
-    "linux": {
-        "interface_addresses": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "interface",
-            },
-        },
-        "interface_link": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "interface",
-            },
-        },
-        "service_logs_recent": {
-            "service": {
-                "inventory": "services",
-                "kind": "service",
-            },
-        },
-        "service_status": {
-            "service": {
-                "inventory": "services",
-                "kind": "service",
-            },
-        },
-    },
-    "fortinet": {
-        "switch_module_dom": {
-            "managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"},
-            "port": {"inventory": "managed_switch_ports", "kind": "managed_switch_port"},
-        },
-        "switch_poe_unit_temperature": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "dhcp_leases": {"interface": {"inventory": "interfaces", "kind": "fortios_interface"}},
-        "wifi_client_detail": {"mac": {"inventory": "wireless_clients", "kind": "fortios_station_mac"}},
-        "wifi_client_signal": {"mac": {"inventory": "wireless_clients", "kind": "fortios_station_mac"}},
-        "wifi_ap_status": {"wtp_id": {"inventory": "wtp_ids", "kind": "fortios_wtp_id", "optional": True}},
-        "wifi_rf_analysis": {"wtp_id": {"inventory": "wtp_ids", "kind": "fortios_wtp_id", "optional": True}},
-        "wifi_events": {
-            "lines": {"inventory": "literal", "kind": "wifi_log_lines"},
-            "mac_literal": {"inventory": "literal", "kind": "wifi_mac_literal", "optional": True},
-        },
-        "policy_lookup_ipv4": {
-            "src_ip": {"inventory": "addresses", "kind": "ipv4_lookup"},
-            "src_port": {"inventory": "flow_ports", "kind": "flow_port"},
-            "dst_ip": {"inventory": "addresses", "kind": "ipv4_lookup"},
-            "dst_port": {"inventory": "flow_ports", "kind": "flow_port"},
-            "protocol": {"inventory": "ip_protocols", "kind": "ip_protocol"},
-            "device": {"inventory": "interfaces", "kind": "fortios_interface"},
-            "pol_type": {"inventory": "policy_types", "kind": "fortios_policy_type"},
-        },
-        "policy_route_match_ipv4": {
-            "dst_ip": {"inventory": "addresses", "kind": "ipv4_address"},
-            "src_ip": {"inventory": "addresses", "kind": "ipv4_address"},
-            "device": {"inventory": "interfaces", "kind": "fortios_interface"},
-            "protocol": {"inventory": "ip_protocols", "kind": "ip_protocol"},
-            "dst_port": {"inventory": "flow_ports", "kind": "flow_port"},
-            "src_port": {"inventory": "flow_ports", "kind": "flow_port"},
-        },
-        "policy_lookup_ipv6": {
-            "src_ip": {"inventory": "addresses", "kind": "ipv6_lookup"},
-            "src_port": {"inventory": "flow_ports", "kind": "flow_port"},
-            "dst_ip": {"inventory": "addresses", "kind": "ipv6_lookup"},
-            "dst_port": {"inventory": "flow_ports", "kind": "flow_port"},
-            "protocol": {"inventory": "ip_protocols", "kind": "ip_protocol"},
-            "device": {"inventory": "interfaces", "kind": "fortios_interface"},
-            "pol_type": {"inventory": "policy_types", "kind": "fortios_policy_type"},
-        },
-        "nat_pool_assignments": {"pool": {"inventory": "nat_pools", "kind": "fortios_nat_pool"}},
-        "extender_modem_status": {"serial": {"inventory": "literal", "kind": "fortios_extender_serial"},
-                                  "modem": {"inventory": "literal", "kind": "fortios_extender_modem",
-                                            "optional": True}},
-        "extender_firmware": {"serial": {"inventory": "literal", "kind": "fortios_extender_serial"}},
-        "fqdn_object_detail": {"name": {"inventory": "firewall_addresses", "kind": "fortios_address_object"}},
-        "bgp_neighbor_detail": {"peer": {"inventory": "addresses", "kind": "ipv4_address", "optional": True}},
-        "bgp_prefix_paths": {"prefix": {"inventory": "addresses", "kind": "ipv4_lookup"}},
-        "ipv6_bgp_prefix_paths": {"prefix": {"inventory": "addresses", "kind": "ipv6_lookup"}},
-        "ipv6_bgp_neighbor_detail": {"peer6": {"inventory": "addresses", "kind": "ipv6_address", "optional": True}},
-        "bgp_advertised_ipv4": {"peer": {"inventory": "addresses", "kind": "ipv4_address"}},
-        "bgp_received_ipv4": {"peer": {"inventory": "addresses", "kind": "ipv4_address"}},
-        "bgp_accepted_ipv4": {"peer": {"inventory": "addresses", "kind": "ipv4_address"}},
-        "bgp_advertised_ipv6": {"peer6": {"inventory": "addresses", "kind": "ipv6_address"}},
-        "bgp_received_ipv6": {"peer6": {"inventory": "addresses", "kind": "ipv6_address"}},
-        "bgp_accepted_ipv6": {"peer6": {"inventory": "addresses", "kind": "ipv6_address"}},
-        "sdwan_interface_quality": {
-            "interface": {"inventory": "interfaces", "kind": "fortios_interface"},
-        },
-        "sdwan_sla_history": {
-            "health_check": {"inventory": "sdwan_health_checks", "kind": "fortios_sdwan_health_check"},
-            "member": {"inventory": "sdwan_members", "kind": "fortios_sdwan_member"},
-        },
-        "link_monitor_status": {"monitor": {"inventory": "link_monitors", "kind": "fortios_link_monitor"}},
-        "ike_gateway_detail": {"tunnel": {"inventory": "ipsec_tunnels", "kind": "fortios_ipsec_tunnel"}},
-        "ipsec_tunnel_detail": {"tunnel": {"inventory": "ipsec_tunnels", "kind": "fortios_ipsec_tunnel"}},
-        "sdwan_member_detail": {"member": {"inventory": "sdwan_members", "kind": "fortios_sdwan_member"}},
-        "sdwan_service_ipv4": {"rule": {"inventory": "sdwan_rules", "kind": "fortios_sdwan_rule"}},
-        "sdwan_service_ipv6": {"rule": {"inventory": "sdwan_rules", "kind": "fortios_sdwan_rule"}},
-        "sdwan_routes_ipv4": {"member": {"inventory": "sdwan_members", "kind": "fortios_sdwan_member"}},
-        "sdwan_routes_ipv6": {"member": {"inventory": "sdwan_members", "kind": "fortios_sdwan_member"}},
-        "certificate_details": {"certificate": {"inventory": "certificates", "kind": "certificate_name"}},
-        "managed_switch_status": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "managed_switch_poe": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "managed_switch_port_stats": {
-            "managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"},
-            "port": {"inventory": "managed_switch_ports", "kind": "managed_switch_port", "optional": True}},
-        "managed_switch_port_vlans": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "managed_switch_mac": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "managed_switch_stacking": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "managed_switch_lldp": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_loop_guard": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_bpdu_guard": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_flap_guard": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_dhcp_snooping": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_dhcp_bindings": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_fan_health": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_source_guard": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_lldp_port": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}, "port": {"inventory": "managed_switch_ports", "kind": "managed_switch_port"}},
-        "switch_mac_limit": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}, "port": {"inventory": "managed_switch_ports", "kind": "managed_switch_port"}},
-        "switch_mclag_icl": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
-        "switch_trunk_status": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}, "mclag_trunk": {"inventory": "managed_switch_trunks", "kind": "managed_switch_trunk"}},
-        "switch_mclag_consistency": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}, "mclag_trunk": {"inventory": "managed_switch_trunks", "kind": "managed_switch_trunk"}},
-        "bridge_mac_table": {
-            "switch": {
-                "inventory": "switches",
-                "kind": "switch",
-            },
-        },
-        "lacp_detail": {
-            "aggregate": {
-                "inventory": "interfaces",
-                "kind": "fortios_interface",
-            },
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "fortios_interface",
-            },
-        },
-        "interface_hardware": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "fortios_physical_interface",
-            },
-        },
-        "route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_lookup",
-            },
-        },
-        "ipv6_route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_lookup",
-            },
-        },
-    },
-    "extreme_exos": {
-        "log_history": {
-            "source": {"inventory": None, "kind": "exos_log_source"},
-            "severity": {"inventory": None, "kind": "exos_log_severity"},
-            "begin_date": {"inventory": None, "kind": "log_date"},
-            "begin_time": {"inventory": None, "kind": "log_time"},
-            "end_date": {"inventory": None, "kind": "log_date"},
-            "end_time": {"inventory": None, "kind": "log_time"},
-            "interface": {"inventory": "interfaces", "kind": "extreme_physical_port", "optional": True},
-        },
-        'policy_details': {'policy': {'inventory': None, 'kind': 'acl_policy'}},
-        'dhcp_server': {'vlan': {'inventory': 'vlans', 'kind': 'vlan_name'}},
-        'netlogin_port': {'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        'dns_lookup': {'name': {'inventory': None, 'kind': 'diagnostic_dns_name'}},
-        'dhcp_snooping': {'vlan': {'inventory': 'vlans', 'kind': 'vlan_name'}},
-        'dhcp_snooping_violations': {'vlan': {'inventory': 'vlans', 'kind': 'vlan_name'}},
-        'mac_address': {'mac': {'inventory': None, 'kind': 'mac_literal'}},
-        'mac_vlan': {'vlan_id': {'inventory': None, 'kind': 'vlan_id'}},
-        'arp_vlan': {'vlan_id': {'inventory': None, 'kind': 'vlan_id'}},
-        'port_utilization': {'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        'port_packets': {'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        'lacp_member': {'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        'stp_domain_ports': {'domain': {'inventory': 'services', 'kind': 'service'}},
-        'stp_port_detail': {'domain': {'inventory': 'services', 'kind': 'service'}, 'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        'port_qos': {'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        'port_qos_drops': {'interface': {'inventory': 'interfaces', 'kind': 'extreme_physical_port'}},
-        "vlan_details": {"vlan": {"inventory": "vlans", "kind": "vlan_name"}},
-        "dhcp_snooping_entries": {"vlan": {"inventory": "vlans", "kind": "vlan_name"}},
-        "arp_address": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "arp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "inline_power_port": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "interface_rx_errors": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "interface_statistics": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "interface_transceiver": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "interface_tx_errors": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "ipv6_neighbor_address": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "lldp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "lldp_interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        "mac_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "extreme_physical_port",
-            },
-        },
-        'route_table_vr': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}},
-        'ipv6_route_table_vr': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}},
-        'arp_table_vr': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}},
-        'ipv6_neighbors_vr': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}},
-        'ping': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'traceroute': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'ping_source': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'traceroute_source': {'vr': {'inventory': 'virtual_routers', 'kind': 'vr'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'bgp_neighbor': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-    },
-    "cisco_ios": {
-        'mac_table_address': {'mac': {'inventory': None, 'kind': 'mac_literal'}},
-        'mac_table_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_switchport'}},
-        'mac_table_vlan': {'vlan_id': {'inventory': None, 'kind': 'vlan_id'}},
-        'arp_lookup': {'address': {'inventory': None, 'kind': 'ipv4_neighbor'}},
-        'arp_lookup_vrf': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': None, 'kind': 'ipv4_neighbor'}},
-        'arp_table_vrf': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'ipv6_neighbors_interface': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ipv6_neighbors_vrf': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'ipv6_neighbors_interface_vrf': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'dhcp_server_binding_address': {'address': {'inventory': None, 'kind': 'ipv4_neighbor'}},
-        'port_security_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'authentication_sessions_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'dot1x_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'qos_policy': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'qos_queues': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'ping': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'ping_source': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ping_vrf': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'ping_vrf_source': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ping_ipv6': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        'ping_ipv6_source': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'traceroute': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'traceroute_source': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'traceroute_vrf': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'traceroute_vrf_source': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        # router ports per-port detail reads.
-        'stp_interface_detail': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'power_inline_detail': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'lldp_neighbor_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-        'cdp_neighbor_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_ios_physical_interface'}},
-
-        'adjacency_details': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'interface',
-            },
-        },
-        'bgp_advertised_routes': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_address',
-            },
-        },
-        'bgp_neighbor': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_address',
-            },
-        },
-        'bgp_prefix': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_lookup',
-            },
-        },
-        'bgp_routes': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_address',
-            },
-        },
-        'cef_lookup': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_lookup',
-            },
-        },
-        'interface_details': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'cisco_ios_interface',
-            },
-        },
-        'interface_errors': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'cisco_ios_physical_interface',
-            },
-        },
-        'interface_switchport': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'cisco_ios_physical_interface',
-            },
-        },
-        'interface_transceiver': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'cisco_ios_physical_interface',
-            },
-        },
-        'ip_interface_details': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'interface',
-            },
-        },
-        'ipv6_interface_details': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'interface',
-            },
-        },
-        'ipv6_route_lookup': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv6_address',
-            },
-        },
-        'ospf_interface': {
-            'interface': {
-                'inventory': 'interfaces',
-                'kind': 'interface',
-            },
-        },
-        'route_lookup': {
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_address',
-            },
-        },
-        'stp_vlan': {
-            'vlan_id': {
-                'inventory': None,
-                'kind': 'vlan_id',
-            },
-        },
-        'vlan_details': {
-            'vlan_id': {
-                'inventory': None,
-                'kind': 'vlan_id',
-            },
-        },
-        'vrf_arp_table': {
-            'vrf': {
-                'inventory': 'vrfs',
-                'kind': 'vrf',
-            },
-        },
-        'vrf_ip_interfaces': {
-            'vrf': {
-                'inventory': 'vrfs',
-                'kind': 'vrf',
-            },
-        },
-        'vrf_cef_lookup': {
-            'vrf': {
-                'inventory': 'vrfs',
-                'kind': 'vrf',
-            },
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_lookup',
-            },
-        },
-        'vrf_route_lookup': {
-            'vrf': {
-                'inventory': 'vrfs',
-                'kind': 'vrf',
-            },
-            'address': {
-                'inventory': 'addresses',
-                'kind': 'ipv4_lookup',
-            },
-        },
-    },
-    "cisco_xe": {
-        'qos_policy': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'etherchannel_detail': {'group_id': {'inventory': None, 'kind': 'etherchannel_group_id'}},
-        'stp_interface_detail': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_xe_physical_interface'}},
-        'power_inline_detail': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_xe_physical_interface'}},
-        'lldp_neighbor_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_xe_physical_interface'}},
-        'cdp_neighbor_interface': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_xe_physical_interface'}},
-        'qos_queues': {'interface': {'inventory': 'interfaces', 'kind': 'cisco_xe_physical_interface'}},
-        'ping': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'ping_ipv6': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        'ping_ipv6_source': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ping_ipv6_vrf': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'ping_ipv6_vrf_source': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ping_source': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ping_vrf': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'ping_vrf_source': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'traceroute': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'traceroute_ipv6': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        'traceroute_ipv6_source': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'traceroute_ipv6_vrf': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'traceroute_ipv6_vrf_source': {'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'traceroute_source': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'traceroute_vrf': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'traceroute_vrf_source': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'source': {'inventory': 'interfaces', 'kind': 'interface'}},
-        "log_history": {
-            "begin_date": {"inventory": None, "kind": "log_date"},
-            "begin_time": {"inventory": None, "kind": "log_time"},
-            "end_date": {"inventory": None, "kind": "log_date"},
-            "end_time": {"inventory": None, "kind": "log_time"},
-            "severity": {"inventory": None, "kind": "log_severity", "optional": True},
-            "interface": {"inventory": "interfaces", "kind": "cisco_xe_interface", "optional": True},
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_xe_interface",
-            },
-        },
-        "interface_errors": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_xe_physical_interface",
-            },
-        },
-        "interface_switchport": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_xe_physical_interface",
-            },
-        },
-        "interface_transceiver": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_xe_physical_interface",
-            },
-        },
-        "ipv6_route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "stp_vlan": {
-            "vlan_id": {
-                "inventory": None,
-                "kind": "vlan_id",
-            },
-        },
-        "vlan_details": {
-            "vlan_id": {
-                "inventory": None,
-                "kind": "vlan_id",
-            },
-        },
-        'adjacency_details': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'bgp_advertised_routes': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'bgp_neighbor': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'bgp_prefix': {'address': {'inventory': 'addresses', 'kind': 'ipv4_lookup'}},
-        'bgp_routes': {'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        'cef_lookup': {'address': {'inventory': 'addresses', 'kind': 'ipv4_lookup'}},
-        'ip_interface_details': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ipv6_interface_details': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'ospf_interface': {'interface': {'inventory': 'interfaces', 'kind': 'interface'}},
-        'vrf_arp_table': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'vrf_ip_interfaces': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        'vrf_cef_lookup': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_lookup'}},
-        'vrf_route_lookup': {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_lookup'}},
-    },
-    "cisco_nxos": {
-        "qos_queues": {"interface": {"inventory": "interfaces", "kind": "cisco_nxos_ethernet"}},
-        "qos_policy": {"interface": {"inventory": "interfaces", "kind": "cisco_nxos_ethernet"}},
-        "evpn_bgp_prefix": {'prefix': {'inventory': None, 'kind': 'ip_literal'}},
-        "mac_table_address": {'mac': {'inventory': None, 'kind': 'mac_literal'}},
-        "mac_table_vlan": {'vlan_id': {'inventory': None, 'kind': 'vlan_id'}},
-        "arp_lookup": {'address': {'inventory': None, 'kind': 'ipv4_neighbor'}},
-        "arp_lookup_vrf": {'address': {'inventory': None, 'kind': 'ipv4_neighbor'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        "ipv6_neighbor_lookup": {'address': {'inventory': None, 'kind': 'ipv6_neighbor'}},
-        "ipv6_neighbor_lookup_vrf": {'address': {'inventory': None, 'kind': 'ipv6_neighbor'}, 'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}},
-        "ipv4_access_lists": {'name': {'inventory': None, 'kind': 'nxos_acl_name'}},
-        "ipv6_access_lists": {'name': {'inventory': None, 'kind': 'nxos_acl_name', 'optional': True}},
-        "mac_access_lists": {'name': {'inventory': None, 'kind': 'nxos_acl_name', 'optional': True}},
-        "ip_interface_details": {'interface': {'inventory': 'interfaces', 'kind': 'cisco_nxos_interface'}},
-        "arp_inspection_statistics_vlan": {'vlan_id': {'inventory': None, 'kind': 'vlan_id'}},
-        "vpc_member_consistency": {'vpc_id': {'inventory': None, 'kind': 'vpc_id'}},
-        "vpc_interface_consistency": {'interface': {'inventory': 'interfaces', 'kind': 'cisco_nxos_port_channel'}},
-        "stp_interface_detail": {'interface': {'inventory': 'interfaces', 'kind': 'cisco_nxos_interface'}},
-        "lldp_neighbor_interface": {'interface': {'inventory': 'interfaces', 'kind': 'cisco_nxos_interface'}},
-        "lacp_interface": {'interface': {'inventory': 'interfaces', 'kind': 'cisco_nxos_non_subinterface'}},
-        "cdp_neighbor_interface": {'interface': {'inventory': 'interfaces', 'kind': 'cisco_nxos_interface'}},
-        "ping": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        "ping_source": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        "traceroute": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        "traceroute_source": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv4_address'}, 'source': {'inventory': 'addresses', 'kind': 'ipv4_address'}},
-        "ping6": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        "ping6_source": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'source': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        "traceroute6": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        "traceroute6_source": {'vrf': {'inventory': 'vrfs', 'kind': 'vrf'}, 'address': {'inventory': 'addresses', 'kind': 'ipv6_address'}, 'source': {'inventory': 'addresses', 'kind': 'ipv6_address'}},
-        "radius_statistics": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "tacacs_statistics": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_nxos_interface",
-            },
-        },
-        "interface_errors": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_nxos_errors_interface",
-            },
-        },
-        "interface_switchport": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_nxos_interface",
-            },
-        },
-        "interface_transceiver": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_nxos_non_subinterface",
-            },
-        },
-        "ipv6_route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "stp_vlan": {
-            "vlan_id": {
-                "inventory": None,
-                "kind": "vlan_id",
-            },
-        },
-        "vlan_details": {
-            "vlan_id": {
-                "inventory": None,
-                "kind": "vlan_id",
-            },
-        },
-        "arp_table_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "bgp_advertised_routes": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "bgp_ipv6_summary_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "bgp_neighbor_detail": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "bgp_prefix_detail": {
-            "prefix": {
-                "inventory": "lookup_prefixes",
-                "kind": "ipv4_prefix",
-            },
-        },
-        "bgp_received_routes": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "bgp_summary_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ip_interfaces_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ipv6_neighbors_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ipv6_route_lookup_vrf": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ipv6_route_table_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ospf_interface_detail": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "cisco_nxos_interface",
-            },
-        },
-        "ospf_interfaces_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ospf_neighbors_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "ospfv3_neighbors_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "route_lookup_vrf": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "route_map_counters": {
-            "route_map": {
-                "inventory": "route_maps",
-                "kind": "route_map",
-            },
-        },
-        "route_prefix_lookup": {
-            "prefix": {
-                "inventory": "lookup_prefixes",
-                "kind": "ipv4_prefix",
-            },
-        },
-        "route_prefix_lookup_vrf": {
-            "prefix": {
-                "inventory": "lookup_prefixes",
-                "kind": "ipv4_prefix",
-            },
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-        "route_table_vrf": {
-            "vrf": {
-                "inventory": "vrfs",
-                "kind": "vrf",
-            },
-        },
-    },
-    "arista_eos": {
-        "arp_entry": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_interface",
-            },
-        },
-        "interface_errors": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_interface",
-            },
-        },
-        "interface_optics": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_physical_interface",
-            },
-        },
-        "interface_poe": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_physical_interface",
-            },
-        },
-        "interface_switchport": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_switchport_interface",
-            },
-        },
-        "ipv6_neighbor": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "ipv6_route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "lacp_peer_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_lacp_interface",
-            },
-        },
-        "lldp_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_lldp_interface",
-            },
-        },
-        "ospf_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_ospf_interface",
-            },
-        },
-        "route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-        "stp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "eos_stp_interface",
-            },
-        },
-        "stp_vlan": {
-            "vlan_id": {
-                "inventory": None,
-                "kind": "vlan_id",
-            },
-        },
-        "vlan_details": {
-            "vlan_id": {
-                "inventory": None,
-                "kind": "vlan_id",
-            },
-        },
-    },
-    "juniper_junos": {
-        "arp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_interface",
-            },
-        },
-        "interface_optics": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_physical_interface",
-            },
-        },
-        "ipv6_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "ipv6_route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "lacp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_lacp_interface",
-            },
-        },
-        "lldp_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_physical_interface",
-            },
-        },
-        "ospf_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "ospfv3_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-    },
-    "juniper_junos_els": {
-        "arp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "ethernet_switching_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_physical_interface",
-            },
-        },
-        "interface_details": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_interface",
-            },
-        },
-        "interface_optics": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_physical_interface",
-            },
-        },
-        "ipv6_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "ipv6_route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv6_address",
-            },
-        },
-        "lacp_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_lacp_interface",
-            },
-        },
-        "lldp_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_physical_interface",
-            },
-        },
-        "mac_table_address": {
-            "mac": {
-                "inventory": None,
-                "kind": "mac_literal",
-            },
-        },
-        "mac_table_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_physical_interface",
-            },
-        },
-        "ospf_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "ospfv3_neighbors_interface": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "junos_logical_interface",
-            },
-        },
-        "route_lookup": {
-            "address": {
-                "inventory": "addresses",
-                "kind": "ipv4_address",
-            },
-        },
-    },
-    "ruckus_zoneflex": {},
-    "ruckus_unleashed": {
-        "client_detail": {"mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
-        "client_performance": {"mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
-        "radio_performance_24": {"ap_mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
-        "radio_performance_5": {"ap_mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
-        "access_point": {"ap_mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
-        "access_point_by_name": {"wtp_id": {"inventory": "wtp_ids", "kind": "fortios_wtp_id"}},
-        "wlan": {"wlan": {"inventory": "wlan_names", "kind": "ruckus_wlan_name"}},
-        "ping": {"address": {"inventory": "addresses", "kind": "ipv4_address"}},
-    },
-    "fortiadc": {
-        "interface_state": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "fortiadc_interface",
-            },
-        },
-        "nic_detail": {
-            "interface": {
-                "inventory": "interfaces",
-                "kind": "fortiadc_interface",
-            },
-        },
-        "dos_access_limit": {
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-        },
-        "dos_conn_limit": {
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-        },
-        "dos_req_limit": {
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-        },
-        "tls_handshake_stats": {
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-        },
-        "tls_session_reuse": {
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-        },
-        "slb_vs_overview": {
-            "vdom": {"inventory": "adc_vdoms", "kind": "fortiadc_vdom"},
-        },
-        "slb_rs_stat": {
-            "vdom": {"inventory": "adc_vdoms", "kind": "fortiadc_vdom"},
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-            "real_server": {"inventory": None, "kind": "fortiadc_member_id"},
-        },
-        "slb_vs_stat": {
-            "vdom": {"inventory": "adc_vdoms", "kind": "fortiadc_vdom"},
-            "virtual_server": {"inventory": "adc_virtual_servers", "kind": "fortiadc_virtual_server"},
-        },
-    },
-}
-# EOS routing/probe slots must match the canonical catalogue at the proxy boundary.
-from netops_helper.query_catalog.arista import QUERIES as _EOS_READ_QUERIES
-from netops_helper.query_catalog.cisco import IOS_ADMIN_READS, IOS_HEALTH_READS, IOS_XE_ADMIN_READS, XE_LOG_HISTORY, xe_log_window, XE_SECURITY_QUERIES
-
-READ_QUERY_NAMES["cisco_ios"] |= frozenset(IOS_HEALTH_READS)
-READ_QUERY_SLOTS["cisco_ios"].update({
-    name: {slot: {"inventory": spec.inventory, "kind": spec.kind,
-                  **({"optional": True} if slot in entry.optional_slots else {})}
-           for slot, spec in entry.slots.items()}
-    for name, entry in IOS_HEALTH_READS.items() if entry.slots
-})
-
-READ_QUERY_NAMES["cisco_xe"] |= frozenset(XE_SECURITY_QUERIES)
-READ_QUERY_SLOTS["cisco_xe"].update({
-    name: {key: {"inventory": slot.inventory, "kind": slot.kind} for key, slot in entry.slots.items()}
-    for name, entry in XE_SECURITY_QUERIES.items() if entry.slots
-})
-from netops_helper.query_catalog.cisco import NXOS_OPERATIONAL_QUERIES, NXOS_LOG_HISTORY, nxos_log_window
-
-READ_QUERY_NAMES["cisco_nxos"] |= frozenset(NXOS_OPERATIONAL_QUERIES)
-READ_QUERY_SLOTS["cisco_nxos"].update({
-    name: {key: {"inventory": slot.inventory, "kind": slot.kind,
-                 **({"optional": True} if key in entry.optional_slots else {})}
-           for key, slot in entry.slots.items()}
-    for name, entry in NXOS_OPERATIONAL_QUERIES.items() if entry.slots
-})
-READ_QUERY_NAMES["cisco_xe"] |= frozenset({
-    "c9800_aps",
-    "c9800_ap_joins",
-    "c9800_clients",
-    "c9800_client_detail",
-    "c9800_client_stats",
-    "c9800_radio_24",
-    "c9800_radio_5",
-    "c9800_ap_load",
-    "c9800_wlans",
-    "c9800_ap_tags",
-    "c9800_ap_tag_detail",
-    "c9800_policy_profiles",
-    "c9800_client_deletes",
-    "c9800_exclusions",
-    "c9800_rogue_aps",
-    "c9800_redundancy",
-    "c9800_chassis_rmi",
-})
-READ_QUERY_SLOTS["cisco_xe"]["c9800_ap_tag_detail"] = {"ap_name": {"inventory": None, "kind": "c9800_ap_name"}}
-READ_QUERY_SLOTS["cisco_xe"]["c9800_client_detail"] = {"mac": {"inventory": None, "kind": "mac_literal"}}
-
-READ_QUERY_NAMES["cisco_xe"] |= frozenset({"qfp_drops", "qfp_utilization"})
-
-from netops_helper.query_catalog.cisco import CISCO_OPERATIONAL_READS
-
-for _cisco_profile, _cisco_reads in CISCO_OPERATIONAL_READS.items():
-    READ_QUERY_NAMES[_cisco_profile] |= frozenset(_cisco_reads)
-    READ_QUERY_SLOTS[_cisco_profile].update({
-        name: {key: {"inventory": slot.inventory, "kind": slot.kind} for key, slot in entry.slots.items()}
-        for name, entry in _cisco_reads.items() if entry.slots
-    })
-
-READ_QUERY_NAMES["arista_eos"] = frozenset(_EOS_READ_QUERIES)
-READ_QUERY_SLOTS["arista_eos"] = {
-    name: {key: {"inventory": slot.inventory, "kind": slot.kind,
-                 **({"optional": True} if key in query.optional_slots else {})}
-           for key, slot in query.slots.items()}
-    for name, query in _EOS_READ_QUERIES.items() if query.slots
-}
-# Junos operational and SRX read slots follow the canonical catalogue too.
-from netops_helper.query_catalog.junos import ELS_QUERIES as _JUNOS_ELS_READ_QUERIES
-from netops_helper.query_catalog.junos import CONFIG_READ_QUERIES as JUNOS_CONFIG_READS
-from netops_helper.query_catalog.junos import JUNOS_QUERIES as _JUNOS_READ_QUERIES
-from netops_helper.query_catalog.junos import LOG_HISTORY_QUERY, PROFILES as JUNOS_PROFILES, log_window
-for _platform, _queries in (("juniper_junos", _JUNOS_READ_QUERIES), ("juniper_junos_els", _JUNOS_ELS_READ_QUERIES)):
-    READ_QUERY_NAMES[_platform] = frozenset(_queries)
-    READ_QUERY_SLOTS[_platform] = {
-        name: {key: {"inventory": slot.inventory, "kind": slot.kind,
-                     **({"optional": True} if key in query.optional_slots else {})}
-               for key, slot in query.slots.items()}
-        for name, query in _queries.items() if query.slots
-    }
-from netops_helper.query_catalog.fabric_engine import QUERIES as _FABRIC_ENGINE_READ_QUERIES
+# The query names and slot contracts derive from the Query declarations of the canonical catalogue. The general list
+# leaves out the fixed Linux overview read, which enrollment and the read policy authorize. The proxy checks every
+# call against these tables itself and does not ask the read policy to accept a slot value first.
+READ_QUERY_NAMES, READ_QUERY_SLOTS = proxy_read_tables()
+from netops_helper.query_catalog.cisco import IOS_ADMIN_READS, IOS_XE_ADMIN_READS, XE_LOG_HISTORY, xe_log_window
+from netops_helper.query_catalog.cisco import NXOS_LOG_HISTORY, nxos_log_window
 from netops_helper.query_catalog.fabric_engine import SNAPSHOT_QUERIES as _FABRIC_ENGINE_SNAPSHOTS
-
-READ_QUERY_NAMES["fabric_engine"] = frozenset(_FABRIC_ENGINE_READ_QUERIES)
-READ_QUERY_SLOTS["fabric_engine"] = {
-    name: {key: {"inventory": slot.inventory, "kind": slot.kind,
-                 **({"optional": True} if key in query.optional_slots else {})}
-           for key, slot in query.slots.items()}
-    for name, query in _FABRIC_ENGINE_READ_QUERIES.items() if query.slots
-}
-
-SAFE_INTERFACE_VALUE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}")
-SAFE_SERVICE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
-SAFE_SWITCH_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+from netops_helper.query_catalog.junos import CONFIG_READ_QUERIES as JUNOS_CONFIG_READS
+from netops_helper.query_catalog.junos import LOG_HISTORY_QUERY, PROFILES as JUNOS_PROFILES, log_window
 
 _EOS_ETHERNET = r"Ethernet[0-9]{1,5}(?:/[0-9]{1,5}){0,2}"
 _EOS_PHYSICAL = (
@@ -2259,12 +182,6 @@ _JUNOS_LACP = (
     r"[0-9]{1,2}/[0-9]{1,2})"
 )
 
-_FORTIOS_INTERFACE_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
-_FORTIOS_INTERFACE_RESERVED = frozenset({
-    "all", "any", "none", "clear", "list", "packet-rate", "speed-test",
-    "speed-test-result", "speed-test-result-clear", "speed-test-shaping-reset",
-    "speed-test-tunnel",
-})
 _CISCO_IOS_RESERVED = frozenset({
     "all", "brief", "module", "vlan", "accounting", "capabilities",
     "counters", "debounce", "description", "etherchannel", "flowcontrol",
@@ -2280,24 +197,6 @@ _CISCO_NXOS_RESERVED = frozenset({
     "quick", "snmp-ifindex", "status", "storm-control", "switchport",
     "transceiver", "trunk", "untagged-cos", "vlan",
 })
-
-
-def _canonical_decimal(value: str, minimum: int, maximum: int) -> int | None:
-    if not value.isascii() or not value.isdecimal():
-        return None
-    number = int(value)
-    if not minimum <= number <= maximum or str(number) != value:
-        return None
-    return number
-
-
-def _canonical_fortios_interface(value: str) -> str | None:
-    if (
-        _FORTIOS_INTERFACE_PATTERN.fullmatch(value)
-        and value.casefold() not in _FORTIOS_INTERFACE_RESERVED
-    ):
-        return value
-    return None
 
 
 def _canonical_cisco_ethernet(value: str) -> str | None:
@@ -2517,12 +416,7 @@ def _canonical_cisco_nxos_interface(
     return None
 
 
-_VENDOR_INTERFACE_CANONICALIZERS = {
-    "fortios_interface": _canonical_fortios_interface,
-    "fortios_physical_interface": _canonical_fortios_interface,
-    "fortiadc_interface": lambda value: (
-        _canonical_fortios_interface(value) if value[:1].isalnum() else None
-    ),
+_CISCO_CANONICALIZERS = {
     "cisco_ios_interface": lambda value: _canonical_cisco_ios_interface(
         value, False,
     ),
@@ -2561,50 +455,20 @@ _CANONICAL_MEMBERSHIP_KINDS = frozenset({"cisco_ios_interface", "cisco_ios_physi
 
 
 def enrolled_interface(value: object, kind: str, listed: Any) -> bool:
-    if value in listed:
-        return True
-    if kind not in _CANONICAL_MEMBERSHIP_KINDS or not isinstance(value, str):
-        return False
-    canonicalize = _VENDOR_INTERFACE_CANONICALIZERS[kind]
-    canonical = canonicalize(value)
-    return canonical is not None and any(
-        isinstance(item, str) and canonicalize(item) == canonical for item in listed
-    )
+    return contract.enrolled_interface(value, kind, listed, _SLOT_RULES, _CANONICAL_MEMBERSHIP_KINDS)
 
 
-SAFE_FORTIADC_OBJECT_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}")
 _JUNOS_VLAN_KEYWORDS = frozenset({
     "all", "brief", "detail", "extensive", "instance", "interface", "logical-system",
     "object-summary", "operational", "satellite", "vlan-groups",
 })
 
-SLOT_KIND_PATTERNS = {
-    "fortiadc_member_id": re.compile(r"[1-9][0-9]{0,9}"),
-    "fortiadc_vdom": SAFE_FORTIADC_OBJECT_VALUE,
-    "fortiadc_virtual_server": SAFE_FORTIADC_OBJECT_VALUE,
+_ROLE_PATTERNS = {
     "acl_policy": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"),
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
     "junos_vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
-    "managed_switch_serial": re.compile(r"S[A-Z0-9]{11,15}"),
-    "managed_switch_port": re.compile(r"port[1-9][0-9]{0,2}"),
-    "managed_switch_trunk": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,34}"),
     "c9800_ap_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
-    "certificate_name": re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,78}"),
-    "fortios_address_object": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}"),
-    "fortios_station_mac": re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"),
-    "fortios_wtp_id": re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,34}"),
     "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
-    "wifi_mac_literal": re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"),
-    "wifi_log_lines": re.compile(r"[1-9][0-9]?|1[0-9]{2}|200"),
-    "flow_port": re.compile(r"(?:0|[1-9][0-9]{0,4})"),
-    "ip_protocol": re.compile(r"(?:0|[1-9][0-9]{0,2})"),
-    "fortios_policy_type": re.compile(r"(?:policy|proxy)"),
-    "fortios_nat_pool": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}"),
-    "fortios_extender_serial": re.compile(r"FX[A-Z0-9]{12,14}"),
-    "fortios_extender_modem": re.compile(r"[12]"),
-    "interface": SAFE_INTERFACE_VALUE,
-    "service": SAFE_SERVICE_VALUE,
-    "switch": SAFE_SWITCH_VALUE,
     "extreme_physical_port": re.compile(
         r"(?:[1-9][0-9]{0,2}(?::[1-9][0-9]{0,2}){0,2}|"
         r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2})"
@@ -2624,214 +488,97 @@ SLOT_KIND_PATTERNS = {
     "junos_security_zone": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,62}"),
     "junos_lacp_interface": re.compile(_JUNOS_LACP),
 }
-GENERIC_INVENTORY_KINDS = {
-    "interfaces": "interface",
-    "services": "service",
-    "addresses": "address",
-    "switches": "switch",
-}
-DEVICE_TOOLS = {"network_overview", "triage_port",
-    "locate_endpoint", "vpc_compare", "switch_read",
-    "dns_probe", "tcp_probe", "icmp_probe", "tls_probe", "ssh_read",
-    *registry.SNMP_TOOLS, "sftp_stat", "ftp_list", "schema_read", "fortios_diagnostics", "triage_health", "triage_routing",
-    "triage_vpn", "config_read", "config_diff", "triage_slb", "wifi_triage", "wifi_clients", "wifi_aps_live", "wifi_rogue",
-    "triage_flow", "triage_nxos_path", "fortiswitch_overview", "firewall_policy_hits",
-}
-TOOL_ARGUMENT_SCHEMAS = {
-    "network_overview": (frozenset(), overview.ARGUMENTS),
-    "history_capture": (frozenset(), frozenset({"targets", "groups", "inventory_groups", "kinds", "managed_switches",
-                                               "limit", "after", "timeout_seconds"})),
-    "history_changes": (frozenset({"since"}), frozenset({"until", "targets", "groups", "inventory_groups", "kinds",
-                                                        "selection_sha256", "limit", "offset", "max_bytes"})),
-    "config_backup": (frozenset({"target", "platform"}), frozenset()),
-    "config_drift": (frozenset({"target", "platform"}), frozenset({"base_snapshot", "other_snapshot", "offset", "limit"})),
-    "topology": (frozenset(), frozenset({"targets", "groups", "inventory_groups", "source", "max_age_seconds", "limit",
-                                        "timeout_seconds"})),
-    "client_inventory": (frozenset(), frozenset({"targets", "groups", "inventory_groups", "new_since", "vlan_id", "mac",
-                                                "as_of", "selection_sha256", "limit", "offset", "max_bytes"})),
-    "helper_status": (frozenset(), frozenset()),
-    "read_query_catalog": (frozenset(), frozenset({"platform", "query_prefix", "offset", "limit"})),
-    "target_scope": (frozenset({"target"}), frozenset()),
-    "dns_probe": (frozenset({"target"}), frozenset()),
-    "tcp_probe": (frozenset({"target", "port"}), frozenset({"timeout"})),
-    "icmp_probe": (frozenset({"target"}), frozenset({"count"})),
-    "tls_probe": (frozenset({"target"}), frozenset({"port", "server_name"})),
-    "ssh_read": (
-        frozenset({"target", "platform", "query"}),
-        frozenset({"parameters", "offset", "max_bytes", "content_sha256"}),
-    ),
-    "locate_endpoint": (frozenset({"targets", "endpoint"}), frozenset()),
-    "vpc_compare": (frozenset({"targets", "vpc_id"}), frozenset()),
-    "switch_read": (frozenset({"target", "table"}), frozenset({"vlan_id", "mac", "ip", "interface", "limit", "offset", "max_bytes", "managed_switch", "baseline", "summary", "vr", "vrf", "address_family"})),
-    "triage_health": (frozenset({"target"}), frozenset()),
-    "triage_port": (frozenset({"target", "interface"}), frozenset({"domain"})),
-    "triage_routing": (frozenset({"target", "address"}), frozenset({"vrf", "sla_id"})),
-    "triage_flow": (frozenset({"target", "src", "dst", "port", "proto"}), frozenset({"source_port", "interface"})),
-    "triage_nxos_path": (frozenset({"target", "interface", "address"}), frozenset()),
-    "triage_vpn": (frozenset({"target", "tunnel"}), frozenset()),
-    "wifi_triage": (frozenset({"target"}), frozenset({"mac", "ip", "name", "summary", "history_limit", "history_offset"})),
-    "wifi_clients": (frozenset({"target"}), frozenset({"ssid", "ap", "mac", "name", "limit", "offset", "max_bytes"})),
-    "wifi_aps_live": (frozenset({"target"}), frozenset({"summary", "limit", "offset", "max_bytes"})),
-    "fortiswitch_overview": (frozenset({"target"}), frozenset()),
-    "firewall_policy_hits": (frozenset({"target"}), frozenset({"unused_only", "limit", "offset", "max_bytes"})),
-    "wifi_rogue": (frozenset({"target"}), frozenset({"limit", "min_signal", "offset", "max_bytes", "mac", "ap", "full"})),
-    "fortios_diagnostics": (
-        frozenset({"target","recipe","address","interface"}),
-        frozenset({"count","timeout","max_bytes","vdom","health_check","source_address","source_port","destination_port","protocol","since","until","start_line",
-                   "log_category","log_subtype","log_action","policy_id","sniffer_filter"}),
-    ),
-    "config_read": (frozenset({"target","platform","section"}), frozenset({"include_all","snapshot_id","offset","limit","redaction","include_defaults","contains","context","content_sha256","filter_sha256","approve_baseline"})),
-    "config_diff": (frozenset({"target","platform","base_snapshot","other_snapshot"}), frozenset({"offset","limit","secret_offset"})),
-    "triage_slb": (frozenset({"target", "virtual_server"}), frozenset({"vdom"})),
-    "schema_read": (frozenset({"target","path"}), frozenset({"view","vdom","owners","offset","max_bytes","content_sha256"})),
-    "snmp_get": (frozenset({"target", "oids"}), frozenset({"port"})),
-    "snmp_walk": (frozenset({"target", "subtree"}), frozenset({"port", "max_rows"})),
-    "sftp_stat": (frozenset({"target", "remote_path"}), frozenset()),
-    "ftp_list": (
-        frozenset({"target", "remote_path"}),
-        frozenset({"use_tls", "port", "acknowledge_unencrypted"}),
-    ),
-}
-REMOTE_SERVER_TOOLS = frozenset(TOOL_ARGUMENT_SCHEMAS) - {"target_scope"}
+
+_ROLE_TEMPLATE_KINDS = frozenset({
+    "vpc_id", "etherchannel_group_id", "vrf", "vr", "routing_instance", "route_map", "nxos_acl_name",
+    "ipv4_neighbor", "ipv6_neighbor", "nxos_image_name", "fabric_engine_port", "fabric_engine_vrf",
+    "fabric_engine_vlan", "fabric_engine_mlt", "fabric_engine_account", "fabric_engine_syslog_host"})
+
+_OTHER_TOOLS = frozenset({"triage_port", "vpc_compare", "triage_nxos_path"})
+
+_ROLE_TOOLS = contract.ToolFamily(
+    ssh_tools=_OTHER_TOOLS,
+    triage_reads={"triage_port": 16},
+    long_tools=frozenset({"triage_port", "triage_nxos_path"}),
+    device_tools=_OTHER_TOOLS,
+    schemas={
+        "vpc_compare": (frozenset({"targets", "vpc_id"}), frozenset()),
+        "triage_port": (frozenset({"target", "interface"}), frozenset({"domain"})),
+        "triage_nxos_path": (frozenset({"target", "interface", "address"}), frozenset()),
+    },
+    options={"switch_read": frozenset({"vr", "vrf", "address_family"}),
+             "triage_routing": frozenset({"vrf", "sla_id"})},
+    hints={
+        "vrf": "vrf is one enrolled IOS or NX-OS VRF name",
+        "address_family": "address_family is ipv4 or ipv6 for NX-OS route, bgp_peer or ospf_neighbor",
+        "interface": "interface is one interface name of 1 to 64 letters, digits and _.:/- characters; it selects one port of interface_errors (on Junos an enrolled interface) or filters port_vlan and ip_interface",
+        "filter": "vlan_id filters interface, vlan, mac_entry and neighbor_l3; mac filters mac_entry and neighbor_l3; ip filters neighbor_l3 and route; interface filters port_vlan and ip_interface and selects the interface_errors port",
+    },
+)
 
 
-LOOKUP_SLOT_KINDS = {"ipv4_lookup": 4, "ipv6_lookup": 6}
+def _refused_slot(value: str, kind: str) -> bool:
+    folded = value.casefold()
+    if kind == "acl_policy":
+        return folded in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}
+    if kind == "junos_vlan_name":
+        return any(word.startswith(folded) for word in _JUNOS_VLAN_KEYWORDS)
+    if kind == "junos_firewall_filter":
+        return any(word.startswith(folded) for word in ("regex", "version"))
+    if kind == "vlan_name":
+        return folded in {"all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports", "virtual-router", "statistics"}
+    if kind == "ruckus_wlan_name":
+        return folded == "all"
+    return _slots.refused(value, kind)
+
+
+# Only stateless plugin facts and functions are shared. The standalone proxy
+# does not load the device engine or keep a host or session in its contract.
+_family = plugin_host.capability("proxy.family", "fortinet", services=())
+_slots, _options = _family.slots, _family.tool_options
+_costs, _plan = _family.costs, _family.proxy_plan
+_proxy_tools = _family.proxy_tools
+_tables = contract.compose_tools(overview.ARGUMENTS, _proxy_tools.FAMILY, _ROLE_TOOLS)
+SSH_TOOLS = _tables.SSH_TOOLS
+DEVICE_TOOLS = _tables.DEVICE_TOOLS
+LONG_TOOLS = _tables.LONG_TOOLS
+TRIAGE_READS = _tables.TRIAGE_READS
+TOOL_ARGUMENT_SCHEMAS = _tables.TOOL_ARGUMENT_SCHEMAS
+REMOTE_SERVER_TOOLS = _tables.REMOTE_SERVER_TOOLS
+ARGUMENT_HINTS = _tables.ARGUMENT_HINTS
+WIFI_REST_TOOLS = _proxy_tools.WIFI_REST_TOOLS
+TRIAGE_FLOW_READS = _proxy_tools.TRIAGE_FLOW_READS
+TRIAGE_VPN_READS = _proxy_tools.TRIAGE_VPN_READS
+TRIAGE_SLB_RATE_COST = _proxy_tools.TRIAGE_SLB_RATE_COST
+TRIAGE_SLB_REQUIRED_QUERIES = _proxy_tools.TRIAGE_SLB_REQUIRED_QUERIES
+SAFE_FORTIADC_OBJECT_VALUE = _slots.SAFE_FORTIADC_OBJECT_VALUE
+_canonical_fortios_interface = _slots.canonical_fortios_interface
+
+_SLOT_RULES = contract.SlotRules(
+    validate_slot=validate_template_slot, validate_item=helper_inventory.validate_inventory_item,
+    template_kinds=_ROLE_TEMPLATE_KINDS | LOG_WINDOW_KINDS, validators=_slots.VALIDATORS,
+    canonicalizers={**_slots.INTERFACE_CANONICALIZERS, **_CISCO_CANONICALIZERS},
+    patterns={**_slots.SLOT_KIND_PATTERNS, **_ROLE_PATTERNS},
+    dns_kinds=frozenset({"diagnostic_dns_name", "eos_dns_name", "junos_dns_name"}),
+    plain_template_kinds=frozenset({"junos_log_time", "junos_log_severity"}), refuse=_refused_slot)
+SLOT_KIND_PATTERNS = _SLOT_RULES.all_patterns()
+_VENDOR_INTERFACE_CANONICALIZERS = _SLOT_RULES.all_canonicalizers()
 
 
 def _valid_typed_slot(value: object, kind: str) -> bool:
-    try:
-        validate_template_slot(value, kind)
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
-def _lookup_network(value: object, version: int) -> Any:
-    """A canonical CIDR network, or None; refuse /0, multicast, unspecified and limited broadcast."""
-    if not isinstance(value, str) or value.count("/") != 1 or "%" in value:
-        return None
-    try:
-        network = ipaddress.ip_network(value, strict=True)
-    except ValueError:
-        return None
-    if str(network) != value or network.prefixlen == 0 or network.version != version:
-        return None
-    address = network.network_address
-    if address.is_multicast or address.is_unspecified or (network.version == 4 and int(address) == 4294967295):
-        return None
-    return network
-
-
-def _lookup_enrolled(value: object, version: int, inventory: Any) -> bool:
-    """An enrolled address, or a prefix inside an enrolled lookup prefix; nothing else."""
-    if not isinstance(value, str):
-        return False
-    if "/" not in value:
-        return value in inventory.get("addresses", ())
-    network = _lookup_network(value, version)
-    return network is not None and any(
-        (outer := _lookup_network(item, version)) is not None and network.subnet_of(outer)
-        for item in inventory.get("lookup_prefixes", ())
-    )
+    return contract.valid_typed_slot(value, kind, _SLOT_RULES)
 
 
 def _probe_target_kind(value: object) -> object:
-    """A FortiOS ping/traceroute target: 6 for a canonical unicast IPv6 address, "name" for a DNS name in
-    the diagnostic_names syntax, 4 for a unicast IPv4 address; None otherwise."""
-    if isinstance(value, str) and ":" in value:
-        try:
-            address = ipaddress.IPv6Address(value)
-        except ValueError:
-            return None
-        return 6 if str(address) == value and not (address.is_multicast or address.is_unspecified) else None
-    try:
-        if helper_inventory.validate_inventory_item("diagnostic_names", value) == value:
-            return "name"
-    except (ValueError, TypeError):
-        pass
-    return 4 if _diagnostic_filter_valid(value, "ping") else None
+    return _slots.probe_target_kind(value, _SLOT_RULES)
 
 
 def _diagnostic_filter_valid(value: object, recipe: object) -> bool:
-    """A unicast IPv4 address; for the sessions and flow filters also a canonical prefix whose ends are unicast."""
-    def unicast(ip: Any) -> bool:
-        return not (ip.is_multicast or ip.is_unspecified or int(ip) == 4294967295)
-    if isinstance(value, str) and "/" in value:
-        network = _lookup_network(value, 4) if recipe in ("sessions", "flow") else None
-        return network is not None and unicast(network.network_address) and unicast(network.broadcast_address)
-    return _valid_typed_inventory_value(value, "ipv4_address") and unicast(ipaddress.IPv4Address(value))
+    return _slots.diagnostic_filter_valid(value, recipe, _SLOT_RULES)
 
 
 def _valid_typed_inventory_value(value: object, kind: str, *, lookup_only: bool = False) -> bool:
-    if not isinstance(value, str):
-        return False
-    if kind == "lookup_prefix":
-        return _lookup_network(value, 4) is not None or _lookup_network(value, 6) is not None
-    if kind == "ipv4_prefix":
-        return _lookup_network(value, 4) is not None
-    if kind in LOOKUP_SLOT_KINDS:
-        version = LOOKUP_SLOT_KINDS[kind]
-        if "/" in value:
-            return _lookup_network(value, version) is not None
-        return _valid_typed_inventory_value(value, "ipv%d_address" % version)
-    if kind in {"vlan_id", "vpc_id", "etherchannel_group_id", "mac_literal", "ip_literal", "vrf", "vr", "routing_instance", "route_map", "nxos_acl_name",
-                "ipv4_neighbor", "ipv6_neighbor", "nxos_image_name", "fabric_engine_port", "fabric_engine_vrf",
-                "fabric_engine_vlan", "fabric_engine_mlt", "fabric_engine_account", "fabric_engine_syslog_host"} | LOG_WINDOW_KINDS:
-        try:
-            validate_template_slot(value, kind, lookup_only=lookup_only)
-        except ValueError:
-            return False
-        return True
-    if kind in {"fortios_sdwan_health_check", "fortios_link_monitor", "fortios_ipsec_tunnel"}:
-        return (
-            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}", value) is not None
-            and not (kind == "fortios_link_monitor" and value.casefold() == "all")
-        )
-    if kind in {"fortios_sdwan_member", "fortios_sdwan_rule"}:
-        maximum = 512 if kind == "fortios_sdwan_member" else 4000
-        return len(value) <= len(str(maximum)) and _canonical_decimal(value, 1, maximum) is not None
-    if kind in {"flow_port", "ip_protocol"}:
-        maximum = 65535 if kind == "flow_port" else 255
-        return _canonical_decimal(value, 0, maximum) is not None
-    if kind in {"address", "ipv4_address", "ipv6_address"}:
-        if "%" in value:
-            return False
-        try:
-            address = ipaddress.ip_address(value)
-        except ValueError:
-            return False
-        if str(address) != value:
-            return False
-        if kind == "ipv4_address":
-            return isinstance(address, ipaddress.IPv4Address)
-        if kind == "ipv6_address":
-            return isinstance(address, ipaddress.IPv6Address)
-        return True
-    canonicalizer = _VENDOR_INTERFACE_CANONICALIZERS.get(kind)
-    if canonicalizer is not None:
-        return canonicalizer(value) is not None
-    if kind in {"diagnostic_dns_name", "eos_dns_name", "junos_dns_name"}:
-        return len(value) <= 253 and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", value) is not None
-    if kind in {"junos_log_time", "junos_log_severity"}:
-        try:
-            validate_template_slot(value, kind)
-        except ValueError:
-            return False
-        return True
-    if kind == "acl_policy" and value.casefold() in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}:
-        return False
-    if kind == "junos_vlan_name" and any(word.startswith(value.casefold()) for word in _JUNOS_VLAN_KEYWORDS):
-        return False
-    if kind == "junos_firewall_filter" and any(word.startswith(value.casefold()) for word in ("regex", "version")):
-        return False
-    if kind == "vlan_name" and value.casefold() in {"all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports", "virtual-router", "statistics"}:
-        return False
-    if kind == "certificate_name" and value.casefold() in {"all", "any", "none", "detail", "details"}:
-        return False
-    if kind == "ruckus_wlan_name" and value.casefold() == "all":
-        return False
-    pattern = SLOT_KIND_PATTERNS.get(kind)
-    return pattern is not None and pattern.fullmatch(value) is not None
+    return contract.valid_typed_inventory_value(value, kind, _SLOT_RULES, lookup_only=lookup_only)
 
 
 def _json_document(raw: bytes | str, *, finite=True) -> Any:
@@ -2951,45 +698,6 @@ class RedactionProfileRemovedError(ToolArgumentsError):
 
 
 # data.hint of a -32602 refusal: the rule of the named field, never the refused value.
-ARGUMENT_HINTS = {
-    "target": "Provide one enrolled target alias: 1 to 128 printable characters without spaces",
-    "content_sha256": "Copy content_sha256 of the first page: 64 lower-case hexadecimal characters",
-    "offset": "offset is a whole number from 0 to 8000000; copy next_offset of the previous page",
-    "max_bytes": "max_bytes is a whole number from 1000 to 48000",
-    "platform": "Use a platform name listed by read_query_catalog",
-    "query": "Use a query name listed by read_query_catalog for this platform",
-    "parameters": "parameters holds at most 16 names of 1 to 128 printable characters with string values of at most 128",
-    "vlan_id": "vlan_id is one VLAN number from 1 to 4094 written as a decimal string",
-    "mac": "mac is one MAC address literal, for example 00:00:5e:00:53:01 or 0000.5e00.5301",
-    "ip": "ip is one IPv4 or IPv6 address literal without prefix length or zone",
-    "vrf": "vrf is one enrolled IOS or NX-OS VRF name",
-    "address_family": "address_family is ipv4 or ipv6 for NX-OS route, bgp_peer or ospf_neighbor",
-    "interface": "interface is one interface name of 1 to 64 letters, digits and _.:/- characters; it selects one port of interface_errors (on Junos an enrolled interface) or filters port_vlan and ip_interface",
-    "managed_switch": "managed_switch is an enrolled FortiSwitch serial: S followed by 11 to 15 upper-case letters or digits",
-    "filter": "vlan_id filters interface, vlan, mac_entry and neighbor_l3; mac filters mac_entry and neighbor_l3; ip filters neighbor_l3 and route; interface filters port_vlan and ip_interface and selects the interface_errors port",
-    "targets": "targets lists 1 to 64 distinct enrolled target aliases",
-    "groups": "Choose distinct groups from switch, router and firewall",
-    "after": "Copy selection.next_after from the previous overview page",
-    "limit": "Choose a whole page size from 1 to 64",
-    "timeout_seconds": "Choose a whole number of seconds from 5 to 120",
-    "id": "Send overview as a JSON-RPC request with a string or integer id",
-    "endpoint": "endpoint is one IPv4 or IPv6 address or MAC address literal, not a host name",
-    "baseline": "baseline is the unchanged counter_baseline of an earlier interface_errors result of the same target, profile, interface selection and managed_switch",
-    "summary": "summary is counts or changes and applies only to table interface_errors",
-    "inventory_groups": "inventory_groups lists 1 to 8 distinct inventory group names: a lower-case letter or digit, then up to 31 of a-z, 0-9, _, . or -; not switch, router or firewall",
-    "kinds": "kinds lists 1 to 16 distinct snapshot kinds: lower-case letters, digits and _",
-    "managed_switches": "managed_switches accepts 0 to 16 distinct enrolled FortiSwitch serials. Use [] for local units on all selected targets.",
-    "since": "since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d (at most 90 days)",
-    "new_since": "new_since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d",
-    "until": "until is an RFC 3339 UTC time such as 2026-11-25T10:00:00Z; continue with as_of of the first page",
-    "selection_sha256": "Continue with since=since_at, until=as_of and selection_sha256 of the first page (64 lower-case hexadecimal characters)",
-    "source": "source is snapshot (stored snapshots, no device reads) or live",
-    "max_age_seconds": "max_age_seconds is a whole number of seconds from 60 to 7776000",
-    "base_snapshot": "Give both base_snapshot and other_snapshot as stored backup IDs (cfg_ and 32 hexadecimal digits), or neither",
-    "other_snapshot": "Give both base_snapshot and other_snapshot as stored backup IDs (cfg_ and 32 hexadecimal digits), or neither",
-}
-
-
 def argument_error(field: str, hint: str | None = None) -> ToolArgumentsError:
     return ToolArgumentsError(data={"field": field, "hint": hint or ARGUMENT_HINTS[field]})
 
@@ -3002,14 +710,133 @@ _SWITCH_ROUTING_SELECTOR_ERRORS = {
 }
 
 
-def _recipe_limits(arguments: dict[str, Any], limits) -> None:
-    """The bounds of one fortios_diagnostics recipe: (name, default, minimum, maximum) per numeric field."""
-    recipe = arguments["recipe"]
-    for name, default, low, high in limits:
-        value = arguments.get(name, default)
-        if type(value) is not int or not low <= value <= high:
-            bound = "is %d" % low if low == high else "is a whole number from %d to %d" % (low, high)
-            raise argument_error(name, "%s %s for recipe %s" % (name, bound, recipe))
+@contextmanager
+def _proxy_errors():
+    # Keep the proxy's structured refusal before the host converts generic policy errors.
+    with plugin_host.converting():
+        try:
+            yield
+        except _options.RedactionProfileRemoved as error:
+            raise RedactionProfileRemovedError(data=argument_checks.refusal_data(error, ARGUMENT_HINTS)) from None
+        except (tools.PlanArgumentError, registry.PlanArgumentError) as error:
+            raise argument_error(error.field, error.hint) from None
+        except authorize.ScopeRefused as error:
+            raise PolicyScopeError(data=error.data) from None
+        except api.PolicyScopeError:
+            raise PolicyScopeError() from None
+        except _plan.RestTokenUnavailable:
+            raise AuthenticationMaterialError() from None
+        except _plan.RestTokenInvalid as error:
+            raise AuthenticationMaterialError(data={"hint": error.hint}) from None
+
+
+def _diagnostics():
+    # Proxy validation needs only the local read policy, never the device engine.
+    from netops_helper import read_policy, triage_routing
+    return _family.diagnostics(SimpleNamespace(
+        read_policy=bind_group(HelperReadPolicy, read_policy), triage_routing=triage_routing))
+
+
+def _read_command(platform, section, include_all, defaults):
+    from netops_helper import configuration
+    if platform == "fortiadc":
+        return _family.adc_read_command(section, include_all, defaults)
+    return _family.os_read_command(section, include_all, defaults, configuration=configuration)
+
+
+def _config_diff_mode(args):
+    from netops_helper import config_exos_adapter, config_junos_adapter
+
+    platform = args.get("platform")
+    snapshots = args.get("base_snapshot"), args.get("other_snapshot")
+    if ((platform == "extreme_exos" and config_exos_adapter.live_comparison(*snapshots))
+            or (platform in config_junos_adapter.PLATFORMS and config_junos_adapter.live_comparison(*snapshots))):
+        return "live"
+    if platform in ("arista_eos", "cisco_nxos", "cisco_ios", "cisco_xe") and snapshots == ("startup", "running"):
+        return "startup_running"
+    return "snapshots"
+
+
+def _config_branch(tool, normalized, options):
+    if normalized.get("platform") not in ("extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
+                                          "juniper_junos", "juniper_junos_els", "ruckus_unleashed"):
+        return _options.config_branch(tool, normalized, options)
+    if tool == "config_diff":
+        return
+    from netops_helper import configuration, config_exos_adapter, config_cisco_ios_adapter, config_cisco_xe_adapter
+    from netops_helper import config_arista_eos_adapter, config_cisco_nxos_adapter, config_junos_adapter
+    from netops_helper.config_cisco_projection import PLATFORMS as CISCO_PROJECTION_PLATFORMS
+    name = normalized["platform"]
+    adapter = {"extreme_exos": config_exos_adapter, "cisco_ios": config_cisco_ios_adapter,
+               "cisco_xe": config_cisco_xe_adapter, "cisco_nxos": config_cisco_nxos_adapter,
+               "arista_eos": config_arista_eos_adapter, "juniper_junos": config_junos_adapter,
+               "juniper_junos_els": config_junos_adapter}.get(name)
+    field, hint = "redaction", name + " supports only redaction full (the default)"
+    try:
+        # full is the schema default (an omitted argument was refused).
+        if normalized.get("redaction", "full") != "full":
+            raise ValueError()
+        section_value = normalized["section"]
+        defaults = normalized.get("include_defaults", False)
+        projected = name in CISCO_PROJECTION_PLATFORMS and section_value != "all"
+        if projected:
+            field, hint = "section", "Use interface, interface NAME, vlan or vlan ID"
+            adapter.read_command(section_value, False, False)
+            field, hint = "include_all", "Omit include_all or set it to false for a Cisco section"
+            if normalized.get("include_all", False) is not False:
+                raise ValueError()
+            field, hint = "include_defaults", "Defaults require a named NX-OS Ethernet interface"
+            adapter.read_command(section_value, False, defaults)
+            field, hint = "approve_baseline", "Approve a whole configuration capture"
+            if normalized.get("approve_baseline", False):
+                raise ValueError()
+        else:
+            field, hint = "include_defaults", name + " supports only include_defaults false"
+            if defaults is not False:
+                raise ValueError()
+            field, hint = "include_all", name + " supports only section all with include_all true"
+            if normalized.get("include_all", False) is not True:
+                raise ValueError()
+            field, hint = "section", name + " supports only section all with include_all true"
+            if name == "ruckus_unleashed":
+                if section_value != "all":
+                    raise ValueError()
+                field, hint = "approve_baseline", "Unleashed snapshots support in-memory comparison"
+                if normalized.get("approve_baseline", False):
+                    raise ValueError()
+            else:
+                adapter.read_command(section_value, True, False)
+        field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
+        configuration.filter_arguments(normalized.get("contains"))
+        field, hint = "context", "context is a whole number from 0 to 10 and requires contains when nonzero"
+        configuration.filter_arguments(normalized.get("contains"), normalized.get("context", 0))
+        field, hint = "filter_sha256", "Copy filter_sha256 from the first filtered page: 64 lower-case hexadecimal characters"
+        configuration.filter_arguments(normalized.get("contains"), normalized.get("context", 0),
+                                       normalized.get("content_sha256"), normalized.get("filter_sha256"))
+        if normalized.get("offset", 0) and (
+                normalized.get("contains") is not None or normalized.get("filter_sha256") is not None):
+            if normalized.get("content_sha256") is None:
+                field, hint = "content_sha256", ARGUMENT_HINTS["content_sha256"]
+                raise ValueError()
+            if normalized.get("filter_sha256") is None:
+                raise ValueError()
+        field, hint = "snapshot_id", "Configuration fingerprints require snapshot_id from the first page"
+        if not normalized.get("snapshot_id") and (
+                normalized.get("content_sha256") is not None or normalized.get("filter_sha256") is not None):
+            raise ValueError()
+    except ValueError:
+        raise argument_error(field, hint) from None
+
+
+def _planner(tool):
+    # The plugin handles all other planner failures as internal errors. Normalize the
+    # role exception here, before it reaches that handler.
+    def plan(scope, public):
+        try:
+            return registry.planner(tool)(scope, public)
+        except registry.PlanArgumentError as error:
+            raise tools.PlanArgumentError(error.field, error.hint) from None
+    return plan
 
 
 class ServerMessageError(ProxyError):
@@ -3290,359 +1117,43 @@ class Proxy:
         raw = json.dumps(envelope, separators=(",", ":")).encode()
         return urlsafe_b64encode(raw).decode().rstrip("=")
 
-    @staticmethod
-    def _port_allowed(port: object, egress: dict[str, Any], protocol: str) -> bool:
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65_535:
-            return False
-        if port in egress[f"{protocol}_ports"]:
-            return True
-        return any(
-            start <= port <= end
-            for start, end in egress[f"{protocol}_port_ranges"]
-        )
-
-    @classmethod
-    def _validate_selection_arguments(cls, tool: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Arguments of the tools that select targets by alias, device type and inventory group."""
-        def is_int(value: object) -> bool:
-            return type(value) is int
-
-        lists = [
-            ("targets", cls._valid_alias, overview.MAX_TARGETS),
-            ("groups", lambda value: isinstance(value, str) and value in {"switch", "router", "firewall"}, 3),
-            ("inventory_groups", registry.valid_inventory_group, registry.MAX_INVENTORY_GROUPS),
-            ("kinds", registry.valid_kind, registry.MAX_KINDS),
-            ("managed_switches", lambda value: _valid_typed_slot(value, "managed_switch_serial"),
-             registry.MAX_MANAGED_SWITCHES),
-        ]
-        for field, validator, maximum in lists:
-            if field in args:
-                values = args[field]
-                if (not isinstance(values, list) or not (0 if field == "managed_switches" else 1) <= len(values) <= maximum
-                        or not all(map(validator, values)) or len(set(values)) != len(values)):
-                    raise argument_error(field)
-        if "after" in args and not cls._valid_alias(args["after"]):
-            raise argument_error("after")
-        records = tool in registry.DISK_SELECTION_TOOLS
-        bounds = (("limit", 1, registry.MAX_RECORDS if records else overview.MAX_TARGETS),
-                  ("timeout_seconds", registry.MIN_TIMEOUT_SECONDS, registry.MAX_TIMEOUT_SECONDS),
-                  ("offset", 0, 8_000_000), ("max_bytes", 1_000, 48_000), ("vlan_id", 1, 4094),
-                  ("max_age_seconds", registry.MIN_AGE_SECONDS, registry.MAX_AGE_SECONDS))
-        hints = {"limit": "Choose a whole number from 1 to %d" % bounds[0][2],
-                 "vlan_id": "vlan_id is one VLAN number from 1 to 4094 (an integer)"}
-        for field, lower, upper in bounds:
-            if field in args and (not is_int(args[field]) or not lower <= args[field] <= upper):
-                raise argument_error(field, hints.get(field))
-        for field, validator in (("since", registry.valid_since), ("new_since", registry.valid_since),
-                                 ("until", registry.valid_utc), ("as_of", registry.valid_utc),
-                                 ("selection_sha256", registry.valid_sha256)):
-            if field in args and not validator(args[field]):
-                raise argument_error(field)
-        if "source" in args and args["source"] not in registry.TOPOLOGY_SOURCES:
-            raise argument_error("source")
-        if "mac" in args and not _valid_typed_slot(args["mac"], "mac_literal"):
-            raise argument_error("mac")
-        if tool == "history_changes" and args.get("offset", 0) > 0 and (
-                "selection_sha256" not in args or not registry.valid_utc(args["since"]) or "until" not in args):
-            # A continuation repeats the absolute window and the selection token of the first page.
-            raise argument_error("selection_sha256", "Continue with since=since_at, until=as_of and selection_sha256 "
-                                                     "of the first page")
-        if tool == "history_changes" and "since" in args:
-            # The window is an argument of the whole call: refused here also when no target is selected (the
-            # planner only runs per selected target).
-            from .history import kinds as history_kinds
-            try:
-                history_kinds.window(args, time.time())
-            except registry.PlanArgumentError as error:
-                raise argument_error(error.field, error.hint) from None
-        if tool == "client_inventory":
-            from .clients.report import window
-            if args.get("offset", 0) and not {"as_of", "selection_sha256"} <= args.keys():
-                raise argument_error("selection_sha256", "Continue with as_of and selection_sha256 of the first page")
-            try:
-                window(args, time.time())
-            except registry.PlanArgumentError as error:
-                raise argument_error(error.field, error.hint) from None
-        return args
-
-    @staticmethod
-    def _validate_drift_arguments(args: dict[str, Any]) -> None:
-        snapshots = [name for name in ("base_snapshot", "other_snapshot") if name in args]
-        if len(snapshots) == 1:
-            raise argument_error(snapshots[0], "Give both base_snapshot and other_snapshot, or neither")
-        for name in snapshots:
-            if not registry.valid_snapshot_id(args[name]):
-                raise argument_error(name, "A stored backup ID cfg_ followed by 32 hex digits")
-        if "offset" in args and (type(args["offset"]) is not int or not 0 <= args["offset"] <= 8_000_000):
-            raise argument_error("offset")
-        if args.get("offset", 0) > 0 and not snapshots:
-            raise argument_error("base_snapshot", "A continuation repeats both snapshot IDs of the first page")
-        if "limit" in args and (type(args["limit"]) is not int or not 1_000 <= args["limit"] <= 48_000):
-            raise argument_error("limit")
+    _port_allowed = staticmethod(authorize.port_allowed)
 
     @classmethod
     def _validate_tool_arguments(
         cls, tool: str, args: dict[str, Any], *, switch_profile=None,
     ) -> dict[str, Any]:
-        schema = TOOL_ARGUMENT_SCHEMAS.get(tool)
-        if schema is None or tool in registry.unpublished():
-            raise argument_error('tool', 'Use a tool listed by tools/list')
-        required, optional = schema
-        keys = set(args)
-        if not required <= keys <= required | optional:
-            fields = sorted(required - keys)
-            raise ToolArgumentsError(data={"field": fields[0] if fields else "arguments",
-                                          "hint": "Provide required fields only, plus documented optional fields"})
+        from netops_core.config_compare import filter_arguments
 
-        normalized = dict(args)
-        if registry.selection_tool(tool):
-            return cls._validate_selection_arguments(tool, normalized)
-        if tool in registry.CONFIGURATION_TOOLS:
-            if not isinstance(normalized["platform"], str) or normalized["platform"] not in registry.CONFIGURATION_PLATFORMS:
-                raise argument_error("platform", "Use a config_read platform of the target")
-            if tool == "config_drift":
-                cls._validate_drift_arguments(normalized)
-        if tool == "read_query_catalog":
-            if (not isinstance(normalized.get("platform", ""), str)
-                    or not CATALOG_PLATFORM_FILTER.fullmatch(normalized.get("platform", ""))
-                    or not isinstance(normalized.get("query_prefix", ""), str)
-                    or not re.fullmatch(r"[a-z0-9_]{0,64}", normalized.get("query_prefix", ""))
-                    or type(normalized.get("offset", 0)) is not int
-                    or not 0 <= normalized.get("offset", 0) <= 1073741824
-                    or type(normalized.get("limit", 25)) is not int
-                    or not 1 <= normalized.get("limit", 25) <= 100):
-                raise argument_error('platform/query_prefix/offset/limit', 'platform and query_prefix must match the catalogue schema; offset: 0..1073741824; limit: 1..100')
-            return normalized
-        if "target" in normalized and not cls._valid_alias(normalized["target"]):
-            raise argument_error("target")
+        # The selection rules take the windows of the registered history and client packages on every validation
+        # (not only for selection tools); the wall clock is read only when a window is checked.
 
-        if "port" in normalized:
-            port = normalized["port"]
-            if (
-                isinstance(port, bool) or not isinstance(port, int)
-                or not 1 <= port <= 65_535
-            ):
-                raise argument_error('port', 'port is a whole number from 1 to 65535')
+        with _proxy_errors():
+            options = _options.OptionRules(
+                valid=_valid_typed_inventory_value, inventory_item=helper_inventory.validate_inventory_item,
+                canonical_interface=_slots.canonical_fortios_interface,
+                fortiadc_interface=_slots.INTERFACE_CANONICALIZERS["fortiadc_interface"],
+                probe_target_kind=_probe_target_kind, diagnostic_filter_valid=_diagnostic_filter_valid,
+                validate_speedtest=lambda *args: _diagnostics().validate_speedtest(*args),
+                read_command=_read_command, filter_arguments=filter_arguments)
+            rules = argument_checks.ArgumentRules(
+                selection=argument_checks.SelectionRules(
+                    valid_alias=cls._valid_alias, valid_slot=_valid_typed_slot, clock=lambda: time.time(),
+                    history_window=registry.history.kinds.window, client_window=registry.clients.report.window),
+                valid_alias=cls._valid_alias, configuration_platforms=registry.CONFIGURATION_PLATFORMS,
+                catalog_platform=CATALOG_PLATFORM_FILTER, platform_map=PLATFORM_MAP,
+                config_branch=lambda name, args: _config_branch(name, args, options),
+                config_diff_mode=_config_diff_mode,
+                snapshot_aliases=lambda name, args: (name == "base_snapshot" and args.get(name) == "baseline"
+                                                     and args.get("platform") != "ruckus_unleashed"),
+                family_checks=(lambda name, args: _options.validate(name, args, options),
+                               lambda name, args: cls._validate_role_arguments(name, args, switch_profile)),
+                custom_limit_tools=_options.CUSTOM_LIMIT_TOOLS)
+            return argument_checks.validate_tool_arguments(
+                tool, args, TOOL_ARGUMENT_SCHEMAS, registry.unpublished(), rules)
 
-        # fortios_diagnostics checks count, timeout and max_bytes against the bounds of its recipe below.
-        if "timeout" in normalized and tool != "fortios_diagnostics":
-            timeout = normalized["timeout"]
-            minimum, maximum = (0.2, 15.0) if tool == "tcp_probe" else (1.0, 30.0)
-            if (
-                isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                or not math.isfinite(timeout) or not minimum <= timeout <= maximum
-            ):
-                raise argument_error('timeout', 'timeout must be a finite number within the tool bounds: tcp_probe 0.2..15, other tools 1..30')
-
-        if "content_sha256" in normalized and normalized["content_sha256"] is not None and not (
-            isinstance(normalized["content_sha256"], str)
-            and re.fullmatch(r"[0-9a-f]{64}", normalized["content_sha256"])
-        ):
-            raise argument_error("content_sha256")
-
-        for name, maximum in (("offset", 8_000_000), ("max_bytes", 48_000)):
-            if name not in normalized or (name == "max_bytes" and tool == "fortios_diagnostics"):
-                continue
-            value = normalized[name]
-            minimum = 0 if name == "offset" else 1_000
-            if (
-                isinstance(value, bool) or not isinstance(value, int)
-                or not minimum <= value <= maximum
-            ):
-                raise argument_error(name)
-
-        if "count" in normalized and tool != "fortios_diagnostics":
-            count = normalized["count"]
-            if (
-                isinstance(count, bool) or not isinstance(count, int)
-                or not 1 <= count <= 8
-            ):
-                raise argument_error("count", "count is a whole number from 1 to 8")
-
-        for name in ("use_tls", "acknowledge_unencrypted"):
-            if name in normalized and not isinstance(normalized[name], bool):
-                raise argument_error(name, name + " must be true or false")
-
-        for name in ("remote_path",):
-            if name in normalized:
-                value = normalized[name]
-                if (
-                    not isinstance(value, str) or not 1 <= len(value) <= 2_000
-                    or any(ord(char) < 32 or ord(char) == 127 for char in value)
-                ):
-                    raise argument_error('remote_path', 'remote_path is 1 to 2000 printable characters')
-
-        if "server_name" in normalized:
-            server_name = normalized["server_name"]
-            if server_name is not None and (
-                not isinstance(server_name, str) or not 1 <= len(server_name) <= 253
-                or any(ord(char) < 32 or ord(char) == 127 for char in server_name)
-            ):
-                raise argument_error('server_name', 'server_name is null or 1 to 253 printable characters')
-
-        if tool in ("config_read", "config_diff"):
-            if tool == "config_read" and "approve_baseline" in normalized:
-                if type(normalized["approve_baseline"]) is not bool:
-                    raise argument_error("approve_baseline", "approve_baseline is a boolean")
-                if normalized["approve_baseline"] and (
-                        not normalized.get("snapshot_id") or not normalized.get("content_sha256") or
-                        normalized.get("offset", 0) != 0 or normalized.get("contains") is not None or
-                        normalized.get("context", 0) != 0 or normalized.get("filter_sha256") is not None):
-                    raise argument_error("approve_baseline", "Approve an existing unfiltered snapshot with its content_sha256")
-            from .configuration import page_arguments
-            try:
-                page_arguments(normalized.get("offset", 0), normalized.get("limit", 48000))
-            except ValueError:
-                raise argument_error("limit", "limit is a whole number from 1 to 48000") from None
-            if "snapshot_id" in normalized and (not isinstance(normalized["snapshot_id"], str) or
-                    not re.fullmatch("cfg_[0-9a-f]{32}", normalized["snapshot_id"])):
-                raise argument_error("snapshot_id", "Copy snapshot_id from the first page (cfg_ and 32 lower-case hexadecimal characters)")
-            if tool == "config_read" and normalized.get("offset", 0) and not normalized.get("snapshot_id"):
-                raise argument_error("snapshot_id", "A continuation requires snapshot_id from the first page")
-            if tool == "config_read" and normalized.get("platform") in ("extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos",
-                                                                       "arista_eos", "juniper_junos",
-                                                                       "juniper_junos_els", "ruckus_unleashed"):
-                from . import configuration, config_exos_adapter, config_cisco_ios_adapter, config_cisco_xe_adapter
-                from . import config_arista_eos_adapter, config_cisco_nxos_adapter, config_junos_adapter
-                from .config_cisco_projection import PLATFORMS as CISCO_PROJECTION_PLATFORMS
-                name = normalized["platform"]
-                adapter = {"extreme_exos": config_exos_adapter, "cisco_ios": config_cisco_ios_adapter,
-                           "cisco_xe": config_cisco_xe_adapter, "cisco_nxos": config_cisco_nxos_adapter,
-                           "arista_eos": config_arista_eos_adapter, "juniper_junos": config_junos_adapter,
-                           "juniper_junos_els": config_junos_adapter}.get(name)
-                field, hint = "redaction", name + " supports only redaction full (the default)"
-                try:
-                    # full is the schema default (an omitted argument was refused).
-                    if normalized.get("redaction", "full") != "full":
-                        raise ValueError()
-                    section_value = normalized["section"]
-                    defaults = normalized.get("include_defaults", False)
-                    projected = name in CISCO_PROJECTION_PLATFORMS and section_value != "all"
-                    if projected:
-                        field, hint = "section", "Use interface, interface NAME, vlan or vlan ID"
-                        adapter.read_command(section_value, False, False)
-                        field, hint = "include_all", "Omit include_all or set it to false for a Cisco section"
-                        if normalized.get("include_all", False) is not False:
-                            raise ValueError()
-                        field, hint = "include_defaults", "Defaults require a named NX-OS Ethernet interface"
-                        adapter.read_command(section_value, False, defaults)
-                        field, hint = "approve_baseline", "Approve a whole configuration capture"
-                        if normalized.get("approve_baseline", False):
-                            raise ValueError()
-                    else:
-                        field, hint = "include_defaults", name + " supports only include_defaults false"
-                        if defaults is not False:
-                            raise ValueError()
-                        field, hint = "include_all", name + " supports only section all with include_all true"
-                        if normalized.get("include_all", False) is not True:
-                            raise ValueError()
-                        field, hint = "section", name + " supports only section all with include_all true"
-                        if name == "ruckus_unleashed":
-                            if section_value != "all":
-                                raise ValueError()
-                            field, hint = "approve_baseline", "Unleashed snapshots support in-memory comparison"
-                            if normalized.get("approve_baseline", False):
-                                raise ValueError()
-                        else:
-                            adapter.read_command(section_value, True, False)
-                    field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
-                    configuration.filter_arguments(normalized.get("contains"))
-                    field, hint = "context", "context is a whole number from 0 to 10 and requires contains when nonzero"
-                    configuration.filter_arguments(normalized.get("contains"), normalized.get("context", 0))
-                    field, hint = "filter_sha256", "Copy filter_sha256 from the first filtered page: 64 lower-case hexadecimal characters"
-                    configuration.filter_arguments(normalized.get("contains"), normalized.get("context", 0),
-                                                   normalized.get("content_sha256"), normalized.get("filter_sha256"))
-                    if normalized.get("offset", 0) and (
-                            normalized.get("contains") is not None or normalized.get("filter_sha256") is not None):
-                        if normalized.get("content_sha256") is None:
-                            field, hint = "content_sha256", ARGUMENT_HINTS["content_sha256"]
-                            raise ValueError()
-                        if normalized.get("filter_sha256") is None:
-                            raise ValueError()
-                    field, hint = "snapshot_id", "Configuration fingerprints require snapshot_id from the first page"
-                    if not normalized.get("snapshot_id") and (
-                            normalized.get("content_sha256") is not None or normalized.get("filter_sha256") is not None):
-                        raise ValueError()
-                except ValueError:
-                    raise argument_error(field, hint) from None
-            elif tool == "config_diff" and normalized.get("platform") in ("extreme_exos", "cisco_ios", "cisco_xe",
-                                                                         "cisco_nxos", "arista_eos", "juniper_junos",
-                                                                         "juniper_junos_els", "ruckus_unleashed"):
-                # config_diff compares two stored snapshots (verification); only the page and snapshot arguments below apply.
-                pass
-            elif normalized.get("platform") not in ("fortios", "fortinet", "fortiadc"):
-                raise argument_error("platform", "config_read/config_diff supports fortios, fortinet and fortiadc")
-            elif tool == "config_read":
-                from . import configuration, config_fortios, config_fortiadc
-                field, hint = "redaction", "Use full; FortiADC requires redaction full explicitly"
-                try:
-                    mode = normalized.get("redaction", None if normalized["platform"] == "fortiadc" else "full")
-                    if mode == "minimal" and normalized["platform"] != "fortiadc":
-                        raise RedactionProfileRemovedError(data={
-                            "field": "redaction", "hint": "redaction minimal was removed; use redaction='full'"})
-                    defaults = normalized.get("include_defaults", False)
-                    if mode != "full" and (mode != "minimal" or normalized["platform"] == "fortiadc"):
-                        raise ValueError()
-                    field, hint = "include_defaults", "include_defaults must be true or false"
-                    if type(defaults) is not bool:
-                        raise ValueError()
-                    field, hint = "include_all", "include_all must be true only for section all, false for a specific section"
-                    include_all = normalized.get("include_all", False)
-                    if type(include_all) is not bool or include_all != (normalized["section"] == "all"):
-                        raise ValueError()
-                    field, hint = "section", "Provide a documented configuration section; section all requires include_all true"
-                    if not isinstance(normalized["section"], str):
-                        raise ValueError()
-                    adapter = config_fortiadc if normalized["platform"] == "fortiadc" else config_fortios
-                    adapter.read_command(normalized["section"], include_all, defaults)
-                    field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
-                    configuration.filter_arguments(normalized.get("contains"))
-                    field, hint = "context", "context is a whole number from 0 to 10 and requires contains when nonzero"
-                    configuration.filter_arguments(normalized.get("contains"), normalized.get("context", 0))
-                    field, hint = "filter_sha256", "Copy filter_sha256 from the first filtered page: 64 lower-case hexadecimal characters"
-                    configuration.filter_arguments(normalized.get("contains"), normalized.get("context", 0),
-                                                   normalized.get("content_sha256"), normalized.get("filter_sha256"))
-                    if normalized.get("offset", 0) and (
-                            normalized.get("contains") is not None or normalized.get("filter_sha256") is not None):
-                        if normalized.get("content_sha256") is None:
-                            field, hint = "content_sha256", ARGUMENT_HINTS["content_sha256"]
-                            raise ValueError()
-                        if normalized.get("filter_sha256") is None:
-                            raise ValueError()
-                    field, hint = "snapshot_id", "Configuration fingerprints require snapshot_id from the first page"
-                    if not normalized.get("snapshot_id") and (
-                            normalized.get("content_sha256") is not None or normalized.get("filter_sha256") is not None):
-                        raise ValueError()
-                except RedactionProfileRemovedError:
-                    raise
-                except ValueError:
-                    raise argument_error(field, hint) from None
-            if "secret_offset" in normalized and (type(normalized["secret_offset"]) is not int or
-                    not 0 <= normalized["secret_offset"] <= 1073741824):
-                raise argument_error("secret_offset", "secret_offset is a whole number from 0 to 1073741824")
-            if tool == "config_diff":
-                from .config_exos_adapter import live_comparison
-                from . import config_junos_adapter
-                if (normalized.get("platform") == "extreme_exos" and live_comparison(
-                        normalized.get("base_snapshot"), normalized.get("other_snapshot"))) or (
-                        normalized.get("platform") in config_junos_adapter.PLATFORMS and
-                        config_junos_adapter.live_comparison(normalized.get("base_snapshot"),
-                                                             normalized.get("other_snapshot"))):
-                    for field in ("offset", "secret_offset"):
-                        if normalized.get(field, 0):
-                            raise argument_error(field, "A live configuration comparison does not have continuation pages")
-                elif (normalized.get("platform") in ("arista_eos", "cisco_nxos", "cisco_ios", "cisco_xe")
-                      and (normalized.get("base_snapshot"), normalized.get("other_snapshot")) == ("startup", "running")):
-                    if normalized.get("offset", 0) or normalized.get("secret_offset", 0):
-                        raise argument_error("offset", "Start at offset 0 and use the returned snapshot IDs for later pages")
-                else:
-                    for field in ("base_snapshot", "other_snapshot"):
-                        if (field == "base_snapshot" and normalized.get(field) == "baseline"
-                                and normalized.get("platform") != "ruckus_unleashed"):
-                            continue
-                        if not isinstance(normalized.get(field), str) or not re.fullmatch("cfg_[0-9a-f]{32}", normalized[field]):
-                            raise argument_error(field, "Copy a snapshot identifier: cfg_ and 32 lower-case hexadecimal characters")
-
+    @classmethod
+    def _validate_role_arguments(cls, tool, normalized, switch_profile):
         if tool == "triage_port":
             if not any(_valid_typed_inventory_value(normalized["interface"], kind)
                        for kind in ("extreme_physical_port", "eos_stp_interface", "junos_physical_interface",
@@ -3666,289 +1177,6 @@ class Proxy:
             if not _valid_typed_inventory_value(normalized["address"], "ipv4_address"):
                 raise argument_error("address", "address is one IPv4 address literal")
 
-        if tool == "triage_flow":
-            from . import triage_flow
-            interface = normalized.get("interface")
-            if interface is not None and not _valid_typed_inventory_value(interface, "interface"):
-                raise argument_error("interface")
-            try:
-                triage_flow.validate(normalized["src"], normalized["dst"], normalized["port"], normalized["proto"],
-                                     normalized.get("source_port"))
-            except ValueError:
-                raise argument_error('src/dst/port/proto/source_port', 'Provide canonical IPv4 src/dst, port 1..65535, proto tcp, udp or icmp and, for tcp or udp, an optional source_port 1..65535 (omit it when unknown)') from None
-
-        if tool == "triage_vpn" and (not isinstance(normalized["tunnel"], str) or not re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}", normalized["tunnel"])):
-            raise argument_error('tunnel', 'tunnel is 1 to 35 letters, digits or _.- and starts with a letter or digit')
-
-        if tool in {"switch_read", "wifi_clients", "wifi_aps_live", "wifi_rogue", "firewall_policy_hits"}:
-            for field, default, low, high in (("limit", 100, 1, 500), ("offset", 0, 0, 8_000_000),
-                                               ("max_bytes", 16_000, 1_000, 48_000)):
-                value = normalized.get(field, default)
-                if type(value) is not int or not low <= value <= high:
-                    raise argument_error(field, "%s must be an integer from %d to %d" % (field, low, high))
-
-        if tool == "firewall_policy_hits" and type(normalized.get("unused_only", False)) is not bool:
-            raise argument_error("unused_only", "unused_only must be true or false")
-
-        if tool in {"wifi_aps_live", "wifi_triage"} and type(normalized.get("summary", False)) is not bool:
-            raise ToolArgumentsError(data={"field": "summary", "hint": "summary must be true or false"})
-
-        if tool == "wifi_rogue":
-            from .wifi_rest import checked_filters
-            try:
-                checked_filters(ap=normalized.get("ap"), mac=normalized.get("mac"))
-            except ValueError:
-                raise argument_error('ap/mac', 'AP must be 1..128 bytes of printable text; MAC must be lower-case aa:bb:cc:dd:ee:ff') from None
-            if type(normalized.get("full", False)) is not bool:
-                raise argument_error('full', 'full must be true or false')
-            from .wifi_rest import checked_rogue_filters
-            try:
-                checked_rogue_filters(normalized.get("limit", 100), normalized.get("min_signal"))
-            except ValueError:
-                raise ToolArgumentsError(data={"field": "limit" if type(normalized.get("limit", 100)) is not int
-                                              or not 1 <= normalized.get("limit", 100) <= 500 else "min_signal",
-                                              "hint": "limit: 1..500; min_signal: -150..0 dBm"}) from None
-
-        if tool == "wifi_clients":
-            from .wifi_rest import checked_filters
-            try:
-                checked_filters(normalized.get("ssid"), normalized.get("ap"), normalized.get("mac"), normalized.get("name"))
-            except ValueError:
-                mac = normalized.get("mac")
-                bad_mac = mac is not None and not _valid_typed_inventory_value(mac, "wifi_mac_literal")
-                field = "mac" if bad_mac else "ssid"
-                if not bad_mac:
-                    for candidate in ("ssid", "ap", "name"):
-                        try:
-                            checked_filters(**{candidate: normalized.get(candidate)})
-                        except ValueError:
-                            field = candidate
-                            break
-                hint = "MAC must use lower-case aa:bb:cc:dd:ee:ff" if bad_mac else "SSID/AP/name must be 1..128 bytes of printable text"
-                raise ToolArgumentsError(data={"field": field, "hint": hint}) from None
-
-        if tool == "wifi_triage":
-            for field, default, low, high in (("history_limit", 100, 1, 500), ("history_offset", 0, 0, 8_000_000)):
-                value = normalized.get(field, default)
-                if type(value) is not int or not low <= value <= high:
-                    raise argument_error(field, "%s must be an integer from %d to %d" % (field, low, high))
-            mac, ip, name = normalized.get("mac"), normalized.get("ip"), normalized.get("name")
-            from .wifi_rest import checked_filters
-            try:
-                checked_filters(name=name)
-            except ValueError:
-                raise ToolArgumentsError(data={"field": "name", "hint": "name must be bounded printable text"}) from None
-            if sum(v is not None for v in (mac, ip, name)) != 1:
-                raise ToolArgumentsError(data={"field": "mac/ip/name", "hint": "Provide exactly one of mac/ip/name"})
-            if mac is not None and not _valid_typed_inventory_value(mac, "wifi_mac_literal"):
-                raise ToolArgumentsError(data={"field": "mac", "hint": "MAC must use lower-case aa:bb:cc:dd:ee:ff"})
-            if ip is not None and not _valid_typed_inventory_value(ip, "ipv4_address"):
-                raise ToolArgumentsError(data={"field": "ip", "hint": "Provide one canonical IPv4 address"})
-
-        if tool == "fortios_diagnostics":
-            from . import adc_monitoring, fortiadc_diagnostics, fortios_diagnostics
-
-            if normalized["recipe"] == fortios_diagnostics.SPEEDTEST:
-                forbidden = {"vdom", "health_check", "source_port", "protocol", "since", "until", "start_line",
-                             "log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter"}
-                if any(normalized.get(name) is not None for name in forbidden):
-                    raise argument_error("recipe", "speedtest accepts a source address and destination port")
-                try:
-                    fortios_diagnostics.validate_speedtest(
-                        normalized["address"], normalized["interface"], normalized.get("source_address"),
-                        normalized.get("destination_port"), normalized.get("count", 3),
-                        normalized.get("timeout", 10), normalized.get("max_bytes", 16000))
-                except ValueError as error:
-                    raise argument_error("address/interface/source_address/destination_port/count/timeout/max_bytes",
-                                         str(error)) from None
-                return normalized
-
-            if normalized["recipe"] in fortiadc_diagnostics.RECIPES:
-                if any(normalized.get(name) is not None for name in
-                       ("vdom", "health_check", "source_port", "destination_port", "protocol")):
-                    raise argument_error('recipe', 'FortiADC logs do not accept VDOM, health checks or port/protocol filters')
-                _recipe_limits(normalized, (("count", 3, 1, 20), ("timeout", 10, 1, 20), ("max_bytes", 16000, 1000, 16384)))
-                try:
-                    fortiadc_diagnostics.validate(
-                        normalized["recipe"], normalized["address"], normalized["interface"],
-                        normalized.get("count", 3), normalized.get("timeout", 10), normalized.get("max_bytes", 16000),
-                        source_address=normalized.get("source_address"), since=normalized.get("since"),
-                        until=normalized.get("until"), start_line=normalized.get("start_line"),
-                    )
-                except ValueError as error:
-                    raise argument_error('address/interface/source_address/since/until/start_line', str(error)) from None
-                return normalized
-            if normalized.get("start_line") is not None:
-                raise argument_error('start_line', 'start_line applies only to the FortiADC log recipes')
-            if normalized["recipe"] in adc_monitoring.RECIPES:
-                if (normalized["address"] != "" or normalized["interface"] != ""
-                        or any(normalized.get(name) is not None for name in
-                               ("vdom", "since", "until", "health_check", "source_address",
-                                "source_port", "destination_port", "protocol"))):
-                    raise argument_error('recipe', 'FortiADC monitoring reads require empty address/interface and no filters')
-                read_timeout = adc_monitoring.NTP_TIMEOUT if normalized["recipe"] == "ntp_status" else 10
-                _recipe_limits(normalized, (("count", 3, 3, 3), ("timeout", read_timeout, 1, read_timeout),
-                                           ("max_bytes", 16000, 1000, 16384)))
-                return normalized
-            if normalized["recipe"] == fortiadc_diagnostics.PACKET_CAPTURE:
-                # adc objects ADC-firewall routing: FortiADC capture on one enrolled interface with a fixed host/port filter.
-                if any(normalized.get(name) is not None for name in
-                       ("vdom", "since", "until", "health_check", "source_port", "protocol")):
-                    raise argument_error('recipe', 'packet_capture takes no VDOM, timestamps, health check, source port or protocol')
-                _recipe_limits(normalized, (("count", 3, 1, fortiadc_diagnostics.CAPTURE_MAX_PACKETS),
-                                            ("timeout", 10, 1, fortiadc_diagnostics.CAPTURE_MAX_SECONDS),
-                                            ("max_bytes", 16000, 1000, 16384)))
-                interface = normalized["interface"]
-                if not isinstance(interface, str) or not interface or _VENDOR_INTERFACE_CANONICALIZERS["fortiadc_interface"](interface) != interface:
-                    raise argument_error('interface', 'packet_capture requires one FortiADC interface name')
-                try:
-                    fortiadc_diagnostics.validate_capture(
-                        normalized["address"], interface, normalized.get("count", 3), normalized.get("timeout", 10),
-                        normalized.get("max_bytes", 16000), normalized.get("source_address"),
-                        normalized.get("destination_port"))
-                except ValueError as error:
-                    raise argument_error('address/source_address/destination_port', str(error)) from None
-                return normalized
-            if normalized["recipe"] in ("session_list", "persistence_list"):
-                if (not isinstance(normalized["address"], str)
-                        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}", normalized["address"]) is None
-                        or normalized["interface"] != "" or normalized.get("vdom") is not None
-                        or normalized.get("since") is not None or normalized.get("until") is not None
-                        or any(name in normalized for name in ("health_check","source_port","destination_port","protocol"))):
-                    raise argument_error('address/interface/vdom/since/until', 'session/persistence list requires a virtual-server name as address, empty interface and no vdom, timestamps or port/protocol filters')
-                if "source_address" in normalized:
-                    from netops_helper.fortiadc_diagnostics import client_range
-                    try:
-                        client_range(normalized["source_address"])
-                    except ValueError:
-                        raise argument_error('source_address', 'source_address is one client IPv4 address or a canonical IPv4 prefix /16../32') from None
-                _recipe_limits(normalized, (("count", 3, 1, 50), ("timeout", 10, 1, 10), ("max_bytes", 16000, 1000, 16384)))
-                return normalized
-            if normalized["recipe"] not in ("ping","traceroute","sniffer","sessions","flow","nslookup","http_probe","health_check_verify","logs"):
-                raise argument_error('recipe', 'Use a diagnostic recipe listed in the tool schema')
-            adc = normalized["interface"] == ""
-            verify = normalized["recipe"] == "health_check_verify"
-            # firewall resources: FortiOS log category, session and sniffer filters, as the Helper checks them.
-            from netops_helper import fortios_diagnostics as fortios_recipes
-            diagnostic_filters = {name: normalized.get(name) for name in
-                   ("log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter")}
-            if any(value is not None for value in diagnostic_filters.values()):
-                if adc:
-                    raise argument_error('log_category/log_subtype/log_action/policy_id/sniffer_filter',
-                                         'These filters apply only to FortiOS logs, sessions and sniffer recipes')
-                try:
-                    fortios_recipes.validate_filters(normalized["recipe"], **diagnostic_filters)
-                except ValueError as error:
-                    raise argument_error('log_category/log_subtype/log_action/policy_id/sniffer_filter',
-                                         str(error)) from None
-            partial = fortios_recipes.session_partial(
-                normalized["recipe"], normalized.get("source_address"), normalized.get("source_port"),
-                normalized.get("destination_port"), normalized.get("protocol"), diagnostic_filters["policy_id"])
-            sniffer_filter = diagnostic_filters["sniffer_filter"] if normalized["recipe"] == "sniffer" else None
-            open_address = not adc and normalized["address"] == "" and (
-                (normalized["recipe"] == "logs" and diagnostic_filters["log_category"] is not None)
-                or (partial and normalized.get("source_address") is not None)
-                or sniffer_filter in ("port", "arp"))
-            any_interface = normalized["recipe"] == "sniffer" and normalized["interface"] == "any"
-            if any_interface and open_address and sniffer_filter != "arp":
-                raise argument_error('interface', 'The sniffer on the interface any needs an enrolled host address, except for arp')
-            if adc and normalized["recipe"] not in ("ping","traceroute","nslookup","http_probe","health_check_verify"):
-                raise argument_error('recipe/interface', 'An empty interface selects FortiADC and supports ping, traceroute, nslookup, http_probe or health_check_verify')
-            if adc:
-                _recipe_limits(normalized, (("count", 3, 1, 5) if verify else ("count", 3, 3, 3),))
-            if not adc and not any_interface and (normalized["recipe"] in ("nslookup","http_probe","health_check_verify") or not isinstance(normalized["interface"], str) or _canonical_fortios_interface(normalized["interface"]) is None):
-                raise argument_error('interface', 'Provide an allowed FortiOS interface; ADC-only recipes require an empty interface')
-            if verify != ("health_check" in normalized):
-                raise argument_error('health_check', 'health_check is required only for health_check_verify')
-            if verify:
-                try:
-                    named = helper_inventory.validate_inventory_item("adc_health_checks", normalized["health_check"]) == normalized["health_check"]
-                except ValueError:
-                    named = False
-                if not named:
-                    raise argument_error('health_check', 'Provide one enrolled FortiADC health-check name')
-            if normalized["recipe"] in ("nslookup","http_probe"):
-                try:
-                    category = "diagnostic_names" if normalized["recipe"] == "nslookup" else "diagnostic_http_endpoints"
-                    named = helper_inventory.validate_inventory_item(category, normalized["address"]) == normalized["address"]
-                except ValueError:
-                    named = False
-                if not named:
-                    raise argument_error('address', 'Provide one enrolled diagnostic DNS name or HTTP endpoint for this recipe')
-            elif not adc and normalized["recipe"] in ("ping","traceroute"):
-                if _probe_target_kind(normalized["address"]) is None:
-                    raise argument_error('address', 'Provide one IPv4 or IPv6 address literal or an enrolled DNS name')
-            elif not open_address and not _diagnostic_filter_valid(normalized["address"], normalized["recipe"]):
-                raise argument_error('address', 'Provide one address literal or an allowed recipe filter')
-            vdom = normalized.get("vdom")
-            if vdom is not None and (not isinstance(vdom,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,30}",vdom)):
-                raise argument_error('vdom', 'vdom is null or 1..31 letters, digits or _.- starting with a letter or digit')
-            tuple_names = ("source_address","source_port","destination_port","protocol")
-            tuple_values = tuple(normalized.get(name) for name in tuple_names)
-            if (normalized["recipe"] in ("ping","traceroute") and tuple_values[0] is not None
-                    and all(value is None for value in tuple_values[1:])):
-                # Ping/traceroute from an explicit IPv4 source address of the FortiGate.
-                if (_probe_target_kind(normalized["address"]) == 6
-                        or _probe_target_kind(tuple_values[0]) != 4 or "/" in tuple_values[0]):
-                    raise argument_error('source_address', 'source_address of ping or traceroute is one IPv4 address literal and needs an IPv4 or DNS name target')
-            elif partial:
-                source, destination_port = tuple_values[0], tuple_values[2]
-                if source is not None and not _diagnostic_filter_valid(source, "sessions"):
-                    raise argument_error('source_address', 'source_address must be a valid recipe address literal')
-                if destination_port is not None and (type(destination_port) is not int or not 1 <= destination_port <= 65535):
-                    raise argument_error('destination_port', 'destination_port is a whole number 1..65535')
-                if normalized["address"] == "" and source is None:
-                    raise argument_error('address/source_address', 'A sessions filter needs an address or a source_address')
-            elif sniffer_filter not in (None, "icmp"):
-                source, source_port, destination_port, protocol = tuple_values
-                if source is not None or source_port is not None:
-                    raise argument_error('source_address/source_port', 'A host, port or ARP sniffer filter takes no source address or source port')
-                if sniffer_filter == "port":
-                    if type(destination_port) is not int or not 1 <= destination_port <= 65535 or protocol not in (None, 6, 17):
-                        raise argument_error('destination_port/protocol', 'The sniffer port filter needs destination_port 1..65535; protocol is null, 6 or 17')
-                elif destination_port is not None or protocol is not None:
-                    raise argument_error('destination_port/protocol', 'destination_port and protocol apply to the sniffer port filter only')
-            elif any(value is not None for value in tuple_values):
-                if normalized["recipe"] not in ("sessions", "sniffer", "flow") or any(value is None for value in tuple_values):
-                    raise argument_error('source_address/source_port/destination_port/protocol', 'Provide all four tuple fields only for sessions, sniffer or flow')
-                if not _diagnostic_filter_valid(tuple_values[0], normalized["recipe"]):
-                    raise argument_error('source_address', 'source_address must be a valid recipe address literal')
-                source_port, destination_port, protocol = tuple_values[1:]
-                if (type(source_port) is not int or not 0 <= source_port <= 65535 or
-                        type(destination_port) is not int or not 0 <= destination_port <= 65535 or
-                        type(protocol) is not int or protocol not in (6,17)):
-                    raise argument_error('source_port/destination_port/protocol', 'Ports are whole numbers 0..65535; protocol is 6 or 17')
-            for stamp in (normalized.get("since"), normalized.get("until")):
-                if stamp is not None and (not isinstance(stamp,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}",stamp)):
-                    raise argument_error('since/until', 'Timestamps must use YYYY-MM-DD HH:MM:SS')
-            _recipe_limits(normalized, (("count", 3, 1, 3 if normalized["recipe"] == "traceroute" else 8),
-                                        ("timeout", 10, 1, 60 if normalized["recipe"] in ("traceroute", "health_check_verify") else 10),
-                                        ("max_bytes", 16000, 1000, 16000)))
-
-        if tool == "triage_slb":
-            for name, category in (("virtual_server", "adc_virtual_servers"), ("vdom", "adc_vdoms")):
-                value = normalized.get(name, "root")
-                try:
-                    named = helper_inventory.validate_inventory_item(category, value) == value
-                except ValueError:
-                    named = False
-                if not named:
-                    raise argument_error(name, name + " must be a documented enrolled FortiADC object name")
-
-        if tool == "schema_read":
-            path=normalized["path"]
-            if not isinstance(path,str) or len(path)>128 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*(?: [A-Za-z0-9][A-Za-z0-9_.+-]*){0,31}",path):
-                raise argument_error('path', 'path contains at most 32 schema words using letters, digits and _.+-; total length at most 128')
-            if normalized.get("view","show") not in ("show","get"):
-                raise argument_error('view', 'view must be show or get')
-            vdom=normalized.get("vdom")
-            if vdom is not None and (not isinstance(vdom,str) or not vdom or len(vdom.encode("utf-8"))>128 or not vdom.isprintable()):
-                raise argument_error('vdom', 'vdom is null or 1..128 bytes of printable text')
-            owners=normalized.get("owners")
-            if owners is not None and (not isinstance(owners,list) or len(owners)>64 or any(not isinstance(k,str) or not k or len(k.encode("utf-8"))>128 or not k.isprintable() for k in owners)):
-                raise argument_error('owners', 'owners is null or a list of at most 64 nonempty printable names of at most 128 bytes each')
-
         if tool == "vpc_compare":
             targets = normalized["targets"]
             if (not isinstance(targets, list) or len(targets) != 2
@@ -3968,6 +1196,8 @@ class Proxy:
                 raise argument_error("endpoint") from None
 
         if tool == "switch_read":
+            argument_checks.check_limits(normalized, (("limit", 100, 1, 500), ("offset", 0, 0, 8_000_000),
+                                                       ("max_bytes", 16_000, 1_000, 48_000)))
             from netops_helper.tables import FIELDS as SWITCH_TABLES, NXOS_VRF_TABLE_QUERIES, request
             from netops_helper.page_metadata import BASELINE_PATTERN
             fabric_engine = switch_profile is not None and switch_profile(normalized["target"]) == "fabric_engine"
@@ -4037,51 +1267,6 @@ class Proxy:
                 raise argument_error(given[0] if len(given) == 1 else "/".join(given) or "table",
                                      ARGUMENT_HINTS["filter"]) from None
 
-        if tool == "ssh_read":
-            platform = normalized["platform"]
-            query = normalized["query"]
-            if not isinstance(platform, str) or platform not in PLATFORM_MAP:
-                raise argument_error("platform")
-            normalized["platform"] = PLATFORM_MAP[platform]
-            if not isinstance(query, str) or not SAFE_QUERY_NAME.fullmatch(query):
-                raise argument_error("query")
-            if normalized.get("parameters") is not None:
-                parameters = normalized["parameters"]
-                if (
-                    not isinstance(parameters, dict) or len(parameters) > 16
-                    or any(
-                        not isinstance(name, str) or not 1 <= len(name) <= 128
-                        or any(ord(char) < 32 or ord(char) == 127 for char in name)
-                        or not isinstance(value, str) or len(value) > 128
-                        or any(ord(char) < 32 or ord(char) == 127 for char in value)
-                        for name, value in parameters.items()
-                    )
-                ):
-                    raise argument_error("parameters")
-
-        if tool == "snmp_get":
-            oids = normalized["oids"]
-            if (
-                not isinstance(oids, list) or not 1 <= len(oids) <= 20
-                or any(
-                    not isinstance(oid, str) or not 1 <= len(oid) <= 200
-                    or any(ord(char) < 32 or ord(char) == 127 for char in oid)
-                    for oid in oids
-                )
-            ):
-                raise argument_error('oids', 'oids lists 1 to 20 printable OID strings of 1 to 200 characters')
-        if tool == "snmp_walk":
-            from . import snmp_table
-            try:
-                snmp_table.parse_subtree(normalized["subtree"])
-            except ValueError as exc:
-                raise argument_error("subtree", str(exc)) from None
-            try:
-                snmp_table.validate_rows(normalized.get("max_rows", snmp_table.DEFAULT_ROWS))
-            except ValueError as exc:
-                raise argument_error("max_rows", str(exc)) from None
-
-        return normalized
 
     @staticmethod
     def _path_in_roots(path: str, roots: list[str]) -> bool:
@@ -4100,18 +1285,17 @@ class Proxy:
     def _authorize_tool(
         cls, tool: str, args: dict[str, Any], entry: Any, section: Any, *, table_source=False,
     ) -> None:
+        with _proxy_errors():
+            cls._authorize(tool, args, entry, section, table_source=table_source)
+
+    @classmethod
+    def _authorize(cls, tool, args, entry, section, *, table_source):
         if tool not in DEVICE_TOOLS:
             raise PolicyScopeError()
         egress = section.egress
+
         def listed(category: str) -> Any:
             return section.read_inventory.get(category, ())
-
-        def refuse(field: str) -> None:
-            raise PolicyScopeError(data={"field": field})
-
-        def require(condition: bool, field: str) -> None:
-            if not condition:
-                refuse(field)
 
         if section.catalog_platform() == "ruckus_zoneflex" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
             require(tool == "ssh_read", "account_role")
@@ -4135,7 +1319,6 @@ class Proxy:
         if tool in ("config_read", "config_diff"):
             if tool == "config_read" and args.get("approve_baseline"):
                 require("read" in listed("config_access") and "compare" in listed("config_access"), "config_access")
-            permission = "read" if tool == "config_read" else "compare"
             if tool == "config_read" and args.get("platform") == "extreme_exos":
                 require(section.catalog_platform() == "extreme_exos", "platform")
                 require("read" in listed("config_access"), "config_access")
@@ -4156,95 +1339,12 @@ class Proxy:
                 require("read" in listed("config_access") and "compare" in listed("config_access"), "config_access")
                 require(cls._port_allowed(entry.port, egress, "tcp"), "egress")
                 return
-            expected = "fortiadc" if args.get("platform") == "fortiadc" else "fortinet"
-            require(args.get("platform") in ("fortios", "fortinet", "fortiadc")
-                    and section.catalog_platform() == expected, "platform")
-            require(permission in listed("config_access"), "config_access")
-            require(cls._port_allowed(entry.port, egress, "tcp"), "egress")
-            return
+            return _costs.authorize_config(tool, args, entry, section)
         if tool == "triage_slb":
-            require(section.catalog_platform() == "fortiadc", "platform")
-            require("read" in listed("config_access"), "config_access")
-            require(args["virtual_server"] in listed("adc_virtual_servers"), "adc_virtual_servers")
-            require(args.get("vdom", "root") in listed("adc_vdoms"), "adc_vdoms")
-            require(all(query in section.enabled_queries for query in TRIAGE_SLB_REQUIRED_QUERIES), "enabled_queries")
-            require(cls._port_allowed(entry.port, egress, "tcp"), "egress")
-            return
-        from . import adc_monitoring, fortiadc_diagnostics
-        if tool == "fortios_diagnostics" and (
-            args["recipe"] in fortiadc_diagnostics.RECIPES or args["recipe"] in fortiadc_diagnostics.STATE_RECIPES
-            or args["recipe"] in adc_monitoring.RECIPES
-        ):
-            require(section.catalog_platform() == "fortiadc", "platform")
-            require("system_status" in section.enabled_queries, "enabled_queries")
-            require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
-            if args["recipe"] in fortiadc_diagnostics.STATE_RECIPES or (
-                args["recipe"] in fortiadc_diagnostics.VS_LOG_RECIPES and args["address"]
-            ):
-                require(args["address"] in listed("diagnostic_virtual_servers"), "diagnostic_virtual_servers")
-            require(args.get("source_address") is None
-                    or _lookup_enrolled(args["source_address"], 4, section.read_inventory),
-                    "lookup_prefixes" if "/" in (args.get("source_address") or "") else "addresses")
-            return
-        if tool == "fortios_diagnostics" and args["recipe"] == fortiadc_diagnostics.PACKET_CAPTURE:
-            require(section.catalog_platform() == "fortiadc", "platform")
-            require("system_status" in section.enabled_queries, "enabled_queries")
-            require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
-            require(args["interface"] in listed("interfaces"), "interfaces")
-            for name in ("address", "source_address"):
-                require(args.get(name) is None or _lookup_enrolled(args[name], 4, section.read_inventory), "addresses")
-            return
-        if tool == "fortios_diagnostics" and section.catalog_platform() == "fortiadc":
-            from .fortios_diagnostics import ADC_RECIPES, PROBE_RECIPES, adc_validate
-
-            require(args["recipe"] in ADC_RECIPES, "platform")
-            category = {"nslookup": "diagnostic_names", "http_probe": "diagnostic_http_endpoints"}.get(args["recipe"], "addresses")
-            host_egress = {"ping": "allow_icmp", "nslookup": "allow_dns"}.get(args["recipe"])
-            require("system_status" in section.enabled_queries, "enabled_queries")
-            require(args["interface"] == "" or args["recipe"] in PROBE_RECIPES, "platform")
-            require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
-            require(args["address"] in listed(category), category)
-            for name in ("source_port", "destination_port", "protocol", "since", "until",
-                         "log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter"):
-                if args.get(name) is not None:
-                    raise argument_error(name, "This filter is unavailable for FortiADC ping, traceroute and target probes")
-            try:
-                adc_validate(args["recipe"], args["address"], args["interface"], args.get("count", 3),
-                             args.get("timeout", 10), args.get("max_bytes", 16000), args.get("vdom"),
-                             args.get("health_check"), source_address=args.get("source_address"))
-            except ValueError as error:
-                raise argument_error("recipe", str(error)) from None
-            require(not args["interface"] or args["interface"] in listed("interfaces"), "interfaces")
-            require(args.get("source_address") is None or args["source_address"] in listed("addresses"), "addresses")
-            require(args["recipe"] != "health_check_verify"
-                    or args.get("health_check") in listed("adc_health_checks"), "adc_health_checks")
-            require(host_egress is None or bool(egress[host_egress]), "egress")
-            return
+            return _costs.authorize_triage_slb(args, entry, section)
         if tool == "fortios_diagnostics":
-            require(section.catalog_platform() == "fortinet", "platform")
-            if args.get("timeout", 10) > 10:
-                raise argument_error("timeout", "FortiOS diagnostics allow a timeout of at most 10 seconds")
-            require("system_status" in section.enabled_queries, "enabled_queries")
-            require(args.get("vdom") is None or args["vdom"] in listed("diagnostic_vdoms"),
-                    "diagnostic_vdoms")
-            def enrolled_address(name: str) -> None:
-                if (name == "address" and args["recipe"] in ("ping", "traceroute")
-                        and _probe_target_kind(args[name]) == "name"):
-                    require(args[name] in listed("diagnostic_names"), "diagnostic_names")
-                    return
-                require(args.get(name) in (None, "") or _lookup_enrolled(args[name], 4, section.read_inventory),
-                        "lookup_prefixes" if "/" in (args.get(name) or "") else "addresses")
-
-            require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
-            if args["recipe"] == "speedtest":
-                require(str(args["destination_port"]) in listed("flow_ports"), "flow_ports")
-            enrolled_address("address")
-            # The target must explicitly enroll `any` to use it for a sniffer.
-            # The sniffer's host or ARP-only filter is validated above.
-            require(args["interface"] in listed("interfaces")
-                    and (args["interface"] != "any" or args["recipe"] == "sniffer"), "interfaces")
-            enrolled_address("source_address")
-            return
+            return _costs.authorize_fortios_diagnostics(
+                args, section, probe_target_kind=_probe_target_kind, adc_validate=_diagnostics().adc_validate)
         if tool in {"triage_health", "triage_vpn"}:
             profile = section.catalog_platform()
             identity_queries = {"fortinet": "system_status"}
@@ -4263,10 +1363,7 @@ class Proxy:
                                                          "parameters": {"tunnel": args["tunnel"]}}, entry, section)
             return
         if tool in WIFI_REST_TOOLS:
-            require(section.catalog_platform() == "fortinet", "platform")
-            if section.fortios_rest_credential:
-                require(cls._port_allowed(section.fortios_rest_port, egress, "tcp"), "egress")
-            return
+            return _costs.authorize_wifi_rest(section)
         if tool == "wifi_triage":
             profile = section.catalog_platform()
             require(profile in ("fortinet", "ruckus_unleashed", "cisco_xe"), "platform")
@@ -4276,18 +1373,15 @@ class Proxy:
                 require({"version", "c9800_client_detail"} <= set(section.enabled_queries), "enabled_queries")
                 return
             if profile == "ruckus_unleashed":
-                from .triage_wifi import ruckus_client_query
+                from netops_helper.triage_wifi import ruckus_client_query
                 if args.get("name") is not None:
                     raise argument_error("name", "Ruckus Unleashed requires mac or ip")
                 require({"system_info", ruckus_client_query(args.get("mac"))} <= set(section.enabled_queries),
                         "enabled_queries")
                 return
-            require("system_status" in section.enabled_queries, "enabled_queries")
-            if section.fortios_rest_credential:
-                require(cls._port_allowed(section.fortios_rest_port, egress, "tcp"), "egress")
-            return
+            return _costs.authorize_wifi_triage(section)
         if tool in {"triage_port", "triage_routing", "triage_flow"}:
-            from .triage_routing import CISCO_RUNBOOK_TESTED, cisco_runbook_plan
+            from netops_helper.triage_routing import CISCO_RUNBOOK_TESTED, cisco_runbook_plan
 
             profile = section.catalog_platform()
             if profile in CISCO_RUNBOOK_TESTED:
@@ -4348,7 +1442,7 @@ class Proxy:
                     and args["address"] in listed("addresses"), "addresses")
             return
         if tool == "triage_nxos_path":
-            from .triage_flow import NXOS_PATH_REQUIRED, nxos_path_plan
+            from netops_helper.triage_flow import NXOS_PATH_REQUIRED, nxos_path_plan
 
             profile = "cisco_nxos"
             require(section.catalog_platform() == profile, "platform")
@@ -4358,15 +1452,9 @@ class Proxy:
                                                       "parameters": parameters}, entry, section)
             return
         if tool == "triage_flow":
-            require(section.catalog_platform() == "fortinet", "platform")
-            require({"system_status", "route_lookup", "policy_lookup_ipv4"} <= set(section.enabled_queries),
-                    "enabled_queries")
-            return
+            return _costs.authorize_triage_flow(section)
         if tool == "schema_read":
-            require(section.catalog_platform() == "fortinet", "platform")
-            require("system_status" in section.enabled_queries, "enabled_queries")
-            require(args["path"] in listed("schema_paths"), "schema_paths")
-            return
+            return _costs.authorize_schema_read(args, section)
         if tool == "vpc_compare":
             for query, parameters in (("vpc_status", {}), ("vpc_member_consistency", {"vpc_id": args["vpc_id"]})):
                 cls._authorize_tool("ssh_read", {"platform": "cisco_nxos", "query": query,
@@ -4482,7 +1570,7 @@ class Proxy:
                                                          'parameters': query_parameters}, entry, section)
                     return
             if profile in {"fortinet", "extreme_exos"} and table == "dhcp_binding":
-                from .clients.capture import LEASE_SCOPES, lease_selectors
+                from netops_helper.clients.capture import LEASE_SCOPES, lease_selectors
                 selectors = lease_selectors(profile, section.read_inventory, args.get("interface"))
                 require(bool(selectors), LEASE_SCOPES[profile][0])
                 for selector in selectors:
@@ -4516,7 +1604,7 @@ class Proxy:
             if platform == "fortiadc" and query == "certificate_inventory":
                 require(section.fortios_rest_certificate_sha256 is not None, "fortios_rest_certificate_sha256")
                 require(cls._port_allowed(section.fortios_rest_port, egress, "tcp"), "egress")
-            from .read_policy import is_private_table_query, read_query_definition
+            from netops_helper.read_policy import is_private_table_query, read_query_definition
             if is_private_table_query(platform, query):
                 require(table_source, "enabled_queries")
                 template = read_query_definition(platform, query)
@@ -4584,16 +1672,8 @@ class Proxy:
 
     @staticmethod
     def _configuration_arguments(tool: str, args: dict[str, Any]) -> dict[str, Any]:
-        """The arguments under which a configuration tool is authorized and charged."""
-        if tool == "config_backup":
-            # The complete redacted capture: every section, full redaction, defaults only where the platform
-            # stores its history with them (FortiADC).
-            return {"target": args["target"], "platform": args["platform"], "section": "all", "include_all": True,
-                    "redaction": "full", "include_defaults": args["platform"] == "fortiadc"}
-        if tool == "config_drift":
-            return {"target": args["target"], "platform": args["platform"],
-                    **{name: args[name] for name in ("base_snapshot", "other_snapshot") if name in args}}
-        return args
+        with _proxy_errors():
+            return _costs.configuration_arguments(tool, args)
 
     @staticmethod
     def _rate_costs_slot(tool: str, args: dict[str, Any]) -> bool:
@@ -4647,26 +1727,18 @@ class Proxy:
     @staticmethod
     def _rate_cost(tool: str, rest_token: str | None, section: Any = None, args: dict[str, Any] | None = None,
                    *, c9800_location: bool = False) -> int:
-        # A Wi-Fi REST tool costs its two REST reads with an enrolled token; without one it costs one
-        # request, although it then answers unsupported without contacting the device.
-        if tool == "firewall_policy_hits":
-            return 1
-        if tool == "triage_vpn" and section is not None:
-            from netops_helper.triage_vpn import STEPS, DETAIL_STEPS
+        with _proxy_errors():
+            cost = _costs.rate_cost(tool, rest_token, section, args)
+            if cost is not None:
+                return cost
+            return Proxy._role_rate_cost(tool, rest_token, section, args, c9800_location)
 
-            queries = section.enabled_queries
-            steps = (*STEPS, *DETAIL_STEPS) if "ipsec_summary" in queries else STEPS
-            return sum(query in queries for _, query in steps)
-        if (tool == "ssh_read" and args and args.get("platform") == "fortinet" and args.get("query") == "lldp_details"
-                and section is not None and "interface_vlan_ids" in section.enabled_queries):
-            return 2  # A multi-VDOM read may include the interface ownership table.
+    @staticmethod
+    def _role_rate_cost(tool, rest_token, section, args, c9800_location):
         if tool == "ssh_read" and args and args.get("platform") == "fabric_engine":
             if args.get("offset"):
                 return 0
             return 2 if args.get("query") == "version" else 6
-        if tool == "ssh_read" and args and args.get("platform") == "fortinet" and args.get("query") == "interface_list":
-            # The listing plus three telemetry reads, each preceded by an identity check.
-            return 8
         if tool == "ssh_read" and args and args.get("platform") == "ruckus_unleashed":
             # The enrolled identity query can accompany a fresh read; redeemed pages are free.
             return 1 + (not args.get("offset") and args.get("query") != "system_info"
@@ -4675,10 +1747,8 @@ class Proxy:
             return 2  # The log read can also read the enrolled device clock.
         if tool == "ssh_read" and args and args.get("platform") in {"cisco_ios", "cisco_xe"} and args.get("query") == XE_LOG_HISTORY:
             return 2  # Includes the independent read of the enrolled clock.
-        if tool in WIFI_REST_TOOLS:
-            return (4 if tool == "wifi_rogue" else 3 if tool == "wifi_clients" else WIFI_REST_READS) if rest_token else 1
         if tool in {"triage_port", "triage_routing", "triage_flow"} and section is not None and args is not None:
-            from .triage_routing import CISCO_RUNBOOK_TESTED, cisco_runbook_plan
+            from netops_helper.triage_routing import CISCO_RUNBOOK_TESTED, cisco_runbook_plan
 
             profile = section.catalog_platform()
             if profile in CISCO_RUNBOOK_TESTED:
@@ -4697,12 +1767,8 @@ class Proxy:
                     if "vrf_cef_lookup" in queries:
                         queries.add("cef_lookup")
                 return 1 + 2 * len(queries & plan)
-            if tool == "triage_flow" and profile == "fortinet":
-                # Reserve the enrolled tuple lookup even when a missing source port, protocol or ingress skips it.
-                optional = {"policy_routes_ipv4", "policy_route_match_ipv4"}
-                return TRIAGE_FLOW_READS + len(optional.intersection(section.enabled_queries))
         if tool == "triage_nxos_path" and section is not None and args is not None:
-            from .triage_flow import nxos_path_plan
+            from netops_helper.triage_flow import nxos_path_plan
 
             # Fresh catalogue reads each check identity; the version read itself costs one.
             return 1 + 2 * sum(query != "version" and query in section.enabled_queries
@@ -4722,17 +1788,7 @@ class Proxy:
             profile = section.catalog_platform()
             if profile == 'ruckus_unleashed':
                 return min(2, section.rate_limit["requests"])
-            trunk_reads = 0
-            if profile == 'fortinet':
-                from . import fortilink_tables as fl
-                if {fl.TRUNK_STATUS, fl.LLDP_DETAIL, 'managed_switch_lldp'} <= set(section.enabled_queries):
-                    enrolled = section.read_inventory
-                    for serial in enrolled.get('managed_switches', ()):
-                        trunks = fl.enrollments(enrolled, serial)
-                        if trunks:
-                            # LLDP summary and FDB are already included below. The execution caches one
-                            # status per enrolled trunk and one detail per enrolled port on this serial.
-                            trunk_reads += len(trunks) + len(enrolled.get('managed_switch_ports', ()))
+            trunk_reads = _costs.locate_trunk_reads(profile, section)
             name_reads_cost = 0
             if args is not None:
                 kind, value = selector(args['endpoint'])
@@ -4745,10 +1801,7 @@ class Proxy:
             # A usable REST token adds the Wi-Fi step's three possible GETs (client,
             # managed_ap, device query) under the same caps.
             return min(LOCATE_MAX_READS, section.rate_limit["requests"], 7 + (profile == "extreme_exos") + vlan_reads + ap_reads
-                       + (2 + (profile == 'fortinet' and 'managed_switch_port_stats' in section.enabled_queries)
-                            + 2 * (profile == 'fortinet' and all(q in section.enabled_queries for q in (
-                                'managed_switch_port_vlans', 'interface_vlan_ids'))))
-                       * len(section.read_inventory.get("managed_switches", ()))
+                       + _costs.locate_switch_reads(profile, section)
                        + trunk_reads + name_reads_cost + (3 if rest_token else 0))
         if tool == "switch_read" and section is not None and args is not None:
             from netops_helper.port_vlan import CAMPUS, IOS_VOICE_PROFILES, SWITCHPORT
@@ -4756,24 +1809,17 @@ class Proxy:
             from netops_helper.tables import MANAGED_COSTS, MANAGED_READERS, managed_sources
             if profile == 'fabric_engine':
                 return 6  # Identity, enable, boot flags, account role, table, and software evidence.
-            if profile == 'fortinet' and (serial := args.get('managed_switch')) is not None:
-                if table in MANAGED_READERS:
-                    minimum = len(managed_sources(table, serial, section.read_inventory))
-                    measured = MANAGED_COSTS.get(table)
-                    return max(minimum, measured(section.read_inventory)) if measured else minimum
-                if table in MANAGED_COSTS:
-                    return MANAGED_COSTS[table](section.read_inventory)
+            from netops_helper.clients.capture import lease_selectors
+            cost = _costs.switch_read_cost(
+                profile, table, args, section, managed_readers=MANAGED_READERS, managed_costs=MANAGED_COSTS,
+                managed_sources=managed_sources, lease_selectors=lease_selectors)
+            if cost is not None:
+                return cost
             if (profile in ('cisco_ios', 'cisco_xe') and table == 'route'
                     and isinstance(args.get('ip'), str) and ':' not in args['ip']):
                 return 1 + ('route_table' in section.enabled_queries)
-            if profile in {"fortinet", "extreme_exos"} and table == "dhcp_binding":
-                from .clients.capture import lease_selectors
-                cost = 2 if profile == "extreme_exos" else 1
-                return cost * len(lease_selectors(profile, section.read_inventory, args.get("interface")))
-            if profile == 'fortinet' and table == 'port_vlan':
-                return 2
-            if profile == 'fortinet' and table == 'interface_errors':
-                return 1
+            if profile == "extreme_exos" and table == "dhcp_binding":
+                return 2 * len(lease_selectors(profile, section.read_inventory, args.get("interface")))
             if profile == 'extreme_exos' and table == 'interface':
                 return 1 + ('vlan_detail' in section.enabled_queries) + ('ports_description' in section.enabled_queries)
             if table == 'port_vlan':
@@ -4802,12 +1848,12 @@ class Proxy:
             # Fresh capture: show version, show switch and show configuration; a cached page reads nothing.
             return 0 if args.get("snapshot_id") else 3
         if tool == "config_diff" and args is not None and args.get("platform") == "extreme_exos":
-            from .config_exos_adapter import live_comparison
+            from netops_helper.config_exos_adapter import live_comparison
             if live_comparison(args.get("base_snapshot"), args.get("other_snapshot")):
                 return 4 + args["base_snapshot"].startswith("saved:")
         if tool == "config_diff" and args is not None and args.get("platform") in ("juniper_junos",
                                                                                    "juniper_junos_els"):
-            from .config_junos_adapter import live_comparison
+            from netops_helper.config_junos_adapter import live_comparison
             if live_comparison(args.get("base_snapshot"), args.get("other_snapshot")):
                 # show version, the visibility probe and show configuration | compare rollback <n> (junos config).
                 return 3
@@ -4826,32 +1872,13 @@ class Proxy:
                 return 5  # Two identity/capture pairs and the native diff status.
             if args.get("platform") == "cisco_nxos":
                 return 7  # Identical plan plus a device line count for each capture.
-        return TRIAGE_READS.get(tool, 1) + (8 if tool == "wifi_triage" and rest_token else 0)
+        return authorize.default_cost(tool, TRIAGE_READS, _costs.rest_surcharge(tool, rest_token))
 
     def _overview_cost(self, spec, entry, section, token):
-        if spec.transport == "https":
-            self._authorize_tool(overview.REST_TOOLS[spec.query], {}, entry, section)
-            if token is None or section.fortios_rest_certificate_sha256 is None:
-                raise AuthenticationMaterialError()
-            return spec.cost
-        platform = section.catalog_platform()
-        if platform == "fortinet" and not section.fortios_output_standard_verified:
-            raise PolicyScopeError()
-        parameters = dict(spec.parameters)
-        self._authorize_tool("ssh_read", {"platform": platform, "query": spec.query,
-                                          "parameters": parameters}, entry, section)
-        if not self._port_allowed(entry.port, section.egress, "tcp"):
-            raise PolicyScopeError()
-        cost = overview_read_cost(platform, spec.query, parameters, section.read_inventory)
-        if platform == "fortinet" and spec.query != "system_status":
-            from netops_helper import fortios_vdom
-            # A contextual read can prove the login VDOM after global navigation
-            # is refused. Reserve both scope proof commands and any membership read.
-            if section.read_inventory.get("diagnostic_vdoms"):
-                cost += 2
-                cost += (spec.query in fortios_vdom.MEMBERSHIP_READS
-                         and fortios_vdom.MEMBERSHIP_QUERY in section.enabled_queries)
-        return max(spec.cost, cost)
+        with _proxy_errors():
+            return _plan.overview_cost(spec, entry, section, token, authorize=self._authorize_tool,
+                                       port_allowed=self._port_allowed, rest_tools=overview.REST_TOOLS,
+                                       read_cost=overview_read_cost)
 
     def _overview_target(self, item, entry, section, policy, tool="network_overview"):
         platform = section.catalog_platform()
@@ -4902,16 +1929,17 @@ class Proxy:
         return tuple(costs), materials
 
     def _planned_rest_token(self, section):
-        token = None
-        if (name := section.fortios_rest_credential):
-            from netops_helper.wifi_rest import checked_token
-            try:
-                monitor = self._credential(self._vault((name,)), name)
-                if monitor.kind == "api-token":
-                    token = checked_token(monitor.use())
-            except (ValueError, OSError):
-                pass  # The optional HTTPS credential cannot block independent SSH reads.
-        return token
+        with _proxy_errors():
+            return _plan.planned_rest_token(section, credential=self._monitor_credential,
+                                            checked_token=_family.checked_token)
+
+    def _monitor_credential(self, name):
+        return self._credential(self._vault((name,)), name)
+
+    @staticmethod
+    def _check_rest_token(token):
+        with _proxy_errors():
+            return _plan.check_rest_token(token, checked_token=_family.checked_token)
 
     def _target_credential(self, item, entry, section, policy):
         """The checked credential of one selected target, or None with the item's reason set."""
@@ -4948,86 +1976,18 @@ class Proxy:
         credential = self._target_credential(item, entry, section, policy)
         if credential is None:
             return (), ()
-        platform = section.catalog_platform()
-        from . import fortios_vdom, sources
+        from netops_helper import sources
 
-        token = self._planned_rest_token(section)
-        scope = overview.Scope(platform, section.enabled_queries, section.read_inventory, section.device_types,
-                               bool(token and (section.fortios_rest_certificate_sha256
-                                               or section.tls_ca_certificate)))
-        public = {name: value for name, value in args.items() if name not in PRIVATE_ARGUMENTS}
-        try:
-            specs = registry.planner(tool)(scope, public)
-        except registry.PlanArgumentError as error:
-            # An argument the planner refuses (an unknown kind) refuses the whole call before any reservation.
-            raise argument_error(error.field, error.hint) from None
-        except Exception:
-            item["reason"] = "internal_error"
-            return (), ()
-        if not specs:
-            item["reason"] = "unsupported_platform"
-        live = registry.live_multi_target(tool, args)
-        costs, seen = [], set()
-        for spec in specs:
-            reason, cost, source_plan = None, None, []
-            try:
-                step_tool, arguments = self._step_arguments(spec, entry, platform)
-                if spec["id"] in seen:
-                    raise ValueError("repeated planned read")
-                seen.add(spec["id"])
-                if tool == "history_capture" and "managed_switches" in args:
-                    serial = arguments.get("managed_switch")
-                    serials = args["managed_switches"]
-                    if (serials and serial not in serials) or (not serials and serial is not None):
-                        continue
-                self._authorize_tool(step_tool, arguments, entry, section)
-                source_plan = sources.step_sources(scope, step_tool, arguments)
-                if not source_plan:
-                    raise PolicyScopeError()
-                if step_tool == sources.REST_CLIENTS:
-                    if platform != "fortinet" or not scope.https_enrolled:
-                        raise PolicyScopeError()
-                    cost = len(source_plan)
-                else:
-                    if not self._port_allowed(entry.port, section.egress, "tcp"):
-                        raise PolicyScopeError()
-                    if platform == "fortinet" and not section.fortios_output_standard_verified:
-                        raise PolicyScopeError()
-                    identity = sources.identity_query(platform)
-                    checked_reads = sum(source["query"] != identity for source in source_plan)
-                    if identity and checked_reads and all(source["query"] != identity for source in source_plan):
-                        source_plan.append(sources.source(platform, identity))
-                    if platform == "fortinet" and section.read_inventory.get("diagnostic_vdoms"):
-                        if (step_tool == "ssh_read" and arguments["query"] in fortios_vdom.MEMBERSHIP_READS
-                                and fortios_vdom.MEMBERSHIP_QUERY in section.enabled_queries):
-                            source_plan.append(sources.source(platform, fortios_vdom.MEMBERSHIP_QUERY, required=False))
-                    cost = 0
-                    for source in source_plan:
-                        query, params = source["query"], source["parameters"]
-                        self._authorize_tool("ssh_read", {"platform": platform, "query": query,
-                                                          "parameters": params}, entry, section,
-                                             table_source=step_tool == "switch_read")
-                        cost += sources.commands(source, section.read_inventory)
-                    if identity and checked_reads > 1:
-                        cost += checked_reads - 1  # Normalized table joins verify the product before each read.
-                    if platform == "fortinet" and section.read_inventory.get("diagnostic_vdoms"):
-                        # Multi-VDOM context of each checked read: `config vdom`, `edit <vdom>` and `end`, or
-                        # for a per-VDOM administrator the refused `config vdom`, the login status and the ARP
-                        # probe (`config global` and `end` for a global read fit the same reservation).
-                        cost += 3 * checked_reads
-                if live and cost > min(registry.multi_target_command_cap(tool, platform),
-                                       section.rate_limit["requests"]):
-                    reason = "source_limit"
-            except (ProxyError, ValueError, KeyError, TypeError):
-                reason = "policy_scope"
-            else:
-                if live and reason is None:
-                    costs.append(cost)
-                spec = {**spec, "arguments": {name: value for name, value in arguments.items() if name != "target"}}
-            planned = {name: spec[name] for name in ("id", "tool", "arguments") if name in spec} if isinstance(spec, dict) else {}
-            item["steps"].append({"spec": {**planned, "cost": cost, "sources": source_plan}, "reason": reason})
-        item["context"] = self._auth_context(entry, section, credential, None, tool, token)
-        return tuple(costs), (*self._session_secrets(credential, None), *((token,) if token else ()), item["context"])
+        with _proxy_errors():
+            services = _plan.PlanServices(
+                refusals=(ProxyError,), authorize=self._authorize_tool, port_allowed=self._port_allowed,
+                scope=overview.Scope, planner=_planner, step_arguments=self._step_arguments,
+                step_sources=sources.step_sources, identity_query=sources.identity_query, source=sources.source,
+                commands=sources.commands, command_cap=registry.multi_target_command_cap,
+                credential=self._monitor_credential, checked_token=_family.checked_token,
+                auth_context=lambda token: self._auth_context(entry, section, credential, None, tool, token),
+                session_secrets=lambda: self._session_secrets(credential, None))
+            return _plan.planned_target(tool, item, entry, section, args, PRIVATE_ARGUMENTS, services)
 
     def _select_targets(self, args, entries):
         """The selected targets of a multi-target or store-backed call, in alias order, with the selection facts.
@@ -5258,29 +2218,11 @@ class Proxy:
             section.snmp_credential is not None
             and self._credential(vault, section.snmp_credential).kind == core_vault.SNMP_KIND
         )
-        return {
-            "ok": True, "target": alias, "account_role": section.account_role,
-            **({"role_boundary": section.role_boundary} if section.role_boundary else {}),
-            "ssh_platform": section.catalog_platform(),
-            "enabled_queries": list(section.enabled_queries),
-            "legacy_ssh": entry.legacy_ssh,
-            "egress": dict(section.egress),
-            "read_inventory": {
-                key: list(items) for key, items in section.read_inventory.items()
-            },
-            "configuration_limits": section.configuration_limits.as_dict(),
-            "sftp_roots": list(section.sftp_roots),
-            "fortios_wifi_rest_enrolled": section.fortios_rest_credential is not None,
-            "fortios_rest_port": section.fortios_rest_port,
-            "snmp_enrolled": snmp_v3,
-            "snmp_security": "authPriv" if snmp_v3 else None,
-            "host_key_pinned": True,
-            "rate_limit": self._rate_status(alias, section.rate_limit),
-            "triage_rate_limit": self._rate_status(alias, section.rate_limit, triage=True),
-            # Present only for a target that declares inventory groups (netops capture selects by them).
-            **({"inventory_groups": sorted(groups)}
-               if (groups := registry.target_inventory_groups(getattr(entry, "helper", None))) else {}),
-        }
+        with _proxy_errors():
+            return _plan.target_scope_payload(
+                alias, entry, section, snmp_v3=snmp_v3,
+                rate_status=lambda triage: self._rate_status(alias, section.rate_limit, triage=triage),
+                inventory_groups=registry.target_inventory_groups(getattr(entry, "helper", None)))
 
     def _emit(self, message: dict[str, Any]) -> None:
         encoded = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
@@ -5552,8 +2494,8 @@ class Proxy:
                 if tool == "locate_endpoint":
                     from netops_helper.locate import selector
                     kind, value = selector(args['endpoint'])
-                    # The worker's Wi-Fi step searches a station table by MAC or IPv4 only.
-                    wifi_endpoint = kind in ('mac', 'hostname') or (kind == 'ip' and ':' not in value)
+                    with _proxy_errors():
+                        wifi_endpoint = _plan.wifi_endpoint(kind, value)
                 for alias in args['targets']:
                     entry, section, vault = self._target(alias)
                     try:
@@ -5563,16 +2505,10 @@ class Proxy:
                         raise
                     credential = self._credential(vault, entry.credential)
                     rest_token = None
-                    if wifi_endpoint and section.catalog_platform() == "fortinet" and section.fortios_rest_credential:
-                        # The already enrolled REST credential, checked like the Wi-Fi tools do.
-                        rest_token = self._credential(vault, section.fortios_rest_credential).use()
-                        from .wifi_rest import checked_token
-                        try:
-                            checked_token(rest_token)
-                        except ValueError:
-                            raise AuthenticationMaterialError(data={
-                                "hint": "Replace the referenced api-token credential with a valid FortiOS REST token; see docs/fortios-wifi-rest.md",
-                            }) from None
+                    with _proxy_errors():
+                        if _plan.locate_rest_token_wanted(section.catalog_platform(), section, wifi_endpoint):
+                            rest_token = self._check_rest_token(
+                                self._credential(vault, section.fortios_rest_credential).use())
                     targets.append((alias, entry, section, credential, rest_token))
                 c9800_location = kind in ('mac', 'hostname') and any(
                     section.catalog_platform() == "cisco_xe" and "c9800_clients" in section.enabled_queries
@@ -5611,15 +2547,10 @@ class Proxy:
                 credential = self._credential(vault, entry.credential)
                 usm = self._snmp_usm(section, vault, tool in registry.SNMP_TOOLS)
                 rest_token = None
-                if tool in WIFI_REST_TOOLS | {"wifi_triage"} and section.fortios_rest_credential:
-                    rest_token = self._credential(vault, section.fortios_rest_credential).use()
-                    from .wifi_rest import checked_token
-                    try:
-                        checked_token(rest_token)
-                    except ValueError:
-                        raise AuthenticationMaterialError(data={
-                            "hint": "Replace the referenced api-token credential with a valid FortiOS REST token; see docs/fortios-wifi-rest.md",
-                        }) from None
+                with _proxy_errors():
+                    if _plan.tool_rest_token_wanted(tool, section):
+                        rest_token = self._check_rest_token(
+                            self._credential(vault, section.fortios_rest_credential).use())
                 auth_context = self._auth_context(
                     entry, section, credential, usm, tool, rest_token,
                 )
@@ -5648,7 +2579,8 @@ class Proxy:
             if has_id:
                 self._clear_pending(request_id)
             return None
-        log_recipe = tool == "fortios_diagnostics" and is_log_recipe(args.get("recipe"))
+        with _proxy_errors():
+            log_recipe = _plan.log_recipe_request(tool, args.get("recipe"), is_log_recipe=is_log_recipe)
         if tool in PAGED_TOOLS or tool in ("config_read", "config_diff") or tool in registry.CONFIGURATION_TOOLS or log_recipe:
             # Existing private proxy -> server handoff; never accepted from a client.
             # Separate from auth_context to avoid recursively growing session envelopes.
@@ -6431,13 +3363,13 @@ class _SessionController:
         threading.Thread(target=self._watch, daemon=True).start()
         return True
 
-    def _reap(self) -> None:
+    def _reap(self) -> bool:
         connection = self.connection
-        reason = self.proxy.finish_session(
-            connection.kill if connection is not None else (lambda: None),
-        )
+        terminate = connection.kill if connection is not None else (lambda: None)
+        reason = self.proxy.finish_session(terminate)
         if reason in ("transport_closed", "session_start"):
             self.restartable = False
+        return reason is not None
 
     def _watch(self) -> None:
         while not self.stopped.is_set():
@@ -6507,6 +3439,10 @@ class _SessionController:
             if transformed is None:
                 return True
             if not self.proxy.accepting():
+                # The response thread can close the session while request() is preparing the frame.
+                # In that case finish_session has already answered this request with the closure reason.
+                if self._reap():
+                    return self.restartable
                 forwarded = json.loads(transformed)
                 if "id" not in forwarded:
                     return True

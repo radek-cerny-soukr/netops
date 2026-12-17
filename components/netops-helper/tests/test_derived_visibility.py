@@ -37,6 +37,7 @@ from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_core.disclosure_strict.projection import Provenance, split_lines
 from netops_helper import derived_visibility, disclosure, endpoint_worker, engine, read_visibility
+from support.wifi_plugin import patch_get
 from netops_helper import server, strict_tools, wifi_rest
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
@@ -973,6 +974,45 @@ def test_vpc_compare_keeps_a_difference_found_in_the_hidden_values(monkeypatch):
     assert "9000" not in json.dumps([peer["consistency"] for peer in view["peers"]])
 
 
+# A short user name hidden in an event body is hidden in the text of a finding that quotes it, as a whole word only.
+def test_wifi_triage_hides_a_short_user_name_quoted_by_a_finding(monkeypatch):
+    monkeypatch.setattr(derived_visibility, "_target_strict", lambda target: True)
+    result = {"events": [{"message": "client joined", "user": "bob"}],
+              "findings": [{"id": "F2", "text": "user bob had a problem"},
+                           {"id": "F3", "text": "the bobcat and the Bobby are fine", "detail": "bob."},
+                           {"id": "F4", "text": "port 1 is up", "fact": "7 clients"}]}
+    view = derived_visibility.wifi_triage("t", result)
+    assert view["events"][0]["user"] == markers.LOG_BODY
+    assert view["findings"][0]["text"] == markers.OPAQUE_LINE
+    assert view["findings"][1]["text"] == "the bobcat and the Bobby are fine"
+    assert view["findings"][1]["detail"] == markers.OPAQUE_LINE
+    assert view["findings"][2] == result["findings"][2]
+    assert "bob" not in json.dumps([view["events"], view["findings"][0], view["findings"][1]["detail"]])
+
+
+# A numeric user name hidden in an event body is hidden in the text quoting it; the same number from another field stays.
+def test_wifi_triage_hides_a_short_numeric_user_name_quoted_by_a_finding(monkeypatch):
+    monkeypatch.setattr(derived_visibility, "_target_strict", lambda target: True)
+    result = {"events": [{"message": "client joined", "user": "204"}],
+              "findings": [{"id": "F2", "text": "user 204 had a problem", "detail": "(204)"},
+                           {"id": "F3", "text": "port 2040 and 1204 are fine", "fact": "x204"}]}
+    view = derived_visibility.wifi_triage("t", result)
+    assert view["events"][0]["user"] == markers.LOG_BODY
+    assert view["findings"][0]["text"] == markers.OPAQUE_LINE
+    assert view["findings"][0]["detail"] == markers.OPAQUE_LINE
+    assert view["findings"][1] == result["findings"][1]
+    assert "204" not in json.dumps([view["events"], view["findings"][0]])
+
+
+def test_wifi_triage_keeps_a_number_that_is_not_a_user_name_in_a_text(monkeypatch):
+    monkeypatch.setattr(derived_visibility, "_target_strict", lambda target: True)
+    result = {"events": [{"message": "204", "user": "bob"}],
+              "findings": [{"id": "F2", "text": "vlan 204 has 204 clients", "detail": "counter 204"}]}
+    view = derived_visibility.wifi_triage("t", result)
+    assert view["events"][0]["message"] == markers.LOG_BODY
+    assert view["findings"][0] == result["findings"][0]
+
+
 # ---------------------------------------------------------------- wifi_triage
 
 def _fortios_triage(monkeypatch, wtp_status=None):
@@ -1012,19 +1052,20 @@ def test_fortios_wifi_triage_hides_log_bodies_and_keeps_the_verdict(wire, monkey
     assert '"logid": "' in json.dumps(view) and '"class": "client_' in json.dumps(view)
 
 
-def test_fortios_wifi_triage_hides_the_last_failure_and_the_hypothesis_quoting_it(wire, monkeypatch):
+def test_fortios_wifi_triage_never_quotes_the_last_failure(wire, monkeypatch):
     # Derived from the real capture: the lab access point reported no failure.
     failure = "5 -- Image download failed on ap-fixture-7"
     head, separator, tail = wifi.fixture("wtp_status").partition("WTP: " + wifi.SERIAL_2)
     status = head + separator + tail.replace("last-failure     : 0 -- N/A", "last-failure     : " + failure, 1)
     standard, exception, strict = _fortios_triage(monkeypatch, status)
-    assert failure in json.dumps(standard)
+    for result in (standard, exception, strict):
+        assert failure not in json.dumps(result)
     view = _check(standard, exception, strict, "opaque")
-    assert failure not in json.dumps(view) and view["verdict"] == standard["verdict"]
-    quoted = [index for index, item in enumerate(standard["hypotheses"]) if failure in item["text"]]
-    assert quoted and [item["id"] for item in view["hypotheses"]] == [item["id"] for item in standard["hypotheses"]]
-    assert all(view["hypotheses"][index]["text"] == markers.OPAQUE_LINE for index in quoted)
-    assert standard["hypotheses"][quoted[0]]["id"] == "H-WIFI-AP-LAST-FAILURE"
+    assert view["verdict"] == standard["verdict"]
+    assert [item["id"] for item in view["hypotheses"]] == [item["id"] for item in standard["hypotheses"]]
+    index = next(i for i, item in enumerate(standard["hypotheses"]) if item["id"] == "H-WIFI-AP-LAST-FAILURE")
+    assert standard["hypotheses"][index]["text"] == "the access point reports a previous failure"
+    assert view["hypotheses"][index]["text"] == markers.OPAQUE_LINE
 
 
 def test_ruckus_wifi_triage_hides_wlan_descriptions_and_keeps_the_verdict(wire, monkeypatch):
@@ -1052,7 +1093,7 @@ def test_ruckus_wifi_triage_hides_wlan_descriptions_and_keeps_the_verdict(wire, 
 def test_rest_wifi_reads_keep_the_standard_result(monkeypatch):
     rest.fake_get(monkeypatch)
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
-    wifi_rest._rates.clear()
+    wifi_rest.rest_rate.rates.clear()
     target = rest.auth()
     monkeypatch.setattr(server, "_auth", lambda alias, context: target)
     for call in (lambda: server.wifi_clients(target.alias), lambda: server.wifi_aps_live(target.alias),
@@ -1074,7 +1115,7 @@ def test_policy_hits_and_fortiswitch_overview_keep_the_standard_result(monkeypat
     documents = {wifi_rest.POLICY_HITS: policies.document(),
                  wifi_rest.SWITCH_STATUS: switches.document("managed_switch_status"),
                  wifi_rest.SWITCH_HEALTH: switches.document("managed_switch_health")}
-    monkeypatch.setattr(wifi_rest, "get", lambda auth, path, **kwargs: json.loads(json.dumps(documents[path])))
+    patch_get(monkeypatch, lambda auth, path, **kwargs: json.loads(json.dumps(documents[path])))
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
     target = policies.auth()
     monkeypatch.setattr(server, "_auth", lambda alias, context: target)

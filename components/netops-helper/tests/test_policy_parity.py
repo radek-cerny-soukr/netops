@@ -368,8 +368,8 @@ class PolicyParityTests(unittest.TestCase):
             "fabric_engine": "fabric_engine",
             "extreme_fabric_engine": "fabric_engine",
             "fabric engine": "fabric_engine",
-            "vsp": "fabric_engine",
             "voss": "fabric_engine",
+            "vsp": "fabric_engine",
             "cisco_ios": "cisco_ios",
             "cisco_xe": "cisco_xe",
             "cisco_nxos": "cisco_nxos",
@@ -382,7 +382,7 @@ class PolicyParityTests(unittest.TestCase):
         }
         expected_counts = {
             "linux": 17,
-            "fortinet": 160,
+            "fortinet": 161,
             "extreme_exos": 119,
             "fabric_engine": 97,
             "cisco_ios": 152,
@@ -395,7 +395,11 @@ class PolicyParityTests(unittest.TestCase):
             "ruckus_zoneflex": 8,
             "fortiadc": 43,
         }
-        self.assertEqual(read_policy.PLATFORM_MAP, expected_aliases)
+        self.assertEqual(tuple(read_policy.PLATFORM_MAP.items()), tuple(expected_aliases.items()))
+        self.assertEqual(helper_inventory.INVENTORY_PLATFORM_NAMES, (
+            "fortios", "extreme_exos", "fabric_engine", "linux", "cisco_ios", "cisco_xe", "cisco_nxos",
+            "arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed", "ruckus_zoneflex", "fortiadc",
+        ))
         self.assertEqual(
             {
                 platform: len(queries)
@@ -434,6 +438,28 @@ class PolicyParityTests(unittest.TestCase):
                 frozenset(helper_inventory.READ_QUERIES[canonical]),
                 expected_names[canonical],
             )
+
+    def test_saved_platform_names_and_rejected_aliases(self):
+        for alias, stored, catalog in (("fortinet", "fortios", "fortinet"), ("fortios", "fortios", "fortinet"),
+                                       ("exos", "extreme_exos", "extreme_exos"),
+                                       ("extreme_switch_engine", "extreme_exos", "extreme_exos")):
+            device = canonical_device()
+            device["platform"] = stored
+            device["helper"].update(ssh_platform=alias, enabled_queries=[], read_inventory={})
+            entries, _ = loaded(device)
+            section = helper_inventory.section(entries[0], KINDS)
+            self.assertEqual((section.ssh_platform, section.catalog_platform()), (stored, catalog))
+        for alias in ("fortiswitch", "iosxe", "juniper-junos", "extreme", "fortigate"):
+            self.assertNotIn(alias, proxy_module.SUPPORTED_SSH_PLATFORMS)
+            device = canonical_device()
+            device["helper"].update(ssh_platform=alias, enabled_queries=[], read_inventory={})
+            self.assert_all_reject(device)
+
+        # The saved alias is exact. Tool requests have always allowed case and padding.
+        for alias in ("voss ", "EXOS"):
+            with self.assertRaises(helper_inventory.InventoryError):
+                helper_inventory._checked_platform("saved", alias)
+            self.assertEqual(read_policy.normalize_platform(alias), read_policy.PLATFORM_MAP[alias.strip().lower()])
 
     def test_every_slot_query_has_cross_path_authorization_parity(self) -> None:
         actual_kinds = {

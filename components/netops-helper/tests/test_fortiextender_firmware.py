@@ -33,7 +33,7 @@ def capture(name):
 def fex(tmp_path, monkeypatch):
     inventory, _, _, _ = c._configure(proxy, tmp_path)
     cfg = c._section()
-    cfg.update(enabled_queries=["extender_firmware", "extender_modem_status"], device_types=["firewall"])
+    cfg.update(enabled_queries=["extender_firmware", "extender_modem_status", "extender_list"], device_types=["firewall"])
     c._write(inventory, c._inventory(c._device(cfg)))
     monkeypatch.setattr(audit, "_RECORDER", Recorder(tmp_path / "audit.jsonl", "helper"))
     monkeypatch.setattr(engine, "record", audit.record)
@@ -368,3 +368,61 @@ def test_the_sim_blocks_of_the_labelled_form_are_both_required(fex):
     # Both SIMs closed but the second printed under another number: not the pair of the unit.
     renamed = text.replace("sim2 ", "sim3 ")
     assert _modem(run, renamed)["complete"] is False
+
+
+LIST_COMMAND = "show extension-controller extender"
+
+
+def _list_read(fex, tmp_path, text, mode=STANDARD):
+    run, sent, _ = fex
+    result = run("extender_list", {}, {LIST_COMMAND: text}, mode=mode)
+    assert sent == ["get system status", LIST_COMMAND]
+    assert result["untrusted_device_output"] == "" and result["next_offset"] is None
+    audit_text = (tmp_path / "audit.jsonl").read_text()
+    assert "extender_list" in audit_text
+    # ssh_read must not retain the configuration in page history or a snapshot on disk.
+    retained = repr((result, engine._SSH_PAGE_CACHE, read_visibility._VIEWS))
+    retained += "".join(path.read_text() for path in tmp_path.rglob("*") if path.is_file())
+    for marker in ("login-password", "SyntheticFexFixtureOnly", "wan-unit-01", "wan-ext-01"):
+        assert marker not in retained
+    return result
+
+
+@pytest.mark.parametrize("mode", [STANDARD, STRICT])
+def test_extender_list_returns_only_serials_usable_for_firmware(fex, tmp_path, mode):
+    result = _list_read(fex, tmp_path, capture("extender-list.out"), mode)
+    assert result["ok"] and result["complete"] and result["status"] == "ok"
+    assert result["fortiextender_serials"] == [UNIT1, UNIT2]
+    run, _, _ = fex
+    for index, serial in enumerate(result["fortiextender_serials"], 1):
+        command = f"get extender sys-info {serial}"
+        answer = run("extender_firmware", {"serial": serial}, {command: capture(f"sys-info-unit{index}.out")})
+        assert answer["complete"]
+
+
+@pytest.mark.parametrize("text", ["", "config extension-controller extender\nend\n"])
+def test_extender_list_empty(fex, tmp_path, text):
+    result = _list_read(fex, tmp_path, text)
+    assert result["ok"] and result["complete"] and result["fortiextender_serials"] == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda text: text.rsplit("\nend", 1)[0],
+    lambda text: text.split("        end")[0],
+    lambda text: text.replace("    next", "    --More--\n    next", 1),
+    lambda text: text.replace(f'set id "{UNIT2}"', 'set id "bad-serial"'),
+    lambda text: text.replace(f'set id "{UNIT2}"', ""),
+    lambda text: text.replace("set authorized enable", "unexpected line"),
+    lambda text: text.replace(UNIT2, UNIT1),
+    lambda text: text + "Command fail. Return code -61\n",
+])
+def test_extender_list_never_claims_malformed_or_partial_data_is_complete(fex, tmp_path, change):
+    result = _list_read(fex, tmp_path, change(capture("extender-list.out")))
+    assert result["complete"] is False
+    assert set(result["fortiextender_serials"]) <= {UNIT1, UNIT2}
+
+
+def test_extender_list_through_fortios_session(wire):
+    result = _pty_read(wire, "extender_list", {}, LIST_COMMAND, capture("extender-list.out"))
+    assert result["complete"] and result["fortiextender_serials"] == [UNIT1, UNIT2]
+    assert wire["transcript"].read_text().splitlines() == ["get system status", LIST_COMMAND]

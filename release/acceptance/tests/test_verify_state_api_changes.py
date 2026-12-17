@@ -1,18 +1,40 @@
+import contextlib
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from mcp_support import BASE_TOOLS, CATALOG, mcp, tool
 
 VERIFY = Path(__file__).resolve().parents[1] / "verify_state.py"
+DECLARATION = "api-changes-1.0.5-1.0.6.json"
 TOKEN = "t0ken-" + "q" * 30
 VAULT = "vault-" + "w" * 24
+
+
+def load_verify(name):
+    spec = importlib.util.spec_from_file_location(name, VERIFY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Reuse the verifier's own registry probe for this immutable source tree.
+# Every invocation still parses its arguments and reads the captures from disk.
+report_cli = load_verify("verify_state_reports")
+
+
+def report_args(root, out):
+    return [str(VERIFY), "report", "--work", str(root / "work"), "--out", str(out),
+            "--secret", str(root / "token"), "--secret", str(root / "vault"),
+            "--api-changes", str(root / DECLARATION)]
 
 
 def fp(value):
@@ -75,17 +97,29 @@ class ApiChanges(unittest.TestCase):
         (work / "to-logs.txt").write_text("log\n")
         (self.root / "token").write_text(TOKEN)
         (self.root / "vault").write_text(VAULT)
-        declaration = self.root / "api-changes-1.0.5-1.0.6.json"
+        declaration = self.root / DECLARATION
         declaration.unlink(missing_ok=True)
         if raw is not None:
             declaration.write_text(raw)
         elif changes is not None:
             declaration.write_text(json.dumps({"from": versions[0], "to": versions[1], "changes": changes}))
-        subprocess.run([sys.executable, "-I", "-B", str(VERIFY), "report", "--work", str(work), "--out", str(out),
-                        "--secret", str(self.root / "token"), "--secret", str(self.root / "vault"),
-                        "--api-changes", str(declaration)], capture_output=True, text=True, timeout=60)
-        doc = json.loads((out / "report.json").read_text())
+        report = out / "report.json"
+        report.unlink(missing_ok=True)
+        with mock.patch.object(sys, "argv", report_args(self.root, out)), contextlib.redirect_stdout(io.StringIO()):
+            code = report_cli.main()
+        doc = json.loads(report.read_text())
+        self.assertEqual(code, 0 if doc["result"] == "OK" else 1)
         return {c["check"]: (c["result"], c["detail"]) for c in doc["checks"]}, doc, out
+
+    def test_report_matches_isolated_cli(self):
+        _, doc, out = self.run_report(mcp(), mcp(extra=TOKEN))
+        isolated = self.root / "isolated"
+        isolated.mkdir()
+        result = subprocess.run([sys.executable, "-I", "-B", *report_args(self.root, isolated)],
+                                capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0 if doc["result"] == "OK" else 1)
+        self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()},
+                         {p.name: p.read_bytes() for p in isolated.iterdir()})
 
     def results(self, *args, **kwargs):
         checks = self.run_report(*args, **kwargs)[0]
@@ -381,9 +415,7 @@ class ApiChanges(unittest.TestCase):
                 self.assertIn("admin_profiles", detail)
 
     def test_release_declaration_1023_records_the_retired_fortios_reason(self):
-        spec = importlib.util.spec_from_file_location("verify_state_1023", VERIFY)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_verify("verify_state_1023")
         path = VERIFY.parent / "api-changes-1.0.22-1.0.23.json"
         _, problems, info = module.load_api_changes(path, {"FROM_VERSION": "1.0.22", "TO_VERSION": "1.0.23"})
         self.assertIsNotNone(info)
@@ -393,9 +425,7 @@ class ApiChanges(unittest.TestCase):
         self.assertIn("fortios_legacy_plan_offline", legacy["removed_reason_codes"])
 
     def test_release_declaration_1021_is_valid(self):
-        spec = importlib.util.spec_from_file_location("verify_state_1021", VERIFY)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_verify("verify_state_1021")
         path = VERIFY.parent / "api-changes-1.0.20-1.0.21.json"
         entries, problems, info = module.load_api_changes(path, {"FROM_VERSION": "1.0.20", "TO_VERSION": "1.0.21"})
         self.assertEqual(problems, [])
@@ -541,9 +571,7 @@ class ApiChanges(unittest.TestCase):
         self.assertEqual(result, "FAIL", detail)
 
     def test_release_declaration_names_the_changed_ca_hint_of_netops_connection(self):
-        spec = importlib.util.spec_from_file_location("verify_state_release", VERIFY)
-        verify = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(verify)
+        verify = load_verify("verify_state_release")
         path = VERIFY.parent / "api-changes-1.0.13-1.0.14.json"
         _, problems, info = verify.load_api_changes(path, {"FROM_VERSION": "1.0.13", "TO_VERSION": "1.0.14"})
         self.assertEqual(problems, [])

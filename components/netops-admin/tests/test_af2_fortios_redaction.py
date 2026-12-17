@@ -19,7 +19,8 @@ import pytest
 from conftest import request_bytes
 from fake_fortios import FakeFortiOS
 
-from netops_admin import audit_gate, engine, exec_fortios, execute, fortios_redact
+from netops_admin import audit_gate, engine, execute, fortios_redact
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.errors import Rejected, SnapshotRejected, StateUnreadable
 from netops_admin.request import parse_request
@@ -436,6 +437,20 @@ def test_a_batch_and_its_steps_bind_the_secret_digest():
         {"table": "firewall address", "op": "create", "key": "batch-a", "changes": {"subnet": "192.0.2.40/32"}},
         {"table": "firewall address", "op": "create", "key": "batch-b", "changes": {"subnet": "192.0.2.41/32"}}]))
     plan, _text = engine.build_batch("fortios", snapshot, batch, device="lab")
+    # The released digest belongs to steps recorded before model binding.
+    legacy_steps = []
+    for step in plan["batch_steps"]:
+        legacy = dict(step)
+        assert legacy.pop("target_model") == "FortiGate-60F"
+        legacy_steps.append(_signed(legacy))
+    legacy_batch = _signed(plan, batch_steps=legacy_steps)
+    # Keep the plan digest distinct from the synthetic PEM fixture above.
+    assert legacy_batch["plan_sha256"] == (
+        "69b9396d309abf0293a62155318f3bdd"
+        "cc206cc93b9b89510e48f48209d35535"
+    )
+    assert plan["plan_sha256"] != legacy_batch["plan_sha256"]
+    engine._read_plan(legacy_batch)
     assert plan["snapshot_input"] == "redacted-v2" and plan["secret_digest"] == snapshot.secret_digest
     assert all(step["secret_digest"] == snapshot.secret_digest for step in plan["batch_steps"])
     assert engine.plan_digest(dict(plan, secret_digest="0" * 64)) != plan["plan_sha256"]

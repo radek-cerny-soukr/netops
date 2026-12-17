@@ -29,13 +29,13 @@ def fixture(name):
     return (REAL / (name + '.txt')).read_text()
 
 
-def setup_engine(monkeypatch, query, text, inventory=None):
+def setup_engine(monkeypatch, query, text, inventory=None, *, status=FORTIOS_STATUS):
     auth = replace(_target('fortinet', query), read_inventory=inventory or {})
     calls = []
     monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
     def read(auth, profile, command):
         calls.append(command)
-        return 0, FORTIOS_STATUS if command == 'get system status' else text
+        return 0, status if command == 'get system status' else text
     monkeypatch.setattr(engine, 'read_from_device', read)
     return auth, calls
 
@@ -195,3 +195,128 @@ def test_local_tables_do_not_accept_unrelated_filters(table):
         return
     with pytest.raises(ValueError):
         tables.request('fortinet',table,interface='wan1')
+
+
+@pytest.mark.parametrize("model,build", [("60F", "0251"), ("80F", "0251"), ("80F", "0999")])
+def test_physical_parser_receives_this_status(monkeypatch, model, build):
+    from netops_core import platforms
+
+    auth, calls = setup_engine(monkeypatch, "physical_interfaces", fixture("physical"))
+    status = f"Version: FortiGate-{model} v8.0.2,build{build},release\nVirtual domain configuration: disable\n"
+    seen = []
+    original = tables.QUERY_PARSERS["fortinet", "interface", "physical_interfaces"]
+
+    def capture(table, text, *, identity=None):
+        seen.append(identity)
+        return original(table, text, identity=identity)
+
+    def read(target, platform, command):
+        calls.append(command)
+        return 0, status if command == "get system status" else fixture("physical") + "\nunknown field\n"
+
+    monkeypatch.setitem(tables.QUERY_PARSERS, ("fortinet", "interface", "physical_interfaces"), capture)
+    monkeypatch.setattr(engine, "read_from_device", read)
+    result = engine.switch_read(auth, "interface")
+    assert seen == [platforms.device_identity("fortios", "8.0.2", "FortiGate-" + model, build=build)]
+    assert calls == ["get system status", "get system interface physical"]
+    assert not result["coverage"]["complete"] and len(result["unparsed"]) == 1
+    assert next(row for row in result["records"] if row["name"] == "a")["oper_status"] == "up"
+
+
+def test_physical_catalog_requires_a_unique_intersection_in_any_order():
+    from netops_core.platforms import device_identity
+
+    by_model = device_identity("fortios", model="FGT80F")
+    by_build = device_identity("fortios", "8.0.3 build0253")
+    both = device_identity("fortios", "8.0.3 build0253", "FortiGate-80F")
+    model = (by_model, str.upper)
+    build = (by_build, str.lower)
+    exact = (both, str.strip)
+    for pair in ((model, build), (build, model)):
+        with pytest.raises(ValueError, match="intersection"):
+            fg.register({}, physical_variants=pair)
+        with pytest.raises(ValueError, match="duplicate"):
+            fg.register({}, physical_variants=(*pair, exact, exact))
+        parsers = {}
+        fg.register(parsers, physical_variants=(*pair, exact))
+        parser = parsers["fortinet", "interface", "physical_interfaces"]
+        assert parser.select(both) is str.strip
+        assert parser.select(by_build) is str.lower
+        assert parser.select(by_model) is str.upper
+        assert parser.select(device_identity("fortios", "8.0.4 build0253")) is parser.select(None)
+        assert parser.select(None).func is fg.physical.__wrapped__
+        with pytest.raises(ValueError):
+            parser.select(device_identity("fortiadc", "8.0.3 build0253"))
+
+
+# Derived from the 80F status, retaining the release but omitting the build.
+NO_BUILD_STATUS = "Version: FortiGate-80F v8.0.3\nVirtual domain configuration: disable\n"
+
+
+def test_physical_without_build_uses_default_parser(monkeypatch):
+    from netops_core import firmware_warnings
+
+    auth = _target("fortinet", "physical_interfaces")
+    calls = []
+
+    def read(target, platform, command):
+        calls.append(command)
+        return 0, NO_BUILD_STATUS if command == "get system status" else fixture("physical")
+
+    monkeypatch.setattr(engine, "record", lambda *args, **fields: None)
+    monkeypatch.setattr(engine, "_exec_read", read)
+    with firmware_warnings.firmware_result() as finish:
+        result = engine.switch_read(auth, "interface")
+        [warning] = finish({})["warnings"]
+    assert calls == ["get system status", "get system interface physical"]
+    assert next(row for row in result["records"] if row["name"] == "a")["oper_status"] == "up"
+    assert warning["code"] == "firmware_version_unknown" and warning["device_version"] is None
+
+
+@pytest.mark.parametrize("status", [
+    NO_BUILD_STATUS.replace("FortiGate", "FortiADC"), NO_BUILD_STATUS * 2,
+    NO_BUILD_STATUS.replace("v8.0.3", "v8.0.3,buildbad"),
+])
+def test_missing_build_does_not_allow_ambiguous_or_wrong_product(monkeypatch, status):
+    auth, calls = setup_engine(monkeypatch, "physical_interfaces", fixture("physical"), status=status)
+    result = engine.switch_read(auth, "interface")
+    assert calls == ["get system status"] and not result["records"]
+
+
+def test_fortiadc_product_check_does_not_capture_fortios_firmware():
+    from conftest import FORTIADC_STATUS
+
+    with engine._scope_capture() as holder:
+        engine._check_identity(_target("fortiadc", "system_status"), "fortiadc", lambda *_: (0, FORTIADC_STATUS))
+    assert holder.get("device_identity") is None
+
+
+def test_physical_catalog_parser_introspection():
+    parser = tables.QUERY_PARSERS["fortinet", "interface", "physical_interfaces"]
+    assert (parser.__name__, parser.__module__) == (fg.physical.__name__, fg.physical.__module__)
+
+
+@pytest.mark.parametrize("query,parameters", [
+    ("extender_firmware", {"serial": "FXE11FTQ00000001"}),
+    ("ike_gateway_detail", {"tunnel": "example"}),
+    ("ipsec_tunnel_detail", {"tunnel": "example"}),
+])
+def test_build_required_before_firmware_dependent_read(monkeypatch, query, parameters):
+    auth, calls = setup_engine(monkeypatch, query, "", {"ipsec_tunnels": ["example"]}, status=NO_BUILD_STATUS)
+    result = engine.ssh_read(auth, "fortinet", query, parameters, 0, 16000)
+    assert calls == ["get system status"] and not result["ok"]
+
+
+def test_direct_parser_names_keep_the_two_argument_call():
+    # This checks the call signature. test_ft_read_tables checks pinned parser results
+    # (physical_interfaces-*, lldp_summary-*, interface_vlan_ids-*, bridge_mac_table-*) in ft_read_tables.json.
+    for table, query, name, capture in (
+        ("interface", "physical_interfaces", "physical", "physical"),
+        ("lldp_neighbor", "lldp_summary", "lldp", "lldp"),
+        ("vlan", "interface_vlan_ids", "vlans", "vlans"),
+        ("mac_entry", "bridge_mac_table", "bridge", "bridge_empty"),
+        ("port_vlan", "local_switch_vlans", "local_switch_vlans", "vlans"),
+        ("interface_errors", "interface_details", "interface_errors", "physical"),
+    ):
+        text = fixture(capture)
+        assert getattr(fg, name)(table, text) == tables.QUERY_PARSERS["fortinet", table, query](table, text)

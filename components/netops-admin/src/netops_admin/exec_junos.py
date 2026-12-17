@@ -81,7 +81,7 @@ from netops_admin import (endpoint_neighbors, exec_junos_dhcp, exec_junos_filter
                           junos_clear, junos_dhcp, junos_g140, oneshot, port_guard)
 from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin.errors import Rejected
-from netops_admin.exec_fortios import PromptSpec
+from netops_admin.fortinet_execution import PromptSpec
 
 QUERY_COMMITS = "show system commit"
 QUERY_CLOCK = "show system uptime | display json"
@@ -194,7 +194,12 @@ def _read(access, command: str, *, query=None) -> str:
     text = (access.query if query is None else query)(command)
     refused = junos.refused_answer(text)
     if refused is not None:
-        raise Rejected(["the device refused %r: %s" % (command, refused)])
+        # Only fixed product commands are public. Other reads can include device data.
+        fixed = (QUERY_COMMITS, QUERY_CLOCK, QUERY_VERSION, QUERY_AUTHORIZATION, QUERY_USERS, QUERY_LLDP,
+                 QUERY_DESCRIPTIONS, QUERY_VLANS, SSH_CONNECTIONS, STP_INTERFACES, G145_HOST_NAME_READ,
+                 "show interfaces terse", "show interfaces terse | no-more")
+        detail = " " + command if command in fixed else ""
+        raise Rejected(["the device refused the read command" + detail])
     return text
 
 

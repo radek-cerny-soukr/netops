@@ -34,6 +34,10 @@ def test_config_read_names_the_invalid_field(updates, remove, field):
     assert_refusal('config_read', args, field)
 
 
+def test_client_inventory_rejects_invalid_as_of():
+    assert_refusal('client_inventory', {'as_of': 'synthetic-private-canary'}, 'as_of')
+
+
 def assert_refusal(tool, args, field=None):
     proxy = module.Proxy()
     emitted = []

@@ -7,10 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_core.plugins.ft.audit import collect_ssh as fortios_ssh
+
 from netops_auditor import cli
 from netops_auditor import collect
 from netops_auditor.collect import CollectError, collect_ssh
-from netops_auditor.fortios_audit import SSH_STEPS
+from netops_core.plugins.ft.audit.fortios_audit import SSH_STEPS
 from netops_auditor import store as store_module
 from test_cli import complete
 
@@ -142,7 +144,7 @@ def write_vault(directory):
 
 
 def collect_cli(capsys, monkeypatch, tmp_path, device, database):
-    monkeypatch.setattr(collect, "fortinet_session", lambda *args, **kwargs: nullcontext(device))
+    monkeypatch.setattr(fortios_ssh, "fortinet_session", lambda *args, **kwargs: nullcontext(device))
     code = cli.main([
         "collect", "--inventory", str(write_inventory(tmp_path)), "--vault", str(write_vault(tmp_path)),
         "--device", DEVICE, "--tenant", TENANT, "--store", str(database), "--json",
@@ -227,7 +229,7 @@ def test_a_file_audit_still_records_no_channel_event(tmp_path, capsys):
 def test_registered_fortios_collector_can_add_auxiliary_evidence(monkeypatch):
     from netops_auditor import platforms
 
-    def metadata(snapshot, answers, visibility):
+    def metadata(snapshot, answers, visibility, *, host):
         return platforms.SnapshotMetadata("fortios", visibility, answers, complete=True)
 
     steps = (
@@ -235,8 +237,9 @@ def test_registered_fortios_collector_can_add_auxiliary_evidence(monkeypatch):
         platforms.SSHStep("show", snapshot=True, prompt=True),
         platforms.SSHStep("show full-configuration system admin", section="system admin"),
     )
-    module = SimpleNamespace(SSH_STEPS=steps, snapshot_metadata=metadata)
-    monkeypatch.setattr(collect.platforms, "optional_collector", lambda key: module)
+    from netops_core.plugins.ft.audit import fortios_audit
+    monkeypatch.setattr(fortios_audit, "SSH_STEPS", steps)
+    monkeypatch.setattr(fortios_audit, "snapshot_metadata", metadata)
 
     class Profile(Device):
         def run(self, command, **options):

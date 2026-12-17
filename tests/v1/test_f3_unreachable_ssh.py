@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 
 from netops_core import ssh as core_ssh
-from netops_core import session as core_session
+from netops_core import transport_session
 from netops_core.audit import Recorder
 from netops_core.hostkey import fingerprint_of
 import netops_helper.audit as helper_audit
@@ -405,7 +405,7 @@ class AuditorCollectSsh(_Case):
     def test_missing_host_key_is_refused_before_network_attempt(self):
         _, pin = _enrolled_host_key()
         spy = _ExecutionSpy()
-        with mock.patch.object(core_session, "_spawn") as spawn, mock.patch.object(collect.hostkey, "scan") as scan:
+        with mock.patch.object(transport_session, "_spawn") as spawn, mock.patch.object(collect.hostkey, "scan") as scan:
             with self.assertRaisesRegex(collect.CollectError, "add host_key") as raised:
                 self.collect(UNROUTED, 22, pin, spy)
             self.assert_host_key_refusal(str(raised.exception))

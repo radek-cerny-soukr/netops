@@ -142,7 +142,7 @@ class _Stored:
 
 def _checked_text(name: str, value) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise QueryError("%s must be a non-empty string, got %r" % (name, value))
+        raise QueryError("%s must be a non-empty string, got %s" % (name, type(value).__name__))
     return value
 
 

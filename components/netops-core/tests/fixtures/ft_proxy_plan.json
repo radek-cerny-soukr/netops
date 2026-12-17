@@ -1,0 +1,3661 @@
+{
+ "overview": {
+  "https-no-certificate": {
+   "calls": [
+    [
+     "authorize",
+     "wifi_aps_live",
+     {},
+     false
+    ]
+   ],
+   "error": "rest_unavailable"
+  },
+  "https-no-token": {
+   "calls": [
+    [
+     "authorize",
+     "fortiswitch_overview",
+     {},
+     false
+    ]
+   ],
+   "error": "rest_unavailable"
+  },
+  "https-ok": {
+   "calls": [
+    [
+     "authorize",
+     "fortiswitch_overview",
+     {},
+     false
+    ]
+   ],
+   "value": 4
+  },
+  "https-refused": {
+   "calls": [
+    [
+     "authorize",
+     "wifi_aps_live",
+     {},
+     false
+    ]
+   ],
+   "error": "policy_scope"
+  },
+  "https-unknown-query": {
+   "calls": [],
+   "error": "KeyError"
+  },
+  "ssh-declared-cost-wins": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "bgp_summary"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "bgp_summary",
+     {}
+    ]
+   ],
+   "value": 6
+  },
+  "ssh-membership-read-disabled": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "ipv6_interface_addresses",
+     {}
+    ]
+   ],
+   "value": 4
+  },
+  "ssh-membership-read-vdoms": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "ipv6_interface_addresses",
+     {}
+    ]
+   ],
+   "value": 5
+  },
+  "ssh-membership-vdoms": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "interface_status"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "interface_status",
+     {}
+    ]
+   ],
+   "value": 4
+  },
+  "ssh-no-vdoms": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "route_table",
+     {}
+    ]
+   ],
+   "value": 3
+  },
+  "ssh-other-platform": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "cisco_ios",
+      "query": "route_table"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "cisco_ios",
+     "route_table",
+     {}
+    ]
+   ],
+   "value": 3
+  },
+  "ssh-output-not-verified": {
+   "calls": [],
+   "error": "policy_scope"
+  },
+  "ssh-parameters": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {
+       "vrf": "red"
+      },
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "route_table",
+     {
+      "vrf": "red"
+     }
+    ]
+   ],
+   "value": 3
+  },
+  "ssh-policy-refused": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ]
+   ],
+   "error": "policy_scope"
+  },
+  "ssh-port-refused": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ]
+   ],
+   "error": "policy_scope"
+  },
+  "ssh-status-vdoms": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "system_status",
+     {}
+    ]
+   ],
+   "value": 1
+  },
+  "ssh-unknown-slot": {
+   "calls": [
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "wide_unknown"
+     },
+     false
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "read_cost",
+     "fortinet",
+     "wide_unknown",
+     {}
+    ]
+   ],
+   "error": "ValueError"
+  }
+ },
+ "payload": {
+  "boundary-snmp-groups": {
+   "value": {
+    "account_role": "read",
+    "configuration_limits": {
+     "pages": 4
+    },
+    "egress": {
+     "tcp_port_ranges": [],
+     "tcp_ports": [
+      22
+     ]
+    },
+    "enabled_queries": [
+     "system_status",
+     "interface_status",
+     "ipv6_interface_addresses",
+     "interface_vlan_ids"
+    ],
+    "fortios_rest_port": 8443,
+    "fortios_wifi_rest_enrolled": true,
+    "host_key_pinned": true,
+    "inventory_groups": [
+     "edge",
+     "lab"
+    ],
+    "legacy_ssh": false,
+    "ok": true,
+    "rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": false
+    },
+    "read_inventory": {
+     "switches": [
+      "S1",
+      "S2"
+     ]
+    },
+    "role_boundary": "audit",
+    "sftp_roots": [
+     "/a",
+     "/b"
+    ],
+    "snmp_enrolled": true,
+    "snmp_security": "authPriv",
+    "ssh_platform": "fortinet",
+    "target": "fw1",
+    "triage_rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": true
+    }
+   }
+  },
+  "legacy-ssh-entry": {
+   "value": {
+    "account_role": "read",
+    "configuration_limits": {
+     "pages": 4
+    },
+    "egress": {
+     "tcp_port_ranges": [],
+     "tcp_ports": [
+      22
+     ]
+    },
+    "enabled_queries": [
+     "system_status",
+     "interface_status",
+     "ipv6_interface_addresses",
+     "interface_vlan_ids"
+    ],
+    "fortios_rest_port": 8443,
+    "fortios_wifi_rest_enrolled": false,
+    "host_key_pinned": true,
+    "legacy_ssh": true,
+    "ok": true,
+    "rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": false
+    },
+    "read_inventory": {},
+    "sftp_roots": [
+     "/a",
+     "/b"
+    ],
+    "snmp_enrolled": false,
+    "snmp_security": null,
+    "ssh_platform": "fortinet",
+    "target": "fw1",
+    "triage_rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": true
+    }
+   }
+  },
+  "plain": {
+   "value": {
+    "account_role": "read",
+    "configuration_limits": {
+     "pages": 4
+    },
+    "egress": {
+     "tcp_port_ranges": [],
+     "tcp_ports": [
+      22
+     ]
+    },
+    "enabled_queries": [
+     "system_status",
+     "interface_status",
+     "ipv6_interface_addresses",
+     "interface_vlan_ids"
+    ],
+    "fortios_rest_port": 8443,
+    "fortios_wifi_rest_enrolled": false,
+    "host_key_pinned": true,
+    "legacy_ssh": false,
+    "ok": true,
+    "rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": false
+    },
+    "read_inventory": {},
+    "sftp_roots": [
+     "/a",
+     "/b"
+    ],
+    "snmp_enrolled": false,
+    "snmp_security": null,
+    "ssh_platform": "fortinet",
+    "target": "fw1",
+    "triage_rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": true
+    }
+   }
+  },
+  "snmp-wrong-kind": {
+   "value": {
+    "account_role": "read",
+    "configuration_limits": {
+     "pages": 4
+    },
+    "egress": {
+     "tcp_port_ranges": [],
+     "tcp_ports": [
+      22
+     ]
+    },
+    "enabled_queries": [
+     "system_status",
+     "interface_status",
+     "ipv6_interface_addresses",
+     "interface_vlan_ids"
+    ],
+    "fortios_rest_port": 8443,
+    "fortios_wifi_rest_enrolled": false,
+    "host_key_pinned": true,
+    "legacy_ssh": false,
+    "ok": true,
+    "rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": false
+    },
+    "read_inventory": {},
+    "sftp_roots": [
+     "/a",
+     "/b"
+    ],
+    "snmp_enrolled": false,
+    "snmp_security": null,
+    "ssh_platform": "fortinet",
+    "target": "fw1",
+    "triage_rate_limit": {
+     "limit": {
+      "requests": 30,
+      "window_seconds": 60
+     },
+     "triage": true
+    }
+   }
+  }
+ },
+ "selector": {
+  "hostname": true,
+  "ipv4": true,
+  "ipv6": false,
+  "mac": true,
+  "other": false
+ },
+ "target": {
+  "commands-missing": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": 0,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "credential-failed": {
+   "calls": [],
+   "item": {
+    "reason": "auth_failed",
+    "steps": []
+   },
+   "value": [
+    [],
+    []
+   ]
+  },
+  "membership-read-no-vdoms": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "member",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     false
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "ipv6_interface_addresses"
+       },
+       "cost": 2,
+       "id": "member",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     2
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "membership-read-vdoms": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "member",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     false
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "interface_vlan_ids"
+     },
+     false
+    ],
+    [
+     "commands",
+     "interface_vlan_ids"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "ipv6_interface_addresses"
+       },
+       "cost": 6,
+       "id": "member",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "interface_vlan_ids",
+         "required": false,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     6
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "membership-read-vdoms-disabled": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "member",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     false
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "ipv6_interface_addresses"
+       },
+       "cost": 5,
+       "id": "member",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     5
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "no-sources": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "no-specs": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "reason": "unsupported_platform",
+    "steps": []
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "output-not-verified": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "planner-argument": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ]
+   ],
+   "error": "plan_argument",
+   "field": "kind",
+   "hint": "kind must be one of the enrolled kinds",
+   "item": {
+    "steps": []
+   }
+  },
+  "planner-failure": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ]
+   ],
+   "item": {
+    "reason": "internal_error",
+    "steps": []
+   },
+   "value": [
+    [],
+    []
+   ]
+  },
+  "policy-refused": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "port-refused": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "rate-limit-smaller": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "source_limit",
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "repeated-read": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": 1,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     },
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     1
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "rest-clients": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      true
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "rest",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:abcdefgh12345678",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {},
+       "cost": 2,
+       "id": "rest",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "client",
+         "required": true,
+         "transport": "https"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "managed_ap",
+         "required": true,
+         "transport": "https"
+        }
+       ],
+       "tool": "wifi_clients"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     2
+    ],
+    [
+     "secret-1",
+     "abcdefgh12345678",
+     "context:abcdefgh12345678"
+    ]
+   ]
+  },
+  "rest-clients-ca": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      true
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "rest",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:abcdefgh12345678",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {},
+       "cost": 2,
+       "id": "rest",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "client",
+         "required": true,
+         "transport": "https"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "managed_ap",
+         "required": true,
+         "transport": "https"
+        }
+       ],
+       "tool": "wifi_clients"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     2
+    ],
+    [
+     "secret-1",
+     "abcdefgh12345678",
+     "context:abcdefgh12345678"
+    ]
+   ]
+  },
+  "rest-clients-no-https": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "rest",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {},
+       "cost": null,
+       "id": "rest",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "client",
+         "required": true,
+         "transport": "https"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "managed_ap",
+         "required": true,
+         "transport": "https"
+        }
+       ],
+       "tool": "wifi_clients"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "rest-clients-other-platform": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "cisco_ios",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      true
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "rest",
+     "cisco_ios"
+    ],
+    [
+     "authorize",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "wifi_clients",
+     {
+      "target": "fw1"
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:abcdefgh12345678",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {},
+       "cost": null,
+       "id": "rest",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "client",
+         "required": true,
+         "transport": "https"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "managed_ap",
+         "required": true,
+         "transport": "https"
+        }
+       ],
+       "tool": "wifi_clients"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "abcdefgh12345678",
+     "context:abcdefgh12345678"
+    ]
+   ]
+  },
+  "single-read": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": 1,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     1
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "single-read-vdoms": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": 1,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     1
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "source-error": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "source-limit": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "source_limit",
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "step-argument-error": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "step-key-error": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": null,
+       "id": "cap",
+       "sources": [],
+       "tool": "ssh_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "step-refused": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": "policy_scope",
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": null,
+       "id": "tab",
+       "sources": [],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "store-reserves-nothing": {
+   "calls": [
+    [
+     "plan",
+     "history_changes",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "switch-serial-filter": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "managed_switches": [
+       "S1"
+      ],
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "m1",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "managed_switch": "S1",
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "managed_switch": "S1",
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ],
+    [
+     "step_arguments",
+     "m2",
+     "fortinet"
+    ],
+    [
+     "step_arguments",
+     "m3",
+     "fortinet"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "managed_switch": "S1",
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "m1",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     5
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "switch-serial-local-only": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "managed_switches": [],
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "m1",
+     "fortinet"
+    ],
+    [
+     "step_arguments",
+     "m3",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "m3",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     5
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "table-joins": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 11,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     11
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "table-joins-no-identity": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 3,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     3
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "table-joins-store": {
+   "calls": [
+    [
+     "plan",
+     "history_changes",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  },
+  "two-reads": {
+   "calls": [
+    [
+     "plan",
+     "history_capture",
+     [
+      "fortinet",
+      [
+       "system_status",
+       "interface_status",
+       "ipv6_interface_addresses",
+       "interface_vlan_ids"
+      ],
+      false
+     ],
+     {
+      "targets": [
+       "fw1"
+      ]
+     }
+    ],
+    [
+     "step_arguments",
+     "cap",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "ssh_read",
+     {
+      "platform": "fortinet",
+      "query": "system_status",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     false
+    ],
+    [
+     "commands",
+     "system_status"
+    ],
+    [
+     "step_arguments",
+     "tab",
+     "fortinet"
+    ],
+    [
+     "authorize",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     },
+     false
+    ],
+    [
+     "step_sources",
+     "switch_read",
+     {
+      "table": "interface",
+      "target": "fw1"
+     }
+    ],
+    [
+     "port_allowed",
+     22,
+     "tcp"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "route_table"
+     },
+     true
+    ],
+    [
+     "commands",
+     "route_table"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "ipv6_interface_addresses"
+     },
+     true
+    ],
+    [
+     "commands",
+     "ipv6_interface_addresses"
+    ],
+    [
+     "authorize",
+     "ssh_read",
+     {
+      "parameters": {},
+      "platform": "fortinet",
+      "query": "system_status"
+     },
+     true
+    ],
+    [
+     "commands",
+     "system_status"
+    ]
+   ],
+   "item": {
+    "context": "context:None",
+    "steps": [
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "platform": "fortinet",
+        "query": "system_status"
+       },
+       "cost": 1,
+       "id": "cap",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "ssh_read"
+      }
+     },
+     {
+      "reason": null,
+      "spec": {
+       "arguments": {
+        "table": "interface"
+       },
+       "cost": 5,
+       "id": "tab",
+       "sources": [
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "route_table",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "ipv6_interface_addresses",
+         "required": true,
+         "transport": "ssh"
+        },
+        {
+         "parameters": {},
+         "profile": "fortinet",
+         "query": "system_status",
+         "required": true,
+         "transport": "ssh"
+        }
+       ],
+       "tool": "switch_read"
+      }
+     }
+    ]
+   },
+   "value": [
+    [
+     1,
+     5
+    ],
+    [
+     "secret-1",
+     "context:None"
+    ]
+   ]
+  }
+ },
+ "token": {
+  "api-token": {
+   "value": "abcdefgh12345678"
+  },
+  "invalid-token": {
+   "value": null
+  },
+  "no-credential": {
+   "value": null
+  },
+  "other-kind": {
+   "value": null
+  },
+  "refused-value": {
+   "value": null
+  },
+  "unreadable": {
+   "value": null
+  }
+ }
+}

@@ -58,7 +58,7 @@ def meta(text, complete=True, limits=(), identity=None, digest=None):
 
 
 def adc():
-    from netops_auditor import checks_fortiadc
+    from support.fortinet import checks_fortiadc
     return checks_fortiadc
 
 
@@ -302,18 +302,19 @@ def test_untested_version_rule_and_fixtures_are_gone():
     assert not hasattr(adc(), "fortiadc_untested_version")
 
 
-def test_engine_run_is_status_aware():
-    probe_name, check_name = "status_probe_check", "status_probe_hidden"
-    engine._CHECKS[check_name] = lambda tree: iter(({"object_key": "k", "section": "s", "line": 1, "evidence": {}},))
-    engine._STATUS[check_name] = lambda tree, policy=None: (NOT_EVALUATED, "no-data")
-    rule = engine.Rule("status.hidden", 1, check_name, "fakt", "low", (), "t", "r", (), "")
-    try:
-        assert engine.run(parse(""), "t", "d", (rule,)) == ()
-        findings, states = evaluate(parse(""), "t", "d", (rule,))
-        assert findings == () and states["status.hidden"] == (NOT_EVALUATED, "no-data")
-    finally:
-        engine._CHECKS.pop(check_name)
-        engine._STATUS.pop(check_name)
+def test_engine_run_is_status_aware(monkeypatch):
+    from netops_core.rules import Check
+    from support.rule_engine import substitute
+
+    def hidden(tree):
+        yield {"object_key": "k", "section": "s", "line": 1, "evidence": {}}
+
+    check = Check("status_probe_hidden", hidden, status=lambda tree, policy=None: (NOT_EVALUATED, "no-data"))
+    substitute(monkeypatch, check=check)
+    rule = engine.Rule("status.hidden", 1, check.name, "fakt", "low", (), "t", "r", (), "")
+    assert engine.run(parse(""), "t", "d", (rule,)) == ()
+    findings, states = evaluate(parse(""), "t", "d", (rule,))
+    assert findings == () and states["status.hidden"] == (NOT_EVALUATED, "no-data")
 
 
 def test_engine_run_with_adc_context_matches_evaluate():
@@ -366,7 +367,7 @@ def test_cli_without_metadata_is_unsupported_not_clean(capsys, tmp_path):
 def test_cli_metadata_of_another_snapshot_is_an_error(capsys, tmp_path):
     code, report, err = cli_run(capsys, tmp_path, GOOD, meta(GOOD + "# x\n"))
     assert code == cli.EXIT_ERROR and report is None
-    assert "another snapshot" in err
+    assert err == f"error: snapshot metadata {tmp_path / 'meta.json'}: snapshot metadata belongs to another snapshot\n"
 
 
 def test_cli_second_run_does_not_reuse_the_metadata_of_the_first(capsys, tmp_path):

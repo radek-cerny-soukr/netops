@@ -20,6 +20,7 @@ from fastmcp.server.middleware import Middleware
 from mcp.shared.exceptions import MCPError
 from fastmcp.tools import Tool, ToolResult
 from netops_core import security_modes
+from netops_core.tools import PROGRESS_TOOLS, TARGET_PROGRESS, tool_failed
 from mcp.types import ContentBlock, TextContent
 from pydantic import TypeAdapter
 from starlette.responses import JSONResponse
@@ -32,7 +33,6 @@ from .audit import (Audit, AuditUnavailable, READ_CALLER, SMALL_AUDIT_MESSAGE, e
                     live_incomplete_tail, oldest_queued_age, queue_names, queued_bytes, strict_pairs)
 from .files import MAX_MESSAGE, STATE, UIDS, read_private
 from .ipc import RoleUnavailable, rpc
-from .results import tool_failed
 from .launcher import StartupStopped, handoff_stop, stop_requested
 
 MAX_CONCURRENT_REQUESTS = 16
@@ -68,10 +68,8 @@ CONTENT = TypeAdapter(list[ContentBlock])
 
 # The long Helper triage tools report progress. A client that sent a progressToken then gets the call as
 # a server-sent event stream: audited notifications/progress events, then the audited result.
-PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
-                            "history_capture", "topology"})
-# Multi-target Helper reads (netops_helper.registry.MULTI_TARGET): a client disconnect cancels the whole call.
-CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
+# A disconnect cancels multi-target reads and the device-wide backup.
+CANCELLABLE_TOOLS = TARGET_PROGRESS | {"config_backup"}
 MAX_PROGRESS_EVENTS = 64
 CATALOG_METHODS = ("tools/list", "prompts/list", "resources/list", "resources/templates/list")
 PROGRESS_SINK = contextvars.ContextVar("netops_progress_sink", default=None)

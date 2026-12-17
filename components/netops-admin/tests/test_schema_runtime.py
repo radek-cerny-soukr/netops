@@ -167,7 +167,7 @@ def test_vdom_calibration_cannot_authorize_another_domain(tmp_path):
 
 def test_builtin_administrator_profiles_are_read_completely_and_fingerprinted(tmp_path):
     from types import SimpleNamespace
-    from netops_admin import exec_schema_fortios
+    from netops_admin.fortinet_execution import exec_schema_fortios
     _,device=setup(tmp_path)
     device=dataclasses.replace(device,accounts=("auditor","operator"))
     queries=[]
@@ -245,7 +245,10 @@ def test_valid_but_modified_operator_document_is_refused(tmp_path,file):
 
 
 def test_schema_refuses_a_prior_admin_even_with_a_current_digest(tmp_path, monkeypatch):
+    from netops_admin import plugin_host
+    # The plugin builds the plan and the role verifies its release.
     monkeypatch.setattr(netops_admin, "__version__", "1.0.99")
+    monkeypatch.setattr(plugin_host.native("admin.schema_runtime"), "__version__", netops_admin.__version__)
     _, device = setup(tmp_path)
     plan = schema_runtime.build(device, request([op()]), TEXT)
     assert schema_runtime.read_plan(plan) is plan

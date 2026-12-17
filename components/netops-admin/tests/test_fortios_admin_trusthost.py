@@ -12,7 +12,8 @@ import types
 import pytest
 
 from fake_fortios import FakeFortiOS
-from netops_admin import admin_accounts, audit_gate, engine, enrollment, exec_fortios, execute, fortios, fortios_tab_admin as trust
+from netops_admin import admin_accounts, audit_gate, engine, enrollment, execute, fortios, fortios_tab_admin as trust
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.config import _trusthost_fields
 from netops_admin.errors import Rejected, StateUnreadable
 from test_execute import audit_lines, make_runtime, request
@@ -742,7 +743,7 @@ def test_legacy_enrollment_requires_operator_probe_even_if_baseline_matches(tmp_
 def test_af16_legacy_enrollment_migrates_only_a_matching_certificate(tmp_path, binding_matches):
     import hashlib
     from dataclasses import asdict
-    from importlib import resources
+    from netops_admin.profiles import profile_sources
 
     lab, runtime = setup(tmp_path, opt_in=(), management_sources=None, rescue_admin=None)
     lab.admins.remove(RESCUE)
@@ -754,9 +755,8 @@ def test_af16_legacy_enrollment_migrates_only_a_matching_certificate(tmp_path, b
                  "junos_reboot_return_seconds", "fortios_maintenance", "vdom", "eos_boot_wait_seconds",
                  "fabric_engine_isolated"):
         fields.pop(name)
-    profiles = resources.files("netops_admin") / "profiles"
     old_profiles = {profile.name: hashlib.sha256(profile.read_bytes()).hexdigest()
-                    for profile in profiles.iterdir()
+                    for _, _, _, profile in profile_sources()
                     if profile.name.endswith(".json")
                     and not profile.name.startswith(("fabric-engine-", "ruckus-zoneflex-"))
                     and profile.name != "fortios-admin-trusthost.json"}

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import fortiswitch_audit as audit
-from netops_auditor import l1_fortiswitch as l1
+from netops_core.plugins.ft.audit import fortiswitch_audit as audit
+from netops_core.plugins.ft.audit import l1_fortiswitch as l1
 from netops_auditor import platforms
 from netops_auditor.platforms import HIDDEN, INCOMPLETE, VISIBLE
 

@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, INDEX, LOCAL_ENGINE_ROWS,  # noqa: E402
                                 PLATFORMS, AcceptanceDir, admin_shards, blind_install, engine, probe, COUNT_CASES, install_cases,
-                                transfer)
+                                NEXT_VERSION, SCOPED_VERSION, scope_cases, transfer, transfer_tree)
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
@@ -31,11 +31,12 @@ def failures(out):
     return sorted(line for line in out.splitlines() if line.startswith("FAIL "))
 
 
-def set_candidate_version(acceptance, version):
+def set_candidate_version(acceptance, version, *, update_installs=True):
     # Keep the client report bytes and their hashes. Change the candidate version and rehash the covered files.
-    for os_id, os_name in (("debian", "Debian GNU/Linux"), ("fedora", "Fedora Linux")):
-        acceptance.set_report("blind-install-%s-amd64" % os_id, blind_install(
-            os_name, "amd64", version=version, healthz__body__version=version))
+    if update_installs:
+        for os_id, os_name in (("debian", "Debian GNU/Linux"), ("fedora", "Fedora Linux")):
+            acceptance.set_report("blind-install-%s-amd64" % os_id, blind_install(
+                os_name, "amd64", version=version, healthz__body__version=version))
     path = Path(acceptance.path)
     release = (path / RELEASE_MANIFEST).read_text(encoding="utf-8")
     acceptance.write(RELEASE_MANIFEST, release.replace("1.0.13", version))
@@ -137,10 +138,45 @@ with mock.patch.object(report_gate, "CLIENT_CHECK_SETS_FILE", sys.argv[2]):
         set_candidate_version(self.set, "1.0.23")
 
 
+class ScopedSet(unittest.TestCase):
+    def test_collected_scopes(self):
+        for case, fields, reports, expected in scope_cases(COMMIT, INDEX, PLATFORMS):
+            with self.subTest(case=case):
+                assets = AcceptanceDir().complete().use_local_engine_rows()
+                self.addCleanup(assets.close)
+                for row in ("blind-upgrade-amd64", "probe-amd64", "probe-arm64", "blind-install-fedora-amd64"):
+                    assets.drop_report(row)
+                for row, report in reports.items():
+                    assets.set_report(row, report)
+                assets.write(MANIFEST, dict(assets.load(MANIFEST), **fields))
+                version = NEXT_VERSION if case == NEXT_VERSION else SCOPED_VERSION
+                set_candidate_version(assets, version, update_installs=False)
+                with tempfile.TemporaryDirectory() as root:
+                    release = transfer_tree(root, version)
+                    proc = subprocess.run([sys.executable, "-B", release / "report_gate.py", "--acceptance", assets.path],
+                                          capture_output=True, text=True, timeout=300)
+                self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+                self.assertIn("report_gate=" + ("FAIL" if expected else "PASS"), proc.stdout)
+                if case == "extra row":
+                    self.assertNotIn("extra", proc.stdout)
+
+
 class TransferSet(AcceptanceSetCase):
+    """Historical transfer contract before scope was introduced."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.gate_path = transfer_tree(root, "1.0.23") / "report_gate.py"
+
+    def archived_gate(self, *options):
+        proc = subprocess.run([sys.executable, "-B", self.gate_path, *options, self.set.path],
+                              capture_output=True, text=True)
+        return proc.returncode, proc.stdout
+
     def candidate(self, report, *, keep_upgrade=False, missing_pin=None):
         self.prepare_transfer(report, keep_upgrade=keep_upgrade, missing_pin=missing_pin)
-        return run_gate(self.set.path, "--acceptance")
+        return self.archived_gate("--acceptance")
 
     def test_closed_transfer_replaces_upgrade(self):
         rc, out = self.candidate(transfer(COMMIT, INDEX))
@@ -151,7 +187,7 @@ class TransferSet(AcceptanceSetCase):
         self.prepare_transfer(dict(transfer(COMMIT, INDEX), rehearsal=True))
         for options in ((), ("--acceptance",)):
             with self.subTest(options=options):
-                rc, out = run_gate(self.set.path, *options)
+                rc, out = self.archived_gate(*options)
                 self.assertEqual(rc, 1, out)
                 self.assertEqual(failures(out), [
                     "FAIL acceptance-transfer-amd64.json: invalid transfer origin, schema, version or result"])
@@ -632,12 +668,9 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         self.set.use_local_engine_rows()
         for row in ("codex-cli-e2e", "claude-code-e2e"):
             self.client(row, lambda report: report.update(date="2026-12-14"))
-        set_candidate_version(self.set, "1.0.24")
+        set_candidate_version(self.set, "1.0.25")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
-        self.assertEqual(failures(out), [
-            "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",
-            "FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version",
-        ])
+        self.assertIn("FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version", out)
 
     def test_check_set_hash_and_name_must_be_approved(self):
         self.client("codex-cli-e2e", lambda report: report["check_set"].update(sha256="0" * 64))

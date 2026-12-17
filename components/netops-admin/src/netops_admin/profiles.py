@@ -11,12 +11,11 @@ from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
 
 from netops_admin.errors import Rejected
-from netops_core import tested
+from netops_core import platforms, tested
 
 from netops_admin import eos_identity, eos_snmp_user, live_admin_builds
 
-PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
-             "ruckus_zoneflex", "linux")
+PLATFORMS = tuple(platforms.ADMIN_PROFILES)
 OPS = ("create", "update", "delete", "move")
 RUNTIME_TABLES = {"fortios": fortios_scoped_actions.TABLES}
 # ipv4-interface: an interface address with its mask, host bits set (FortiOS system interface ip)
@@ -397,7 +396,8 @@ def parse_profile(data) -> Profile:
     provisional = data.get("provisional", False)
     _require(all(isinstance(flag, bool) for flag in (exact, scoped, provisional)),
              "exact_versions, table_scoped_key and provisional must be true or false")
-    from netops_admin import fortiadc_snmp, junos_aaa
+    from netops_admin import junos_aaa
+    from netops_admin.fortinet_execution import fortiadc_snmp
 
     junos_target = data["platform"] == "junos" and data["table"] in junos_aaa.TARGETS
     cisco_snmp = data["platform"] in cisco_port_settings.PLATFORMS and data["table"] == cisco_snmp_profile.USER
@@ -464,14 +464,23 @@ def parse_profile(data) -> Profile:
     )
 
 
-def load_profiles() -> dict:
-    profiles = {}
+def profile_sources():
+    from netops_admin import plugin_host
+
     directory = resources.files("netops_admin") / "profiles"
-    for entry in sorted(directory.iterdir(), key=lambda item: item.name):
-        if not entry.name.endswith(".json"):
-            continue
+    entries = [(p.name, None, None, p) for p in directory.iterdir() if p.name.endswith(".json")]
+    return sorted([*entries, *plugin_host.profile_files()], key=lambda item: item[0])
+
+
+def load_profiles() -> dict:
+    from netops_admin import plugin_host
+
+    profiles = {}
+    for filename, platform, table, entry in profile_sources():
         try:
-            profile = parse_profile(json.loads(entry.read_text(encoding="utf-8")))
+            document = (plugin_host.native("profile:" + table, platform) if platform else
+                        json.loads(entry.read_text(encoding="utf-8")))
+            profile = parse_profile(document)
         except (ValueError, ProfileError) as exc:
             raise ProfileError("%s: %s" % (entry.name, exc)) from exc
         if profile.platform == "fortios" and profile.isolated_update:
@@ -561,6 +570,34 @@ PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "Switch Engine", "eos": "Arista 
                   "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS", "junos": "Junos",
                   "ruckus": "Ruckus Unleashed", "fabric_engine": "Fabric Engine",
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
+
+
+@dataclass(frozen=True)
+class ProfileOperation:
+    """One fresh snapshot and its requested operation, never serialized into the plan."""
+
+    profile: Profile
+    operation: str
+    firmware: str | None
+    identity: platforms.DeviceIdentity
+
+    def support(self, *, unmeasured_operation=False, unmeasured_change=False):
+        # A field or key outside the measurement cannot inherit even operation-specific evidence.
+        return firmware_support(
+            self.profile, self.firmware, unmeasured_operation=unmeasured_operation or unmeasured_change,
+            model=self.identity.model if self.identity.os == "exos" else None,
+            operation=self.operation if unmeasured_operation and not unmeasured_change else None,
+        )
+
+
+def profile_operation(platform, table, firmware, operation, *, model=None):
+    # Match tested.support: an unreadable observation has no version to parse.
+    if not isinstance(firmware, str):
+        firmware = None
+    profile = find_profile(platform, table, firmware)
+    os = platforms.ADMIN_PROFILES[profile.platform]
+    identity = platforms.device_identity(os, firmware, model)
+    return ProfileOperation(profile, operation, firmware, identity)
 
 
 def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, model=None, operation=None) -> dict:

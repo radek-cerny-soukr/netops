@@ -6,7 +6,8 @@ from parser_watchdog import measured_growth
 
 from netops_helper import engine, proxy_sanitize, sanitize, schema_read
 from netops_admin import exos, membership
-from netops_auditor import l1_exos, l1_fortios, management
+from netops_auditor import l1_exos, l1_fortios
+from netops_core.plugins.ft.audit import management
 
 SEED = 20261015
 

@@ -34,6 +34,7 @@ LEGAL_EMPTY = {
     ("fortinet", "dhcp_leases_all"): {},
     ("fortinet", "ike_gateway_detail"): {"tunnel": "netops-ipsec"},
     ("fortinet", "lldp_details"): {},
+    ("fortinet", "extender_list"): {},
     ("fortinet", "bgp_prefix_paths"): {"prefix": "192.0.2.0/24"},
     ("fortinet", "ipv6_bgp_prefix_paths"): {"prefix": "2001:db8:1::/64"},
     **{(profile, name): {} for profile in ("cisco_ios", "cisco_xe", "cisco_nxos") for name in (
@@ -308,7 +309,7 @@ def test_catalogue_legal_empty_output_stays_success(wire, monkeypatch, platform,
     _fake_read(monkeypatch, output)
     answer = _read(platform, query, LEGAL_EMPTY[(platform, query)])
     assert answer["ok"] is True and answer["complete"] is True, answer
-    expected_output = "" if (platform, query) == ("fortinet", "lldp_details") else output
+    expected_output = "" if platform == "fortinet" and query in {"lldp_details", "extender_list"} else output
     assert answer["untrusted_device_output"] == expected_output and "error_code" not in answer
 
 

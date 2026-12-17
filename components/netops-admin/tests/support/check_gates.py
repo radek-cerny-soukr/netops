@@ -32,7 +32,23 @@ FILE_RULES = {
     "gate.py": (PLANNING_MODULES | {"os"}, {
         "contextlib": frozenset(("contextmanager",)),
         "contextvars": frozenset(("ContextVar",)),
-        "netops_core": frozenset(("security_modes", "tested")),
+        "netops_core": frozenset(("admin_gate", "platforms", "security_modes", "tested")),
+        "netops_core.admin_gate": frozenset((
+            "ACTION", "ALLOWED", "AXIS", "BASIS_ACCEPTED", "BASIS_NOT_APPLIED", "BASIS_TESTED", "BATCH", "CHANGE",
+            "CLEAR", "CODE", "DEFAULT", "DISCLOSURE", "ENFORCE", "ENROLL", "ENVIRONMENT", "GATED", "INVALID_PARAMETER",
+            "MAINTENANCE", "MAX_INPUT", "NOT_GATED", "ONESHOT", "OPERATIONS", "PIPELINE", "PLAN_KEYS", "REFUSED",
+            "REQUEST_SOURCE", "RESTORE", "RESTORE_OTHER_BUILD", "SAVE", "SCHEMA", "UNDO", "WARN", "Input",
+            "InvalidParameter", "_observed", "_remedy", "check_parameter", "parse",
+        )),
+    }),
+    # The adapter of the Admin role to the Core registry (1.0.24): the role imports Core, never the reverse; no I/O.
+    "legacy.py": (PLANNING_MODULES, {
+        "collections.abc": frozenset(("Callable", "Mapping")),
+        "types": frozenset(("MappingProxyType",)),
+        "netops_core": frozenset(("legacy",)),
+        "netops_core.api": frozenset(("CapabilityKind", "MissingOperation", "PluginResources")),
+        "netops_core.domain": frozenset(("Operation", "Role")),
+        "netops_core.registry": frozenset(("Registry",)),
     }),
     # The port check of a one-shot action (1.0.19): the facts of the prechecks of one plan in a context variable; no I/O.
     "port_guard.py": (PLANNING_MODULES, {
@@ -68,7 +84,12 @@ FILE_RULES = {
             "contextlib": frozenset(("ExitStack", "contextmanager", "nullcontext")),
             "logging": frozenset(("getLogger",)),
             "netops_core": frozenset(("fabric_engine_ssh", "firmware_warnings", "hostkey", "platforms", "prompt",
-                                      "ruckus_zoneflex_ssh", "session", "ssh", "vault", "schema", "fortios")),
+                                      "ruckus_zoneflex_ssh", "session", "ssh", "vault", "schema", "fortios",
+                                      "session_steps", "transport_access")),
+            "netops_core.session_steps": frozenset((
+                "LINE_TIMEOUT_SECONDS", "LINGER_MAX_SECONDS", "PASSWORD_FRAGMENT_BYTES", "_answer", "_line_seconds",
+                "_linger_disconnect", "_login_anchor", "_where", "_without_secret",
+            )),
             "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH",)),
             "netops_core.vault": frozenset(("Credential",)),
             # the validated FortiADC audit read of the Auditor's live collector
@@ -119,15 +140,17 @@ FILE_RULES = {
                                     "netops_core": frozenset(("fabric_engine", "firmware_warnings")),
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
     # firmware_warnings: the in-process observation of the firmware read by the same call (observed_model, no I/O)
-    "engine.py": (PLANNING_MODULES, {"netops_core": frozenset(("firmware_warnings",))}),
+    "engine.py": (PLANNING_MODULES, {
+        "netops_core": frozenset(("api", "firmware_warnings", "plan_state")),
+        "netops_core.config.policy": frozenset(("policy_digest",)),
+        "netops_core.plan_state": frozenset(("MAX_SNAPSHOT_BYTES", "PLAN_FORMAT", "SECURITY_MODES",
+                                             "_without_defaults", "is_isolated_plan", "tracks_policy_uuid")),
+    }),
     "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
-    # FortiSwitch port-stats header pattern shared with Helper and Auditor
-    "exec_fortios.py": (EXECUTION_MODULES, {"netops_core": frozenset(("fortios",))}),
     "exec_exos.py": (EXECUTION_MODULES, {}),
     "exec_eos.py": (EXECUTION_MODULES, {}),
     "exec_ios.py": (EXECUTION_MODULES, {}),
     "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
-    "exec_fortiadc.py": (EXECUTION_MODULES, {"netops_core": frozenset(("prompt",))}),
     "exec_ruckus.py": (EXECUTION_MODULES, {}),
     # ZoneFlex standalone: the compensating return runs on the sessions of access.py under the journal lock
     "zoneflex_admin.py": (PLANNING_MODULES, {"functools": frozenset(("cached_property",))}),
@@ -149,18 +172,6 @@ FILE_RULES = {
     # Direct pool-member operations poll HA synchronization with a bounded delay.
     "fortiadc.py": (PLANNING_MODULES, {"netops_core": frozenset(("prompt",)),
                                      "time": frozenset(("sleep",))}),
-    # Local certificate staging accepts private files and uses the pinned FortiADC management client.
-    "fortiadc_certificate_import.py": (EXECUTION_MODULES, dict(INPUTS, **{
-        "hmac": frozenset(("compare_digest",)),
-        "uuid": frozenset(("uuid4",)),
-        "cryptography": frozenset(("x509",)),
-        "cryptography.exceptions": frozenset(("UnsupportedAlgorithm",)),
-        "cryptography.hazmat.primitives": frozenset(("hashes", "serialization")),
-        "netops.files": frozenset(("read_private",)),
-        "netops_core.fortiadc_https": frozenset(("Management", "RequestError")),
-        "netops_core.tested": frozenset(("support",)),
-    })),
-    "fortiadc_plan.py": (PLANNING_MODULES, {}),
     "membership.py": (PLANNING_MODULES, {"netops_auditor.management": frozenset(("exos_model", "port_inventory", "ports"))}),
     # These helpers normalize local selector text for policy checks.
     "ios.py": (PLANNING_MODULES, {"netops_core.port_protection": frozenset(("IOS_PORT_NAMES",))}),
@@ -168,7 +179,8 @@ FILE_RULES = {
         "netops_core.port_protection": frozenset(("port_name", "port_protected")),
     }),
     # the FortiADC rules and their snapshot context
-    "audit_gate.py": (PLANNING_MODULES, {"netops_auditor": frozenset(("checks_exos", "checks_fortiadc", "checks_fortios",
+    "audit_gate.py": (PLANNING_MODULES, {"netops_core.rules": frozenset(("signature",)),
+                                         "netops_auditor": frozenset(("checks_exos", "checks_fortiadc", "checks_fortios",
                                                                       "checks_fabric_engine", "l1_fabric_engine",
                                                                       "management")),
                                          "netops_auditor.platforms": frozenset(("AuditContext",)),
@@ -225,7 +237,33 @@ PATH_RULES = {
     "src/netops_admin/approval.py": (PLANNING_MODULES | {"secrets", "unicodedata"}, {}),
     # Offline journal inspection checks directory modes and supplies a store to the reader.
     "src/netops_admin/export_state.py": (PLANNING_MODULES | {"stat"}, {"types": frozenset(("SimpleNamespace",))}),
-    "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
+    "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {"netops_core": frozenset(("readiness",))}),
+    "src/netops_admin/request.py": (PLANNING_MODULES, {
+        "netops_core.profile_request": frozenset(("Request", "ProfileBatch")),
+    }),
+    "src/netops_admin/plugin_host.py": (PLANNING_MODULES | {"functools"}, {
+        "contextlib": frozenset(("nullcontext", "contextmanager")),
+        "types": frozenset(("ModuleType", "SimpleNamespace")),
+        "typing": frozenset(("TYPE_CHECKING", "get_type_hints")),
+        "netops_core": frozenset(("api", "rules")),
+        "netops_core.api": frozenset(("PluginResources",)),
+        "netops_core.domain": frozenset(("Operation", "Role")),
+        "netops_core.host": frozenset(("AdminHost", "ConvertingObject", "bind_group", "converting_errors",
+                                      "operation_context")),
+        "netops_core.registry": frozenset(("Registry",)),
+        "netops_helper": frozenset(("configuration", "engine")),
+        "cryptography.exceptions": frozenset(("InvalidTag",)),
+        "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
+    }),
+    "src/netops_admin/changeset/__init__.py": (PLANNING_MODULES, {
+        "netops_core.changeset": frozenset(("DOCUMENT_FIELDS", "ID_PATTERN", "MAX_FILE_BYTES", "MAX_STEPS",
+                                           "MIN_STEPS", "step_request_id")),
+    }),
+    "src/netops_admin/changeset/model.py": (PLANNING_MODULES, {
+        "netops_core": frozenset(("changeset",)),
+        "netops_core.changeset": frozenset(("difference", "input_metadata", "matches", "preview_digest",
+                                           "sha", "step_request_id", "text", "undo_digest")),
+    }),
     "src/netops_admin/exec_linux.py": (PLANNING_MODULES | {"base64", "shlex"}, {}),
     "src/netops_admin/linux_admin.py": (EXECUTION_MODULES | {"base64"}, {"contextlib": frozenset(("contextmanager",))}),
     "src/netops_admin/linux_account_host.py": (EXECUTION_MODULES | {"base64", "contextlib", "stat", "subprocess", "uuid"},
@@ -334,20 +372,13 @@ PATH_RULES = {
         "os": frozenset(("urandom",)),
         "types": frozenset(("SimpleNamespace",)),
     }),
-    # The FortiADC scope binds the preview evidence without adding a device transport.
-    "src/netops_admin/fortiadc_admin_session_scope.py": (PLANNING_MODULES, {
-        "collections": frozenset(("Counter",)),
-        "hmac": frozenset(("digest",)),
-    }),
-    # Maintenance reads local backup proof and parses disk usage and UTC timestamps.
-    "src/netops_admin/fortiadc_maintenance.py": (PLANNING_MODULES | {"time"}, {
-        **INPUTS,
-        "datetime": frozenset(("datetime",)),
-        "decimal": frozenset(("Decimal",)),
-    }),
-    # Only the FortiADC account lifecycle uses the bounded SNMPv3 discovery and GET probes.
-    "src/netops_admin/fortiadc_snmp.py": (PLANNING_MODULES | {"asyncio"}, {
-        "concurrent.futures": frozenset(("ThreadPoolExecutor",)),
+    # Only the registered execution adapters use the ADC probe and certificate libraries.
+    "src/netops_admin/fortinet_execution.py": (PLANNING_MODULES, {
+        "functools": frozenset(("cache", "wraps")),
+        "inspect": frozenset(("signature",)),
+        "cryptography": frozenset(("x509",)),
+        "cryptography.exceptions": frozenset(("UnsupportedAlgorithm",)),
+        "cryptography.hazmat.primitives": frozenset(("hashes", "serialization")),
         "pysnmp.entity.rfc3413.cmdgen": frozenset(("GetCommandGenerator",)),
         "pysnmp.hlapi.v3arch.asyncio": frozenset((
             "ContextData", "ObjectIdentity", "ObjectType", "SnmpEngine", "UdpTransportTarget", "UsmUserData",
@@ -390,6 +421,7 @@ PATH_RULES = {
     }),
     # FortiOS maintenance validates local backup proof and uses the existing device access.
     "src/netops_admin/fortios_maintenance.py": (PLANNING_MODULES | {"os", "stat", "time"}, {
+        "copy": frozenset(("copy",)),
         **VALIDATION,
         "contextlib": frozenset(("ExitStack", "contextmanager")),
         "datetime": frozenset(("datetime", "timezone")),
@@ -408,9 +440,10 @@ PATH_RULES = {
         "uuid": frozenset(("uuid4",)),
     }),
     # Profile evidence validates calendar dates without reading external state.
-    "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {}),
+    "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {"netops_core": frozenset(("platforms",))}),
     # Doctor derives disclosure coverage from the known identity and the packaged allowlist.
     "src/netops_admin/readiness.py": (PLANNING_MODULES, {
+        "netops_core": frozenset(("api", "readiness")),
         "netops_core.disclosure_strict.reporting": frozenset(("disclosure_report",)),
     }),
     # EXOS tags use HMAC. Restore and maintenance compare approved hashes; only maintenance checks console proof

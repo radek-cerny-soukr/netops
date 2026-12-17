@@ -13,7 +13,7 @@ import warnings
 
 import pytest
 
-from netops_core import session
+from netops_core import transport_session as session
 
 
 def no_fork(*args):

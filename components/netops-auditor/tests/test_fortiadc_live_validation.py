@@ -2,7 +2,7 @@
 import pytest
 
 import fortiadc_fake as fake
-from netops_auditor import checks_fortiadc, fortiadc_audit
+from support.fortinet import checks_fortiadc, fortiadc_audit
 
 EXPORT = fake.with_account(fake.export_text())
 TAIL = "config security web-vulnerability-scanner integration\nend\n"

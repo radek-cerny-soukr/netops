@@ -1,0 +1,356 @@
+{
+ "_": "Pinned from the Helper original (H/locate.py follow_managed_trunks) over the fabrics of tests/test_ft_locate.py: [[paths, ambiguous], misses]; read_limit is shortened.",
+ "trunks": {
+  "loop": [
+   [
+    [
+     {
+      "branches": [
+       {
+        "from_switch": "A",
+        "local_port": "port1",
+        "remote_port": "port3",
+        "to_switch": "A",
+        "trunk": "agg"
+       }
+      ],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "reason": "loop",
+      "status": "ambiguous",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    true
+   ],
+   []
+  ],
+  "multiple_branches": [
+   [
+    [
+     {
+      "branches": [
+       {
+        "from_switch": "A",
+        "local_port": "port1",
+        "remote_port": "port3",
+        "to_switch": "B",
+        "trunk": "agg"
+       },
+       {
+        "from_switch": "A",
+        "local_port": "port2",
+        "remote_port": "port4",
+        "to_switch": "C",
+        "trunk": "agg"
+       }
+      ],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "reason": "multiple_branches",
+      "status": "ambiguous",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    true
+   ],
+   []
+  ],
+  "read_limit": {
+   "first_path": {
+    "hops": [
+     [
+      {
+       "from_switch": "S1",
+       "local_port": "port1",
+       "remote_port": "port3",
+       "to_switch": "S2",
+       "trunk": "agg"
+      }
+     ],
+     [
+      {
+       "from_switch": "S2",
+       "local_port": "port1",
+       "remote_port": "port3",
+       "to_switch": "S3",
+       "trunk": "agg"
+      }
+     ],
+     [
+      {
+       "from_switch": "S3",
+       "local_port": "port1",
+       "remote_port": "port3",
+       "to_switch": "S4",
+       "trunk": "agg"
+      }
+     ],
+     [
+      {
+       "from_switch": "S4",
+       "local_port": "port1",
+       "remote_port": "port3",
+       "to_switch": "S5",
+       "trunk": "agg"
+      }
+     ]
+    ],
+    "mac": "00:00:5e:00:53:01",
+    "status": "read_limit",
+    "vantage": "gw/S1",
+    "vlan_id": 10
+   },
+   "statuses": [
+    "read_limit",
+    "read_limit",
+    "source_limit",
+    "source_limit",
+    "source_limit",
+    "source_limit"
+   ],
+   "vantages": [
+    "gw/S1",
+    "gw/S2",
+    "gw/S3",
+    "gw/S4",
+    "gw/S5",
+    "gw/S6"
+   ],
+   "ambiguous": false,
+   "misses": [
+    [
+     "gw/S1",
+     "lag",
+     "read_limit",
+     "agg"
+    ],
+    [
+     "gw/S2",
+     "lag",
+     "read_limit",
+     "agg"
+    ],
+    [
+     "gw/S6",
+     "lag",
+     "trunk_members_unverified",
+     "agg"
+    ],
+    [
+     "gw/S3",
+     "lag",
+     "source_limit",
+     "agg"
+    ],
+    [
+     "gw/S4",
+     "lag",
+     "source_limit",
+     "agg"
+    ],
+    [
+     "gw/S5",
+     "lag",
+     "source_limit",
+     "agg"
+    ],
+    [
+     "gw/S6",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  },
+  "trunk_down": [
+   [
+    [
+     {
+      "branches": [],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "status": "source_limit",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    false
+   ],
+   [
+    [
+     "gw/A",
+     "lag",
+     "trunk_membership_unverified",
+     "agg"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  ],
+  "trunk_unread": [
+   [
+    [
+     {
+      "branches": [],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "status": "source_limit",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    false
+   ],
+   [
+    [
+     "gw/A",
+     "lag",
+     "trunk_membership_unverified",
+     "agg"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  ],
+  "member_down": [
+   [
+    [
+     {
+      "branches": [],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "status": "source_limit",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    false
+   ],
+   [
+    [
+     "gw/A",
+     "lag",
+     "trunk_members_unverified",
+     "agg"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  ],
+  "neighbours_unread": [
+   [
+    [
+     {
+      "branches": [],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "status": "source_limit",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    false
+   ],
+   [
+    [
+     "gw/A",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  ],
+  "port_not_enrolled": [
+   [
+    [
+     {
+      "branches": [],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "status": "source_limit",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    false
+   ],
+   [
+    [
+     "gw/A",
+     "lldp_neighbor",
+     "permission_denied",
+     "port1"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "trunk_members_unverified",
+     "agg"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  ],
+  "remote_not_enrolled": [
+   [
+    [
+     {
+      "branches": [],
+      "hops": [],
+      "mac": "00:00:5e:00:53:01",
+      "status": "source_limit",
+      "vantage": "gw/A",
+      "vlan_id": 10
+     }
+    ],
+    false
+   ],
+   [
+    [
+     "gw/A",
+     "lldp_neighbor",
+     "permission_denied",
+     "port1"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "trunk_members_unverified",
+     "agg"
+    ],
+    [
+     "gw/A",
+     "lag",
+     "source_limit",
+     "agg"
+    ]
+   ]
+  ],
+  "queries_missing": [
+   [
+    [],
+    false
+   ],
+   []
+  ]
+ }
+}

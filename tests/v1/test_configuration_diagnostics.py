@@ -103,19 +103,20 @@ class StructuredConfigurationDiagnostics(unittest.TestCase):
             self.assertIn("auditor.tenant: must be a string without U+001F", message)
 
     def test_unreadable_selected_catalog_reports_the_cause(self):
+        from dataclasses import replace
         from netops_auditor import engine
 
         document = self.auditor()
         document["catalog"] = "cisco-ios"
         with tempfile.TemporaryDirectory() as directory:
-            # The installed catalogs in a directory of their own, with the selected one broken;
-            # catalog_path and every reader of the catalog stay the product's own code.
-            catalogs = Path(directory)
-            for installed in engine.CATALOG_DIR.glob("*.json"):
-                (catalogs / installed.name).write_bytes(installed.read_bytes())
-            (catalogs / "cisco-ios.json").write_text("{", encoding="utf-8")
-            with patch.object(engine, "CATALOG_DIR", catalogs):
-                with self.assertLogs(engine.LOGGER, level="WARNING"):
+            # The cached engine already holds the installed paths. Replace only the broken catalog.
+            rules = engine.rule_engine()
+            broken = Path(directory) / "cisco-ios.json"
+            broken.write_text("{", encoding="utf-8")
+            catalogs = dict(rules.catalogs)
+            catalogs["cisco-ios"] = replace(catalogs["cisco-ios"], path=broken)
+            with patch.object(rules, "catalogs", catalogs):
+                with self.assertLogs(engine.__name__, level="WARNING"):
                     available = engine.available_platforms()
                 self.assertNotIn("cisco-ios", available)
                 self.assertIn("fortios", available)

@@ -1,0 +1,855 @@
+{
+ "cases": {
+  "admin": [
+   "fortiadc",
+   "admin_sessions",
+   "",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "PID USER       VSZ STAT COMMAND\n 5405 root     30156 R    {sshd-session} sshd-session: user01@pts/0"
+   ]
+  ],
+  "admin_logs": [
+   "fortiadc",
+   "admin_event_logs",
+   "",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "",
+    "Please set filter type and subtype firstly",
+    "",
+    "",
+    "begin to search logs\ndate=2026-11-17 time=11:06:49 log_id=0001001000 type=event subtype=user01 pri=information vd=root msg_id=35695 user=user01 ui=SSH(192.0.2.20) action=login status=success reason=none logdesc=user01 login msg=User user01 login successfully from SSH(192.0.2.20)\ndate=2026-11-17 time=11:06:49 log_id=0001001000 type=event subtype=user01 pri=information vd=root msg_id=35694 user=user01 ui=SSH(192.0.2.20) action=login status=success reason=none logdesc=user01 login msg=User user01 login successfully from SSH(192.0.2.20)\ndisplay 20 lines log messages one time at most,you can tune the starline if you want to see more logs",
+    "",
+    "",
+    "Please set filter type and subtype firstly"
+   ]
+  ],
+  "bad_capture": [
+   "fortiadc",
+   "packet_capture",
+   "192.0.2.183",
+   "port1",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "interfaces=[port1]\nfilters=[host 192.0.2.183]\n2026-11-20 04:00:00.000123 port1 -- 192.0.2.183 -> 192.0.2.2: icmp\nunknown"
+   ]
+  ],
+  "bad_logs": [
+   "fortiadc",
+   "system_event_logs",
+   "",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "active filter"
+   ]
+  ],
+  "capture": [
+   "fortiadc",
+   "packet_capture",
+   "192.0.2.183",
+   "port1",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "interfaces=[port1]\nfilters=[host 192.0.2.183]\n2026-11-20 04:00:00.000123 port1 -- 192.0.2.183 -> 192.0.2.2: icmp"
+   ]
+  ],
+  "clipped": [
+   "fortiadc",
+   "ping",
+   "192.0.2.183",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+   ]
+  ],
+  "denied": [
+   "fortiadc",
+   "admin_sessions",
+   "",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "Permission denied"
+   ]
+  ],
+  "empty_flow": [
+   "fortinet",
+   "flow",
+   "192.0.2.183",
+   "port1",
+   [
+    "Version: FortiGate-VM64-KVM v7.6.7,build3704,240101\nVirtual domain configuration: disable\nCurrent virtual domain: root",
+    "config system interface\n edit \"port1\"\n set vdom \"root\"\n next\nend",
+    "if=port1 family=00 type=1 index=4",
+    "debug output: disable",
+    "vf: any\nproto: any\nHost addr: any\nHost saddr: any\nHost daddr: any\nport: any\nsport: any\ndport: any",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "vf: any\nproto: any\nHost addr: any\nHost saddr: any\nHost daddr: any\nport: any\nsport: any\ndport: any",
+    "debug output: disable"
+   ]
+  ],
+  "identity": [
+   "fortinet",
+   "sniffer",
+   "192.0.2.183",
+   "any",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)"
+   ]
+  ],
+  "invalid": [
+   "fortiadc",
+   "disk_usage",
+   "192.0.2.183",
+   "",
+   []
+  ],
+  "logs": [
+   "fortiadc",
+   "system_event_logs",
+   "",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "",
+    "Please set filter type and subtype firstly",
+    "",
+    "",
+    "begin to search logs\ndate=2026-10-30 time=16:23:46 type=\"event\" subtype=\"system\" msg=System event\ndisplay 20 lines log messages one time at most,you can tune the starline if you want to see more logs",
+    "",
+    "",
+    "Please set filter type and subtype firstly"
+   ]
+  ],
+  "os_logs": [
+   "fortinet",
+   "logs",
+   "192.0.2.183",
+   "port1",
+   [
+    "Version: FortiGate-VM64-KVM v7.6.7,build3704,240101\nVirtual domain configuration: disable\nCurrent virtual domain: root",
+    "config system interface\n edit \"port1\"\n set vdom \"root\"\n next\nend",
+    "if=port1 family=00 type=1 index=4",
+    "category: event\ndevice: disk\nstart-line: 1\nview-lines: 10\nmax-checklines: 0\nHA member: \nlog search mode: on-demand\npre-fetch-pages: 2\nOftp search string: fixture-marker",
+    "1 logs found.\n1 logs returned.\n\n1: date=2026-01-01 time=10:00:01 type=\"event\" srcip=192.0.2.183 detail=fixture-marker logdesc=\"Admin login failed\" user=\"visitor42\" reason=\"name_invalid\" msg=\"Administrator visitor42 login failed from 192.0.2.183\"",
+    "category: event\ndevice: disk\nstart-line: 1\nview-lines: 10\nmax-checklines: 0\nHA member: \nlog search mode: on-demand\npre-fetch-pages: 2\nOftp search string: fixture-marker"
+   ]
+  ],
+  "ping": [
+   "fortiadc",
+   "ping",
+   "192.0.2.183",
+   "",
+   [
+    "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)",
+    "echo reply fixture-marker"
+   ]
+  ],
+  "sniffer": [
+   "fortinet",
+   "sniffer",
+   "192.0.2.183",
+   "any",
+   [
+    "Version: FortiGate-VM64-KVM v7.6.7,build3704,240101\nVirtual domain configuration: disable\nCurrent virtual domain: root",
+    "one packet fixture-marker"
+   ]
+  ],
+  "timeout": [
+   "fortinet",
+   "sniffer",
+   "192.0.2.183",
+   "any",
+   [
+    {
+     "__exception__": "TimeoutError"
+    }
+   ]
+  ]
+ },
+ "expected": {
+  "admin": [
+   {
+    "admin_sessions": {
+     "preauth_count": 0,
+     "records": [
+      {
+       "pid": 5405,
+       "self": true,
+       "terminal": "pts/0",
+       "username": "user01"
+      }
+     ],
+     "self_identified": true,
+     "status": "complete",
+     "transport": "ssh"
+    },
+    "cleanup": "not_required",
+    "complete": true,
+    "content_sha256": "eead0f7aec2a13d908f164330b981ed4c53aba9554395f1c81045a305893b68f",
+    "count_applied": false,
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "ok": true,
+    "platform": "fortiadc",
+    "recipe": "admin_sessions",
+    "returned_bytes": 17,
+    "state": "data",
+    "target": "unit",
+    "total_bytes": 17,
+    "truncated": false,
+    "untrusted_device_output": "5405 user01 pts/0"
+   },
+   [
+    "get system status",
+    "diagnose system ps"
+   ]
+  ],
+  "admin_logs": [
+   {
+    "cleanup": "verified",
+    "complete": false,
+    "content_sha256": "1c4c966c757e6c9a2d219a178e08af763b7fdb5dfacbe70d390cf1b178520eb5",
+    "count_truncated": true,
+    "deadline_reached": false,
+    "firmware_support": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "line_count": 2,
+    "loaded_records": 2,
+    "next_start_line": 1,
+    "ok": true,
+    "platform": "fortiadc",
+    "recipe": "admin_event_logs",
+    "records": [
+     {
+      "action": "login",
+      "status": "success",
+      "user": "user01"
+     }
+    ],
+    "returned_bytes": 258,
+    "returned_records": 1,
+    "scope": "current event/admin display page; filters apply within this page; additional pages are not included",
+    "selected_sha256": "beff200116e38d5edce3d5c952364d85e19359b0b4785933b47acc78b025d7ce",
+    "since": null,
+    "start_line": 0,
+    "state": "more_pages",
+    "target": "unit",
+    "total_bytes": 517,
+    "truncated": true,
+    "unrecognized_body": false,
+    "until": null,
+    "untrusted_device_output": "date=2026-11-17 time=11:06:49 log_id=0001001000 type=event subtype=user01 pri=information vd=root msg_id=35695 user=user01 ui=SSH(192.0.2.20) action=login status=success reason=none logdesc=user01 login msg=User user01 login successfully from SSH(192.0.2.20)"
+   },
+   [
+    "get system status",
+    "execute log filter show",
+    "execute log display 0",
+    "execute log filter type event",
+    "execute log filter subtype admin",
+    "execute log display 0",
+    "execute log filter clear",
+    "execute log filter show",
+    "execute log display 0"
+   ]
+  ],
+  "bad_capture": [
+   {
+    "cleanup": "not_required",
+    "complete": false,
+    "content_sha256": "7f56ad831c172950bfd2bad15a783fd8d10b8d71b7f15769b9b0a4a90b6ab948",
+    "count_requested": 1,
+    "deadline_reached": false,
+    "device_dropped": null,
+    "device_received": null,
+    "discarded_lines": 0,
+    "filter": "host 192.0.2.183",
+    "firmware_support": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "interface": "port1",
+    "ok": false,
+    "packets_returned": 0,
+    "platform": "fortiadc",
+    "recipe": "packet_capture",
+    "records": [],
+    "returned_bytes": 66,
+    "state": "incomplete",
+    "target": "unit",
+    "total_bytes": 66,
+    "truncated": false,
+    "unrecognized_body": true,
+    "untrusted_device_output": "2026-11-20 04:00:00.000123 port1 -- 192.0.2.183 -> 192.0.2.2: icmp"
+   },
+   [
+    "get system status",
+    "diagnose sniffer packet port1 'host 192.0.2.183' 4 1 a"
+   ]
+  ],
+  "bad_logs": [
+   [
+    "ValueError",
+    "bounded FortiADC system_event_logs read failed; the session was closed"
+   ],
+   [
+    "get system status",
+    "execute log filter show"
+   ]
+  ],
+  "capture": [
+   {
+    "cleanup": "not_required",
+    "complete": true,
+    "content_sha256": "7f56ad831c172950bfd2bad15a783fd8d10b8d71b7f15769b9b0a4a90b6ab948",
+    "count_requested": 1,
+    "deadline_reached": false,
+    "device_dropped": null,
+    "device_received": null,
+    "discarded_lines": 0,
+    "filter": "host 192.0.2.183",
+    "firmware_support": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "interface": "port1",
+    "ok": true,
+    "packets_returned": 1,
+    "platform": "fortiadc",
+    "recipe": "packet_capture",
+    "records": [
+     {
+      "destination": "192.0.2.2",
+      "destination_port": null,
+      "detail": "icmp",
+      "interface": "port1",
+      "source": "192.0.2.183",
+      "source_port": null,
+      "time_utc": "2026-11-20 04:00:00.000123"
+     }
+    ],
+    "returned_bytes": 66,
+    "state": "count_reached",
+    "target": "unit",
+    "total_bytes": 66,
+    "truncated": false,
+    "unrecognized_body": false,
+    "untrusted_device_output": "2026-11-20 04:00:00.000123 port1 -- 192.0.2.183 -> 192.0.2.2: icmp"
+   },
+   [
+    "get system status",
+    "diagnose sniffer packet port1 'host 192.0.2.183' 4 1 a"
+   ]
+  ],
+  "certificate": {
+   "certificates": [
+    {
+     "days_to_expiry": 9,
+     "expired": false,
+     "expires_within_30_days": true,
+     "issuer": "example",
+     "kind": "ca",
+     "name": "ca",
+     "not_after": "2026-12-10T00:00:00+00:00",
+     "not_before": "2025-01-01T00:00:00+00:00",
+     "references": [],
+     "san": null,
+     "status": "valid",
+     "subject": "example"
+    }
+   ],
+   "complete": true,
+   "device_output_trust": "untrusted",
+   "expires_within_30_days": 1,
+   "missing": [],
+   "observed_count": 1,
+   "ok": true,
+   "platform": "fortiadc",
+   "query": "certificate_inventory",
+   "scope": "account-visible global VDOM",
+   "status": "ok",
+   "target": "unit"
+  },
+  "clipped": [
+   {
+    "cleanup": "not_required",
+    "complete": false,
+    "content_sha256": "85e81c706891a47e313a9f7d081c3462dfc72becb5b9c3744db7949f94676c06",
+    "count_applied": false,
+    "deadline_reached": false,
+    "firmware_support": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "fixed_ping_packets": 5,
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "ok": true,
+    "platform": "fortiadc",
+    "recipe": "ping",
+    "returned_bytes": 1000,
+    "target": "unit",
+    "total_bytes": 1002,
+    "truncated": true,
+    "untrusted_device_output": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+   },
+   [
+    "get system status",
+    "execute ping 192.0.2.183"
+   ]
+  ],
+  "denied": [
+   {
+    "cleanup": "not_required",
+    "complete": false,
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "count_applied": false,
+    "error": "FortiADC administrator SSH sessions require a system administrator account.",
+    "error_code": "permission_denied",
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "ok": false,
+    "platform": "fortiadc",
+    "reason": "diagnose_not_permitted",
+    "recipe": "admin_sessions",
+    "returned_bytes": 0,
+    "state": "permission_denied",
+    "target": "unit",
+    "total_bytes": 0,
+    "truncated": false,
+    "untrusted_device_output": ""
+   },
+   [
+    "get system status",
+    "diagnose system ps"
+   ]
+  ],
+  "empty_flow": [
+   {
+    "cleanup": "verified",
+    "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "deadline_reached": false,
+    "firmware_support": {
+     "device_version": "7.6.7 build3704",
+     "message": null,
+     "model": "FortiGate-VM64-KVM",
+     "platform": "FortiOS",
+     "status": "tested",
+     "tested_versions": [
+      "FortiGate-80F 8.0.2 build0251",
+      "FortiGate-VM64 8.0.2 build0251",
+      "FortiGate-VM64-KVM 7.6.7 build3704",
+      "FortiGate-VM64-KVM 8.0.0 build0167"
+     ]
+    },
+    "identity": [
+     "FortiGate-VM64-KVM",
+     "7.6.7",
+     "3704"
+    ],
+    "ok": true,
+    "recipe": "flow",
+    "returned_bytes": 0,
+    "target": "unit",
+    "total_bytes": 0,
+    "trace_state": "empty",
+    "trace_summary": "no packet was traced for the flow filter addr 192.0.2.183 proto 1 during the 10 s window. An empty trace shows neither that the traffic passes nor that it is blocked. Check that the filter matches the real connection (addresses, ports, protocol), that this traffic passes through this FortiGate while the call runs, and that ICMP to or from this address is sent while the call runs.",
+    "truncated": false,
+    "untrusted_device_output": "",
+    "vdom": "root"
+   },
+   [
+    "get system status",
+    "show full-configuration system interface \"port1\"",
+    "diagnose netlink interface list port1",
+    "diagnose debug info",
+    "diagnose debug flow filter",
+    "diagnose debug flow filter addr 192.0.2.183",
+    "diagnose debug flow filter proto 1",
+    "diagnose debug flow trace start 1",
+    "diagnose debug enable",
+    "diagnose debug disable",
+    "diagnose debug flow trace stop",
+    "diagnose debug flow filter clear",
+    "diagnose debug flow filter",
+    "diagnose debug info"
+   ]
+  ],
+  "identity": [
+   [
+    "UnsupportedPlatform",
+    "config_platform_not_supported: the target is not a FortiOS product"
+   ],
+   [
+    "get system status"
+   ]
+  ],
+  "invalid": [
+   [
+    "ValueError",
+    "invalid bounded FortiADC monitoring read"
+   ],
+   []
+  ],
+  "logs": [
+   {
+    "cleanup": "verified",
+    "complete": true,
+    "content_sha256": "4fed3dcd2b0856ebaa3a605d7b9bc0fb186c727209f558d50311c1ad1471d7a2",
+    "count_truncated": false,
+    "deadline_reached": false,
+    "firmware_support": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "line_count": 1,
+    "loaded_records": 1,
+    "next_start_line": null,
+    "ok": true,
+    "platform": "fortiadc",
+    "recipe": "system_event_logs",
+    "returned_bytes": 76,
+    "returned_records": 1,
+    "scope": "current event/system display page; filters apply within this page",
+    "selected_sha256": "4fed3dcd2b0856ebaa3a605d7b9bc0fb186c727209f558d50311c1ad1471d7a2",
+    "since": null,
+    "start_line": 0,
+    "state": "data",
+    "target": "unit",
+    "total_bytes": 76,
+    "truncated": false,
+    "unrecognized_body": false,
+    "until": null,
+    "untrusted_device_output": "date=2026-10-30 time=16:23:46 type=\"event\" subtype=\"system\" msg=System event"
+   },
+   [
+    "get system status",
+    "execute log filter show",
+    "execute log display 0",
+    "execute log filter type event",
+    "execute log filter subtype system",
+    "execute log display 0",
+    "execute log filter clear",
+    "execute log filter show",
+    "execute log display 0"
+   ]
+  ],
+  "missing": {
+   "certificates": [
+    {
+     "days_to_expiry": 9,
+     "expired": false,
+     "expires_within_30_days": true,
+     "issuer": "example",
+     "kind": "ca",
+     "name": "ca",
+     "not_after": "2026-12-10T00:00:00+00:00",
+     "not_before": "2025-01-01T00:00:00+00:00",
+     "references": [],
+     "san": null,
+     "status": "valid",
+     "subject": "example"
+    }
+   ],
+   "complete": false,
+   "device_output_trust": "untrusted",
+   "expires_within_30_days": 1,
+   "missing": [
+    {
+     "reason": "incomplete_output",
+     "source": "acme_status"
+    }
+   ],
+   "observed_count": 1,
+   "ok": true,
+   "platform": "fortiadc",
+   "query": "certificate_inventory",
+   "scope": "account-visible global VDOM",
+   "status": "incomplete",
+   "target": "unit"
+  },
+  "os_logs": [
+   {
+    "cleanup": "verified",
+    "content_sha256": "4e949984e4caff542d0775ba7f169169013df7d5470660e58abc947e42cfbb79",
+    "coverage": "loaded batch only, current category only",
+    "deadline_reached": false,
+    "filter_applied": {
+     "HA member": "",
+     "Oftp search string": "<REDACTED>",
+     "category": "event",
+     "device": "disk",
+     "log search mode": "on-demand",
+     "max-checklines": "0",
+     "pre-fetch-pages": "2",
+     "start-line": "1",
+     "view-lines": "10"
+    },
+    "filter_source": "device current filter as read; not set by type, target or time",
+    "firmware_support": {
+     "device_version": "7.6.7 build3704",
+     "message": null,
+     "model": "FortiGate-VM64-KVM",
+     "platform": "FortiOS",
+     "status": "tested",
+     "tested_versions": [
+      "FortiGate-60F 7.6.8 build3744",
+      "FortiGate-80F 8.0.2 build0251",
+      "FortiGate-VM64 8.0.2 build0251",
+      "FortiGate-VM64-KVM 7.6.7 build3704",
+      "FortiGate-VM64-KVM 8.0.0 build0167"
+     ]
+    },
+    "found": 1,
+    "identity": [
+     "FortiGate-VM64-KVM",
+     "7.6.7",
+     "3704"
+    ],
+    "loaded": 1,
+    "log_state": "ok",
+    "matched": 1,
+    "ok": true,
+    "recipe": "logs",
+    "returned": 1,
+    "returned_bytes": 207,
+    "searched_percent": null,
+    "target": "unit",
+    "time_range": [
+     "2026-01-01 10:00:01",
+     "2026-01-01 10:00:01"
+    ],
+    "truncated": false,
+    "untrusted_device_output": "1: date=2026-01-01 time=10:00:01 type=\"event\" srcip=192.0.2.183 detail=<REDACTED> logdesc=\"Admin login failed\" user=\"user-001\" reason=\"name_invalid\" msg=\"Administrator user-001 login failed from 192.0.2.183\"",
+    "vdom": "root",
+    "window": null
+   },
+   [
+    "get system status",
+    "show full-configuration system interface \"port1\"",
+    "diagnose netlink interface list port1",
+    "execute log filter dump",
+    "execute log display",
+    "execute log filter dump"
+   ]
+  ],
+  "ping": [
+   {
+    "cleanup": "not_required",
+    "complete": true,
+    "content_sha256": "aff88525e4687f17719cb86a07cb130251849195bd20cf74e024577aa44d2523",
+    "count_applied": false,
+    "deadline_reached": false,
+    "firmware_support": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "fixed_ping_packets": 5,
+    "identity": [
+     "FortiADC-KVM",
+     "7.6.7",
+     "0676"
+    ],
+    "ok": true,
+    "platform": "fortiadc",
+    "recipe": "ping",
+    "returned_bytes": 21,
+    "target": "unit",
+    "total_bytes": 21,
+    "truncated": false,
+    "untrusted_device_output": "echo reply <REDACTED>"
+   },
+   [
+    "get system status",
+    "execute ping 192.0.2.183"
+   ]
+  ],
+  "slb_rs_stat": {
+   "ok": true,
+   "platform": "fortiadc",
+   "real_server_statistics": {
+    "counters": {
+     "APP Response": 1,
+     "Concurrent Connections": 3,
+     "Inbound Throughput": 4,
+     "Outbound Throughput": 5,
+     "Requests": 6,
+     "Server RTT": 7
+    },
+    "hc_state": "UP",
+    "id": 1,
+    "last_state_change": null,
+    "pool": "backend"
+   },
+   "statistics_status": "data",
+   "untrusted_device_output": "vdom name is root\n\tvirtual-server: web, availability:UP\n\t\tAPP Response: 1\n\t\tClient RTT: 2\n\t\tConcurrent Connections: 3\n\t\tInbound Throughput: 4\n\t\tOutbound Throughput: 5\n\t\tRequests: 6\n\t\tServer RTT: 7\n\t\treal-server-pool: backend\n\t\tid:1, hc_state: UP, last-state-change-time:\n\t\t\tAPP Response: 1\n\t\t\tConcurrent Connections: 3\n\t\t\tInbound Throughput: 4\n\t\t\tOutbound Throughput: 5\n\t\t\tRequests: 6\n\t\t\tServer RTT: 7"
+  },
+  "slb_vs_overview": {
+   "ok": true,
+   "platform": "fortiadc",
+   "statistics_status": "data",
+   "untrusted_device_output": "vdom name is root\n\tvirtual-server: web, availability:UP\n\t\tAPP Response: 1\n\t\tClient RTT: 2\n\t\tConcurrent Connections: 3\n\t\tInbound Throughput: 4\n\t\tOutbound Throughput: 5\n\t\tRequests: 6\n\t\tServer RTT: 7\n\t\treal-server-pool: backend\n\t\tid:1, hc_state: UP, last-state-change-time:\n\t\t\tAPP Response: 1\n\t\t\tConcurrent Connections: 3\n\t\t\tInbound Throughput: 4\n\t\t\tOutbound Throughput: 5\n\t\t\tRequests: 6\n\t\t\tServer RTT: 7",
+   "virtual_servers": [
+    {
+     "availability": "UP",
+     "counters": {
+      "APP Response": 1,
+      "Client RTT": 2,
+      "Concurrent Connections": 3,
+      "Inbound Throughput": 4,
+      "Outbound Throughput": 5,
+      "Requests": 6,
+      "Server RTT": 7
+     },
+     "pools": [
+      {
+       "members": [
+        {
+         "counters": {
+          "APP Response": 1,
+          "Concurrent Connections": 3,
+          "Inbound Throughput": 4,
+          "Outbound Throughput": 5,
+          "Requests": 6,
+          "Server RTT": 7
+         },
+         "hc_state": "UP",
+         "id": 1,
+         "last_state_change": null
+        }
+       ],
+       "name": "backend"
+      }
+     ],
+     "virtual_server": "web"
+    }
+   ]
+  },
+  "sniffer": [
+   {
+    "cleanup": "verified",
+    "content_sha256": "7b53da552117af2d4ebc30a1381e96300bd65f1b18b246e4fa63d03c340cb2c6",
+    "deadline_reached": false,
+    "firmware_support": {
+     "device_version": "7.6.7 build3704",
+     "message": null,
+     "model": "FortiGate-VM64-KVM",
+     "platform": "FortiOS",
+     "status": "untested",
+     "tested_versions": [
+      "FortiGate-60F 7.6.8 build3744"
+     ]
+    },
+    "identity": [
+     "FortiGate-VM64-KVM",
+     "7.6.7",
+     "3704"
+    ],
+    "ok": true,
+    "recipe": "sniffer",
+    "returned_bytes": 21,
+    "target": "unit",
+    "total_bytes": 21,
+    "truncated": false,
+    "untrusted_device_output": "one packet <REDACTED>",
+    "vdom": "root"
+   },
+   [
+    "get system status",
+    "diagnose sniffer packet any \"host 192.0.2.183 and icmp\" 1 1 l"
+   ]
+  ],
+  "timeout": [
+   {
+    "error": "The target did not answer in time (no connection, or no complete answer before the deadline); check that it is up and reachable from the Helper (routing, firewall, SSH port) before changing the account or the pinned host key",
+    "error_code": "timeout",
+    "ok": false,
+    "recipe": "sniffer",
+    "target": "unit"
+   },
+   [
+    "get system status"
+   ]
+  ]
+ },
+ "statistics_page": null
+}

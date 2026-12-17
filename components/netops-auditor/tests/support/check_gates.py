@@ -192,7 +192,8 @@ def _catalog_paths(root: Path):
     directory = _catalog_directory(root)
     if not directory.is_dir():
         return None
-    return sorted(directory.glob("*.json"))
+    audit = root.parent / "netops-core/src/netops_core/plugins/ft/audit"
+    return sorted([*directory.glob("*.json"), audit / "fortios.json", *(audit / "catalog").glob("*.json")])
 
 
 def _catalog_documents(root: Path):
@@ -367,6 +368,7 @@ def _loaded_package(root: Path):
     source = str(root / "src")
     while source in sys.path:
         sys.path.remove(source)
+    sys.path.insert(0, str(root.parent / "netops-core/src"))
     sys.path.insert(0, source)
     engine = importlib.import_module("%s.engine" % PACKAGE)
     findings = importlib.import_module("%s.findings" % PACKAGE)
@@ -427,6 +429,11 @@ def gate_catalog(root: Path) -> list:
     documents, errors = _catalog_documents(root)
     if not documents:
         return errors
+    # The plugin registry validates its catalogs on import. Report bad fields
+    # by rule and name even when that validation prevents loading the package.
+    for relative, _platform, document in documents:
+        for index, item in enumerate(document["rules"]):
+            errors.extend(_rule_errors(relative, index, item))
     try:
         engine, findings = _loaded_package(root)
     except Exception as error:
@@ -447,8 +454,7 @@ def gate_catalog(root: Path) -> list:
     declared_checks = set()
     for relative, platform, document in documents:
         seen = set()
-        for index, item in enumerate(document["rules"]):
-            errors.extend(_rule_errors(relative, index, item))
+        for item in document["rules"]:
             if isinstance(item, dict) and isinstance(item.get("id"), str):
                 if item["id"] in seen:
                     errors.append("rule_id=%s in %s is declared twice" % (item["id"], relative))

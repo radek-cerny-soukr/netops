@@ -1,7 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from functools import cache
+from types import SimpleNamespace
 import re
+
+from netops_core import api, platforms
+from netops_core.read.triage_health import (
+    REASONS, VERDICTS, _keep_unparsed, _key, _lines, _nonblank_lines, _once as _core_once, _utc, missing_read,
+)
 
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 # Parts moved out of this module into their own files; their names stay importable from here.
@@ -27,43 +33,21 @@ from .log_exos import (  # noqa: F401
     _EXOS_LOG_LEVELS, _EXOS_LOG_PORT, _exos_log_records, exos_log_clock, exos_log_history, exos_log_oldest,
 )
 
-# Tested identities of triage_health and triage_vpn: not a gate. On another model or
-# build the triage runs with firmware_support "untested" and a warning; a reply of an unknown shape is reported as
-# unparsed or missing (verdict incomplete), as on a tested identity.
-IDENTITIES = frozenset({
-    ("FortiGate-60F", "7.6.8", "3744"),
-    ("FortiGate-80F", "8.0.2", "0251"),
-})
-STEPS = (
-    ("identity", "system_status"),
-    ("resources", "conserve_state"),
-    ("resources", "performance"),
-    ("sessions", "session_stats"),
-    ("ha", "ha_status"),
-    ("ha", "ha_checksum"),
-    ("ntp", "ntp_status"),
-    ("updates", "autoupdate_versions"),
-    ("links", "physical_interfaces"),
-    ("links", "sdwan_health"),
-)
-PLANNED_READS = len(STEPS)
-REQUIRED = frozenset({"system_status", "conserve_state", "performance", "session_stats", "ha_status",
-                      "ntp_status", "autoupdate_versions", "physical_interfaces"})
-REASONS = frozenset({"timeout", "truncated", "empty", "unsupported", "permission_denied",
-                     "device_cli_error", "transport_error", "unparsed", "not_applicable", "vdom_unverified",
-                     "vdom_membership_unverified", "vdom_admin_global_scope_unavailable"})
-VERDICTS = frozenset({"fault_found", "no_fault_in_checked_data", "incomplete"})
+# The host itself binds these rules. Loading one must not construct the host again.
+_NO_HOST = SimpleNamespace(host=None)
 
 
-def missing_read(step, answer, reasons=REASONS):
-    """The missing entry of a failed read; a transport failure and a read refused to a per-VDOM administrator
-    keep their class and fixed advice."""
-    reason = answer.get("reason") if isinstance(answer, dict) else None
-    item = {"step": step, "reason": reason if reason in reasons else "device_cli_error"}
-    if reason in ("timeout", "transport_error", "vdom_admin_global_scope_unavailable") and \
-            isinstance(answer.get("error_code"), str):
-        item.update(error_code=answer["error_code"], error=answer.get("error"))
-    return item
+@cache
+def _health_rule(name):
+    from . import plugin_host
+    return plugin_host.capability("triage_health." + name, "fortios", services=_NO_HOST)
+
+
+def __getattr__(name):
+    if name in {"STEPS", "PLANNED_READS", "REQUIRED", "IDENTITIES", "SDWAN_NOT_RUNNING", "CRASH_LOG_QUERY",
+                "_NEXT", "_CRASH_ENTRY", "_CRASH_INTERVAL", "_CRASH_MAX", "_CRASH_KILLED"}:
+        return _health_rule(name.lstrip("_"))
+    raise AttributeError(name)
 
 
 class UnsupportedPlatform(ValueError):
@@ -83,46 +67,31 @@ def vdom_scope(text):
 
 
 def in_vdom(found, answer):
-    """A read counts only for a verified scope; in multi-VDOM only when read in the session VDOM context."""
-    if found is None or found.get("vdom") is None:
-        return False
-    return found["vdom_mode"] == "disable" or answer.get("vdom") == found["vdom"]
+    return _health_rule("in_vdom")(found, answer)
 
 
 def vdom_fields(found):
-    """Additive result fields: the VDOM mode and the VDOM the checked data belongs to (null when not known)."""
-    return {"vdom_mode": found["vdom_mode"] if found else None, "vdom": found["vdom"] if found else None}
+    return _health_rule("vdom_fields")(found)
 
 
 def multi_vdom(found):
-    return bool(found) and found.get("vdom_mode") == "multiple" and found.get("vdom") is not None
+    return _health_rule("multi_vdom")(found)
 
 
 def ports_of_vdom(ports, answer, vdom):
-    """The physical ports of one VDOM and the count of the others, owners from `show system interface`.
-
-    Measured (verification): `get system interface physical` lists the ports of every VDOM in any VDOM context.
-    The engine reads `show system interface` (set vdom) in the same context and passes `interface_vdoms`;
-    without it, or for a port it does not name, None (the ports are not assigned to the VDOM).
-    """
-    owners = answer.get("interface_vdoms")
-    if not isinstance(owners, dict) or any(port["name"] not in owners for port in ports):
-        return None
-    kept = [port for port in ports if owners[port["name"]] == vdom]
-    return kept, len(ports) - len(kept)
+    return _health_rule("ports_of_vdom")(ports, answer, vdom)
 
 
 class Unparsed(ValueError):
     pass
 
 
-def _nonblank_lines(text):
-    return [line for line in text.splitlines() if line.strip()]
-
-
-def _keep_unparsed(coverage, query, lines):
-    if lines:
-        coverage[query] = {"unparsed_lines_text": lines}
+def _parse(function, *args):
+    """Keep the exceptions caught by Helper callers on the outside of the plugin boundary."""
+    try:
+        return function(*args)
+    except api.Unparsed as error:
+        raise Unparsed(*error.args) from error
 
 
 def _junos_alarms(text):
@@ -262,19 +231,11 @@ def run_junos(profile, read, clock):
 
 
 def _once(pattern, text):
-    found = re.findall(pattern, text, re.M)
-    if len(found) != 1:
-        raise Unparsed()
-    return found[0]
-
-
-def _lines(text):
-    return [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    return _parse(_core_once, pattern, text)
 
 
 def identity(text):
     """The FortiOS identity of the status read; only an unreadable identity or another product is refused."""
-    from netops_core import platforms
     try:
         found = tuple(platforms.version_record(text))
     except platforms.VersionRecordError:
@@ -294,7 +255,6 @@ def firmware_support(ident, tested, function):
 
 
 def firmware_fields(support):
-    """firmware_support only; outside the tested versions no warning is added."""
     return {"firmware_support": support}
 
 
@@ -353,46 +313,15 @@ def ha_status(text):
 
 
 def ha_checksum(text):
-    members = {}
-    current = None
-    block = None
-    for line in _lines(text):
-        stripped = line.strip()
-        header = re.fullmatch(r"=+ (\S+) =+", stripped)
-        if header:
-            current = header.group(1)
-            if current in members:
-                raise Unparsed()
-            members[current] = {}
-            block = None
-            continue
-        if current is None or not stripped:
-            continue
-        if stripped in ("checksum", "debugzone"):
-            block = stripped
-            continue
-        row = re.fullmatch(r"([A-Za-z0-9_.-]+): ((?:[0-9a-f]{2} ){15}[0-9a-f]{2})", stripped)
-        if block == "checksum" and row:
-            members[current][row.group(1)] = row.group(2)
-    if len(members) < 2 or any(not {"global", "all"} <= set(rows) for rows in members.values()):
-        raise Unparsed()
-    return {"members": members}
+    return _parse(_health_rule("ha_checksum"), text)
 
 
 def ntp_status(text):
-    found = _once(r"^synchronized: (yes|no), ntpsync: (enabled|disabled)\b", text)
-    servers = [{"server": name, "address": address, "state": state} for name, address, state in
-               re.findall(r"(?m)^[^\S\n]*ipv[46] server\(([^)\s]*)\)\s+([0-9A-Fa-f:.]+)\s+--\s+([a-z]+)", text)]
-    return {"synchronized": found[0], "ntpsync": found[1], "servers": servers}
+    return _parse(_health_rule("ntp_status"), text)
 
 
 def _expiry(value):
-    if value == "n/a":
-        return None
-    try:
-        return datetime.strptime(" ".join(value.split()), "%a %b %d %Y").date()
-    except ValueError:
-        raise Unparsed() from None
+    return _parse(_health_rule("expiry"), value)
 
 
 def autoupdate_versions(text):
@@ -422,7 +351,9 @@ def autoupdate_versions(text):
     return result
 
 
-def physical_interfaces(text):
+def physical_interfaces(text, *, identity: platforms.DeviceIdentity | None = None):
+    if identity is not None and identity.os != "fortios":
+        raise Unparsed()
     ports = []
     for line in _lines(text):
         stripped = line.strip()
@@ -446,34 +377,11 @@ def physical_interfaces(text):
 
 
 def _metric(name, rest):
-    found = re.search(name + r"\(([\d.]+)%?\)", rest)
-    return float(found.group(1)) if found else None
-
-
-SDWAN_NOT_RUNNING = ("SD-WAN health monitor is not running.", "SD-WAN daemon is not running.")
+    return _health_rule("metric")(name, rest)
 
 
 def sdwan_health(text):
-    members = []
-    check = None
-    for line in _lines(text):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        head = re.fullmatch(r"Health Check\(([^()]+)\):", stripped)
-        if head:
-            check = head.group(1)
-            continue
-        seq = re.fullmatch(r"Seq\((\d+)(?: ([^()]+))?\): state\((alive|dead)\)(.*)", stripped)
-        if not seq or check is None:
-            raise Unparsed()
-        rest = seq.group(4)
-        members.append({"health_check": check, "seq": int(seq.group(1)), "member": seq.group(2),
-                        "state": seq.group(3), "packet_loss": _metric("packet-loss", rest),
-                        "latency": _metric("latency", rest), "jitter": _metric("jitter", rest)})
-    if not members:
-        raise Unparsed()
-    return members
+    return _parse(_health_rule("sdwan_health"), text)
 
 
 PARSERS = {
@@ -482,10 +390,6 @@ PARSERS = {
     "autoupdate_versions": autoupdate_versions, "physical_interfaces": physical_interfaces,
     "sdwan_health": sdwan_health,
 }
-
-
-def _utc(moment):
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def findings_for(parsed, sources, captured):
@@ -532,151 +436,27 @@ def findings_for(parsed, sources, captured):
     return found
 
 
-_NEXT = {
-    "F-CONSERVE-ON": ("hardware_memory", "memory detail behind conserve mode"),
-    "F-MEM-RED": ("hardware_memory", "memory detail behind the red threshold"),
-    "F-MEM-EXTREME": ("hardware_memory", "memory detail behind the extreme threshold"),
-    "F-HA-CHECKSUM": ("ha_checksum", "Admin Guide: synchronization can take minutes; repeat the checksum read"),
-}
-
-
 def run(read, clock):
-    started = clock()
-    missing = []
-    parsed = {}
-    sources = {}
-    captured = {}
-    checked = []
-    first = read("system_status")
-    if not first.get("ok"):
-        raise UnsupportedPlatform("config_platform_not_supported: the identity read failed")
-    ident = identity(first["text"])
-    support = firmware_support(ident, IDENTITIES, "triage_health")
-    scope = vdom_scope(first["text"])
-    multiple = multi_vdom(scope)
-    data_scopes = {}
-    coverage = {}
-    other_vdom_ports = None
-    ha_reason = None
-    for area, query in STEPS[1:]:
-        if query == "ha_checksum":
-            if ha_reason is not None:
-                # The refused ha_status's reason, with its error_code and error when it has them.
-                missing.append({**ha_reason, "step": query})
-                continue
-            if (parsed["ha_status"]["mode"] or "").lower() == "standalone":
-                missing.append({"step": query, "reason": "not_applicable"})
-                continue
-        moment = clock()
-        answer = read(query)
-        captured[query] = moment
-        if not answer.get("ok"):
-            missing.append(missing_read(query, answer))
-        elif not in_vdom(scope, answer):
-            missing.append({"step": query, "reason": "vdom_unverified"})
-        elif not answer["text"].strip():
-            missing.append({"step": query, "reason": "not_applicable" if query == "sdwan_health" else "empty"})
-        elif query == "sdwan_health" and answer["text"].strip() in SDWAN_NOT_RUNNING:
-            missing.append({"step": query, "reason": "not_applicable"})
-        else:
-            sources[query] = {"call": "triage_health", "query": query,
-                              "content_sha256": answer["content_sha256"], "captured_at": _utc(moment)}
-            from .fortios_vdom import DATA_SCOPES
-            data_scope = DATA_SCOPES.get(query, answer.get("data_scope", "vdom"))
-            try:
-                parsed[query] = PARSERS[query](answer["text"])
-            except Unparsed:
-                missing.append({"step": query, "reason": "unparsed"})
-                if not multiple or data_scope not in ("all_vdoms", "unverified"):
-                    _keep_unparsed(coverage, query, _nonblank_lines(answer["text"]))
-            else:
-                if multiple and data_scope in ("all_vdoms", "unverified"):
-                    # A listing of every VDOM: only the ports assigned to this VDOM are its links.
-                    assigned = ports_of_vdom(parsed[query], answer, scope["vdom"]) \
-                        if query == "physical_interfaces" else None
-                    if assigned is None:
-                        del parsed[query]
-                        sources.pop(query, None)
-                        missing.append({"step": query, "reason": "vdom_membership_unverified"})
-                        continue
-                    parsed[query], other_vdom_ports = assigned
-                    data_scope = "vdom"
-                if multiple:
-                    data_scopes[query] = data_scope
-                checked.append(query)
-        if query == "ha_status" and "ha_status" not in parsed:
-            ha_reason = {key: value for key, value in missing[-1].items() if key in ("reason", "error_code", "error")}
-    findings = findings_for(parsed, sources, captured)
-    if multiple:
-        for item in findings:
-            # Each finding names the scope of the data it was found in (device-wide or this VDOM).
-            item["data_scope"] = data_scopes.get(item["sources"][0]["query"], "vdom")
-    gaps = [item for item in missing if item["reason"] != "not_applicable"]
-    absent = [query for query in REQUIRED - {"system_status"} if query not in parsed]
-    if gaps or absent:
-        verdict = "incomplete"
-    elif findings:
-        verdict = "fault_found"
-    else:
-        verdict = "no_fault_in_checked_data"
-    conserve_data = parsed.get("conserve_state")
-    ha = parsed.get("ha_status")
-    chain = {
-        "resources": {"conserve": conserve_data, "performance": parsed.get("performance")},
-        "sessions": parsed.get("session_stats"),
-        "ha": {"mode": ha["mode"] if ha else None,
-               "health_status": ha["health_status"] if ha else None,
-               "warnings": ha["warnings"] if ha else None,
-               "checksum": parsed.get("ha_checksum")},
-        "ntp": parsed.get("ntp_status"),
-        "updates": parsed.get("autoupdate_versions"),
-        "links": {"physical": parsed.get("physical_interfaces"), "sdwan": parsed.get("sdwan_health")},
-    }
-    if multiple:
-        # Multi-VDOM: every part names the scope of its data; device-wide counters are not data of the VDOM.
-        if chain["sessions"] is not None:
-            chain["sessions"] = {**chain["sessions"], "data_scope": data_scopes["session_stats"]}
-        if other_vdom_ports is not None:
-            chain["links"]["other_vdom_ports"] = other_vdom_ports
-    next_steps = []
-    for item in findings:
-        step = _NEXT.get(item["id"])
-        if step and not any(existing["arguments"]["query"] == step[0] for existing in next_steps):
-            next_steps.append({"tool": "ssh_read", "arguments": {"platform": "fortinet", "query": step[0]},
-                               "why": step[1]})
-    return {
-        "ok": True,
-        "identity": ident,
-        **vdom_fields(scope),
-        **({"data_scopes": {"system_status": "device", **data_scopes}} if multiple else {}),
-        "started_at": _utc(started),
-        "finished_at": _utc(clock()),
-        "chain": chain,
-        "findings": findings,
-        "hypotheses": [],
-        "next_steps": next_steps,
-        "missing": missing,
-        "coverage": coverage,
-        "checked": ["system_status"] + checked,
-        "verdict": verdict,
-        **firmware_fields(support),
-    }
+    from . import plugin_host
+
+    request = dict(read=read, clock=clock, conserve=plugin_host._api_errors(conserve),
+                   session_stats=plugin_host._api_errors(session_stats),
+                   findings_for=plugin_host._api_errors(findings_for))
+    try:
+        return _parse(plugin_host.plugin_call, "triage_health", "fortios", request)
+    except api.UnsupportedPlatform as error:
+        raise UnsupportedPlatform(*error.args) from error
 
 
 # --- FortiGate hardware sensors and crash log ---------------------------------------------------------
 # These standalone reads were measured on FortiGate-80F 8.0.2 build0251 with a read-only account.
 SENSORS_QUERY = "hardware_sensors"
-CRASH_LOG_QUERY = "crash_log"
 _SENSOR_HEAD = re.compile(r"[ \t]*\[HW monitor sensors\][ \t]*")
 _SENSOR_LINE = re.compile(r"[ \t]*(\d+)[ \t]+(\S.*?)[ \t]*\.{2,}[ \t]+(\S.*?)[ \t]*")
 _SENSOR_READING = re.compile(r"(-?\d+(?:\.\d+)?)[ \t]+([A-Za-z%]+)")
 # Linear form (verification): the label ends on a non-blank character and the value starts and ends on a character that
 # is not space/tab, so no neighbouring unbounded quantifiers share characters (was lazy label + lazy value).
 _SENSOR_DETAIL = re.compile(r"[ \t]+([A-Za-z](?:[A-Za-z /-]*[A-Za-z/-])?)[ \t]*:[ \t]*((?:[^ \t\n](?:[^\n]*[^ \t\n])?)?)[ \t]*")
-
-
-def _key(label):
-    return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
 
 
 def hardware_sensors(text, start, end):
@@ -736,59 +516,8 @@ def hardware_sensors(text, start, end):
             "sensors": page}
 
 
-_CRASH_ENTRY = re.compile(r"(\d+): (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?: (.*?))?[ \t]*")
-_CRASH_INTERVAL = re.compile(r"[ \t]*Crash log interval is (\d+) seconds[ \t]*")
-_CRASH_MAX = re.compile(r"[ \t]*Max crash log line number: (\d+)[ \t]*")
-_CRASH_KILLED = re.compile(r"the killed daemon is (\S+?): (?:pid=\d+ )?status=(0x[0-9a-fA-F]+)")
-
-
 def crash_log(text, start, end):
-    """Parse `diagnose debug crashlog read` (80F / FortiOS 8.0.2 build0251).
-
-    Every line is `<n>: <YYYY-MM-DD hh:mm:ss> <text>`; a long record continues on further numbered lines. The
-    trailer names the crash log interval and the maximum line number. Entries whose line starts in [start, end)
-    are returned; the counts and the per-daemon kill summary cover the whole output. No entry is `empty` (a read
-    the device refused never reaches this parser: ssh_read reports it as an error). A line of another shape makes
-    the state incomplete. Times are the device wall clock and need not be in order (clock changes, HA members).
-    """
-    entries, page, unreadable, position = 0, [], 0, 0
-    interval = maximum = first = last = None
-    kills = {}
-    for raw in text.splitlines(keepends=True):
-        line_start, position = position, position + len(raw.encode("utf-8"))
-        line = raw.rstrip("\r\n")
-        if not line.strip():
-            continue
-        entry = _CRASH_ENTRY.fullmatch(line)
-        if entry:
-            entries += 1
-            message = entry[3] or ""
-            first = first or entry[2]
-            last = entry[2]
-            killed = _CRASH_KILLED.search(message)
-            if killed:
-                item = kills.setdefault(killed[1], {"daemon": killed[1], "count": 0, "nonzero_status": 0,
-                                                    "last_time": None})
-                item["count"] += 1
-                item["nonzero_status"] += int(killed[2], 16) != 0
-                item["last_time"] = entry[2]
-            if start <= line_start < end:
-                page.append({"line": int(entry[1]), "time": entry[2], "text": message})
-            continue
-        found = _CRASH_INTERVAL.fullmatch(line) or _CRASH_MAX.fullmatch(line)
-        if found and found.re is _CRASH_INTERVAL and interval is None:
-            interval = int(found[1])
-        elif found and found.re is _CRASH_MAX and maximum is None:
-            maximum = int(found[1])
-        else:
-            unreadable += 1
-    state = "incomplete" if unreadable else "ok" if entries else "empty"
-    return {"state": state, "total_lines": entries, "unreadable_lines": unreadable,
-            "first_time": first, "last_time": last, "interval_seconds": interval, "max_lines": maximum,
-            "full": bool(maximum) and entries >= maximum,
-            "daemon_kills": sorted(kills.values(), key=lambda item: (-item["count"], item["daemon"])),
-            "entries": page,
-            "time_note": "Times are the FortiGate wall clock without a time zone, in the order the log stores them."}
+    return _health_rule("crash_log")(text, start, end)
 
 
 # IOS and IOS XE health counters and operational detail. The process commands include a

@@ -13,7 +13,7 @@ from conftest import _target
 import netops_helper.audit as audit
 import netops_helper.engine as engine
 from netops_helper import proxy as proxy_module
-from netops_helper import triage_vpn as t
+from netops_helper import triage_health, triage_vpn as t
 
 STATUS = "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n"
 SUMMARY = """'T1' 203.0.113.2:0  selectors(total,up): 1/1  rx(pkt,err): 1200/0  tx(pkt,err): 1180/0
@@ -272,7 +272,7 @@ def test_unreadable_identity_stops_before_any_other_read():
         calls.append(query)
         return {"ok": True, "text": "no identity\n", "content_sha256": "0" * 64}
 
-    with pytest.raises(t.UnsupportedPlatform, match="config_platform_not_supported"):
+    with pytest.raises(triage_health.UnsupportedPlatform, match="config_platform_not_supported"):
         t.run(read, lambda: NOW, "T1")
     assert calls == ["system_status"]
 
@@ -356,6 +356,7 @@ def test_engine_refuses_other_platforms_and_bad_names_before_device_contact(audi
 
 
 def test_engine_redacts_secrets_before_parsing(audit_log, monkeypatch):
+    from netops_core.plugins.ft.read import triage_vpn as plugin
     values = outputs()
     seen = {}
 
@@ -366,8 +367,9 @@ def test_engine_redacts_secrets_before_parsing(audit_log, monkeypatch):
         return 0, text
 
     monkeypatch.setattr(engine, "read_from_device", device)
-    original = t.ipsec_summary
-    monkeypatch.setattr(t, "PARSERS", {**t.PARSERS, "ipsec_summary": lambda text: seen.setdefault("text", text) and original(text)})
+    # the triage runs in the plugin, which reads its parser table
+    original = plugin.ipsec_summary
+    monkeypatch.setattr(plugin, "PARSERS", {**plugin.PARSERS, "ipsec_summary": lambda text: seen.setdefault("text", text) and original(text)})
     target = _enrolled(*COMMANDS.values())
     engine.triage_vpn(target, "T1")
     assert target.secret not in seen["text"]

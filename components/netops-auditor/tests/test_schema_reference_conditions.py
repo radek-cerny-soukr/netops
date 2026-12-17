@@ -5,7 +5,8 @@ import json
 
 from netops_core import fortios
 from netops_core.schema import Library
-from netops_auditor import cli, schema_checks
+from netops_auditor import cli
+from netops_core.plugins.ft.audit import schema_checks
 
 REASON = "target attribute visibility depends on a referenced object and is not evaluated"
 REFERENCE = {"any_of": [{"all_of": [{"when": "type", "equals": "dynamic"}, {"reference": {

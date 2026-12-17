@@ -20,7 +20,8 @@ from test_fortios_oneshot import runtime_for
 from test_fortios_port_guard import LAB, LabSwitch, request
 from test_port_guard import enforcing
 
-from netops_admin import engine, exec_fortios, execute, fortios, gate
+from netops_admin import engine, execute, fortios, gate
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from fake_fortios import FakeFortiOS
 from test_fortios_switch_ports import ManagedSwitch

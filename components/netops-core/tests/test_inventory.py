@@ -776,7 +776,7 @@ def test_inventory_codec_recursion_is_a_controlled_error(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("position", ("version", "port"))
-def test_inventory_validation_repr_recursion_is_a_controlled_error(tmp_path, monkeypatch, position):
+def test_inventory_validation_does_not_call_recursive_repr(tmp_path, monkeypatch, position):
     path = write(tmp_path, [item()])
 
     class RecursiveValue(list):
@@ -789,10 +789,9 @@ def test_inventory_validation_repr_recursion_is_a_controlled_error(tmp_path, mon
     else:
         document["devices"][0]["port"] = RecursiveValue([22])
     monkeypatch.setattr(inventory_module.json, "loads", lambda *args, **kwargs: document)
-    with pytest.raises(InventoryError, match="nested too deeply") as caught:
+    with pytest.raises(InventoryError, match="RecursiveValue") as caught:
         load(path)
     assert "synthetic-sensitive-payload" not in str(caught.value)
-    assert caught.value.__suppress_context__
 
 
 @pytest.mark.parametrize("opening,closing", (("[", "]"), ('{"x":', "}")))

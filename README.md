@@ -2,11 +2,13 @@
 
 NetOps is a self-hosted MCP server for network administrators and operators who diagnose, audit and change enrolled devices. One Docker image includes Helper, Auditor, Admin and the shared Core engine. MCP clients use Streamable HTTP exclusively over HTTPS, with TLS verification and a bearer token.
 
-**[NetOps 1.0.23](release/notes-1.0.23.md)** accepts existing state only through an encrypted export from a stopped 1.0.22 instance, requires re-enrollment of Admin devices and retires plan and snapshot formats of earlier releases. The [quick start](#quick-start) and [upgrade instructions](#releases-and-upgrades) below are for 1.0.23. [Changelog](CHANGELOG.md)
+**[NetOps 1.0.24](release/notes-1.0.24.md)** requires a clean installation. To keep your settings, export the stopped 1.0.23 instance and import into the empty target. See the [quick start](#quick-start), [upgrade instructions](#releases-and-upgrades) and [changelog](CHANGELOG.md).
 
 ## Direction of development
 
-I have decided on an architectural change: step by step, I will implement a modular monolith with a plugin system. Each new version will rewrite part of the code until all of NetOps runs on the new platform. NetOps 1.0.23 contains nothing of it yet.
+I am moving NetOps to a modular monolith with plugins, one release at a time. In 1.0.24, Core and the Fortinet plugin run on the new platform. NetOps still uses an adapter for other vendors.
+
+Clean install required. No in-place upgrade or backward compatibility (MCP/API, config, state). [Export from the previous release. Import before first start.](docs/transfer.md)
 
 ## What NetOps does
 
@@ -22,9 +24,9 @@ I have decided on an architectural change: step by step, I will implement a modu
 
 Use 64-bit Linux with Docker Engine and Compose, 2 vCPU, 2 GiB RAM and 2 GiB of free disk. Allow extra disk space for backups and audit data. Enable Docker SELinux support on Fedora. [Resource and network requirements](docs/quickstart-1.0.md#resource-limits)
 
-The NetOps 1.0.23 prerelease tests used Codex CLI 0.177.4 and Claude Code 2.1.347 as MCP clients.
+Prerelease tests of NetOps 1.0.23 used Codex CLI 0.177.4 and Claude Code 2.1.347 as MCP clients.
 
-For each release, verify the acceptance reports and the scan results against its signed checksum list. The host and client results below are those of NetOps 1.0.22. For host qualification and MCP client acceptance of NetOps 1.0.23, see the signed acceptance reports (`acceptance-*.json`). The image scan results (`…-grype.json`, `…-gate.json`) and the vulnerability assessments are separate files. `netops-1.0.23-SHA256SUMS` covers all of them. This README does not restate the 1.0.23 results before they are published.
+For each release, verify the acceptance reports and the scan results against its signed checksum list. The host and client results below are those of NetOps 1.0.22. For host qualification and MCP client acceptance of NetOps 1.0.24, see the signed acceptance reports (`acceptance-*.json`). The image scan results (`…-grype.json`, `…-gate.json`) and the vulnerability assessments are separate files. `netops-1.0.24-SHA256SUMS` covers all of them. This README does not restate the 1.0.24 results before they are published.
 
 ## Supported platforms
 
@@ -67,7 +69,7 @@ Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0
 
 ## Quick start
 
-For 1.0.23, [download and verify the release files](docs/quickstart-1.0.md#5-download-and-verify-the-release) and configure `.env` in the installation directory. For a fresh install, create the private key directory beside the new `compose.yaml` before initialization. To move an existing 1.0.22 instance, follow [Releases and upgrades](#releases-and-upgrades). [Step-by-step quickstart](docs/quickstart-1.0.md)
+For 1.0.24, [download and verify the release files](docs/quickstart-1.0.md#5-download-and-verify-the-release) and configure `.env` in the installation directory. For a fresh install, create the private key directory beside the new `compose.yaml` before initialization. To move an existing 1.0.23 instance, follow [Releases and upgrades](#releases-and-upgrades). [Step-by-step quickstart](docs/quickstart-1.0.md)
 
 ```sh
 mkdir -p -m 700 netops-key &&
@@ -81,21 +83,21 @@ docker compose ps
 
 ### Releases and upgrades
 
-Install 1.0.23 from scratch or move a 1.0.22 instance with [export and import](docs/transfer.md). NetOps 1.0.23 refuses earlier state volumes. On 1.0.22, finish open Admin operations and clear blocks, stop the instance and export it. Before its first start, import into an empty 1.0.23 project with its own `netops-key` directory. Keep the original volume for its Admin journal and local audit records. With syslog audit, also keep the receiver archive for the retention period. [Upgrade procedure](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
+Install 1.0.24 from scratch or move a 1.0.23 instance with [export and import](docs/transfer.md). NetOps 1.0.24 refuses earlier state volumes. On 1.0.23, finish open Admin operations and clear blocks, stop the instance and export it. Before its first start, import into an empty 1.0.24 project with its own `netops-key` directory. Keep the original volume for its Admin journal and local audit records. With syslog audit, also keep the receiver archive for the retention period. [Upgrade procedure](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
 
-From 1.0.20 or earlier, configure a clean 1.0.22 instance from your original inputs. For 1.0.21, start a restored copy with 1.0.22 using its release instructions. Then export from 1.0.22.
+From 1.0.20 or earlier, configure a clean 1.0.22 instance from your original inputs. For 1.0.21, start a restored copy with 1.0.22 using its release instructions. From 1.0.22, [transfer to 1.0.23](release/notes-1.0.23.md#upgrade) first, then export from the stopped 1.0.23 instance.
 
-Admin enrollments do not carry over. After the import, re-enroll each listed Admin device before making changes. Admin 1.0.23 rejects plans created by 1.0.22. Preview the change again and approve the new plan.
+Admin enrollments do not carry over. After the import, re-enroll each listed Admin device before making changes. Admin 1.0.24 rejects plans created by 1.0.23. Preview the change again and approve the new plan.
 
 In the default `enforce` mode, when a ready MCP preview supplies `approval.preview_id`, have a person review it and run its `approval.approve_command` on the host before applying. Undo and unblock use their own preview tickets. The audited `admin approval-mode off --reason "…"` restores hash-only approval. [Admin controls](docs/admin-configuration.md#approval-of-mcp-changes-by-a-person)
 
 ## Verification and release
 
-Verify the 1.0.23 checksum list with cosign and the [Sigstore bundle](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.23/netops-1.0.23-SHA256SUMS.sigstore.json). Use the identity of `.github/workflows/release.yml` at `refs/tags/v1.0.23` and issuer `https://token.actions.githubusercontent.com`. Verify every downloaded asset against the list and use the signed image digest. Follow the [verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release) for the full identity and provenance checks. A pre-publication kit has a separate TEST bundle.
+Verify the 1.0.24 checksum list with cosign and the [Sigstore bundle](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.24/netops-1.0.24-SHA256SUMS.sigstore.json). Use the identity of `.github/workflows/release.yml` at `refs/tags/v1.0.24` and issuer `https://token.actions.githubusercontent.com`. Verify every downloaded asset against the list and use the signed image digest. Follow the [verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release) for the full identity and provenance checks. A pre-publication kit has a separate TEST bundle.
 
-This README describes NetOps 1.0.23, including transfer from 1.0.22. Keep the 1.0.22 release files, image and original volume for [rollback](docs/quickstart-1.0.md#rollback).
+This README describes NetOps 1.0.24, including transfer from 1.0.23. Keep the 1.0.23 release files, image and original volume for [rollback](docs/quickstart-1.0.md#rollback).
 
-**Acceptance of 1.0.23:** Once the release is published, verify the installation and MCP client acceptance reports, the image scan results and the vulnerability assessments against the signed `netops-1.0.23-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
+**Acceptance of 1.0.24:** Once the release is published, verify the installation and MCP client acceptance reports, the image scan results and the vulnerability assessments against the signed `netops-1.0.24-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
 
 ## Documentation
 

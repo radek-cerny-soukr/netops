@@ -3,10 +3,15 @@ from pathlib import Path
 import pytest
 
 from fortiadc_audit_fixture import EXPORT
-from netops_admin import engine, exec_fortiadc, execute, fortiadc_plan
+from netops_admin import engine, execute
+from netops_admin.fortinet_execution import exec_fortiadc
+from netops_admin import plugin_host
+
 from netops_admin.config import FORTIADC_OPT_IN
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import FakeADC, Stub, make_runtime, request, steps
+
+fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 
 FIXTURES = Path(__file__).with_name("fixtures") / "fortiadc_e17"
 
@@ -116,7 +121,7 @@ def test_numbered_profiles_refuse_invalid_cli_keys(table, key):
     snapshot = exec_fortiadc.snapshot(Stub()) + f"config {table}\nend\n"
     changes = ({"server": "192.0.2.10"} if table == "log setting global_remote"
                else {"destination": "192.0.2.145/32", "gateway": "192.0.2.1"})
-    with pytest.raises(Rejected, match="key .* does not match"):
+    with pytest.raises(Rejected, match=f"^key {key!r} does not match "):
         engine.build_plan("fortiadc", snapshot.encode(), request(table=table, op="create", key=key, changes=changes))
 
 

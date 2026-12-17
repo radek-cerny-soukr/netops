@@ -358,3 +358,13 @@ pytest_configure = _sandbox.pytest_configure
 pytest_runtest_setup = _sandbox.pytest_runtest_setup
 pytest_runtest_call = _sandbox.pytest_runtest_call
 pytest_runtest_teardown = _sandbox.pytest_runtest_teardown
+
+
+@pytest.fixture
+def read_target():
+    """Target for the recorded engine responses, independent of the wire fixtures."""
+    def target(platform="fortinet", query="system_status"):
+        return TargetAuth(alias="example", host="192.0.2.1", port=22, login="reader",
+                          secret="canary" + "42", host_key_fingerprint="", ssh_platform=platform,
+                          fortios_output_standard_verified=True, enabled_queries=(query,))
+    return target

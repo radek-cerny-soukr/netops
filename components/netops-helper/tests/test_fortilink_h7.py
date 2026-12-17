@@ -7,7 +7,7 @@ from threading import Event
 
 import pytest
 
-from netops_helper import engine, fortilink_tables as fl, sources, tables
+from netops_helper import engine, fortilink_tables as fl, fortiswitch_ports, sources, tables
 from netops_helper.auth import TargetAuth
 from netops_helper.read_policy import public_query_catalog, read_query_definition
 from review_replay_support import configure, device, locate
@@ -33,8 +33,8 @@ def bundle(family):
             if key == f'{index}_lldp_port' or re.fullmatch(rf'{index}_lldp_port\d+', key):
                 port = 'port1' if key == f'{index}_lldp_port' else key.rsplit('_', 1)[1]
                 outputs[command(fl.LLDP_DETAIL, {**params, 'port': port})] = text
-        outputs[command(fl.fortiswitch_ports.STATS, {**params, 'port': 'port1'})] = data[f'{index}_stats']
-        outputs[command(fl.fortiswitch_ports.STATS, params)] = data[f'{index}_stats']
+        outputs[command(fortiswitch_ports.STATS, {**params, 'port': 'port1'})] = data[f'{index}_stats']
+        outputs[command(fortiswitch_ports.STATS, params)] = data[f'{index}_stats']
     return serials, outputs
 
 
@@ -82,7 +82,7 @@ def test_managed_tables_with_captured_fortios_answers(tmp_path, monkeypatch, fam
     serials, answers = bundle(family)
     serial = serials[1]
     proxy, code, wire = setup_gate(tmp_path, monkeypatch, serials, answers, [(serial, t) for t in trunks],
-                                   (fl.fortiswitch_ports.STATS,))
+                                   (fortiswitch_ports.STATS,))
     results = {table: switch(proxy, code, {'table': table, 'managed_switch': serial})
                for table in ('stp_port', 'stp_bridge', 'transceiver', 'vlan', 'lag', 'interface_errors')}
     stp = results['stp_port']
@@ -248,7 +248,7 @@ def test_locate_follows_icl_only_with_a_proven_peer_serial(tmp_path, monkeypatch
     lldp = command('managed_switch_lldp', {'managed_switch': local})
     answers[lldp] = re.sub(r'(?m)^\s*port14\s+Up[^\n]*', '  port14      Up       -                           -     -           -         -', answers[lldp])
     proxy, _, wire = setup_gate(tmp_path, monkeypatch, serials, answers, [(local, 'trunk-1')],
-                                 (fl.LLDP_DETAIL, 'managed_switch_mac', 'managed_switch_lldp', fl.fortiswitch_ports.STATS))
+                                 (fl.LLDP_DETAIL, 'managed_switch_mac', 'managed_switch_lldp', fortiswitch_ports.STATS))
     found = locate(proxy, '00:00:5e:00:53:05', ['gate'])
     path = next(path for path in found['trunk_paths'] if path['vantage'].endswith(local))
     assert path['status'] == 'source_limit', found
@@ -289,7 +289,7 @@ def test_locate_trunk_ambiguity_keeps_serial_branches(tmp_path, monkeypatch, sce
             r'\g<1>Trunk: trunk-1(trunk-id 0)\n  Flags: 0x00000cc1 [ hit trunk dynamic src-hit dst-hit ]',
             answers[remote_mac])
     proxy, _, _ = setup_gate(tmp_path, monkeypatch, serials, answers, bindings,
-                              (fl.LLDP_DETAIL, 'managed_switch_mac', 'managed_switch_lldp', fl.fortiswitch_ports.STATS))
+                              (fl.LLDP_DETAIL, 'managed_switch_mac', 'managed_switch_lldp', fortiswitch_ports.STATS))
     found = locate(proxy, mac, ['gate'])
     assert found['verdict'] == 'ambiguous', found
     path = next(path for path in found['trunk_paths'] if path['vantage'].endswith(local))

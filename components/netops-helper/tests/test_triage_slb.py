@@ -15,6 +15,7 @@ from unittest import mock
 
 import pytest
 
+from netops_core.plugins.ft.read import triage_slb as plugin_rules
 from netops_helper import engine, triage_slb as rules
 from netops_helper import inventory, proxy
 
@@ -616,7 +617,8 @@ def test_down_followups_exclude_unenrolled_and_unread_addresses():
 
 
 def test_down_server_reads_are_bounded_and_repeated_servers_share_a_read(monkeypatch):
-    monkeypatch.setattr(rules, "MAX_REAL_SERVERS", 1)
+    # the chain is read by the plugin: its own limit is the one to lower
+    monkeypatch.setattr(plugin_rules, "MAX_REAL_SERVERS", 1)
     result = run(Device(queries={"slb_vs_stat": vs_stat(("DOWN", "DOWN"))}))
     assert result["verdict"] == "incomplete"
     assert {"step": "real_server_config:RS_2", "reason": "truncated"} in result["missing"]
@@ -936,7 +938,7 @@ def test_unreadable_or_truncated_schedule_entries_keep_the_result_incomplete(sch
     assert result["chain"]["schedule"][1] == {"entry": "netops-173-sp-b", "schedule": None, "pool": None,
                                               "sources": [result["chain"]["schedule"][0]["sources"][0]]}
     assert ids(result) == ["F-POOL-BY-SCHEDULE"] and result["verdict"] == "incomplete"
-    monkeypatch.setattr(rules, "MAX_SCHEDULE_ENTRIES", 1)
+    monkeypatch.setattr(plugin_rules, "MAX_SCHEDULE_ENTRIES", 1)
     schedule_wire.views = schedule_views()
     schedule_wire.calls.clear()
     result = run_schedule(schedule_wire)

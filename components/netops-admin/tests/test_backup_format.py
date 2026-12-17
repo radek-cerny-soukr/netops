@@ -132,3 +132,30 @@ def test_restore_1022(tmp_path, monkeypatch, platform, damage):
             restore(source, platform, output)
         assert refused.value.reason_codes == ["backup_invalid"]
         assert not output.exists()
+
+
+@pytest.mark.parametrize("damage", ["wrong-key", "truncated", "foreign"])
+def test_archive_regression_refuses_invalid_input(tmp_path, damage):
+    source = tmp_path / "archive"
+    sealed = backup._seal(FORTIOS, TEST_KEY, backup.MAGIC)
+    assert backup._open(sealed, TEST_KEY, backup.MAGIC) == (FORTIOS, None)
+    if damage == "truncated":
+        sealed = sealed[:-1]
+    elif damage == "foreign":
+        sealed = backup._seal(EXOS, TEST_KEY, backup_exos.MAGIC)
+    write_private(source, sealed)
+    with pytest.raises(Rejected) as refused:
+        backup.read_archive(source, TEST_KEY[::-1] if damage == "wrong-key" else TEST_KEY)
+    assert refused.value.reason_codes == ["backup_invalid"]
+
+
+def test_seal_new_regression_authenticates_and_never_overwrites(tmp_path):
+    binding = dict(serial=SERIAL, model="FGT60F", version="7.6.8", build=3744)
+    source = tmp_path / "archive"
+    digest = backup.seal_new(tmp_path, source.name, FORTIOS, TEST_KEY, binding)
+    assert digest == sha256(source.read_bytes()).hexdigest()
+    assert backup.read_archive(source, TEST_KEY) == (FORTIOS, binding)
+    with pytest.raises(Rejected) as refused:
+        backup.seal_new(tmp_path, source.name, b"other", TEST_KEY, binding)
+    assert refused.value.reason_codes == ["backup_storage_failed"]
+    assert sha256(source.read_bytes()).hexdigest() == digest

@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from netops_core.read.ip_interfaces import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
+    TABLE, gateways, masks,
+)
+from netops_core.read.ip_interfaces import address as _address
 
-TABLE = 'ip_interface'
 # The catalogue output each profile reads for the table.
 QUERIES = {'cisco_ios': 'ip_interfaces', 'cisco_xe': 'ip_interfaces', 'cisco_nxos': 'ip_interfaces',
            'arista_eos': 'ip_interfaces', 'extreme_exos': 'ipconfig', 'juniper_junos': 'interfaces',
@@ -37,17 +40,10 @@ def name(value):
 
 
 def address(row, ip, vrf=None):
-    """A record for one IPv4 address; `ip` is "A.B.C.D" (no mask printed), "A.B.C.D/len" or "A.B.C.D mask"."""
+    """A record for one IPv4 address (the rule is the Core's, over the record shape of this role)."""
     from . import tables as t
 
-    length = None
-    if ' ' in ip or '/' in ip:
-        found = ipaddress.IPv4Interface(ip.replace(' ', '/'))
-        ip, length = str(found.ip), found.network.prefixlen
-    svi = SVI.fullmatch(row['interface'])
-    return t.record(TABLE, interface=row['interface'], ip=str(ipaddress.IPv4Address(ip)), prefix_length=length,
-                    vlan_id=int(svi[1]) if svi and 1 <= int(svi[1]) <= 4094 else None,
-                    admin_status=row['admin_status'], oper_status=row['oper_status'], vrf=vrf)
+    return _address(row, ip, vrf, tables=t)
 
 
 def ios(table, text):
@@ -169,39 +165,14 @@ def junos(table, text):
 
 
 def fortinet(table, text):
-    """FortiOS `get system interface`: one `== [ name ]` heading and one attribute line per interface.
-    `status` is the configured (administrative) state; the output has no link state and no VLAN ID."""
-    from . import tables as t
+    """FortiOS `get system interface` (the rule is `fortios_routes.fortinet` of the plugin)."""
+    from . import plugin_host
 
-    def handle(raw, value):
-        if re.fullmatch(r'== \[ \S+ \]', value):
-            return []
-        if not value.startswith('name: '):
-            return None
-        fields = dict(part.split(': ', 1) for part in re.split(r'\s{2,}', value))
-        if fields.get('status') not in ('up', 'down'):
-            return None
-        ip = fields.get('ip')
-        if ip is None or ip.split()[0] == '0.0.0.0':
-            return []
-        return address({'interface': name(fields['name']), 'admin_status': fields['status'], 'oper_status': None}, ip)
-    return t.scan(text, handle)
+    return plugin_host.plugin_call('fortios_routes.fortinet', 'fortinet', dict(table=table, text=text))
 
 
 PARSERS = {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, 'arista_eos': eos, 'extreme_exos': exos,
            'juniper_junos': junos, 'juniper_junos_els': junos, 'fortinet': fortinet}
-
-
-def masks(rows, routes):
-    """Prefix length of an address from the connected route of its interface that contains it."""
-    for row in rows:
-        if row['prefix_length'] is not None:
-            continue
-        ip = ipaddress.IPv4Address(row['ip'])
-        lengths = {network.prefixlen for route in routes if route['protocol'] == 'connected' and route['interface'] == row['interface']
-                   for network in (ipaddress.ip_network(route['prefix']),) if network.version == 4 and ip in network}
-        if len(lengths) == 1:
-            row['prefix_length'] = lengths.pop()
 
 
 def tags(rows, vlans):
@@ -210,20 +181,6 @@ def tags(rows, vlans):
         ids = {vlan['vlan_id'] for vlan in vlans if vlan['name'] == row['interface']}
         if len(ids) == 1 and row['vlan_id'] is None:
             row['vlan_id'] = ids.pop()
-
-
-def gateways(rows, routes):
-    """Join an unambiguous IPv4 default gateway via the same interface."""
-    for row in rows:
-        if ipaddress.ip_address(row['ip']).version != 4:
-            continue
-        choices = {route['next_hop'] for route in routes
-                   if route['prefix'] == '0.0.0.0/0' and route['interface'] == row['interface']
-                   and route['next_hop'] is not None}
-        if len(choices) == 1:
-            gateway = choices.pop()
-            if ipaddress.ip_address(gateway).version == 4:
-                row['gateway'] = gateway
 
 
 # The second read that supplies what the main output lacks: (query, table, fill).

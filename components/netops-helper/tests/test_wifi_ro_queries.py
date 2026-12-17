@@ -2,11 +2,11 @@
 
 import pytest
 
-from netops_helper import read_policy
+from netops_helper import plugin_host, read_policy
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.query_catalog.model import FORTIOS_WTP, LITERAL, NO_SLOTS, Query, SequenceQuery, Slot
 from netops_helper.read_policy import (
-    is_read_sequence, render_read_query, render_read_sequence, require_fortinet_sequence,
+    is_read_sequence, render_read_query, render_read_sequence,
 )
 
 SERIAL = "FAPEXAMPLE0000001"
@@ -114,6 +114,11 @@ def test_a_sequence_query_is_not_a_single_command_and_the_reverse():
 GOOD = tuple(command.replace("{lines}", "5") for command in LOG_SEQUENCE)
 
 
+def via_plugin(commands):
+    return plugin_host.plugin_call("read.commands.require_fortinet_sequence", "fortinet", {"commands": commands})
+
+
+@pytest.mark.parametrize("require_sequence", [read_policy.require_fortinet_sequence, via_plugin])
 @pytest.mark.parametrize("commands", [
     GOOD[:3], GOOD[1:], GOOD[::-1], (GOOD[0], GOOD[2], GOOD[1], GOOD[3]), GOOD + ("execute reboot",),
     GOOD[:3] + ("execute log delete",), GOOD[:3] + ("execute log display ",), GOOD[:3] + ("execute log roll",),
@@ -125,13 +130,14 @@ GOOD = tuple(command.replace("{lines}", "5") for command in LOG_SEQUENCE)
     GOOD[:2] + ("execute log filter start-line 1", GOOD[3]), GOOD[:2] + ("execute log filter view-lines {lines}", GOOD[3]),
     list(GOOD), "\n".join(GOOD), (), None, ("execute log display",),
 ])
-def test_only_the_exact_reviewed_sequence_may_run(commands):
+def test_only_the_exact_reviewed_sequence_may_run(require_sequence, commands):
     with pytest.raises(ValueError, match="outside the reviewed shapes"):
-        require_fortinet_sequence(commands)
+        require_sequence(commands)
 
 
-def test_the_exact_sequence_is_accepted():
-    assert require_fortinet_sequence(GOOD) == GOOD
+@pytest.mark.parametrize("require_sequence", [read_policy.require_fortinet_sequence, via_plugin])
+def test_the_exact_sequence_is_accepted(require_sequence):
+    assert require_sequence(GOOD) == GOOD
 
 
 def test_no_other_catalogue_query_can_run_execute_log():

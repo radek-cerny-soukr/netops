@@ -138,6 +138,12 @@ QUERIES: dict[str, Query] = {
         "normalizes the addresses; this listing does not establish interface link state.",
         high_volume=True, pty=True, visibility="facts",
     ),
+    "extender_list": Query(
+        "show extension-controller extender", NO_SLOTS,
+        "List configured FortiExtender serial numbers for extender_firmware. An empty output means no units "
+        "are configured. A malformed or truncated listing returns complete: false.",
+        empty_allowed=True, visibility="facts",
+    ),
     "extender_modem_status": Query(
         "get extender modem-status {serial} {modem}",
         {"serial": Slot(LITERAL, "fortios_extender_serial"), "modem": Slot(LITERAL, "fortios_extender_modem")},

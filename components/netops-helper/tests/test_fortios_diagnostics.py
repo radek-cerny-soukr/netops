@@ -5,7 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.shells import patch_shell
 from netops_helper import fortios_diagnostics as d
+from netops_core.plugins.ft.read import fortios_diagnostics as plugin_recipes
 
 IP = "192.0.2.183"
 INTERFACE = "port2"
@@ -388,7 +390,7 @@ def _flow_call(adc_engine, monkeypatch, shell_type):
     use, _ = adc_engine
     shell = shell_type("flow")
     shell.status_line = "Version: FortiGate-60F v7.6.8,build3744,240101"
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: shell)
+    patch_shell(monkeypatch, engine, lambda session: shell)
     call = lambda: use(FlowSession()).fortios_diagnostics(
         FlowAuth(), "flow", IP, INTERFACE, 8, 1, 16000,
         source_address="192.0.2.184", source_port=40641, destination_port=33434, protocol=17)
@@ -427,7 +429,7 @@ def test_engine_icmp_flow_empty_trace_names_icmp(adc_engine, monkeypatch):
     use, _ = adc_engine
     shell = SilentFlowShell("flow")
     shell.status_line = "Version: FortiGate-80F v8.0.2,build0251,260928 (GA.F)"
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: shell)
+    patch_shell(monkeypatch, engine, lambda session: shell)
     result = use(FlowSession()).fortios_diagnostics(FlowAuth(), "flow", IP, INTERFACE, 8, 1, 16000)
     assert result["trace_state"] == "empty" and result["cleanup"] == "verified"
     assert result["trace_summary"].startswith("no packet was traced for the flow filter addr " + IP +
@@ -526,7 +528,7 @@ def test_flow_with_measured_console_timestamp_counts_the_trace(adc_engine, monke
     shell.status_line = status_line
     shell.timestamp = "enable"
     shell.trace = trace
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: shell)
+    patch_shell(monkeypatch, engine, lambda session: shell)
     tuple_args = ({"source_address": "192.0.2.184", "source_port": 40641, "destination_port": 33434,
                    "protocol": 17} if tuple_call else {})
     result = use(FlowSession()).fortios_diagnostics(FlowAuth(), "flow", IP, INTERFACE, 8, 1, 16000, **tuple_args)
@@ -558,7 +560,7 @@ def test_flow_with_untested_console_timestamp_runs_without_a_warning(adc_engine,
     shell.status_line = status_line
     shell.timestamp = "enable"
     shell.trace = TS_TRACE_VM64_802
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: shell)
+    patch_shell(monkeypatch, engine, lambda session: shell)
     result = use(FlowSession()).fortios_diagnostics(FlowAuth(), "flow", IP, INTERFACE, 8, 1, 16000)
     assert result["ok"] is True and result["cleanup"] == "verified" and result["trace_state"] == "captured"
     assert result["firmware_support"]["status"] == "untested"
@@ -575,7 +577,7 @@ def test_flow_on_a_tested_identity_has_no_warning(adc_engine, monkeypatch):
     shell.status_line = "Version: FortiGate-80F v8.0.2,build0251,260928 (GA.F)"
     shell.timestamp = "enable"
     shell.trace = TS_TRACE_VM64_802
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: shell)
+    patch_shell(monkeypatch, engine, lambda session: shell)
     result = use(FlowSession()).fortios_diagnostics(FlowAuth(), "flow", IP, INTERFACE, 8, 1, 16000)
     assert result["ok"] is True and result["firmware_support"]["status"] == "tested"
     assert result["firmware_support"]["message"] is None and "warnings" not in result
@@ -699,17 +701,9 @@ def load_gate():
 
 
 @pytest.mark.parametrize("old,new", [
-    ("diagnostics.authorize(auth, recipe, address, interface, vdom, source_address=source_address,",
-     "diagnostics.authorize(auth, recipe, address, interface, None, source_address=source_address,"),
-    ("destination_port=destination_port)\n    support:", "destination_port=None)\n    support:"),
-    ("diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, vdom,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **fortios_filters)",
-     "diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, None,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **fortios_filters)"),
     ("@_audit_device_call\ndef fortios_diagnostics", "def fortios_diagnostics"),
-    ('    diagnostics.adc_authorize(auth, recipe, address, health_check, interface=interface, source_address=source_address)\n', ''),
-    ("diagnostics.adc_run(shell, recipe, address, timeout, count, health_check,",
-     "diagnostics.adc_run(shell, recipe, address, 60, count, health_check,"),
-    ("diagnostics.adc_authorize(auth, recipe, address, health_check,",
-     "diagnostics.adc_authorize(auth, recipe, address, None,"),
+    ('"diagnostic_reads.fortios_diagnostics"', '"diagnostic_reads.other"'),
+    ("def _diagnostic_transport_failure(", "def _fortiadc_diagnostics("),
 ])
 def test_release_gate_rejects_diagnostic_boundary_mutations(old,new):
     import ast
@@ -1150,12 +1144,12 @@ def test_speedtest_proxy_engine_and_transport(adc_engine, case):
     engine = use(transport)
     kwargs = {name: value for name, value in args.items() if name != "target"}
     if case == "wrong_route":
-        with pytest.raises(d.ScopeRefused):
+        with pytest.raises(plugin_recipes.ScopeRefused):
             engine.fortios_diagnostics(auth, **kwargs)
         assert d.SPEEDTEST_SHOW not in transport.sent
         return
     if case == "empty_interface":
-        with pytest.raises(d.ScopeRefused, match="requires non-empty server-intf and client-intf"):
+        with pytest.raises(plugin_recipes.ScopeRefused, match="requires non-empty server-intf and client-intf"):
             engine.fortios_diagnostics(auth, **kwargs)
         assert transport.options == before and transport.sent[-1] == d.SPEEDTEST_SHOW
         return
@@ -1502,32 +1496,33 @@ def test_engine_sessions_output_is_projected(monkeypatch):
     import netops_core.target_lock
     from netops_helper import engine
     raw = "header noise\n" + SESSION_BLOCK + SESSION_BLOCK + "total session: 2\n"
-    monkeypatch.setattr(d, "validate", lambda *a, **k: None)
-    monkeypatch.setattr(d, "authorize", lambda *a, **k: None)
-    monkeypatch.setattr(d, "run", lambda *a, **k: (raw, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
+    recipes = plugin_recipes.Diagnostics
+    monkeypatch.setattr(recipes, "validate", lambda self, *a, **k: None)
+    monkeypatch.setattr(recipes, "authorize", lambda self, *a, **k: None)
+    monkeypatch.setattr(recipes, "run", lambda self, *a, **k: (raw, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
     monkeypatch.setattr(netops_core.target_lock, "target_lock", lambda fingerprint: nullcontext())
     monkeypatch.setattr(engine, "_resolve_target_ipv4", lambda auth: ["192.0.2.10"])
     monkeypatch.setattr(engine, "host_key_line", lambda *a: "pinned")
     monkeypatch.setattr(engine, "_paced_connection", lambda *a: nullcontext())
     monkeypatch.setattr(engine, "DeviceCredential", lambda auth: None)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: session)
+    patch_shell(monkeypatch, engine, lambda session: session)
     monkeypatch.setattr(engine.core_session, "fortinet_session", lambda *a, **k: nullcontext(SimpleNamespace(close=lambda: None)))
     auth = SimpleNamespace(alias="fgt", secrets=(), host_key_fingerprint="pin", port=22, login="ro", legacy_ssh=False,
-                           ssh_platform="fortinet")
+                           ssh_platform="fortinet", require_ssh_query=lambda *a: None)
     result = engine.fortios_diagnostics.__wrapped__(auth, "sessions", IP, INTERFACE, 1, 5, 16000)
     assert result["untrusted_device_output"] == SESSION_PROJECTED + "total session: 2\n"
     assert result["complete"] is True and result["sessions_omitted"] == 1 and result["truncated"] is True
     assert "header noise" not in result["untrusted_device_output"]
     projected = result["untrusted_device_output"].encode("utf-8")
     assert result["total_bytes"] == result["returned_bytes"] == len(projected) < len(raw.encode("utf-8"))
-    monkeypatch.setattr(d, "run", lambda *a, **k: ("total session: 0", False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
+    monkeypatch.setattr(recipes, "run", lambda self, *a, **k: ("total session: 0", False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
     result = engine.fortios_diagnostics.__wrapped__(auth, "sessions", IP, INTERFACE, 8, 5, 16000)
     assert result["untrusted_device_output"] == "total session: 0\n"
     assert result["total_bytes"] == result["returned_bytes"] == 17 and result["truncated"] is False
     result = engine.fortios_diagnostics.__wrapped__(auth, "sessions", IP, INTERFACE, 8, 5, 10)
     assert (result["total_bytes"], result["returned_bytes"], result["truncated"]) == (17, 10, True)
     broken = raw.replace("misc=0 policy_id=5 ", "")
-    monkeypatch.setattr(d, "run", lambda *a, **k: (broken, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
+    monkeypatch.setattr(recipes, "run", lambda self, *a, **k: (broken, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
     result = engine.fortios_diagnostics.__wrapped__(auth, "sessions", IP, INTERFACE, 2, 5, 16000)
     assert result["complete"] is False and result["untrusted_device_output"].count("incomplete=policy_id\n") == 2
 
@@ -1862,7 +1857,7 @@ def test_fortiadc_state_list_requires_enrolled_valid_virtual_server(tmp_path):
 @pytest.mark.parametrize('suffix', ['', '\nDiagnostic session closed'])
 def test_diagnostic_shell_detects_refusal_after_output(platform, refusal, method, suffix):
     from netops_helper import engine
-    from netops_helper.fortios_diagnostics import StepRefused
+    from netops_core.plugins.ft.read.fortios_diagnostics import StepRefused
     prompt = b'lab # '
     class Session:
         def __init__(self):

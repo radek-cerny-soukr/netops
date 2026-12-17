@@ -112,7 +112,7 @@ def test_the_schema_audit_tolerates_only_what_its_baseline_recorded(tmp_path, mo
     rule = json.dumps(["root", DEFAULT_ADMIN], separators=(",", ":"))
     reason = ["section-missing: system admin"]
     monkeypatch.setattr(schema_runtime.scoped_fortios, "run",
-                        lambda *_args: ([], {rule: (audit_gate.NOT_EVALUATED, reason[0])}))
+                        lambda *_args, engine: ([], {rule: (audit_gate.NOT_EVALUATED, reason[0])}))
     with pytest.raises(audit_gate.Incomplete):
         schema_runtime.audit_snapshot(plan, SCHEMA_TEXT, None)
     before, _coverage = schema_runtime.audit_snapshot(plan, SCHEMA_TEXT, None, None, audit_gate.BASELINE)

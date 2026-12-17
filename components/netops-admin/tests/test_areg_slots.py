@@ -15,7 +15,7 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime
 
-from netops_admin import changeset, cisco_routing, cli, fortios_tables, profiles, slots
+from netops_admin import changeset, cisco_routing, cli, fortios_tables, plugin_host, profiles, slots
 from netops_admin.errors import Rejected
 from netops_admin.fortios_tables import RegistryError, TableHooks
 from netops_core import fortios as l1_fortios
@@ -108,7 +108,7 @@ def test_the_plan_reads_the_singleton_section_as_the_parent_of_its_child(monkeyp
                        render=_hook, readback_command=_hook, readback_parse=_hook, excluded=("authentication",))
     registry = fortios_tables.build({"fortios_tab_services": {
         NTP: TableHooks(NTP, changeset_step=False, kind="singleton"), NTPSERVER: child}})
-    monkeypatch.setattr(fortios_tables, "_registry", registry)
+    monkeypatch.setattr(plugin_host.native("admin.fortios_tables"), "_registry", registry)
     root = l1_fortios.parse("config system ntp\n    set ntpsync enable\n    set type custom\n"
                             "    set authentication enable\n    config ntpserver\n        edit 1\n"
                             '            set server "192.0.2.123"\n        next\n    end\nend\n')
@@ -205,7 +205,7 @@ def test_secret_values_follow_the_alphabet_and_length():
 
 def test_the_registry_and_the_profiles_agree_on_the_secret_attributes(monkeypatch):
     def install(**tables):
-        monkeypatch.setattr(fortios_tables, "_registry", fortios_tables.build({"fortios_tab_policy": tables}))
+        monkeypatch.setattr(plugin_host.native("admin.fortios_tables"), "_registry", fortios_tables.build({"fortios_tab_policy": tables}))
 
     users = profiles.parse_profile(secret_profile())
     # The test checks the rule on profiles without registered secret references.
@@ -272,7 +272,8 @@ def test_the_loader_refuses_mismatched_and_double_declared_secret_attributes(
                 (directory / entry.name).write_bytes(content)
     (directory / "fortios-secret-test.json").write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setattr(profiles.resources, "files", lambda package: tmp_path)
-    monkeypatch.setattr(fortios_tables, "_registry", fortios_tables.build({
+    monkeypatch.setattr(plugin_host, "profile_files", lambda: ())
+    monkeypatch.setattr(plugin_host.native("admin.fortios_tables"), "_registry", fortios_tables.build({
         "fortios_tab_policy": {USERS: TableHooks(USERS, changeset_step=False, secret_attrs=("passwd",))},
     }))
     with pytest.raises(RegistryError, match=message):

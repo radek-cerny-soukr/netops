@@ -9,23 +9,20 @@ The volume holds the key identifier, never the key.
 """
 import base64
 import binascii
-import json
 import os
 from pathlib import Path
 import secrets
 import stat
 
-from netops_core import vault
+from netops_core import state as core_state, vault
+from netops_core.state import RECORD, StateKeyError
 
 from . import state_seal
 
 from .files import RUNTIME, STATE, UIDS, read_private, write_private
-from .state import OperatorAccessError
 
 KEY_DIRECTORY = Path(os.environ.get("NETOPS_STATE_KEY_DIR", "/etc/netops-key"))
 KEY_NAME = "state.key"
-RECORD = "state-key.json"
-RECORD_FORMAT = "netops-state-key/1"
 RUNTIME_KEYS = "state-keys"
 STATE_PURPOSE = "state"
 TOKEN_PURPOSE = "token"
@@ -47,10 +44,6 @@ MISMATCH = ("The state key {path} does not match this state; restore the state.k
             "NetOps refuses to use or replace it")
 CREATED = ("netops: created the state key {path} outside the state volume; back up the key directory separately "
            "from state backups, a restore needs both\n")
-
-
-class StateKeyError(OperatorAccessError):
-    pass
 
 
 def key_path():
@@ -135,18 +128,6 @@ def _create():
     return value
 
 
-def _record(state):
-    try:
-        raw = read_private(state / "gateway" / RECORD, 4096, UIDS["gateway"])
-    except FileNotFoundError:
-        return None
-    document = json.loads(raw)
-    if (not isinstance(document, dict) or document.get("format") != RECORD_FORMAT
-            or not isinstance(document.get("identifier"), str)):
-        raise StateKeyError("Invalid state key record gateway/" + RECORD + "; inspect the state before retrying")
-    return document["identifier"]
-
-
 def _vault_files(state):
     for role in VAULT_ROLES:
         yield role, state / role / "vault.json"
@@ -194,7 +175,7 @@ def encrypted_state(state):
 def ensure(state=None):
     """The key of the state, checked against its identifier; created only for state without encrypted files."""
     state = STATE if state is None else state
-    recorded = _record(state)
+    recorded = core_state.read_key_record(state, owner=UIDS["gateway"])
     value = master(missing=False)
     if value is False:
         if recorded is not None or encrypted_state(state):
@@ -202,8 +183,7 @@ def ensure(state=None):
         value = _create()
     current = identifier(value)
     if recorded is None:
-        write_private(state / "gateway" / RECORD,
-                      json.dumps({"format": RECORD_FORMAT, "identifier": current}).encode(), UIDS["gateway"])
+        core_state.write_key_record(state, current, owner=UIDS["gateway"])
     elif recorded != current:
         raise StateKeyError(MISMATCH.format(path=key_path()))
     return value
@@ -219,7 +199,7 @@ def require(state=None):
     """The key of initialized state; never created here, checked against the identifier in the state."""
     state = STATE if state is None else state
     value = master(state=state)
-    recorded = _record(state)
+    recorded = core_state.read_key_record(state, owner=UIDS["gateway"])
     if recorded is not None and recorded != identifier(value):
         raise StateKeyError(MISMATCH.format(path=key_path()))
     return value

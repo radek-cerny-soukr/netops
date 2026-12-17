@@ -1,0 +1,512 @@
+[
+  {
+    "query": "extender_firmware",
+    "text": "cpu_usage: 1\nmem_usage: 2\nip_address: 192.0.2.1\nnetmask:\next_mac:\ngateway:\nsw_version: FXTE11F-v8.0.1-build058\nhw_version: A\nmdmfw_version:\ntemperature: 30\n",
+    "parameters": {
+      "serial": "FXE11F00000001"
+    },
+    "expected": {
+      "ok": true,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": true,
+      "fortiextender_firmware": {
+        "serial": "FXE11F00000001",
+        "image": "FXTE11F-v8.0.1-build058",
+        "model_code": "E11F",
+        "version": "8.0.1",
+        "build": 58,
+        "hardware_version": "A",
+        "modem_firmware": "",
+        "mac": "",
+        "ip_address": "192.0.2.1",
+        "fields": {
+          "cpu_usage": "1",
+          "mem_usage": "2",
+          "ip_address": "192.0.2.1",
+          "netmask": "",
+          "ext_mac": "",
+          "gateway": "",
+          "sw_version": "FXTE11F-v8.0.1-build058",
+          "hw_version": "A",
+          "mdmfw_version": "",
+          "temperature": "30"
+        },
+        "identity_check": "model-matched"
+      },
+      "status": "ok"
+    }
+  },
+  {
+    "query": "extender_firmware",
+    "text": "cpu_usage: 1\nmem_usage: 2\nip_address: 192.0.2.1\nnetmask:\next_mac:\ngateway:\nsw_version: FXTE22F-v8.0.1-build058\nhw_version: A\nmdmfw_version:\ntemperature: 30\n",
+    "parameters": {
+      "serial": "FXE11F00000001"
+    },
+    "expected": {
+      "ok": false,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": false,
+      "fortiextender_firmware": {
+        "serial": "FXE11F00000001",
+        "image": "FXTE22F-v8.0.1-build058",
+        "model_code": "E22F",
+        "version": "8.0.1",
+        "build": 58,
+        "hardware_version": "A",
+        "modem_firmware": "",
+        "mac": "",
+        "ip_address": "192.0.2.1",
+        "fields": {
+          "cpu_usage": "1",
+          "mem_usage": "2",
+          "ip_address": "192.0.2.1",
+          "netmask": "",
+          "ext_mac": "",
+          "gateway": "",
+          "sw_version": "FXTE22F-v8.0.1-build058",
+          "hw_version": "A",
+          "mdmfw_version": "",
+          "temperature": "30"
+        },
+        "identity_check": "model-mismatch"
+      },
+      "error_code": "identity_mismatch",
+      "error": "The firmware image names another FortiExtender model than the serial number",
+      "status": "incomplete"
+    }
+  },
+  {
+    "query": "extender_firmware",
+    "text": "session not created",
+    "rc": 1,
+    "parameters": {
+      "serial": "FXE11F00000001"
+    },
+    "expected": {
+      "ok": false,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": false,
+      "fortiextender_firmware": {
+        "serial": "FXE11F00000001",
+        "image": null,
+        "model_code": null,
+        "version": null,
+        "build": null,
+        "hardware_version": null,
+        "modem_firmware": null,
+        "mac": null,
+        "ip_address": null,
+        "fields": {},
+        "identity_check": null
+      },
+      "status": "incomplete",
+      "error_code": "device_cli_error",
+      "error": "The FortiExtender firmware query was refused: The FortiGate has no session with a FortiExtender of this serial number"
+    }
+  },
+  {
+    "query": "extender_modem_status",
+    "text": "Modem 1:\nphysical_port: 1\nusb_wan_mac:\n",
+    "parameters": {
+      "serial": "FXE11F00000001",
+      "modem": "1"
+    },
+    "expected": {
+      "ok": true,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "5.4 (Fortinet CLI fixture, build unspecified)",
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": false,
+      "fortiextender_modem": {
+        "modems": [
+          {
+            "physical_port": "1",
+            "usb_wan_mac": null,
+            "index": 1
+          }
+        ],
+        "identifiers_redacted": false
+      },
+      "status": "incomplete"
+    }
+  },
+  {
+    "query": "extender_list",
+    "text": "config extension-controller extender\nedit demo\nset id FXE11F00000001\nnext\nend\n",
+    "expected": {
+      "ok": true,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": true,
+      "fortiextender_serials": [
+        "FXE11F00000001"
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "query": "extender_list",
+    "text": "refused",
+    "rc": 1,
+    "expected": {
+      "ok": false,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": false,
+      "fortiextender_serials": [],
+      "status": "incomplete",
+      "error_code": "device_cli_error",
+      "error": "The FortiExtender list query was refused"
+    }
+  },
+  {
+    "query": "configuration_revisions",
+    "text": "command parse error before 'config'\nCommand fail. Return code -61\n",
+    "command": "execute revision list config",
+    "form": [
+      "FortiGate-80F",
+      "8.0.3",
+      "0253"
+    ],
+    "expected": {
+      "ok": false,
+      "status": "unsupported",
+      "complete": false,
+      "error_code": "device_cli_error",
+      "reason": "command_not_available_on_firmware",
+      "error": "FortiOS rejected this command form (-61) on a firmware build where it is measured to be absent for every account profile."
+    }
+  },
+  {
+    "query": "configuration_revisions",
+    "text": "command parse error before 'config'\nCommand fail. Return code -61\n",
+    "command": "execute revision list config",
+    "expected": {
+      "ok": false,
+      "status": "permission_denied",
+      "complete": false,
+      "error_code": "permission_denied",
+      "reason": "administrator_profile_required",
+      "error": "FortiOS refused this read (-61). It was verified with the super_admin profile."
+    }
+  },
+  {
+    "query": "firmware_image_list",
+    "text": "Last update: 7 secs ago. Total: 0\n",
+    "expected": {
+      "ok": true,
+      "fortiguard_cache_age_seconds": 7,
+      "device_reported_records": 0,
+      "status": "empty",
+      "coverage": {
+        "complete": true,
+        "parsed_records": 0,
+        "unparsed_entries": 0,
+        "unparsed_lines_text": []
+      },
+      "complete": true,
+      "untrusted_device_output": ""
+    }
+  },
+  {
+    "query": "firmware_image_list",
+    "text": "unknown\n",
+    "expected": {
+      "ok": true,
+      "status": "unparsed",
+      "coverage": {
+        "complete": false,
+        "parsed_records": 0,
+        "unparsed_entries": 1,
+        "unparsed_lines_text": [
+          "unknown"
+        ]
+      },
+      "complete": false,
+      "untrusted_device_output": ""
+    }
+  },
+  {
+    "query": "firmware_image_list",
+    "text": "reply",
+    "stderr": true,
+    "expected": {
+      "ok": false,
+      "status": "unparsed",
+      "complete": false,
+      "error_code": "device_cli_error",
+      "error": "FortiOS operational read did not return a verified reply"
+    }
+  },
+  {
+    "query": "sdwan_health",
+    "text": "SD-WAN daemon is not running.",
+    "expected": {
+      "ok": true,
+      "status": "not_applicable",
+      "complete": true,
+      "untrusted_device_output": "SD-WAN daemon is not running."
+    }
+  },
+  {
+    "query": "policy_lookup_ipv4",
+    "text": "Error code: err_route\n",
+    "expected": {
+      "ok": false,
+      "error_code": "device_cli_error",
+      "error": "Policy lookup could not resolve a route for the supplied flow",
+      "untrusted_device_output": "Error code: err_route\n"
+    }
+  },
+  {
+    "query": "bgp_prefix_paths",
+    "text": "% Network not in table",
+    "parameters": {
+      "prefix": "192.0.2.0/24"
+    },
+    "expected": {
+      "ok": true,
+      "complete": true,
+      "untrusted_device_output": "% Network not in table",
+      "bgp_paths": {
+        "status": "empty",
+        "complete": true,
+        "entries": []
+      }
+    }
+  },
+  {
+    "query": "interface_summary",
+    "text": "{\"complete\":true}\n",
+    "platform": "fortiadc",
+    "expected": {
+      "ok": true,
+      "complete": true,
+      "untrusted_device_output": "{\"complete\":true}\n",
+      "interfaces": [
+        {
+          "complete": true
+        }
+      ]
+    }
+  },
+  {
+    "query": "interface_summary",
+    "text": "{\"complete\":false}\n",
+    "platform": "fortiadc",
+    "expected": {
+      "ok": true,
+      "complete": false,
+      "untrusted_device_output": "{\"complete\":false}\n",
+      "interfaces": [
+        {
+          "complete": false
+        }
+      ],
+      "interface_summary_note": "Interface source data is missing for one or more rows. See missing_sources and missing_fields in the affected rows."
+    }
+  },
+  {
+    "query": "interface_summary",
+    "text": "bad row",
+    "platform": "fortiadc",
+    "expected": {
+      "ok": false,
+      "complete": false,
+      "error_code": "incomplete_output",
+      "error": "The FortiADC interface summary could not be represented safely"
+    }
+  },
+  {
+    "query": "interface_list",
+    "text": "partial",
+    "platform": "fortiadc",
+    "rc": 2,
+    "expected": {
+      "ok": false,
+      "error_code": "incomplete_output",
+      "error": "The FortiADC interface command exited unsuccessfully; its output may be incomplete",
+      "complete": false,
+      "untrusted_device_output": "partial"
+    }
+  },
+  {
+    "query": "traffic_group_detail",
+    "text": "unknown",
+    "platform": "fortiadc",
+    "expected": {
+      "ok": true,
+      "complete": false,
+      "untrusted_device_output": "unknown",
+      "traffic_groups": {
+        "status": "unparsed",
+        "complete": false,
+        "records": []
+      }
+    }
+  },
+  {
+    "query": "firmware_image_list",
+    "text": "Last update: 7 secs ago. Total: 1\n12345678FIMG0000000001 v8.0 GA-M P3 b0253 (upgrade)\n",
+    "expected": {
+      "ok": true,
+      "fortiguard_cache_age_seconds": 7,
+      "device_reported_records": 1,
+      "status": "ok",
+      "coverage": {
+        "complete": true,
+        "parsed_records": 1,
+        "unparsed_entries": 0,
+        "unparsed_lines_text": []
+      },
+      "complete": true,
+      "untrusted_device_output": "{\"version\": \"8.0.3\", \"build\": \"0253\", \"maturity\": \"M\", \"direction\": \"upgrade\", \"image_id\": \"12345678FIMG0000000001\"}\n"
+    }
+  },
+  {
+    "query": "extender_modem_status",
+    "parameters": {
+      "serial": "FXE11F00000001",
+      "modem": "1"
+    },
+    "text": "Modem 1:\nphysical_port: 1\nconnection_status: connected\nsignal_strength: -80 dBm\nrssi: -70\nusb_wan_mac:\n",
+    "expected": {
+      "ok": true,
+      "pagination_source": "fresh",
+      "firmware_support": {
+        "status": "tested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "5.4 (Fortinet CLI fixture, build unspecified)",
+          "FortiGate-80F 8.0.3 build0253"
+        ],
+        "message": null
+      },
+      "complete": true,
+      "fortiextender_modem": {
+        "modems": [
+          {
+            "physical_port": "1",
+            "connection_status": "connected",
+            "signal_strength": {
+              "value": -80,
+              "unit": "dBm"
+            },
+            "rssi": {
+              "value": -70,
+              "unit": null
+            },
+            "usb_wan_mac": null,
+            "index": 1
+          }
+        ],
+        "identifiers_redacted": false
+      },
+      "status": "ok"
+    }
+  },
+  {
+    "query": "ike_gateway_detail",
+    "text": "gateway: branch\n",
+    "expected": {
+      "ok": true,
+      "firmware_support": {
+        "status": "untested",
+        "platform": "FortiOS",
+        "device_version": "8.0.3 build0253",
+        "model": "FortiGate-80F",
+        "tested_versions": [
+          "FortiGate-60F 7.6.8 build3744"
+        ],
+        "message": null
+      },
+      "complete": true,
+      "untrusted_device_output": "gateway: branch\n"
+    }
+  },
+  {
+    "query": "interface_list",
+    "text": "unknown\n",
+    "samples": [
+      "before",
+      "speed",
+      "after"
+    ],
+    "expected": {
+      "ok": true,
+      "complete": true,
+      "untrusted_device_output": "unknown\n\n--- Interface telemetry ---\n7.000000\n---\nbefore\n---\nspeed\n---\nafter",
+      "interfaces": {
+        "state": "incomplete",
+        "total_interfaces": 0,
+        "link_up": 0,
+        "link_down": 0,
+        "unreadable_lines": 4,
+        "interfaces_without_state_line": 0,
+        "interfaces_without_traffic_sample": 0,
+        "sample_seconds": 7.0,
+        "interfaces": [],
+        "note": "RX/TX rates are averages over the counter sample interval. Link speed is reported where available."
+      }
+    }
+  }
+]

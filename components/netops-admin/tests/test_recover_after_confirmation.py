@@ -13,7 +13,8 @@ test_fortios_firewall_policies.py (measured FortiOS 7.6.8 policy readbacks); the
 raised at the named point of the live run, as in the recover tests of test_junos.py."""
 import pytest
 
-from netops_admin import exec_fortios, execute
+from netops_admin import execute
+from netops_admin.fortinet_execution import exec_fortios
 from test_fortios_firewall_policies import FIRST, MeasuredPolicies, approved, ask, runtime
 from test_junos import NAME, make_runtime, steps
 from test_junos_junos_system_services import LICENSE_ROWS, OTHER_WARNING, LicensedRoutingLab, _transit_import_apply, \

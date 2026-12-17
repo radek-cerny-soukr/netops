@@ -1,7 +1,9 @@
 # Transfer NetOps settings to a new instance
 
-**NetOps 1.0.22 is the bridge release.** It writes the schema 1 export that
-NetOps 1.0.23 imports. NetOps 1.0.23 accepts existing state only through this
+During the transition to a modular monolith, each release requires a **clean installation**. In-place upgrades and backward compatibility for MCP, the API, configuration and stored state are not guaranteed. To [transfer data](#prepare-and-stop-the-source), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
+
+**NetOps 1.0.23** writes the schema 1 export that
+NetOps 1.0.24 imports. NetOps 1.0.24 accepts existing state only through this
 transfer and refuses earlier state volumes. Keep your verified release files
 for both versions and use a target at least as new as the exporter.
 
@@ -12,7 +14,8 @@ The new instance issues a fresh server certificate under the same CA. Clients
 can keep their CA, endpoint and tokens. Helper generates a new pseudonym root.
 
 Security modes, exceptions, accepted firmware versions and the Admin approval
-mode stay on the source.
+mode stay on the source. After transferring to NetOps 1.0.24, generate a new
+preview for each pending FortiOS change and review it before approval.
 
 **Anyone with both the export and the source `netops-key/state.key` can read
 all the secrets in the export.** AES-256-GCM protects the file with a key
@@ -23,16 +26,17 @@ two files separate and use different transfer channels or media.
 ## Prepare and stop the source
 
 1. Back up the state volume and keep a separate backup of its key directory
-   if present. Export from NetOps 1.0.22 only.
+   if present. Export from NetOps 1.0.23 only.
 
    - **1.0.20 or earlier** — First configure a clean 1.0.22 instance from your
-     original inputs. There is no supported upgrade path.
+     original inputs, then [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade).
    - **1.0.21** — Start a restored copy with 1.0.22 using its release
-     instructions and export from that copy. Keep the original volume.
-   - **1.0.22** — Export from the stopped instance as described below.
+     instructions, then [transfer that copy to 1.0.23](../release/notes-1.0.23.md#upgrade). Keep the original volume.
+   - **1.0.22** — [Transfer to 1.0.23](../release/notes-1.0.23.md#upgrade) first.
+   - **1.0.23** — Once you reach this version, stop it and export as described below.
 
-2. The export commands below run on the 1.0.22 source and the import commands on
-   the 1.0.23 target. Start the source
+2. The export commands below run on the 1.0.23 source and the import commands on
+   the 1.0.24 target. Start the source
    with `docker compose up -d --wait` if needed. Back up `netops-key/` separately.
    Record the output of `docker compose exec netops netops mode show` and, if
    Admin is configured, `docker compose exec netops netops admin approval-mode`.
@@ -97,7 +101,7 @@ transfer. The new instance's `state.key` cannot open these backups.
 
 ## Import before the first start
 
-Prepare a new directory with the verified 1.0.23 `compose.yaml`, pinned image
+Prepare a new directory with the verified 1.0.24 `compose.yaml`, pinned image
 and private `.env` as in the [quickstart](quickstart-1.0.md). Match the source
 server name and external port. Import preserves both. Make any supported
 configuration changes separately after the transfer.

@@ -1,5 +1,6 @@
 import glob
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -257,6 +258,24 @@ sudo() { return 0; }
         # the report expects one result per tooling item
         report = workflow_jobs("ci.yml")["report"]
         self.assertIn("          TOOLING_ITEMS: %s\n" % " ".join(item for _, item in rows), report)
+
+    def test_ci_checks_source_boundaries_and_generated_files_once(self):
+        body = workflow_jobs("ci.yml")["tooling"]
+        self.assertIn("        if: ${{ matrix.item == 'root' }}\n"
+                      "        run: python -B release/check_source.py\n", body)
+        self.assertIn("        if: ${{ matrix.item == 'root' && (github.event_name != 'workflow_dispatch' || "
+                      "hashFiles('release/check_generated.py') != '') }}\n"
+                      "        run: |\n"
+                      "          python3 -B release/check_generated.py\n"
+                      "          git diff --exit-code HEAD --\n", body)
+        for script in ("check_source", "check_generated"):
+            self.assertEqual(body.count(f"-B release/{script}.py"), 1)
+
+    def test_both_platforms_build_the_test_stage_on_the_product(self):
+        for workflow, job in (("ci.yml", "unit"), ("candidate.yml", "unit-arm64")):
+            with self.subTest(workflow=workflow):
+                body = workflow_jobs(workflow)[job]
+                self.assertIn('docker build --target test --build-context "runtime=docker-image://$PRODUCT"', body)
 
     def test_ci_checks_admin_golden_metadata_once_in_root_tooling(self):
         jobs = workflow_jobs("ci.yml")
@@ -609,7 +628,7 @@ class ReleaseSigningWorkflow(unittest.TestCase):
             output = os.path.join(work, "output")
             env = dict(os.environ, GITHUB_REF=ref, GITHUB_SHA="0" * 40 if tamper_sha else sha, GITHUB_OUTPUT=output)
             run = subprocess.run(["bash", "-e", "-c", block], cwd=work, env=env, capture_output=True, text=True, timeout=30)
-            written = open(output, encoding="utf-8").read() if os.path.exists(output) else ""
+            written = Path(output).read_text(encoding="utf-8") if os.path.exists(output) else ""
             return run, written
 
     def test_tag_step_accepts_only_the_release_tag_of_the_built_version(self):

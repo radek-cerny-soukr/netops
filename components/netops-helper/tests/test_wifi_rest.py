@@ -11,6 +11,7 @@ import pytest
 
 from conftest import _target
 from netops_helper import engine, wifi_rest as r
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.auth import EgressPolicy, TargetAuth
 
 TOKEN = "synthetic-rest-token-canary-12345"
@@ -34,7 +35,7 @@ def auth(**changes):
 def audit(monkeypatch):
     events = []
     monkeypatch.setattr(engine, "record", lambda event, **fields: events.append((event, fields)))
-    r._rates.clear()
+    clear_rates()
     return events
 
 
@@ -191,7 +192,7 @@ def fake_get(monkeypatch, echo=False):
         if echo and path.endswith("client"):
             doc["results"][0]["ssid"] = TOKEN
         return doc
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
 
 
 def test_tools_filters_ap_join_and_audit_do_not_expose_token(monkeypatch, audit):
@@ -208,7 +209,7 @@ def test_tools_filters_ap_join_and_audit_do_not_expose_token(monkeypatch, audit)
 
 
 def test_no_token_returns_unsupported_without_contact(monkeypatch):
-    monkeypatch.setattr(r, "get", lambda *a, **k: pytest.fail("network used"))
+    patch_get(monkeypatch, lambda *a, **k: pytest.fail("network used"))
     target = dataclasses.replace(auth(), fortios_rest_token=None)
     for tool in (engine.wifi_clients, engine.wifi_aps_live, engine.wifi_rogue):
         answer = tool(target)
@@ -231,7 +232,7 @@ def test_triage_with_and_without_token_and_failed_rest(monkeypatch):
         if path.endswith("managed_ap"):
             doc["results"][0].update(serial=AP2, wtp_id=AP2)
         return doc
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
     live = engine.triage_wifi(auth(), CLIENT)
     assert live["chain"]["live_client"]["rssi_dbm"] == -40
     assert live["chain"]["access_point"]["serial"] == AP2
@@ -249,7 +250,7 @@ def test_triage_with_and_without_token_and_failed_rest(monkeypatch):
     assert live["verdict"] == "no_rf_fault_found"
     offline = engine.triage_wifi(dataclasses.replace(auth(), fortios_rest_token=None), CLIENT)
     assert any(item["step"] == "client_rssi" for item in offline["missing"])
-    monkeypatch.setattr(r, "get", lambda *a, **kw: (_ for _ in ()).throw(ValueError(TOKEN)))
+    patch_get(monkeypatch, lambda *a, **kw: (_ for _ in ()).throw(ValueError(TOKEN)))
     failed = engine.triage_wifi(auth(), CLIENT)
     assert TOKEN not in json.dumps(failed)
     assert any(item["reason"] == "rest_unavailable" for item in failed["missing"])
@@ -263,15 +264,15 @@ def test_inventory_enrollment_requires_api_token_trust_and_egress():
     section = _section()
     section.update(fortios_rest_credential="api-ro", fortios_rest_certificate_sha256=PIN)
     section["egress"]["tcp_ports"].append(443)
-    device = core._device(0, _device(section))
+    device = core.checked_device(0, _device(section))
     kinds = {"api-ro":"api-token", "device-a-account":"password", "device-a-community":"snmpv3-authpriv"}
     assert i.section(device, kinds).fortios_rest_credential == "api-ro"
     for patch in ({"fortios_rest_certificate_sha256":None}, {"fortios_rest_certificate_sha256":"bad"}):
         bad = dict(section, **patch)
-        device = core._device(0, _device(bad))
+        device = core.checked_device(0, _device(bad))
         with pytest.raises(i.InventoryError):
             i.section(device, kinds)
-    device = core._device(0, _device(section))
+    device = core.checked_device(0, _device(section))
     with pytest.raises(i.InventoryError, match="api-token"):
         i.section(device, dict(kinds, **{"api-ro":"password"}))
 
@@ -368,7 +369,7 @@ def test_failed_audit_prevents_rest_contact(monkeypatch, tmp_path):
     blocked.mkdir()
     recorder = Recorder(blocked, "helper")
     monkeypatch.setattr(engine, "record", recorder.record)
-    monkeypatch.setattr(r, "get", lambda *a, **k: pytest.fail("device contacted without audit"))
+    patch_get(monkeypatch, lambda *a, **k: pytest.fail("device contacted without audit"))
     from netops_helper.audit import AuditPreflightError
     with pytest.raises(AuditPreflightError):
         engine.wifi_clients(auth())
@@ -402,7 +403,7 @@ def test_bad_mac_rows_are_skipped_and_counted(monkeypatch):
     doc["results"] = [dict(good, mac=good["mac"].upper()), dict(good, mac="not-a-mac"), dict(good, mac=None)]
     rows, unparsed = r.parse_counted(r.MONITOR+"client", doc)
     assert [row["mac"] for row in rows] == [good["mac"]] and unparsed == 2
-    monkeypatch.setattr(r, "get", lambda target, path, **kw: doc if path.endswith("client") else fixture("monitor_wifi_managed_ap"))
+    patch_get(monkeypatch, lambda target, path, **kw: doc if path.endswith("client") else fixture("monitor_wifi_managed_ap"))
     answer = engine.wifi_clients(auth())
     assert answer["ok"] and answer["unparsed_rows"] == 2 and len(answer["records"]) == 1
 
@@ -411,7 +412,7 @@ def test_bad_mac_rows_are_skipped_and_counted(monkeypatch):
 def test_unexpected_failures_become_rest_unavailable(monkeypatch, error):
     def get(*a, **k):
         raise error
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
     for tool in (engine.wifi_clients, engine.wifi_aps_live, engine.wifi_rogue):
         assert tool(auth())["error_code"] == "transport_error"
 
@@ -441,7 +442,7 @@ def test_unenrolled_rest_tools_cost_one_slot():
     ("timeout", None), ("rate_limited", 429), ("egress_denied", None)])
 def test_structured_rest_subcodes(monkeypatch, code, status):
     def failed(*a, **k):
-        raise r.RestError(code, TOKEN, http_status=status)
+        raise PluginRestError(code, TOKEN, http_status=status)
     monkeypatch.setattr(engine, "fortios_wifi_get", failed)
     result = engine.wifi_clients(auth())
     assert result["error_code"] == code
@@ -516,7 +517,7 @@ def test_aps_live_summary_keeps_identity_state_and_radio_numbers(monkeypatch):
     # crossing a wall-clock second must not make this shape test flaky.
     monkeypatch.setattr(dt, "datetime", FixedDateTime)
     monkeypatch.setattr(engine, "_triage_now", lambda: moment.isoformat())
-    monkeypatch.setattr(r, "get", lambda target, path, **kw: fixture("monitor_wifi_" + path.rsplit("/", 1)[-1]))
+    patch_get(monkeypatch, lambda target, path, **kw: fixture("monitor_wifi_" + path.rsplit("/", 1)[-1]))
     full = engine.wifi_aps_live(auth())
     brief = engine.wifi_aps_live(auth(), summary=True)
     assert "view" not in full and brief["view"] == "summary" and brief["summary"] == full["summary"]
@@ -531,7 +532,7 @@ def test_aps_live_summary_keeps_identity_state_and_radio_numbers(monkeypatch):
 
 
 def test_rogue_counts_filters_and_limits(monkeypatch):
-    monkeypatch.setattr(r, "get", lambda target, path, **kw: fixture("monitor_wifi_" + path.rsplit("/", 1)[-1]))
+    patch_get(monkeypatch, lambda target, path, **kw: fixture("monitor_wifi_" + path.rsplit("/", 1)[-1]))
     result = engine.wifi_rogue(auth(), full=True, limit=1, min_signal=-85)
     for name in ("rogue", "interfering"):
         assert result["counts"][name]["total"] == 2
@@ -558,7 +559,7 @@ def test_rogue_counts_filters_and_limits(monkeypatch):
                                   {"min_signal": 1}, {"min_signal": -151}, {"min_signal": "-80"}])
 def test_bad_rogue_filters_rejected_before_network(monkeypatch, args):
     from netops_helper.proxy import Proxy, ToolArgumentsError
-    monkeypatch.setattr(r, "get", lambda *a, **k: pytest.fail("network used"))
+    patch_get(monkeypatch, lambda *a, **k: pytest.fail("network used"))
     with pytest.raises(ValueError):
         engine.wifi_rogue(auth(), **args)
     with pytest.raises(ToolArgumentsError) as failure:
@@ -579,14 +580,14 @@ def test_phy_mode_band_uses_an_anchored_table(mode, band):
 
 
 @pytest.mark.parametrize("error,detail", [
-    (r.RestError("tls_pin_mismatch", TOKEN), "REST read failed: tls_pin_mismatch"),
-    (r.RestError("http_status", TOKEN, http_status=403), "REST read failed: http_status (HTTP 403)"),
-    (r.RestError("timeout", TOKEN), "REST read failed: timeout"),
-    (r.RestError("authentication_failed", TOKEN, http_status=401), "REST read failed: authentication_failed (HTTP 401)"),
-    (r.RestError("authorization_failed", TOKEN, http_status=403), "REST read failed: authorization_failed (HTTP 403)"),
-    (r.RestError("invalid_json", TOKEN), "REST read failed: invalid_json"),
-    (r.RestError("invalid_response", TOKEN), "REST read failed: invalid_response"),
-    (r.RestError("configuration", TOKEN), "REST read failed: configuration"),
+    (PluginRestError("tls_pin_mismatch", TOKEN), "REST read failed: tls_pin_mismatch"),
+    (PluginRestError("http_status", TOKEN, http_status=403), "REST read failed: http_status (HTTP 403)"),
+    (PluginRestError("timeout", TOKEN), "REST read failed: timeout"),
+    (PluginRestError("authentication_failed", TOKEN, http_status=401), "REST read failed: authentication_failed (HTTP 401)"),
+    (PluginRestError("authorization_failed", TOKEN, http_status=403), "REST read failed: authorization_failed (HTTP 403)"),
+    (PluginRestError("invalid_json", TOKEN), "REST read failed: invalid_json"),
+    (PluginRestError("invalid_response", TOKEN), "REST read failed: invalid_response"),
+    (PluginRestError("configuration", TOKEN), "REST read failed: configuration"),
     (ValueError(TOKEN), "REST read failed: transport_error"),
 ])
 def test_wifi_triage_names_the_rest_failure_cause(monkeypatch, error, detail):
@@ -594,14 +595,14 @@ def test_wifi_triage_names_the_rest_failure_cause(monkeypatch, error, detail):
     texts = outputs()
     monkeypatch.setattr(engine, "triage_wifi_read", lambda target, platform, query, parameters=None: {
         "ok": True, "text": texts[query], "content_sha256": hashlib.sha256(texts[query].encode()).hexdigest()})
-    monkeypatch.setattr(r, "get", lambda *a, **kw: (_ for _ in ()).throw(error))
+    patch_get(monkeypatch, lambda *a, **kw: (_ for _ in ()).throw(error))
     from test_triage_wifi import CLIENT
     result = engine.triage_wifi(auth(), CLIENT)
     items = [m for m in result["missing"] if m["step"] == "client_rssi"]
     assert len(items) == 3 and {m["sample"] for m in items} == {1, 2, 3}
     expected = {"step": "client_rssi", "reason": "rest_unavailable", "detail": detail,
-                "error_code": error.code if isinstance(error, r.RestError) else "transport_error"}
-    if isinstance(error, r.RestError) and error.http_status is not None:
+                "error_code": error.code if isinstance(error, PluginRestError) else "transport_error"}
+    if isinstance(error, PluginRestError) and error.http_status is not None:
         expected["http_status"] = error.http_status
     assert all(item == {**expected, "sample": number} for number, item in enumerate(items, 1))
     history_error, = [m for m in result['missing'] if m['step'] == 'wifi_events_rest']
@@ -621,7 +622,7 @@ def test_dns_deadline_kills_and_reaps_stalled_resolver(monkeypatch, public):
         processes.append(process)
         return process
     monkeypatch.setattr(r.subprocess, "Popen", popen)
-    monkeypatch.setattr(r, "TIMEOUT", 0.08)
+    patch_transport(monkeypatch, "TIMEOUT", 0.08)
     monkeypatch.setattr(engine, "_resolve_target_ipv4", lambda *a: pytest.fail("unbounded engine DNS"))
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("network after timeout"))
     target = auth(host="resolver.example.invalid", egress=EgressPolicy(
@@ -641,11 +642,11 @@ def test_dns_deadline_kills_and_reaps_stalled_resolver(monkeypatch, public):
 
 def test_dns_time_is_subtracted_from_connect_budget(transport, monkeypatch):
     import time
-    monkeypatch.setattr(r, "TIMEOUT", 1)
+    patch_transport(monkeypatch, "TIMEOUT", 1)
     def resolve(auth, remaining):
         time.sleep(0.06)
         return ("127.0.0.1",)
-    monkeypatch.setattr(r, "_resolve_addresses", resolve)
+    patch_transport(monkeypatch, "_resolve_addresses", resolve)
     timeouts = []
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: timeouts.append(k["timeout"]) or MagicMock())
     r.get(auth(), r.MONITOR + "client")
@@ -755,7 +756,7 @@ def test_invalid_json_is_distinct_from_network_errors(transport, body):
 
 
 def test_invalid_envelope_has_its_own_tool_error_code(monkeypatch):
-    monkeypatch.setattr(r, "get", lambda *a: {"status": "success", "http_method": "GET", "vdom": "other"})
+    patch_get(monkeypatch, lambda *a: {"status": "success", "http_method": "GET", "vdom": "other"})
     assert engine.wifi_clients(auth())["error_code"] == "unparsed_envelope"
 
 
@@ -771,7 +772,7 @@ def test_large_rest_lists_are_paged_after_parsing(monkeypatch, tool, endpoint, f
                 for n, row in enumerate(doc["results"]):
                     row["mac"] = "00:00:5e:00:%02x:%02x" % (n // 256, n % 256)
         return doc
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
     result = tool(auth(), **({"full": True} if endpoint == "rogue_ap" else {}))
     assert result["ok"] and result["has_more"] and result["next"]["offset"] > 0
     assert 0 < len(result[field]) <= 100 and len(json.dumps(result).encode()) <= 16000
@@ -786,7 +787,7 @@ def test_client_filter_runs_before_the_page_limit(monkeypatch):
             first = doc["results"][0]
             doc["results"] = [dict(first, ssid="other")] * 1000 + [dict(first, ssid="wanted")]
         return doc
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
     result = engine.wifi_clients(auth(), ssid="wanted", limit=1)
     assert result["ok"] and result["records"][0]["ssid"] == "wanted" and result["next"] is None
 
@@ -821,11 +822,11 @@ def test_transport_and_configuration_have_precise_tool_codes(transport, kind, co
 def test_failed_second_rogue_read_also_bounds_partial_first_list(monkeypatch):
     def get(target, path, **kw):
         if path.endswith('interfering_ap'):
-            raise r.RestError('timeout', 'synthetic timeout')
+            raise PluginRestError('timeout', 'synthetic timeout')
         document = fixture('monitor_wifi_rogue_ap')
         document['results'] *= 1000
         return document
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     result = engine.wifi_rogue(auth())
     assert result['ok'] is False and result['error_code'] == 'timeout'
     assert result['has_more'] and result['next']['offset'] > 0
@@ -838,9 +839,9 @@ def test_failed_second_rogue_read_also_bounds_partial_first_list(monkeypatch):
 def test_client_read_discards_partial_records_before_paging(monkeypatch, selector):
     def get(target, path):
         if path == r.MONITOR + 'managed_ap':
-            raise r.RestError('http_server_error', TOKEN, http_status=503)
+            raise PluginRestError('http_server_error', TOKEN, http_status=503)
         return fixture('monitor_wifi_client')
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     result = engine.wifi_clients(auth(), **selector)
     assert result['ok'] is False and result['error_code'] == 'http_server_error'
     assert result['records'] == [] and result['filters'] == selector
@@ -921,7 +922,7 @@ def test_rest_port_reaches_dns_egress_socket_and_https(transport, monkeypatch, p
 @pytest.mark.parametrize("port", [443, 8443])
 def test_rest_port_outside_egress_is_refused_before_dns_or_socket(monkeypatch, port):
     target = auth(fortios_rest_port=port, egress=EgressPolicy(addresses=("127.0.0.1",), tcp_ports=(22,)))
-    monkeypatch.setattr(r, "_resolve_addresses", lambda *a: pytest.fail("DNS used"))
+    patch_transport(monkeypatch, "_resolve_addresses", lambda *a: pytest.fail("DNS used"))
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("socket used"))
     with pytest.raises(ValueError, match="egress"):
         r.get(target, r.MONITOR + "client")
@@ -943,7 +944,7 @@ def test_inventory_rest_port_validation(port, ports, ranges, accepted):
     section["egress"].update(tcp_ports=ports, tcp_port_ranges=ranges)
     if port is not None:
         section["fortios_rest_port"] = port
-    device = core._device(0, _device(section))
+    device = core.checked_device(0, _device(section))
     kinds = {"api-ro": "api-token", "device-a-account": "password", "device-a-community": "snmpv3-authpriv"}
     if accepted:
         assert i.section(device, kinds).fortios_rest_port == (443 if port is None else port)
@@ -966,13 +967,13 @@ def test_inventory_rejects_explicit_null_rest_port():
     section = _section()
     section["fortios_rest_port"] = None
     with pytest.raises(i.InventoryError):
-        i.section(core._device(0, _device(section)))
+        i.section(core.checked_device(0, _device(section)))
 
 
 @pytest.mark.parametrize("args", [{"mac": "00:00:5E:00:53:01"}, {"ap": "unsafe\nname"}])
 def test_bad_rogue_selectors_rejected_before_network(monkeypatch, args):
     from netops_helper.proxy import Proxy, ToolArgumentsError
-    monkeypatch.setattr(r, "get", lambda *a, **kw: pytest.fail("network used"))
+    patch_get(monkeypatch, lambda *a, **kw: pytest.fail("network used"))
     with pytest.raises(ValueError):
         engine.wifi_rogue(auth(), **args)
     with pytest.raises(ToolArgumentsError) as failure:
@@ -1025,3 +1026,27 @@ def test_exhausted_shared_deadline_times_out_before_connect(monkeypatch):
     with pytest.raises(r.RestError) as error:
         r.get(auth(), r.MONITOR + 'client', addresses=('127.0.0.1',), budget_seconds=0)
     assert error.value.code == 'timeout'
+
+
+def test_wifi_clients_translates_plugin_refusal_only(monkeypatch):
+    from support.wifi_plugin import plugin
+
+    def refuse(services, path, **options):
+        raise plugin.RestError("authorization_failed", "HTTP 403", http_status=403)
+
+    monkeypatch.setattr(r, "get", lambda *a, **k: pytest.fail("unexpected Helper GET"))
+    monkeypatch.setattr(plugin, "get", refuse)
+    result = engine.wifi_clients(auth())
+    assert result["error_code"] == "authorization_failed" and result["http_status"] == 403
+    assert result["failed_step"] == r.MONITOR + "client"
+
+
+def test_helper_transport_refusal_is_local(monkeypatch, transport):
+    from support.wifi_plugin import plugin
+
+    monkeypatch.setattr(plugin, "get", lambda *a, **k: pytest.fail("unexpected plugin GET"))
+    transport[2].status = 403
+    with pytest.raises(r.RestError) as caught:
+        r.get(auth(), r.MONITOR + "client", addresses=("127.0.0.1",))
+    assert type(caught.value) is not plugin.RestError
+    assert caught.value.code == "authorization_failed" and caught.value.http_status == 403

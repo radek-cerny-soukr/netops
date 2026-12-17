@@ -1,15 +1,21 @@
 FROM python:3.15.3-alpine3.24@sha256:6947c3eacf26112c4cfe9197abade4e09c985bf27213f8be46a86e0c7a51a71e AS base
 LABEL org.opencontainers.image.title="netops" \
-      org.opencontainers.image.version="1.0.23" \
+      org.opencontainers.image.version="1.0.24" \
       org.opencontainers.image.licenses="MIT"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     NETOPS_ASKPASS_PROGRAM=/usr/local/bin/netops-askpass
 RUN --mount=type=secret,id=extra_ca,required=false --mount=type=tmpfs,target=/run/netops-ca \
     if [ -s /run/secrets/extra_ca ]; then cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /run/netops-ca/ca.pem && export PIP_CERT=/run/netops-ca/ca.pem SSL_CERT_FILE=/run/netops-ca/ca.pem; fi \
+    && case "$(apk --print-arch)" in \
+        x86_64) busybox_version=1.37.0-r35; sqlite_version=3.54.1-r1 ;; \
+        aarch64) busybox_version=1.37.0-r32; sqlite_version=3.54.1-r0 ;; \
+        *) echo "No BusyBox/SQLite pin for this architecture" >&2; exit 1 ;; \
+    esac \
     && apk add --no-cache --no-logfile \
         apk-tools=3.0.12-r0 libapk=3.0.12-r0 \
-        busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 \
+        "busybox=$busybox_version" "busybox-binsh=$busybox_version" "ssl_client=$busybox_version" \
+        "sqlite-libs=$sqlite_version" \
         libedit=20260508.3.1-r1 libffi=3.8.3-r0 \
         openssh-client-common=10.3_p1-r2 openssh-client-default=10.3_p1-r2 openssh-keygen=10.3_p1-r2
 RUN addgroup -g 51000 -S netops-gateway \
@@ -61,7 +67,7 @@ COPY --from=builder /dist /dist
 # rich and pygments stay (fastmcp logs exceptions as rich tracebacks). Kept from the Alpine base: busybox
 # (/bin/sh), ca-certificates, tzdata, openssh-client, and apk-tools and
 # ensurepip: release/engine-regression.Dockerfile builds its tester FROM this exact image (apk add openssh-server, venv).
-RUN umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.23-py3-none-any.whl \
+RUN umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.24-py3-none-any.whl \
     && test -x /usr/bin/ssh \
     && python -m pip check \
     && askpass="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib") + "/netops_core/askpass.py")')" \
@@ -83,6 +89,8 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 CMD ["/u
 # CI builds it on top of the tested production image (--build-context runtime=docker-image://<image>).
 FROM runtime AS test
 COPY tests/v1 /opt/netops/tests
+# Both native CI and the candidate build this stage on the exact image under test.
+RUN --network=none --mount=type=bind,target=/repo python -B /repo/release/check_installed.py
 RUN find /opt/netops -type d -exec chmod 0755 {} + \
     && find /opt/netops -type f -exec chmod 0644 {} +
 

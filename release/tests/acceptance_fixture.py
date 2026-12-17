@@ -10,6 +10,7 @@ changed reports, as the collector does before signing.
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import tempfile
 
@@ -43,16 +44,16 @@ RUN = "1234567890abcdef" * 2
 TARGETS = "4" * 64
 
 
-def transfer(commit, index):
+def transfer(commit, index, *, source=(FROM_VERSION, FROM_COMMIT, FROM_IMAGE), version="1.0.23"):
     def record(kind, name):
         log = f"{kind} {name} {RUN} {TARGETS}\ncompleted"
         return dict(check=name, status="PASS", rc=0, log=log, log_sha256=sha256(log.encode()))
     checks = [record("step", name) for name in STEPS]
     protocols = [record("protocol", name) for name in PROTOCOLS]
-    fields = [FROM_VERSION, FROM_COMMIT, FROM_IMAGE, "1.0.23", commit, index, RUN, TARGETS]
+    fields = [*source, version, commit, index, RUN, TARGETS]
     digest = sha256("\n".join(fields + [c["log_sha256"] for c in checks + protocols]).encode())
-    return dict(schema="netops-acceptance-transfer/1", version="1.0.23", from_version=FROM_VERSION, from_commit=FROM_COMMIT,
-                from_image=FROM_IMAGE, run_id=RUN, targets_sha256=TARGETS, protocol_sha256=digest, rehearsal=False,
+    return dict(schema="netops-acceptance-transfer/1", version=version, from_version=source[0], from_commit=source[1],
+                from_image=source[2], run_id=RUN, targets_sha256=TARGETS, protocol_sha256=digest, rehearsal=False,
                 overall="PASS", checks=checks, protocols=protocols)
 
 
@@ -298,3 +299,159 @@ class AcceptanceDir:
             self.sign(row, manifest_only=True)
         self.resum()
         return self
+
+
+# Known release and one simulated successor. Gate code is identical in each tree.
+SCOPED_VERSION = "1.0.24"
+NEXT_VERSION = "1.0.25"
+SCOPED_SOURCE = ("1.0.23", "486e505bd2154ee15f73da0628362705b5ebad63",
+                 "ghcr.io/radek-cerny-soukr/netops@sha256:b280759d579232ccdc2f3c2b112b284e0ed303e0b32a41f80b2e54f96b8c79d9")
+NEXT_SOURCE = (SCOPED_VERSION, "d" * 40, "ghcr.io/radek-cerny-soukr/netops@sha256:" + "5" * 64)
+
+
+def transfer_tree(root, version):
+    """Stage trusted inputs separately from the candidate assets, as in the release workflow."""
+    root = Path(root)
+    release = root / "release"
+    fixtures = release / "tests/fixtures"
+    fixtures.mkdir(parents=True)
+    (root / "src/netops").mkdir(parents=True)
+    (root / "src/netops/__init__.py").write_text(f'__version__ = "{version}"\n')
+    for name in ("release/report_gate.py", "release/vendor-schema.json", "scripts/check_release.py"):
+        (root / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(Path(RELEASE).parent / name, root / name)
+    table = json.loads(Path(RELEASE, "client-check-sets.json").read_text())
+    order = json.loads(Path(HERE, "fixtures/transfer-order.json").read_text())
+    for item in order:
+        if "manifest_sha256" in item:
+            v = item["version"]
+            name = f"release-{v}/netops-{v}-manifest.json"
+            (fixtures / name).parent.mkdir()
+            shutil.copyfile(Path(HERE, "fixtures", name), fixtures / name)
+    if version == NEXT_VERSION:
+        for entry in table["sets"].values():
+            if version not in entry["versions"]:
+                entry["versions"].append(version)
+        v, commit, image = NEXT_SOURCE
+        previous = json.loads((fixtures / "release-1.0.23/netops-1.0.23-manifest.json").read_text())
+        previous["version"] = v
+        previous["source"]["commit"] = commit
+        previous["image"]["index_digest"] = image.split("@")[1]
+        previous["image"]["platforms"]["amd64"]["digest"] = "sha256:" + "6" * 64
+        path = fixtures / f"release-{v}/netops-{v}-manifest.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(previous))
+        order = order[:[item["version"] for item in order].index(v)]
+        order.extend([dict(version=v, manifest_sha256=sha256(path.read_bytes())), dict(version=version)])
+    (fixtures / "transfer-order.json").write_text(json.dumps(order))
+    (release / "client-check-sets.json").write_text(json.dumps(table))
+    return release
+
+
+SHORT_CHECKS = [
+    "client-version", "server-listen", "tls-instance-ca", "container-pre-client", "image-inspect",
+    "client-positive-exit", "client-bad-token-exit", "audit-append-only", "audit-request-response-correlation",
+    "call-01-helper-status-arguments", "call-01-helper-status-result", "call-01-helper-status-audit-pair",
+    "client-bad-token-rejected", "audit-negatives-no-request", "secret-scan-private", "secret-scan",
+    "secret-scan-report", "client-overall", "session-receipts-secret-gate", "session-image-revision",
+    "session-client-secret-gate", "session-overall",
+]
+EXTENDED = ["clients-full", "probe", "task-review", "collection-rehearsal", "text-review", "live-scenario"]
+
+
+def scoped_sample(commit, index, platforms, steps, version=SCOPED_VERSION):
+    """Derived from the published client reports and the installation, transfer and probe fixtures."""
+    scope = dict(mode="extended" if steps else "standard", candidate_commit=commit, steps=list(steps))
+    source = NEXT_SOURCE if version == NEXT_VERSION else SCOPED_SOURCE
+    receipt = transfer(commit, index, source=source, version=version)
+    reports = {"transfer-amd64": receipt}
+    for row in ("codex-cli-e2e", "claude-code-e2e"):
+        with open(os.path.join(FIXTURE, f"acceptance-{row}.json"), encoding="utf-8") as stream:
+            client = json.loads(stream.read().replace(INDEX, index))
+        client["date"] = "2026-12-15"
+        if "clients-full" not in steps:
+            client["checks"] = [c for c in client["checks"] if c["check"] in SHORT_CHECKS]
+            client["check_set"] = dict(name="netops-client-short/1", count=len(SHORT_CHECKS),
+                                       sha256=sha256("\n".join(SHORT_CHECKS).encode()))
+        reports[row] = client
+    for os_name, arch in (("Debian", "amd64"), ("Fedora", "amd64"), ("Debian", "arm64")):
+        row = f"blind-install-{os_name.lower()}-{arch}"
+        if row == "blind-install-debian-amd64" or row in steps:
+            reports[row] = blind_install(os_name, arch, version=version, healthz__body__version=version,
+                                         digest_check__expected=platforms[arch], digest_check__running=platforms[arch])
+    if "probe" in steps:
+        for arch in platforms:
+            reports["probe-" + arch] = probe(arch, platform_digest=platforms[arch])
+    for step in steps:
+        if step not in ("clients-full", "probe") and step not in reports:
+            reports[step] = dict(protocol_sha256="7" * 64, checks=[dict(check=step, status="PASS")])
+    for report in reports.values():
+        report.update(candidate_commit=commit, candidate_image=index)
+    manifest = {"scope": scope, "transfer_protocol_sha256": receipt["protocol_sha256"],
+                "transfer_run_id": RUN, "transfer_targets_sha256": TARGETS}
+    return manifest, reports
+
+
+def scope_cases(commit, index, platforms):
+    """The same collected sets go through the public asset gate and CheckOnly."""
+    yield NEXT_VERSION, *scoped_sample(commit, index, platforms, [], NEXT_VERSION), 0
+    # A consistent transcript and collector pin cannot authorize a different origin.
+    for position, field, value in ((0, "from_version", FROM_VERSION), (1, "from_commit", "f" * 40),
+                                   (2, "from_image", FROM_IMAGE)):
+        source = list(SCOPED_SOURCE)
+        source[position] = value
+        manifest, reports = scoped_sample(commit, index, platforms, [])
+        receipt = transfer(commit, index, source=source, version=SCOPED_VERSION)
+        reports["transfer-amd64"].update(receipt)
+        manifest["transfer_protocol_sha256"] = receipt["protocol_sha256"]
+        yield "foreign " + field, manifest, reports, 1
+    for field, value in (("version", NEXT_VERSION), ("candidate_commit", "f" * 40),
+                         ("candidate_image", FROM_IMAGE.split("@")[1]), ("rehearsal", True)):
+        manifest, reports = scoped_sample(commit, index, platforms, [])
+        reports["transfer-amd64"][field] = value
+        yield "foreign " + field, manifest, reports, 1
+    for steps in ([], EXTENDED, ["blind-install-fedora-amd64", "blind-install-debian-arm64"]):
+        yield str(steps), *scoped_sample(commit, index, platforms, steps), 0
+    for case in ("foreign SHA", "missing scope", "wrong mode", "duplicate", "unknown", "missing probe",
+                 "undeclared probe", "extra row", "missing transfer", "upgrade", "wrong digest", "wrong index",
+                 "short for full", "undeclared full", "missing receipt", "wrong checks", "wrong installation digest"):
+        manifest, reports = scoped_sample(commit, index, platforms, EXTENDED)
+        scope = manifest["scope"]
+        if case == "foreign SHA":
+            scope["candidate_commit"] = "b" * 40
+        elif case == "missing scope":
+            del manifest["scope"]
+        elif case == "wrong mode":
+            scope["mode"] = "standard"
+        elif case == "duplicate":
+            scope["steps"].append("probe")
+        elif case == "unknown":
+            scope["steps"].append("unrecognized")
+        elif case == "missing probe":
+            del reports["probe-arm64"]
+        elif case == "undeclared probe":
+            scope["steps"].remove("probe")
+        elif case == "extra row":
+            reports["extra"] = reports["task-review"]
+        elif case == "missing transfer":
+            del reports["transfer-amd64"]
+        elif case == "upgrade":
+            reports["blind-upgrade-amd64"] = reports["transfer-amd64"]
+        elif case == "wrong digest":
+            reports["probe-arm64"]["platform_digest"] = platforms["amd64"]
+        elif case == "wrong index":
+            reports["probe-arm64"]["candidate_image"] = platforms["arm64"]
+        elif case == "short for full":
+            short = scoped_sample(commit, index, platforms, [])[1]
+            for row in ("codex-cli-e2e", "claude-code-e2e"):
+                reports[row] = short[row]
+        elif case == "undeclared full":
+            scope["steps"].remove("clients-full")
+        elif case == "missing receipt":
+            del reports["collection-rehearsal"]
+        elif case == "wrong checks":
+            reports["codex-cli-e2e"]["checks"].pop()
+        elif case == "wrong installation digest":
+            reports["blind-install-debian-amd64"]["digest_check"].update(
+                expected=platforms["arm64"], running=platforms["arm64"])
+        yield case, manifest, reports, 1

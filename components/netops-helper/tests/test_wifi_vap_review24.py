@@ -4,6 +4,7 @@ import copy
 import pytest
 
 from netops_helper import engine, wifi_rest as rest
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_review24 import call  # shared real worker/proxy harness
 from test_wifi_rest import fixture
 from test_triage_wifi import outputs, CLIENT, AP2
@@ -46,7 +47,7 @@ def test_migrated_ssid_cannot_select_first_disabled_vap(call, monkeypatch, summa
             for ap in doc['results']:
                 ap['ssid'] = [{'radio': 2, 'list': ['ssid-17']}] if source == 'rest-radio-ssid' else []
         return doc
-    monkeypatch.setattr(rest, 'get', get)
+    patch_get(monkeypatch, get)
     out = call('wifi_triage', {'mac': CLIENT, 'summary': summary}, rest_enabled=source != 'ssh-id')
     assert any(f['id'] == 'F-WIFI-VAP-DOWN' for f in out['findings']) == (source == 'rest-id-down')
     if source in ('rest-ssid', 'rest-ssid-reversed'):

@@ -9,7 +9,7 @@ from netops_core.session import Session, SessionError
 from . import l1_ruckus, platforms
 from .collect import (
     CHANNEL_SSH, EMPTY_SHA256, OUTCOME_FAILED, OUTCOME_OK, PLATFORM_RUCKUS,
-    CollectError, Snapshot, _finished, _moment, _ssh_failure as _core_ssh_failure, _ssh_source,
+    CollectError, Snapshot, finished as _finished, moment as _moment, ssh_failure as _core_ssh_failure, ssh_source as _ssh_source,
 )
 
 LOGIN = rb"(?:\A|\n)[ \t]*Please login:"

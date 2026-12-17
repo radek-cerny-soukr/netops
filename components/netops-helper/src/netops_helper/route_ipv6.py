@@ -15,6 +15,7 @@ import re
 
 from netops_core import prompt as core_prompt
 
+
 # (profile, table, query) whose blank capture is not the recognized no-route answer.
 QUERIES = frozenset({('fortinet', 'route', 'ipv6_route_lookup'),
                      ('extreme_exos', 'route', 'ipv6_route_table'),
@@ -22,55 +23,21 @@ QUERIES = frozenset({('fortinet', 'route', 'ipv6_route_lookup'),
     ('arista_eos', 'route', query) for query in
     ('ipv6_route_table', 'ipv6_route_table_vrf', 'ipv6_route_lookup', 'ipv6_route_lookup_vrf')
 })
-NO_ROUTE = '% Network not in table'
-_VRF = re.compile(r'Routing table for VRF=0')
-_ENTRY = re.compile(r'Routing entry for ([0-9A-Fa-f:]+/[0-9]{1,3})')
-_KNOWN = re.compile(r'Known via "connected", distance [0-9]+, metric [0-9]+, best')
-_UPDATE = re.compile(r'Last update [0-9A-Za-z:]+ ago')
-_CONNECTED = re.compile(r'\* directly connected, ([A-Za-z0-9_][A-Za-z0-9_.-]{0,14})')
 
 
-def _prefix(value):
-    # Strict IPv6 network in its canonical form; IPv4 and IPv4-mapped/mixed notation are refused.
-    if '.' in value:
-        raise ValueError('not an IPv6 prefix')
-    network = ipaddress.IPv6Network(value, strict=True)
-    if str(network) != value.lower():
-        raise ValueError('not a canonical IPv6 prefix')
-    return str(network)
+def _plugin(name, **request):
+    from . import plugin_host
+    return plugin_host.plugin_call('fortios_routes.' + name, 'fortinet', request)
 
 
 def blank(text):
     """True when nothing but the known CLI prompt framing and blank lines remains: no answer at all."""
-    return not core_prompt.cleaned(text, 'fortinet').strip()
+    return _plugin('blank', text=text)
 
 
 def routes(table, text):
-    """(rows, unparsed) of one lookup; unparsed holds every non-blank line when the shape is not recognized."""
-    from . import tables
-
-    numbered = [(number, raw) for number, raw in
-                enumerate(core_prompt.cleaned(text, 'fortinet').splitlines(), 1) if raw.strip()]
-    unknown = [{'line': number, 'text': raw} for number, raw in numbered]
-    body = [raw.strip() for _, raw in numbered]
-    if body == [NO_ROUTE]:
-        return [], []
-    if body[:1] and _VRF.fullmatch(body[0]):
-        body = body[1:]
-    if len(body) < 3 or not _ENTRY.fullmatch(body[0]) or not _KNOWN.fullmatch(body[1]):
-        return [], unknown
-    rest = body[2:]
-    if rest and _UPDATE.fullmatch(rest[0]):
-        rest = rest[1:]
-    hop = _CONNECTED.fullmatch(rest[0]) if len(rest) == 1 else None
-    if hop is None:
-        return [], unknown
-    try:
-        prefix = _prefix(_ENTRY.fullmatch(body[0])[1])
-    except ValueError:
-        return [], unknown
-    # VRF 0 is "default", as in the IPv4 route records; a connected route has no gateway.
-    return [tables.record(table, prefix=prefix, next_hop=None, interface=hop[1], protocol='connected', vrf='default')], []
+    """(rows, unparsed) of one FortiOS lookup (the rule is `fortios_routes.routes` of the plugin)."""
+    return _plugin('routes', table=table, text=text)
 
 
 def exos_routes(table, text):
@@ -245,59 +212,7 @@ def eos_routes(table, text):
     return rows, unknown
 
 
-# firewall routing (1.0.12, FG-21): the whole FortiOS IPv6 table, `get router info6 routing-table`. Measured on FortiGate-60F
-# 7.6.8 build3744 (only the connected loopback) and FortiGate-80F 8.0.2 build0251 (a static default route via a
-# link-local gateway and connected prefixes): `<code>[*] <prefix> [<distance>/<metric>] via <address>, <interface>,
-# <uptime>[, [<weight>/<priority>]]`; `via ::` is a directly connected route.
-FORTIOS_CODES = {'K': 'kernel', 'C': 'connected', 'S': 'static', 'R': 'rip', 'O': 'ospf', 'B': 'bgp', 'i': 'isis',
-                 'V': 'bgp', 'L': 'leaked', 'D': 'leaked'}
-_FORTIOS_LEGEND_ITEM = re.compile(r'(?:[A-Za-z][A-Za-z0-9]*|\*|>) - [A-Za-z][A-Za-z0-9 /-]*')
-_FORTIOS_HEADINGS = re.compile(r'IPv6 Routing Table|Timers: Uptime')
-_FORTIOS_ROW = re.compile(
-    r'(?:(?P<code>[KCSROBiVLD])\*?(?: (?:IA|N1|N2|E1|E2|L1|L2|ia))?\s+(?P<prefix>[0-9A-Fa-f:]+/\d{1,3})\s+)?'
-    r'(?:\[\d+/\d+\] )?via (?P<via>[0-9A-Fa-f:]+)'
-    r'(?:, (?P<interface>[A-Za-z0-9_][A-Za-z0-9_.-]{0,15})'
-    r'| +\(recursive via (?P<resolved>[0-9A-Fa-f:]+), (?P<egress>[A-Za-z0-9_][A-Za-z0-9_.-]{0,15})\)), [^,\s]+'
-    r'(?:, \[\d+/\d+\])?')
-
-
+# firewall routing (1.0.12, FG-21): the whole FortiOS IPv6 table, `get router info6 routing-table`.
 def fortios_table(table, text):
-    """(rows, unparsed) of the whole FortiOS IPv6 routing table; an unknown line is kept as unparsed."""
-    from . import tables
-
-    rows, unknown, vrf, prefix, protocol = [], [], 'default', None, None
-    for number, raw in enumerate(core_prompt.cleaned(text, 'fortinet').splitlines(), 1):
-        value = raw.strip()
-        heading = re.fullmatch(r'Routing table for VRF=(\S+)', value)
-        if heading:
-            name = heading[1].split('(')[0]
-            vrf = 'default' if name in ('0', 'default') else name
-            prefix = None
-            continue
-        items = [item.strip() for item in value.removeprefix('Codes: ').split(',') if item.strip()]
-        # The IPv6 legend lines end with "," (measured), so an empty last item is no legend item.
-        if not value or _FORTIOS_HEADINGS.fullmatch(value) or items and all(
-                _FORTIOS_LEGEND_ITEM.fullmatch(item) for item in items):
-            continue
-        row = _FORTIOS_ROW.fullmatch(value)
-        continuation = row is not None and row['prefix'] is None and raw[:1].isspace() and prefix is not None
-        if row is None or (row['prefix'] is None and not continuation):
-            prefix = None
-            unknown.append({'line': number, 'text': raw})
-            continue
-        try:
-            if row['prefix'] is not None:
-                if '.' in row['prefix']:
-                    raise ValueError('not an IPv6 prefix')
-                prefix, protocol = str(ipaddress.IPv6Network(row['prefix'], strict=True)), FORTIOS_CODES[row['code']]
-            gateway = ipaddress.IPv6Address(row['via'])
-            if row['resolved']:
-                ipaddress.IPv6Address(row['resolved'])
-        except ValueError:
-            prefix = None
-            unknown.append({'line': number, 'text': raw})
-            continue
-        connected = gateway == ipaddress.IPv6Address('::')
-        rows.append(tables.record(table, prefix=prefix, next_hop=None if connected else str(gateway),
-                                  interface=row['interface'] or row['egress'], protocol=protocol, vrf=vrf))
-    return rows, unknown
+    """(rows, unparsed) of the whole FortiOS IPv6 routing table (the rule is `fortios_routes.fortios_table` of the plugin)."""
+    return _plugin('fortios_table', table=table, text=text)

@@ -15,7 +15,7 @@ import pytest
 from conftest import _target
 import netops_helper.audit as audit
 import netops_helper.engine as engine
-from netops_helper import proxy as proxy_module
+from netops_helper import plugin_host, proxy as proxy_module
 from netops_helper import triage_routing as t
 
 ADDRESS = "198.51.100.20"
@@ -621,7 +621,9 @@ def test_multiple_routes_require_exactly_one_best_in_whole_chain(best_count):
 @pytest.mark.parametrize("name,interface", [
     ("LTE-1/MOD-1-LTE", "LTE-1"), ("port1", "port1"), ("port1/a/b", "port1"), (None, None)])
 def test_member_interface_follows_the_naming_rule(name, interface):
-    assert t._member_interface({"member": name}) == interface
+    # the rule is the plugin's: the role no longer holds a copy
+    member_interface = plugin_host.capability("triage_routing.member_interface", "fortios")
+    assert member_interface({"member": name}) == interface
 
 
 @pytest.mark.parametrize("route_interface,others,matched", [

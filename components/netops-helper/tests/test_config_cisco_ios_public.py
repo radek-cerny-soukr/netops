@@ -133,7 +133,7 @@ class Wire:
 
     def __call__(self, host, port, login, credential, host_key_line, command, *, legacy_ssh=None,
                  timeout_seconds=None, capture_max_bytes=None, stdout_consumer=None,
-                 idle_timeout_seconds=None, run=None, now=None):
+                 idle_timeout_seconds=None, run=None, now=None, cancelled=None):
         self.calls.append({'host': host, 'command': command, 'login': login, 'secret': credential.use(),
                            'host_key_line': host_key_line, 'timeout': timeout_seconds, 'cap': capture_max_bytes,
                            'idle': idle_timeout_seconds, 'consumer': stdout_consumer})

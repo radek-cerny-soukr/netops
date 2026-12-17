@@ -1,6 +1,13 @@
-"""Helper catalogue reads that return device log text."""
+"""Helper catalogue reads that return device log text.
 
-import json
+Which reads are log reads of the Fortinet products (the ``fortinet`` and ``fortiadc`` rows of the table and the
+``fortios_diagnostics`` recipes) is the plugin's; the test of a query against the table and the extraction of the
+unparsed log lines from a response are the Core's (``netops_core.disclosure.device_logs``). The table of the other
+families and the dispatcher ``strip_log_output`` stay here."""
+
+from functools import cache
+
+from netops_core.disclosure import device_logs as core
 
 from .page_metadata import json_object, strip_page_metadata
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
@@ -9,7 +16,8 @@ from .sanitize import redact_log_secrets
 
 
 _LOG_MESSAGES = frozenset({"log_messages", "log_history"})
-_SSH_LOG_QUERIES = {
+# The log queries of the other families; the rows of the Fortinet products are added from the plugin.
+_OTHER_LOG_QUERIES = {
     "extreme_exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
     "fabric_engine": {"log_messages"},
     "cisco_ios": _LOG_MESSAGES | {"log_warnings"},
@@ -18,22 +26,24 @@ _SSH_LOG_QUERIES = {
     "arista_eos": {"log_messages", "log_messages_last", "log_messages_range"},
     "juniper_junos": _LOG_MESSAGES | {"log_interactive_commands"},
     "juniper_junos_els": _LOG_MESSAGES | {"log_interactive_commands"},
-    "fortinet": {"config_error_log", "crash_log", "ha_history", "sdwan_interface_quality", "sdwan_sla_history",
-                 "wifi_events"},
-    "fortiadc": {"log_files", "log_list_attack", "log_list_traffic"},
     "linux": {"service_logs_recent", "service_status"},
     "ruckus_unleashed": {"events", "events_activities", "client_detail"},
 }
 
 
+@cache
+def _log_queries():
+    from . import plugin_host
+    return {**plugin_host.capability("logs.LOG_QUERIES", "fortinet"), **_OTHER_LOG_QUERIES}
+
+
 def is_log_query(platform, query):
-    return isinstance(platform, str) and isinstance(query, str) and query in _SSH_LOG_QUERIES.get(platform, ())
+    return core.is_log_query(_log_queries(), platform, query)
 
 
 def is_log_recipe(recipe):
-    from .fortiadc_diagnostics import RECIPES
-
-    return isinstance(recipe, str) and (recipe == "logs" or recipe in RECIPES)
+    from . import plugin_host
+    return plugin_host.plugin_call("logs.is_log_recipe", "fortinet", dict(recipe=recipe))
 
 
 # The coverage object whose `unparsed_lines_text` lists device log lines that are not in the returned
@@ -43,59 +53,6 @@ _UNPARSED_LINES_COVERAGE = {
        for platform in ("extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos")},
     **{("arista_eos", query): "log_summary" for query in EOS_LOG_WINDOW_QUERIES},
 }
-
-
-def _strip_unparsed_lines(result, structured, secrets, coverage):
-    def unparsed_lines(document):
-        history = document.get(coverage) if isinstance(document, dict) else None
-        return history.get("unparsed_lines_text") if isinstance(history, dict) else None
-
-    lines = unparsed_lines(structured)
-    if not isinstance(lines, list) or not lines or not all(isinstance(line, str) for line in lines):
-        return result, None
-
-    def replace_lines(document, replacement):
-        return {**document, coverage: {**document[coverage], "unparsed_lines_text": replacement}}
-
-    def encode(item, document):
-        return {**item, "text": json.dumps(document, separators=(",", ":"), ensure_ascii=item["text"].isascii())}
-
-    redacted = [redact_log_secrets(line, secrets) for line in lines]
-    stripped = {**result, "structuredContent": replace_lines(structured, [])}
-    text_indices = []
-    content = result.get("content")
-    if isinstance(content, list):
-        stripped["content"] = content.copy()
-        for index, item in enumerate(content):
-            if not isinstance(item, dict) or item.get("type") != "text" or not isinstance(item.get("text"), str):
-                continue
-            document = json_object(item["text"])
-            if document is None or any(document.get(key) != structured[key]
-                                       for key in ("platform", "query", "untrusted_device_output")):
-                continue
-            if unparsed_lines(document) == lines:
-                stripped["content"][index] = encode(item, replace_lines(document, []))
-                text_indices.append(index)
-
-    def restore(cleaned):
-        document = cleaned.get("structuredContent")
-        if unparsed_lines(document) == []:
-            cleaned["structuredContent"] = replace_lines(document, redacted)
-        content = cleaned.get("content")
-        if not isinstance(content, list):
-            return cleaned
-        for index in text_indices:
-            if index >= len(content) or not isinstance(content[index], dict):
-                continue
-            item = content[index]
-            if not isinstance(item.get("text"), str):
-                continue
-            document = json_object(item["text"])
-            if unparsed_lines(document) == []:
-                content[index] = encode(item, replace_lines(document, redacted))
-        return cleaned
-
-    return stripped, restore
 
 
 def strip_log_output(result, tool, secrets):
@@ -138,7 +95,8 @@ def strip_log_output(result, tool, secrets):
     if coverage is not None:
         # The log parser builds this list from the redacted capture and stores it with the page labels; it is
         # device text like the output and gets the same treatment.
-        result, restore_unparsed = _strip_unparsed_lines(result, structured, secrets, coverage)
+        result, restore_unparsed = core.strip_unparsed_lines(result, structured, coverage,
+                                                             lambda line: redact_log_secrets(line, secrets))
     text = redact_log_secrets(output, secrets)
     stripped, restore_output = strip_page_metadata(result, {"untrusted_device_output": text},
                                                    match={"untrusted_device_output": output})

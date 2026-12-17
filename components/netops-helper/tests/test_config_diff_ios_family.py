@@ -600,7 +600,7 @@ def _forti_config(status):
 
 
 @pytest.mark.parametrize('env', ['cisco_ios'], indirect=True)
-def test_fortios_diff_keeps_its_keys_and_plain_refusal(env):
+def test_fortios_diff_keeps_its_keys_and_reports_incomparable_snapshots(env):
     status = ('Version: FortiGate-VM64-KVM v7.6.7,build3658,260101 (GA)\n'
               'Virtual domain configuration: disable\nCurrent virtual domain: root\n')
     outputs = iter((_forti_config('up'), _forti_config('down')))
@@ -630,6 +630,6 @@ def test_fortios_diff_keeps_its_keys_and_plain_refusal(env):
     stored = configuration._SNAPSHOTS[second['snapshot_id']]
     configuration._SNAPSHOTS[second['snapshot_id']] = replace(stored, section='firewall policy')
     configuration._DIFFS.clear()
-    with pytest.raises(ValueError, match='^configuration snapshot section, firmware or profile mismatch$') as raised:
+    with pytest.raises(engine.SnapshotIncomparable, match='^configuration snapshot section, firmware or profile mismatch$') as raised:
         engine.config_diff(auth, 'fortios', first['snapshot_id'], second['snapshot_id'])
-    assert not isinstance(raised.value, engine.PaginationRefused)
+    assert raised.value.code == "config_snapshot_incomparable" and not raised.value.restartable

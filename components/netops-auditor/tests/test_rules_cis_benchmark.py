@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_fortios  # noqa: F401
 from netops_auditor.engine import EVALUATED, NOT_EVALUATED, evaluate, load_catalog, run
 from netops_auditor.l1_fortios import parse
 

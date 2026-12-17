@@ -3,6 +3,7 @@ import tempfile
 
 import pytest
 
+from support.shells import patch_shell
 from netops_core.target_lock import TargetBusy, target_lock
 from netops_helper import engine
 from netops_helper.auth import EgressPolicy, TargetAuth
@@ -74,7 +75,7 @@ def test_admin_busy_target_refuses_before_snapshot_or_write(tmp_path, monkeypatc
 
 def test_failed_diagnostic_keeps_pin_lane_and_target_lock(tmp_path, monkeypatch):
     from contextlib import contextmanager
-    from netops_helper import fortios_diagnostics as diagnostics
+    from netops_core.plugins.ft.read.fortios_diagnostics import Diagnostics
 
     isolated(monkeypatch, tmp_path)
     auth = TargetAuth(
@@ -129,8 +130,8 @@ def test_failed_diagnostic_keeps_pin_lane_and_target_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(engine, "host_key_line", lambda *args: "pinned-known-hosts")
     monkeypatch.setattr(engine, "_paced_connection", paced)
     monkeypatch.setattr(engine.core_session, "fortinet_session", Session)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: session)
-    monkeypatch.setattr(diagnostics, "run", run)
+    patch_shell(monkeypatch, engine, lambda session: session)
+    monkeypatch.setattr(Diagnostics, "run", lambda self, *args, **kwargs: run(*args, **kwargs))
     with pytest.raises(ValueError, match="bounded FortiOS diagnostic failed"):
         engine.fortios_diagnostics(auth, "ping", "192.0.2.20", "port2", 1, 1, 1000)
     assert held_lanes == [(("192.0.2.10", 22, "fortinet"),)]

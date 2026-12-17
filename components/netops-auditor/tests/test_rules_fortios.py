@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_fortios
+from support.fortinet import checks_fortios
 from netops_auditor.engine import CheckError, Rule, load_catalog, registered_checks, run
 from netops_auditor.l1_fortios import parse
 

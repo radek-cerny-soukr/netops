@@ -5,7 +5,7 @@ import re
 
 from netops_core import tested
 
-from .. import junos_poe, junos_redundancy, normalization, port_errors, tables, triage_health
+from .. import junos_poe, junos_redundancy, normalization, triage_health
 from ..query_catalog.junos import TESTED_JUNOS_PLATFORM
 from .model import DeviceFacts, ReadSpec, missing, refused_lines
 
@@ -134,6 +134,7 @@ def _resources(facts, active):
 
 
 def _interfaces(facts, text):
+    from .. import tables
     rows, unknown = tables.junos_interfaces(text)
     physical = [row for row in rows if _PORT.fullmatch(row["name"])]
     names = Counter(row["name"] for row in physical)
@@ -146,6 +147,7 @@ def _interfaces(facts, text):
 
 
 def _port_errors(facts, text, interface, read_id):
+    from .. import port_errors
     # A logical section may repeat a label from the physical block. Keep only
     # the unique enrolled physical interface and its own input/output totals.
     block = re.split(r"(?m)^[ \t]*Logical interface ", text, maxsplit=1)[0]
@@ -212,6 +214,7 @@ def _poe(facts, text):
 
 
 def _cluster(facts, text):
+    from .. import tables
     data = tables.junos_cluster_status(text)
     if not data["records"]:
         return False

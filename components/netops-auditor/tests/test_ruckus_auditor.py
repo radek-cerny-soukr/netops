@@ -472,6 +472,9 @@ def test_live_capture_replays_with_public_values_and_live_rule_outcomes(tmp_path
     report, _, _ = cli.collection_report(_collect_args(inputs))
     assert calls == ["open", "enable", *l1_ruckus.COMMANDS, "close"]
     snapshot, = snapshots
+    identity = snapshot.metadata.identity
+    assert (identity.os, identity.model, identity.version, identity.build) == (
+        "ruckus_unleashed", "r610", "200.15.6.212", "27")
     tree = snapshot.metadata.tree
     closed = {"isolation_across_ap": False, "isolation_per_ap": False, "pmf": "disabled"}
     legacy = {
@@ -643,3 +646,43 @@ def test_import_publishes_only_validated_projection_and_offline_score(tmp_path, 
     assert "score" not in coverage((), {
         "ruckus.aaa.admin-policy-missing": {"required": True, "status": "not-evaluated", "reason": "visibility-unproven"},
     })
+
+
+def test_file_without_model_preserves_identity_gap(tmp_path):
+    path = tmp_path / "snapshot.json"
+    tree = l1_ruckus.Snapshot({}, {"identity": "truncated"})
+    path.write_text(tree.text())
+    snapshot, event = collect.collect_file("ap", "ruckus", str(path), "offline")
+    assert snapshot.metadata is None and event.outcome == collect.OUTCOME_OK
+    assert l1_ruckus.parse(snapshot.text).gaps == tree.gaps
+
+    # A partial identity section is invalid in the typed file format.
+    path.write_text(l1_ruckus.Snapshot({"identity": {"version": "200.15.6.212.27"}}, {}).text())
+    with pytest.raises(collect.CollectError, match="invalid Ruckus audit snapshot"):
+        collect.collect_file("ap", "ruckus", str(path), "offline")
+
+
+@pytest.mark.parametrize("missing", ["identity", "version", "model"])
+def test_partial_adapter_snapshot_keeps_missing_identity(monkeypatch, missing):
+    from dataclasses import replace
+    from netops_core.vault import Credential
+
+    _fake_transport(monkeypatch, _live_responses())
+    adapter = ruckus_collect.collect_unleashed
+
+    def incomplete(*args):
+        snapshot, events = adapter(*args)
+        tree = snapshot.metadata.tree
+        if missing == "identity":
+            del tree.sections["identity"]
+            tree.gaps["identity"] = "truncated"
+        else:
+            del tree.sections["identity"][missing]
+        return replace(snapshot, metadata=replace(snapshot.metadata, complete=False)), events
+
+    monkeypatch.setattr(ruckus_collect, "collect_unleashed", incomplete)
+    credential = Credential("ap-audit", "password", CREDENTIAL, "auditor")
+    snapshot, events = collect.collect_ssh("ap-a", "ruckus", "192.0.2.31", 22, credential, KEY_PIN,
+                                           host_key=PUBLIC_KEY, inventory_platform="ruckus_unleashed")
+    assert events and not snapshot.metadata.complete
+    assert snapshot.metadata.identity is None

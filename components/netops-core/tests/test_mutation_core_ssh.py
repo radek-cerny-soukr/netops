@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone, tzinfo
 
 import pytest
 
+from refusal_messages import assert_type_only
+
 from netops_core import legacy_ssh as legacy_module
 from netops_core import ssh as ssh_module
 from netops_core.ssh import (
@@ -205,17 +207,17 @@ def test_an_empty_field_is_refused_naming_the_field_first(field, call):
 
 
 @pytest.mark.parametrize("host", ("fw/a", "fw?a", "fw#a", "fw a", "fw\ta", "a@b", "-oProxy", "ssh://a"))
-def test_a_host_with_a_path_query_or_space_is_refused_naming_the_value(host):
+def test_a_host_with_a_path_query_or_space_is_refused_naming_the_type(host):
     with pytest.raises(SshError) as caught:
         argv(host, PORT, LOGIN, "/w/known_hosts", COMMAND)
-    assert_sentence(caught.value, "host must be a bare host name or address", repr(host))
+    assert_type_only(caught.value, "host must be a bare host name or address, the login is a separate argument", host)
 
 
 @pytest.mark.parametrize("login", ("a:b", "a/b", "a b", "a\tb", "a@b", "-l"))
-def test_a_login_with_a_separator_is_refused_naming_the_value(login):
+def test_a_login_with_a_separator_is_refused_naming_the_type(login):
     with pytest.raises(SshError) as caught:
         argv(HOST, PORT, login, "/w/known_hosts", COMMAND)
-    assert_sentence(caught.value, "login must be a plain user name", repr(login))
+    assert_type_only(caught.value, "login must be a plain user name without @, : or whitespace", login)
 
 
 @pytest.mark.parametrize("port", (1, 65535))
@@ -225,23 +227,23 @@ def test_the_first_and_the_last_port_are_usable(port):
 
 
 @pytest.mark.parametrize("port", (0, 65536, -1, "22", True))
-def test_a_port_outside_the_range_is_refused_naming_the_value(port):
+def test_a_port_outside_the_range_is_refused_naming_the_type(port):
     with pytest.raises(SshError) as caught:
         argv(HOST, port, LOGIN, "/w/known_hosts", COMMAND)
-    assert_sentence(caught.value, "port must be a whole number between 1 and 65535", repr(port))
+    assert_type_only(caught.value, "port must be a whole number between 1 and 65535", port)
 
 
 @pytest.mark.parametrize("line", ("show\x00all", "show\nall", "show\rall"))
 def test_a_command_that_carries_a_second_line_or_a_nul_is_refused(line):
     with pytest.raises(SshError) as caught:
         argv(HOST, PORT, LOGIN, "/w/known_hosts", line)
-    assert_sentence(caught.value, "command must be a single line", repr(line))
+    assert_type_only(caught.value, "command must be a single line", line)
 
 
 @pytest.mark.parametrize("seconds", ("5", None, 0, -1.0, float("inf")))
-def test_a_timeout_that_is_not_a_positive_number_is_refused_naming_the_value(seconds):
+def test_a_timeout_that_is_not_a_positive_number_is_refused_naming_the_type(seconds):
     error = refusal(Run(), timeout_seconds=seconds)
-    assert_sentence(error, "timeout must be a positive number of seconds", repr(seconds))
+    assert_type_only(error, "timeout must be a positive number of seconds", seconds)
 
 
 def test_a_capture_budget_of_one_byte_is_a_budget():
@@ -250,9 +252,9 @@ def test_a_capture_budget_of_one_byte_is_a_budget():
 
 
 @pytest.mark.parametrize("budget", (0, -5, True, 1.5))
-def test_a_capture_budget_that_is_not_a_size_is_refused_naming_the_value(budget):
+def test_a_capture_budget_that_is_not_a_size_is_refused_naming_the_type(budget):
     error = refusal(Run(), capture_max_bytes=budget)
-    assert_sentence(error, "capture_max_bytes must be a whole number of at least 1", repr(budget))
+    assert_type_only(error, "capture_max_bytes must be a whole number of at least 1", budget)
 
 
 def test_a_credential_that_is_text_is_refused_naming_its_type():
@@ -264,7 +266,7 @@ def test_a_credential_of_another_kind_is_refused_naming_the_kinds():
     holder = Credential()
     holder.kind = "token"
     error = refusal(Run(), credential=holder)
-    assert_sentence(error, "ssh authenticates with a credential of kind password or ssh-key", repr("token"))
+    assert_type_only(error, "ssh authenticates with a credential of kind password or ssh-key", "token")
 
 
 def test_a_clock_that_is_not_callable_is_refused_naming_it():
@@ -297,7 +299,7 @@ def test_an_explicit_login_wins_over_the_login_of_the_credential():
 
 def test_a_credential_without_a_login_and_no_login_is_refused_as_a_login():
     error = refusal(Run(), login=None, credential=Nameless())
-    assert_sentence(error, "login must be a non-empty string", "None")
+    assert_type_only(error, "login must be a non-empty string", None)
 
 
 def test_the_workspace_is_private_to_the_owner_while_the_client_runs():
@@ -506,7 +508,7 @@ def test_a_claim_that_cannot_rename_raises_its_own_error(tmp_path):
 
 
 @pytest.mark.parametrize("problem", ("missing", "directory", "writable", "inert"))
-def test_a_named_askpass_program_that_is_unfit_is_refused_naming_it(tmp_path, monkeypatch, problem):
+def test_an_unfit_askpass_program_is_refused_without_its_path(tmp_path, monkeypatch, problem):
     path = tmp_path / "netops-askpass"
     if problem == "directory":
         path.mkdir()
@@ -526,7 +528,8 @@ def test_a_named_askpass_program_that_is_unfit_is_refused_naming_it(tmp_path, mo
         "writable": "the program that is handed the password must not be",
         "inert": "which this process cannot execute",
     }[problem]
-    assert_sentence(caught.value, "%s names %r, " % (ASKPASS_PROGRAM_ENV, str(path)), ending)
+    assert_sentence(caught.value, f"{ASKPASS_PROGRAM_ENV} names a path ", ending)
+    assert str(path) not in str(caught.value)
 
 
 def test_an_askpass_program_that_cannot_execute_is_reported_with_the_remedy(tmp_path, monkeypatch):

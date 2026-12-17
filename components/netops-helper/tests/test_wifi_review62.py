@@ -116,7 +116,7 @@ def test_proxy_enforces_triage_rest_port(credential, port, ports, ranges, allowe
     from netops_helper.proxy import Proxy, PolicyScopeError
     from netops_core import inventory as core
     from test_proxy_contracts import _device, _section
-    section = inventory.section(core._device(0, _device(_section())))
+    section = inventory.section(core.checked_device(0, _device(_section())))
     section = replace(section, fortios_rest_credential=credential, fortios_rest_port=port,
                       egress={**section.egress, 'tcp_ports': ports, 'tcp_port_ranges': ranges})
     if allowed:

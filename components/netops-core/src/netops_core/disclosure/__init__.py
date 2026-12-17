@@ -1,0 +1,22 @@
+"""Disclosure: what of a device output, an error or a record may leave a process (docs/security/secret-classes.md,
+redaction-versions.md and disclosure-modes.md, §83).
+
+The modules of this package carry the shared contract of the roles; they import only the standard library and Core:
+
+* ``spans``: the original credential ranges carried through every text substitution (``Marked``), their
+  translation through JSON escaping and the final placeholders of the ranges;
+* ``redaction``: the response redaction of every output (labels, values of the secret classes, private keys, known
+  secrets, overlapping JSON tokens and the final credential-attribute pass);
+* ``public``: the public projection of a stored document with the caller's placeholder;
+* ``classes``: the closed list of secret classes;
+* ``pseudonyms``: stable pseudonyms of names that must not leave NetOps in plain text;
+* ``failed_logins``: which names of failed logins stay visible and which get a pseudonym.
+
+``strict_markers``, ``strict_projection``, ``strict_subset`` and ``strict_log`` hold the common core of the
+strict view: placeholders and class markers, the projection engine with its decision contract, the proof that
+strict is a subset of standard and the generic log grammar.  Grammars, tables and marker families of one
+operating system are supplied by its plugin or adapter; this package names none.
+
+The final credential-attribute pass (``netops_core.credential_attributes``) and the terminal form of untrusted text
+(``netops_core.terminal_text``) are Core modules already and stay where they are.
+"""

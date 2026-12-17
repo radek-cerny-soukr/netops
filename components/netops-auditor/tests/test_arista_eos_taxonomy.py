@@ -267,7 +267,7 @@ def test_real_capture_applies_eos_defaults_only_with_the_proven_account():
             # The rules this intent does not request read nothing and are not evaluated.
             declared = validate_intent(intent, PLATFORM)
             unrequested = {rule.id for rule in RULES.values()
-                           if not (engine._AUDITOR[rule.check][0] or (lambda _intent: True))(declared)}
+                           if not (engine.rule_engine().checks[rule.check].applies or (lambda _intent: True))(declared)}
             assert unrequested and all(statuses[rule] == (engine.NOT_EVALUATED, "policy-not-configured")
                                        for rule in unrequested)
             assert {statuses[rule] for rule in set(statuses) - unrequested} == {(engine.EVALUATED, "")}

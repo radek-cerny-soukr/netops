@@ -90,16 +90,27 @@ def test_access_allows_dns_resolution_without_opening_socket_transport(tree):
 
 OTHER_ADMIN_MODULES = sorted(
     ({path.name for path in (ROOT / "src" / "netops_admin").rglob("*.py")} | set(gates.FILE_RULES) | {"unlisted_module.py"})
-    - {"access.py"}
+    - {"access.py", "gate.py", "profiles.py"}
 )
 
 def test_the_platforms_admission_check_covers_existing_listed_and_unlisted_modules():
     assert {"cli.py", "engine.py", "execute.py", "schema_runtime.py", "unlisted_module.py"} <= set(OTHER_ADMIN_MODULES)
-    assert set(gates.FILE_RULES) - {"access.py"} <= set(OTHER_ADMIN_MODULES)
-    assert "access.py" not in OTHER_ADMIN_MODULES
+    assert set(gates.FILE_RULES) - {"access.py", "gate.py"} <= set(OTHER_ADMIN_MODULES)
+    assert not {"access.py", "gate.py", "profiles.py"} & set(OTHER_ADMIN_MODULES)
+
+def test_platforms_is_admitted_for_gate_and_profiles_only_by_name(tree):
+    for name in ("gate.py", "profiles.py"):
+        assert _new_import_errors(tree, name, "from netops_core import platforms\n") == []
+        assert _new_import_errors(tree, name, "from netops_core import transport\n")
+
+def test_legacy_adapter_admits_only_core_and_rejects_other_roles_and_plugins(tree):
+    assert _new_import_errors(tree, "legacy.py", "from netops_core.registry import Registry\n") == []
+    for line in ("from netops_helper import config_fortios\n", "import netops_auditor\n",
+                 "from netops_core.registry import Other\n", "from netops_plugins import x\n"):
+        assert _new_import_errors(tree, "legacy.py", line), line
 
 @pytest.mark.parametrize("name", OTHER_ADMIN_MODULES)
-def test_the_core_platforms_module_is_admitted_only_for_access(tree, name):
+def test_core_platforms_import_is_rejected_outside_access_gate_and_profiles(tree, name):
     errors = _new_import_errors(tree, name, "from netops_core import platforms\n")
     assert any("imports platforms from netops_core" in error for error in errors), errors
 
@@ -182,13 +193,13 @@ def test_fortinet_dialog_imports_framing_only_and_config_imports_pin_validation_
 def test_fortiadc_reboot_port_probe_stays_on_device_access(tree):
     statement = "from socket import create_connection"
     assert _new_import_errors(tree, "access.py", statement) == []
-    for module in ("cli.py", "fortiadc_maintenance.py"):
+    for module in ("cli.py", "fortinet_execution.py"):
         assert any("imports create_connection from socket" in error
                    for error in _new_import_errors(tree, module, statement))
 
 
 def test_fortiadc_snmp_only_admits_the_reviewed_read_probe(tree):
-    module = "fortiadc_snmp.py"
+    module = "fortinet_execution.py"
     read = "from pysnmp.hlapi.v3arch.asyncio import get_cmd"
     assert _new_import_errors(tree, module, read) == []
     assert _new_import_errors(tree, "access.py", read)
@@ -259,6 +270,25 @@ def test_private_material_in_a_released_file_is_reported(component):
     assert any(address in error for error in errors)
     assert any("example-corp.cz" in error for error in errors)
 
+def test_host_imports_are_limited_to_the_named_services(tree):
+    for line in ("from netops_helper import transport", "from netops_core.host import Other",
+                 "from netops_core.plugins.ft import plan", "import socket"):
+        assert _new_import_errors(tree, "plugin_host.py", line), line
+    assert _new_import_errors(tree, "request.py", "from netops_core.profile_request import parse_request")
+
+
 def test_current_engine_import_and_profile_boundaries():
     assert gates.import_errors(ROOT) == []
     assert gates.profile_errors(ROOT) == []
+
+
+@pytest.mark.parametrize("caller,statement", [
+    ("engine.py", "from netops_core import plan_state"),
+    ("plugin_host.py", "from netops_helper import engine"),
+    ("fortinet_execution.py", "from inspect import signature"),
+])
+def test_planning_imports_are_limited_to_their_callers(tree, caller, statement):
+    assert _new_import_errors(tree, caller, statement) == []
+    assert _new_import_errors(tree, "unlisted_module.py", statement)
+    assert _new_import_errors(tree, caller, "from netops_core.plugins import ft")
+    assert _new_import_errors(tree, caller, "from netops_core.transport_ssh import checked_command")

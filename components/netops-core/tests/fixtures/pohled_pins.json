@@ -1,0 +1,3018 @@
+{
+ "log_queries": {
+  "arista_eos": [
+   "log_messages",
+   "log_messages_last",
+   "log_messages_range"
+  ],
+  "cisco_ios": [
+   "log_history",
+   "log_messages",
+   "log_warnings"
+  ],
+  "cisco_nxos": [
+   "log_history",
+   "log_messages"
+  ],
+  "cisco_xe": [
+   "log_history",
+   "log_messages",
+   "log_warnings"
+  ],
+  "extreme_exos": [
+   "log_configuration",
+   "log_history",
+   "log_messages",
+   "log_warnings"
+  ],
+  "fabric_engine": [
+   "log_messages"
+  ],
+  "fortiadc": [
+   "log_files",
+   "log_list_attack",
+   "log_list_traffic"
+  ],
+  "fortinet": [
+   "config_error_log",
+   "crash_log",
+   "ha_history",
+   "sdwan_interface_quality",
+   "sdwan_sla_history",
+   "wifi_events"
+  ],
+  "juniper_junos": [
+   "log_history",
+   "log_interactive_commands",
+   "log_messages"
+  ],
+  "juniper_junos_els": [
+   "log_history",
+   "log_interactive_commands",
+   "log_messages"
+  ],
+  "linux": [
+   "service_logs_recent",
+   "service_status"
+  ],
+  "ruckus_unleashed": [
+   "client_detail",
+   "events",
+   "events_activities"
+  ]
+ },
+ "normalize": {
+  "cisco_ios": "cisco_ios",
+  "fortiadc": "fortiadc",
+  "fortinet": "fortinet",
+  "fortios": "fortinet"
+ },
+ "outputs": {
+  "backup_view": [
+   {
+    "ok": true,
+    "platform": "fortios",
+    "retry_after_seconds": 3,
+    "snapshot_id": "s1",
+    "status": "stored",
+    "strict_coverage": "allowlist",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "fw1"
+   },
+   {
+    "error_code": "refused",
+    "ok": false,
+    "platform": "cisco_ios",
+    "reason": "r",
+    "strict_coverage": "allowlist",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "sw"
+   },
+   {
+    "ok": true,
+    "platform": 5,
+    "strict_coverage": "none",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "ok": true,
+    "strict_coverage": "none",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "not a dict",
+   null
+  ],
+  "coverage": [
+   "allowlist",
+   "allowlist",
+   "allowlist",
+   "allowlist",
+   "allowlist",
+   "allowlist",
+   "none",
+   "none"
+  ],
+  "device_counts": {
+   "added_lines": 3,
+   "hidden_added_lines": 1,
+   "hidden_removed_lines": 1,
+   "removed_lines": 2,
+   "unparsed_lines": 4
+  },
+  "error_text": {
+   "all/0": "unknown interface 'Gi1/0/1' on target",
+   "all/1": "refused '<UNVERIFIED:opaque-line>' for core1",
+   "all/2": "no quotes at all",
+   "all/3": "quote \"<UNVERIFIED:opaque-line>\" and '<UNVERIFIED:opaque-line>' and 'Gi1/0/1'",
+   "all/4": "unhidden 'a line no read shows'",
+   "facts/0": "unknown interface 'Gi1/0/1' on target",
+   "facts/1": "refused 'banner motd secret-banner-text' for core1",
+   "facts/2": "no quotes at all",
+   "facts/3": "quote \"uplink to pw-demo\" and 'x' and 'Gi1/0/1'",
+   "facts/4": "unhidden 'a line no read shows'",
+   "log/0": "unknown interface 'Gi1/0/1' on target",
+   "log/1": "refused 'banner motd secret-banner-text' for core1",
+   "log/2": "no quotes at all",
+   "log/3": "quote \"uplink to pw-demo\" and 'x' and 'Gi1/0/1'",
+   "log/4": "unhidden 'a line no read shows'",
+   "none/0": "unknown interface 'Gi1/0/1' on target",
+   "none/1": "refused 'banner motd secret-banner-text' for core1",
+   "none/2": "no quotes at all",
+   "none/3": "quote \"uplink to pw-demo\" and 'x' and 'Gi1/0/1'",
+   "none/4": "unhidden 'a line no read shows'",
+   "opaque/0": "unknown interface 'Gi1/0/1' on target",
+   "opaque/1": "refused '<UNVERIFIED:opaque-line>' for core1",
+   "opaque/2": "no quotes at all",
+   "opaque/3": "quote \"uplink to pw-demo\" and '<UNVERIFIED:opaque-line>' and 'Gi1/0/1'",
+   "opaque/4": "unhidden 'a line no read shows'"
+  },
+  "facts": [
+   {
+    "entries": [
+     {
+      "name": "backup.cfg",
+      "size": 10
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "ok": true,
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   [],
+   "x"
+  ],
+  "ft_log_queries": {
+   "fortiadc": [
+    "log_files",
+    "log_list_attack",
+    "log_list_traffic"
+   ],
+   "fortinet": [
+    "config_error_log",
+    "crash_log",
+    "ha_history",
+    "sdwan_interface_quality",
+    "sdwan_sla_history",
+    "wifi_events"
+   ]
+  },
+  "ft_strip_log": {
+   "diag_adc_recipe": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortiadc\",\"query\":\"diagnostics\",\"untrusted_device_output\":\"log-file-1.log  size 120\\nlog-file-2.log  token=<REDACTED>;end\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"recipe\":\"waf_attack_logs\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortiadc",
+      "query": "diagnostics",
+      "recipe": "waf_attack_logs",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "log-file-1.log  size 120\nlog-file-2.log  token=<REDACTED>;end\n"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortiadc\",\"query\":\"diagnostics\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"recipe\":\"waf_attack_logs\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortiadc",
+      "query": "diagnostics",
+      "recipe": "waf_attack_logs",
+      "returned_bytes": 50,
+      "total_bytes": 100
+     }
+    }
+   },
+   "diag_logs": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortinet\",\"query\":\"diagnostics\",\"untrusted_device_output\":\"2026-12-15 admin login from 192.0.2.9 key=<REDACTED> ok <REDACTED> done\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"recipe\":\"logs\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortinet",
+      "query": "diagnostics",
+      "recipe": "logs",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "2026-12-15 admin login from 192.0.2.9 key=<REDACTED> ok <REDACTED> done\n"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortinet\",\"query\":\"diagnostics\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"recipe\":\"logs\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortinet",
+      "query": "diagnostics",
+      "recipe": "logs",
+      "returned_bytes": 50,
+      "total_bytes": 100
+     }
+    }
+   },
+   "diag_not_a_log": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortinet\",\"query\":\"diagnostics\",\"untrusted_device_output\":\"plain output without a log, SECRETVALUE stays for the generic redaction\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"recipe\":\"ping\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortinet",
+      "query": "diagnostics",
+      "recipe": "ping",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "plain output without a log, SECRETVALUE stays for the generic redaction\n"
+     }
+    }
+   },
+   "no_output": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "structuredContent": {
+      "ok": true,
+      "platform": "fortinet",
+      "query": "wifi_events"
+     }
+    }
+   },
+   "no_structured": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "content": []
+    }
+   },
+   "ssh_adc_log_files": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortiadc\",\"query\":\"log_files\",\"untrusted_device_output\":\"log-file-1.log  size 120\\nlog-file-2.log  token=<REDACTED>;end\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortiadc",
+      "query": "log_files",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "log-file-1.log  size 120\nlog-file-2.log  token=<REDACTED>;end\n"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortiadc\",\"query\":\"log_files\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortiadc",
+      "query": "log_files",
+      "returned_bytes": 50,
+      "total_bytes": 100
+     }
+    }
+   },
+   "ssh_not_a_log": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortinet\",\"query\":\"system_status\",\"untrusted_device_output\":\"plain output without a log, SECRETVALUE stays for the generic redaction\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortinet",
+      "query": "system_status",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "plain output without a log, SECRETVALUE stays for the generic redaction\n"
+     }
+    }
+   },
+   "ssh_other_platform": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"wifi_events\",\"untrusted_device_output\":\"plain output without a log, SECRETVALUE stays for the generic redaction\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "wifi_events",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "plain output without a log, SECRETVALUE stays for the generic redaction\n"
+     }
+    }
+   },
+   "ssh_wifi_events": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortinet\",\"query\":\"wifi_events\",\"untrusted_device_output\":\"date=2026-12-15 time=10:00:00 logid=0104043573 msg=\\\"client joined\\\" user=alice psk=<REDACTED> ssid=guest\\ndate=2026-12-15 time=10:00:05 logid=0104043574 msg=\\\"client left\\\" user=alice\\n\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortinet",
+      "query": "wifi_events",
+      "returned_bytes": 50,
+      "total_bytes": 100,
+      "untrusted_device_output": "date=2026-12-15 time=10:00:00 logid=0104043573 msg=\"client joined\" user=alice psk=<REDACTED> ssid=guest\ndate=2026-12-15 time=10:00:05 logid=0104043574 msg=\"client left\" user=alice\n"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"fortinet\",\"query\":\"wifi_events\",\"total_bytes\":100,\"offset\":0,\"returned_bytes\":50,\"next_offset\":50,\"content_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "next_offset": 50,
+      "offset": 0,
+      "ok": true,
+      "platform": "fortinet",
+      "query": "wifi_events",
+      "returned_bytes": 50,
+      "total_bytes": 100
+     }
+    }
+   }
+  },
+  "ftp_list": [
+   {
+    "entries": [
+     {
+      "name": "backup.cfg",
+      "size": 10
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "error": "error_perm: <UNVERIFIED:opaque-line>",
+    "error_type": "error_perm",
+    "ok": false,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "error": "timed out",
+    "error_type": "timeout",
+    "ok": false,
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "error": "<UNVERIFIED:opaque-line>",
+    "ok": false,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "error": "<UNVERIFIED:opaque-line>",
+    "error_type": 5,
+    "ok": false,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "error_type": "error_temp",
+    "ok": false,
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "not a dict"
+  ],
+  "is_log_query": [
+   true,
+   false,
+   true,
+   true,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "is_log_recipe": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   false,
+   false,
+   false
+  ],
+  "limits": [
+   {
+    "dict": {
+     "all_bytes": 268435456,
+     "idle_seconds": 30,
+     "logical_record_bytes": 1048576,
+     "memory_bytes": 536870912,
+     "physical_line_bytes": 65536,
+     "section_bytes": 67108864,
+     "total_seconds": 600
+    },
+    "identity": [
+     67108864,
+     268435456,
+     65536,
+     1048576,
+     30,
+     600,
+     536870912
+    ]
+   },
+   {
+    "dict": {
+     "all_bytes": 268435456,
+     "idle_seconds": 30,
+     "logical_record_bytes": 1048576,
+     "memory_bytes": 536870912,
+     "physical_line_bytes": 65536,
+     "section_bytes": 1024,
+     "total_seconds": 600
+    },
+    "identity": [
+     1024,
+     268435456,
+     65536,
+     1048576,
+     30,
+     600,
+     536870912
+    ]
+   },
+   {
+    "dict": {
+     "all_bytes": 268435456,
+     "idle_seconds": 5,
+     "logical_record_bytes": 1048576,
+     "memory_bytes": 536870912,
+     "physical_line_bytes": 65536,
+     "section_bytes": 67108864,
+     "total_seconds": 10
+    },
+    "identity": [
+     67108864,
+     268435456,
+     65536,
+     1048576,
+     5,
+     10,
+     536870912
+    ]
+   },
+   {
+    "error": "inconsistent configuration limits"
+   },
+   {
+    "error": "invalid configuration limit: section_bytes"
+   },
+   {
+    "error": "invalid configuration limit: section_bytes"
+   },
+   {
+    "error": "invalid configuration limit: section_bytes"
+   },
+   {
+    "error": "invalid configuration limit: physical_line_bytes"
+   },
+   {
+    "error": "inconsistent configuration limits"
+   },
+   {
+    "error": "inconsistent configuration limits"
+   },
+   {
+    "error": "invalid configuration limits"
+   },
+   {
+    "error": "invalid configuration limits"
+   },
+   {
+    "error": "invalid configuration limits"
+   }
+  ],
+  "located": {
+   "facts": {
+    "nodes": [
+     {
+      "id": "n1",
+      "platform": "cisco_ios"
+     },
+     {
+      "id": "n2",
+      "platform": "nosuchplatform"
+     },
+     "bad"
+    ],
+    "records": [
+     {
+      "description": "port to pc",
+      "profile": "cisco_ios",
+      "query": "version"
+     }
+    ],
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "nested": {
+    "items": [
+     {
+      "query": "nosuchquery"
+     },
+     [
+      {
+       "platform": "fortinet",
+       "query": "log_pipeline_stats"
+      }
+     ]
+    ],
+    "platform": "cisco_ios",
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "node": {
+    "nodes": [
+     {
+      "id": "n1",
+      "platform": "cisco_ios"
+     },
+     {
+      "id": "n2",
+      "platform": "nosuchplatform"
+     },
+     "bad"
+    ],
+    "records": [
+     {
+      "node": "n1",
+      "query": "version"
+     },
+     {
+      "node": "n2",
+      "query": "version"
+     },
+     {
+      "node": "zz",
+      "query": "dns_hosts"
+     }
+    ],
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "noprofile": {
+    "records": [
+     {
+      "description": "<UNVERIFIED:opaque-line>",
+      "query": "version"
+     }
+    ],
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "notadict": [
+    1
+   ],
+   "opaque": {
+    "message": "<UNVERIFIED:log-body>",
+    "nodes": [
+     {
+      "id": "n1",
+      "platform": "cisco_ios"
+     },
+     {
+      "id": "n2",
+      "platform": "nosuchplatform"
+     },
+     "bad"
+    ],
+    "records": [
+     {
+      "description": "<UNVERIFIED:opaque-line>",
+      "profile": "cisco_ios",
+      "query": "dns_hosts",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>"
+     }
+    ],
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:opaque-line>"
+   },
+   "plain": {
+    "records": [],
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   }
+  },
+  "profile_of": [
+   "cisco_ios",
+   "fortinet",
+   null,
+   null,
+   null
+  ],
+  "project": {
+   "all/clean": [
+    {
+     "interface": "Gi1/0/1",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "facts"
+   ],
+   "all/list": [
+    [
+     "Interface Gi1/0/1 is up",
+     [
+      "VLAN 10 name users"
+     ],
+     [
+      "<UNVERIFIED:opaque-line>",
+      "<UNVERIFIED:opaque-line>"
+     ]
+    ],
+    "opaque"
+   ],
+   "all/logline": [
+    {
+     "entry": "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>",
+     "kept": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down"
+    },
+    "log"
+   ],
+   "all/short": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "all/string": [
+    "<UNVERIFIED:opaque-line>",
+    "opaque"
+   ],
+   "all/triage": [
+    {
+     "counters": {
+      "in": 5,
+      "out": 7
+     },
+     "current_vdom": "<UNVERIFIED:opaque-line>",
+     "data_scopes": {
+      "read-1": "interfaces of core1",
+      "read-2": "<UNVERIFIED:opaque-line>"
+     },
+     "empty": [],
+     "evidence": [
+      {
+       "query": "log_messages",
+       "untrusted_device_output": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\nDec 15 10:00:09: %LINK-3-UPDOWN: <UNVERIFIED:log-body>\n"
+      },
+      {
+       "query": "version",
+       "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n"
+      },
+      {
+       "query": "dns_hosts",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "never-read",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n<UNVERIFIED:opaque-line>\n"
+      }
+     ],
+     "findings": [
+      {
+       "detail": "<UNVERIFIED:opaque-line>",
+       "id": "F1",
+       "severity": "warning",
+       "text": "Interface Gi1/0/1 is up"
+      },
+      {
+       "id": "H-WIFI-AP-LAST-FAILURE",
+       "text": "<UNVERIFIED:opaque-line>"
+      }
+     ],
+     "free": "VLAN 10 name users",
+     "hypotheses": [
+      {
+       "text": "<UNVERIFIED:opaque-line>"
+      }
+     ],
+     "identity": {
+      "hostname": "<UNVERIFIED:opaque-line>",
+      "serial": "<UNVERIFIED:opaque-line>"
+     },
+     "interface": "Gi1/0/1",
+     "mac": "<UNVERIFIED:opaque-line>",
+     "next_steps": [
+      "check Gi1/0/1",
+      "<UNVERIFIED:opaque-line>"
+     ],
+     "none": null,
+     "note": "<UNVERIFIED:opaque-line>\nVLAN 10 name users\nunseen line here",
+     "ok": true,
+     "platform": "cisco_ios",
+     "prefix": "<UNVERIFIED:opaque-line>",
+     "status": "ok",
+     "target": "core1",
+     "vantage": "from the helper",
+     "vdom": "root",
+     "verdict": "degraded",
+     "version": "v7.6.8 build 3744",
+     "virtual_server": "<UNVERIFIED:opaque-line>",
+     "vlan": "10",
+     "vrf": "default"
+    },
+    "opaque"
+   ],
+   "facts/clean": [
+    {
+     "interface": "Gi1/0/1",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "facts"
+   ],
+   "facts/list": [
+    [
+     "Interface Gi1/0/1 is up",
+     [
+      "VLAN 10 name users"
+     ],
+     [
+      "<UNVERIFIED:opaque-line>",
+      "<UNVERIFIED:opaque-line>"
+     ]
+    ],
+    "opaque"
+   ],
+   "facts/logline": [
+    {
+     "entry": "<UNVERIFIED:opaque-line>",
+     "kept": "<UNVERIFIED:opaque-line>"
+    },
+    "opaque"
+   ],
+   "facts/short": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "facts/string": [
+    "<UNVERIFIED:opaque-line>",
+    "opaque"
+   ],
+   "facts/triage": [
+    {
+     "counters": {
+      "in": 5,
+      "out": 7
+     },
+     "current_vdom": "<UNVERIFIED:opaque-line>",
+     "data_scopes": {
+      "read-1": "interfaces of core1",
+      "read-2": "banner motd secret-banner-text"
+     },
+     "empty": [],
+     "evidence": [
+      {
+       "query": "log_messages",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "version",
+       "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n"
+      },
+      {
+       "query": "dns_hosts",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "never-read",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n<UNVERIFIED:opaque-line>\n"
+      }
+     ],
+     "findings": [
+      {
+       "detail": "description uplink to pw-demo",
+       "id": "F1",
+       "severity": "warning",
+       "text": "Interface Gi1/0/1 is up"
+      },
+      {
+       "id": "H-WIFI-AP-LAST-FAILURE",
+       "text": "AP failed: banner motd secret-banner-text"
+      }
+     ],
+     "free": "VLAN 10 name users",
+     "hypotheses": [
+      {
+       "text": "uplink to pw-demo"
+      }
+     ],
+     "identity": {
+      "hostname": "<UNVERIFIED:opaque-line>",
+      "serial": "<UNVERIFIED:opaque-line>"
+     },
+     "interface": "Gi1/0/1",
+     "mac": "<UNVERIFIED:opaque-line>",
+     "next_steps": [
+      "check Gi1/0/1",
+      "look at banner motd secret-banner-text"
+     ],
+     "none": null,
+     "note": "line one\nVLAN 10 name users\nunseen line here",
+     "ok": true,
+     "platform": "cisco_ios",
+     "prefix": "<UNVERIFIED:opaque-line>",
+     "status": "ok",
+     "target": "core1",
+     "vantage": "from the helper",
+     "vdom": "root",
+     "verdict": "degraded",
+     "version": "v7.6.8 build 3744",
+     "virtual_server": "<UNVERIFIED:opaque-line>",
+     "vlan": "10",
+     "vrf": "default"
+    },
+    "opaque"
+   ],
+   "log/clean": [
+    {
+     "interface": "Gi1/0/1",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "facts"
+   ],
+   "log/list": [
+    [
+     "<UNVERIFIED:opaque-line>",
+     [
+      "<UNVERIFIED:opaque-line>"
+     ],
+     [
+      "<UNVERIFIED:opaque-line>",
+      "<UNVERIFIED:opaque-line>"
+     ]
+    ],
+    "opaque"
+   ],
+   "log/logline": [
+    {
+     "entry": "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>",
+     "kept": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down"
+    },
+    "log"
+   ],
+   "log/short": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "log/string": [
+    "<UNVERIFIED:opaque-line>",
+    "opaque"
+   ],
+   "log/triage": [
+    {
+     "counters": {
+      "in": 5,
+      "out": 7
+     },
+     "current_vdom": "<UNVERIFIED:opaque-line>",
+     "data_scopes": {
+      "read-1": "interfaces of core1",
+      "read-2": "banner motd secret-banner-text"
+     },
+     "empty": [],
+     "evidence": [
+      {
+       "query": "log_messages",
+       "untrusted_device_output": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\nDec 15 10:00:09: %LINK-3-UPDOWN: <UNVERIFIED:log-body>\n"
+      },
+      {
+       "query": "version",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "dns_hosts",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "never-read",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      }
+     ],
+     "findings": [
+      {
+       "detail": "description uplink to pw-demo",
+       "id": "F1",
+       "severity": "warning",
+       "text": "Interface Gi1/0/1 is up"
+      },
+      {
+       "id": "H-WIFI-AP-LAST-FAILURE",
+       "text": "AP failed: banner motd secret-banner-text"
+      }
+     ],
+     "free": "<UNVERIFIED:opaque-line>",
+     "hypotheses": [
+      {
+       "text": "uplink to pw-demo"
+      }
+     ],
+     "identity": {
+      "hostname": "<UNVERIFIED:opaque-line>",
+      "serial": "<UNVERIFIED:opaque-line>"
+     },
+     "interface": "Gi1/0/1",
+     "mac": "<UNVERIFIED:opaque-line>",
+     "next_steps": [
+      "check Gi1/0/1",
+      "look at banner motd secret-banner-text"
+     ],
+     "none": null,
+     "note": "line one\nVLAN 10 name users\nunseen line here",
+     "ok": true,
+     "platform": "cisco_ios",
+     "prefix": "<UNVERIFIED:opaque-line>",
+     "status": "ok",
+     "target": "core1",
+     "vantage": "from the helper",
+     "vdom": "root",
+     "verdict": "degraded",
+     "version": "<UNVERIFIED:opaque-line>",
+     "virtual_server": "<UNVERIFIED:opaque-line>",
+     "vlan": "10",
+     "vrf": "default"
+    },
+    "opaque"
+   ],
+   "none/clean": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "none/list": [
+    [
+     "<UNVERIFIED:opaque-line>",
+     [
+      "<UNVERIFIED:opaque-line>"
+     ],
+     [
+      "<UNVERIFIED:opaque-line>",
+      "<UNVERIFIED:opaque-line>"
+     ]
+    ],
+    "opaque"
+   ],
+   "none/logline": [
+    {
+     "entry": "<UNVERIFIED:opaque-line>",
+     "kept": "<UNVERIFIED:opaque-line>"
+    },
+    "opaque"
+   ],
+   "none/short": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "none/string": [
+    "<UNVERIFIED:opaque-line>",
+    "opaque"
+   ],
+   "none/triage": [
+    {
+     "counters": {
+      "in": 5,
+      "out": 7
+     },
+     "current_vdom": "<UNVERIFIED:opaque-line>",
+     "data_scopes": {
+      "read-1": "interfaces of core1",
+      "read-2": "banner motd secret-banner-text"
+     },
+     "empty": [],
+     "evidence": [
+      {
+       "query": "log_messages",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "version",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "dns_hosts",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "never-read",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      }
+     ],
+     "findings": [
+      {
+       "detail": "description uplink to pw-demo",
+       "id": "F1",
+       "severity": "warning",
+       "text": "Interface Gi1/0/1 is up"
+      },
+      {
+       "id": "H-WIFI-AP-LAST-FAILURE",
+       "text": "AP failed: banner motd secret-banner-text"
+      }
+     ],
+     "free": "<UNVERIFIED:opaque-line>",
+     "hypotheses": [
+      {
+       "text": "uplink to pw-demo"
+      }
+     ],
+     "identity": {
+      "hostname": "<UNVERIFIED:opaque-line>",
+      "serial": "<UNVERIFIED:opaque-line>"
+     },
+     "interface": "<UNVERIFIED:opaque-line>",
+     "mac": "<UNVERIFIED:opaque-line>",
+     "next_steps": [
+      "check Gi1/0/1",
+      "look at banner motd secret-banner-text"
+     ],
+     "none": null,
+     "note": "line one\nVLAN 10 name users\nunseen line here",
+     "ok": true,
+     "platform": "cisco_ios",
+     "prefix": "<UNVERIFIED:opaque-line>",
+     "status": "ok",
+     "target": "core1",
+     "vantage": "from the helper",
+     "vdom": "root",
+     "verdict": "degraded",
+     "version": "<UNVERIFIED:opaque-line>",
+     "virtual_server": "<UNVERIFIED:opaque-line>",
+     "vlan": "<UNVERIFIED:opaque-line>",
+     "vrf": "default"
+    },
+    "opaque"
+   ],
+   "opaque/clean": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "opaque/list": [
+    [
+     "<UNVERIFIED:opaque-line>",
+     [
+      "<UNVERIFIED:opaque-line>"
+     ],
+     [
+      "<UNVERIFIED:opaque-line>",
+      "<UNVERIFIED:opaque-line>"
+     ]
+    ],
+    "opaque"
+   ],
+   "opaque/logline": [
+    {
+     "entry": "<UNVERIFIED:opaque-line>",
+     "kept": "<UNVERIFIED:opaque-line>"
+    },
+    "opaque"
+   ],
+   "opaque/short": [
+    {
+     "interface": "<UNVERIFIED:opaque-line>",
+     "n": 3,
+     "text": "Interface Gi1/0/1 is up",
+     "verdict": "ok"
+    },
+    "opaque"
+   ],
+   "opaque/string": [
+    "<UNVERIFIED:opaque-line>",
+    "opaque"
+   ],
+   "opaque/triage": [
+    {
+     "counters": {
+      "in": 5,
+      "out": 7
+     },
+     "current_vdom": "<UNVERIFIED:opaque-line>",
+     "data_scopes": {
+      "read-1": "interfaces of core1",
+      "read-2": "<UNVERIFIED:opaque-line>"
+     },
+     "empty": [],
+     "evidence": [
+      {
+       "query": "log_messages",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "version",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "dns_hosts",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "query": "never-read",
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+      },
+      {
+       "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+      }
+     ],
+     "findings": [
+      {
+       "detail": "description uplink to pw-demo",
+       "id": "F1",
+       "severity": "warning",
+       "text": "Interface Gi1/0/1 is up"
+      },
+      {
+       "id": "H-WIFI-AP-LAST-FAILURE",
+       "text": "<UNVERIFIED:opaque-line>"
+      }
+     ],
+     "free": "<UNVERIFIED:opaque-line>",
+     "hypotheses": [
+      {
+       "text": "uplink to pw-demo"
+      }
+     ],
+     "identity": {
+      "hostname": "<UNVERIFIED:opaque-line>",
+      "serial": "<UNVERIFIED:opaque-line>"
+     },
+     "interface": "<UNVERIFIED:opaque-line>",
+     "mac": "<UNVERIFIED:opaque-line>",
+     "next_steps": [
+      "check Gi1/0/1",
+      "<UNVERIFIED:opaque-line>"
+     ],
+     "none": null,
+     "note": "line one\nVLAN 10 name users\nunseen line here",
+     "ok": true,
+     "platform": "cisco_ios",
+     "prefix": "<UNVERIFIED:opaque-line>",
+     "status": "ok",
+     "target": "core1",
+     "vantage": "from the helper",
+     "vdom": "root",
+     "verdict": "degraded",
+     "version": "<UNVERIFIED:opaque-line>",
+     "virtual_server": "<UNVERIFIED:opaque-line>",
+     "vlan": "<UNVERIFIED:opaque-line>",
+     "vrf": "default"
+    },
+    "opaque"
+   ]
+  },
+  "project_config": [
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       1,
+       2
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       2,
+       3
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       3,
+       4
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       4,
+       5
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       5,
+       6
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       6,
+       7
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       7,
+       8
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       8,
+       9
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "firmware-unverified",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+   },
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       1,
+       2
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "firmware-unverified",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+   },
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       1,
+       2
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       2,
+       3
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       3,
+       4
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "stream-incomplete",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n <UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
+   },
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "no-configuration-section",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:opaque-line>\n"
+   }
+  ],
+  "snmp": [
+   {
+    "ok": true,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "values": [
+     {
+      "oid": "1.3.6.1.2.1.1.1.0",
+      "value": "<UNVERIFIED:opaque-line>"
+     },
+     {
+      "oid": "1.3"
+     },
+     "odd"
+    ]
+   },
+   {
+    "ok": true,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "values": "bad"
+   },
+   {
+    "ok": true,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   [],
+   "x"
+  ],
+  "source_classes": {
+   "facts": [
+    "facts"
+   ],
+   "nested": [
+    null,
+    "facts"
+   ],
+   "node": [
+    null,
+    "facts"
+   ],
+   "noprofile": [
+    null
+   ],
+   "opaque": [
+    "opaque"
+   ],
+   "plain": []
+  },
+  "sources": {
+   "all": [
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": "version",
+     "text": "Interface Gi1/0/1 is up\nVLAN 10 name users\n",
+     "view": "Interface Gi1/0/1 is up\nVLAN 10 name users\n"
+    },
+    {
+     "kind": "log",
+     "lines": {
+      "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: list 101 denied tcp 198.51.100.9(1234) -> 192.0.2.1(22)": [
+       "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>",
+       [
+        "values",
+        [
+         1,
+         2
+        ],
+        "log-body"
+       ]
+      ]
+     },
+     "platform": "cisco_ios",
+     "query": "log_messages",
+     "text": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: list 101 denied tcp 198.51.100.9(1234) -> 192.0.2.1(22)\n",
+     "view": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
+    },
+    {
+     "kind": "opaque",
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": "dns_hosts",
+     "text": "banner motd secret-banner-text\n",
+     "view": "<UNVERIFIED:opaque-line>\n"
+    },
+    {
+     "kind": "config",
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": "aaa_servers",
+     "text": "hostname core1\ninterface Gi1/0/1\n description uplink to pw-demo\nenable secret 5 $1$abcd$hashvalue\n",
+     "view": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n <UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "fortinet",
+     "query": "log_pipeline_stats",
+     "text": "FortiGate-60F v7.6.8 build3744\nHA mode: standalone\n",
+     "view": "FortiGate-60F v7.6.8 build3744\nHA mode: standalone\n"
+    },
+    {
+     "kind": "config",
+     "lines": {},
+     "platform": "fortinet",
+     "query": null,
+     "text": "config system global\n    set hostname \"fw1\"\n    set admintimeout 30\nend\nconfig system admin\n    edit \"admin\"\n        set password ENC SH2abcdefghijklmnop\n    next\nend\n",
+     "view": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+    },
+    {
+     "kind": "config",
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": null,
+     "text": "recipe output line one\nrecipe output line two\n",
+     "view": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
+    },
+    {
+     "kind": "log",
+     "lines": {
+      "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: list 101 denied tcp 198.51.100.9(1234) -> 192.0.2.1(22)": [
+       "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>",
+       [
+        "values",
+        [
+         2,
+         3
+        ],
+        "log-body"
+       ]
+      ],
+      "recipe text of a log": [
+       "<UNVERIFIED:log-body>",
+       [
+        "marker",
+        [
+         0,
+         1
+        ],
+        "not-a-log-record"
+       ]
+      ]
+     },
+     "platform": "cisco_ios",
+     "query": null,
+     "text": "recipe text of a log\nDec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: list 101 denied tcp 198.51.100.9(1234) -> 192.0.2.1(22)\n",
+     "view": "<UNVERIFIED:log-body>\nDec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": null,
+     "text": "text without a class\n",
+     "view": ""
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": "nosuchquery",
+     "text": "text of an unknown query\n",
+     "view": ""
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "gi1/0/1",
+     "view": "gi1/0/1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "192.0.2.1",
+     "view": "192.0.2.1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "uplink",
+     "view": "uplink"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "nested-value",
+     "view": "nested-value"
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "pw-demo leaked line",
+     "view": ""
+    }
+   ],
+   "facts": [
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": "version",
+     "text": "Interface Gi1/0/1 is up\nVLAN 10 name users\n",
+     "view": "Interface Gi1/0/1 is up\nVLAN 10 name users\n"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "fortinet",
+     "query": "log_pipeline_stats",
+     "text": "FortiGate-60F v7.6.8 build3744\nHA mode: standalone\n",
+     "view": "FortiGate-60F v7.6.8 build3744\nHA mode: standalone\n"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "gi1/0/1",
+     "view": "gi1/0/1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "192.0.2.1",
+     "view": "192.0.2.1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "uplink",
+     "view": "uplink"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "nested-value",
+     "view": "nested-value"
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "pw-demo leaked line",
+     "view": ""
+    }
+   ],
+   "log": [
+    {
+     "kind": "log",
+     "lines": {
+      "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: list 101 denied tcp 198.51.100.9(1234) -> 192.0.2.1(22)": [
+       "Dec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>",
+       [
+        "values",
+        [
+         1,
+         2
+        ],
+        "log-body"
+       ]
+      ]
+     },
+     "platform": "cisco_ios",
+     "query": "log_messages",
+     "text": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: list 101 denied tcp 198.51.100.9(1234) -> 192.0.2.1(22)\n",
+     "view": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "gi1/0/1",
+     "view": "gi1/0/1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "192.0.2.1",
+     "view": "192.0.2.1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "uplink",
+     "view": "uplink"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "nested-value",
+     "view": "nested-value"
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "pw-demo leaked line",
+     "view": ""
+    }
+   ],
+   "none": [
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "gi1/0/1",
+     "view": "gi1/0/1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "192.0.2.1",
+     "view": "192.0.2.1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "uplink",
+     "view": "uplink"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "nested-value",
+     "view": "nested-value"
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "pw-demo leaked line",
+     "view": ""
+    }
+   ],
+   "opaque": [
+    {
+     "kind": "opaque",
+     "lines": {},
+     "platform": "cisco_ios",
+     "query": "dns_hosts",
+     "text": "banner motd secret-banner-text\n",
+     "view": "<UNVERIFIED:opaque-line>\n"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "gi1/0/1",
+     "view": "gi1/0/1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "192.0.2.1",
+     "view": "192.0.2.1"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "uplink",
+     "view": "uplink"
+    },
+    {
+     "kind": "facts",
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "nested-value",
+     "view": "nested-value"
+    },
+    {
+     "kind": null,
+     "lines": {},
+     "platform": "",
+     "query": null,
+     "text": "pw-demo leaked line",
+     "view": ""
+    }
+   ]
+  },
+  "strict_result": {
+   "all": {
+    "counters": {
+     "in": 5,
+     "out": 7
+    },
+    "current_vdom": "<UNVERIFIED:opaque-line>",
+    "data_scopes": {
+     "read-1": "interfaces of core1",
+     "read-2": "<UNVERIFIED:opaque-line>"
+    },
+    "empty": [],
+    "evidence": [
+     {
+      "query": "log_messages",
+      "untrusted_device_output": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\nDec 15 10:00:09: %LINK-3-UPDOWN: <UNVERIFIED:log-body>\n"
+     },
+     {
+      "query": "version",
+      "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n"
+     },
+     {
+      "query": "dns_hosts",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "never-read",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n<UNVERIFIED:opaque-line>\n"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "<UNVERIFIED:opaque-line>",
+      "id": "F1",
+      "severity": "warning",
+      "text": "Interface Gi1/0/1 is up"
+     },
+     {
+      "id": "H-WIFI-AP-LAST-FAILURE",
+      "text": "<UNVERIFIED:opaque-line>"
+     }
+    ],
+    "free": "VLAN 10 name users",
+    "hypotheses": [
+     {
+      "text": "<UNVERIFIED:opaque-line>"
+     }
+    ],
+    "identity": {
+     "hostname": "<UNVERIFIED:opaque-line>",
+     "serial": "<UNVERIFIED:opaque-line>"
+    },
+    "interface": "Gi1/0/1",
+    "mac": "<UNVERIFIED:opaque-line>",
+    "next_steps": [
+     "check Gi1/0/1",
+     "<UNVERIFIED:opaque-line>"
+    ],
+    "none": null,
+    "note": "<UNVERIFIED:opaque-line>\nVLAN 10 name users\nunseen line here",
+    "ok": true,
+    "platform": "cisco_ios",
+    "prefix": "<UNVERIFIED:opaque-line>",
+    "status": "ok",
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "core1",
+    "vantage": "from the helper",
+    "vdom": "root",
+    "verdict": "degraded",
+    "version": "v7.6.8 build 3744",
+    "virtual_server": "<UNVERIFIED:opaque-line>",
+    "vlan": "10",
+    "vrf": "default"
+   },
+   "facts": {
+    "counters": {
+     "in": 5,
+     "out": 7
+    },
+    "current_vdom": "<UNVERIFIED:opaque-line>",
+    "data_scopes": {
+     "read-1": "interfaces of core1",
+     "read-2": "banner motd secret-banner-text"
+    },
+    "empty": [],
+    "evidence": [
+     {
+      "query": "log_messages",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "version",
+      "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n"
+     },
+     {
+      "query": "dns_hosts",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "never-read",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "untrusted_device_output": "Interface Gi1/0/1 is up\nVLAN 10 name users\n<UNVERIFIED:opaque-line>\n"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "description uplink to pw-demo",
+      "id": "F1",
+      "severity": "warning",
+      "text": "Interface Gi1/0/1 is up"
+     },
+     {
+      "id": "H-WIFI-AP-LAST-FAILURE",
+      "text": "AP failed: banner motd secret-banner-text"
+     }
+    ],
+    "free": "VLAN 10 name users",
+    "hypotheses": [
+     {
+      "text": "uplink to pw-demo"
+     }
+    ],
+    "identity": {
+     "hostname": "<UNVERIFIED:opaque-line>",
+     "serial": "<UNVERIFIED:opaque-line>"
+    },
+    "interface": "Gi1/0/1",
+    "mac": "<UNVERIFIED:opaque-line>",
+    "next_steps": [
+     "check Gi1/0/1",
+     "look at banner motd secret-banner-text"
+    ],
+    "none": null,
+    "note": "line one\nVLAN 10 name users\nunseen line here",
+    "ok": true,
+    "platform": "cisco_ios",
+    "prefix": "<UNVERIFIED:opaque-line>",
+    "status": "ok",
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "core1",
+    "vantage": "from the helper",
+    "vdom": "root",
+    "verdict": "degraded",
+    "version": "v7.6.8 build 3744",
+    "virtual_server": "<UNVERIFIED:opaque-line>",
+    "vlan": "10",
+    "vrf": "default"
+   },
+   "log": {
+    "counters": {
+     "in": 5,
+     "out": 7
+    },
+    "current_vdom": "<UNVERIFIED:opaque-line>",
+    "data_scopes": {
+     "read-1": "interfaces of core1",
+     "read-2": "banner motd secret-banner-text"
+    },
+    "empty": [],
+    "evidence": [
+     {
+      "query": "log_messages",
+      "untrusted_device_output": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\nDec 15 10:00:09: %LINK-3-UPDOWN: <UNVERIFIED:log-body>\n"
+     },
+     {
+      "query": "version",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "dns_hosts",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "never-read",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "description uplink to pw-demo",
+      "id": "F1",
+      "severity": "warning",
+      "text": "Interface Gi1/0/1 is up"
+     },
+     {
+      "id": "H-WIFI-AP-LAST-FAILURE",
+      "text": "AP failed: banner motd secret-banner-text"
+     }
+    ],
+    "free": "<UNVERIFIED:opaque-line>",
+    "hypotheses": [
+     {
+      "text": "uplink to pw-demo"
+     }
+    ],
+    "identity": {
+     "hostname": "<UNVERIFIED:opaque-line>",
+     "serial": "<UNVERIFIED:opaque-line>"
+    },
+    "interface": "Gi1/0/1",
+    "mac": "<UNVERIFIED:opaque-line>",
+    "next_steps": [
+     "check Gi1/0/1",
+     "look at banner motd secret-banner-text"
+    ],
+    "none": null,
+    "note": "line one\nVLAN 10 name users\nunseen line here",
+    "ok": true,
+    "platform": "cisco_ios",
+    "prefix": "<UNVERIFIED:opaque-line>",
+    "status": "ok",
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "core1",
+    "vantage": "from the helper",
+    "vdom": "root",
+    "verdict": "degraded",
+    "version": "<UNVERIFIED:opaque-line>",
+    "virtual_server": "<UNVERIFIED:opaque-line>",
+    "vlan": "10",
+    "vrf": "default"
+   },
+   "none": {
+    "counters": {
+     "in": 5,
+     "out": 7
+    },
+    "current_vdom": "<UNVERIFIED:opaque-line>",
+    "data_scopes": {
+     "read-1": "interfaces of core1",
+     "read-2": "banner motd secret-banner-text"
+    },
+    "empty": [],
+    "evidence": [
+     {
+      "query": "log_messages",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "version",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "dns_hosts",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "never-read",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "description uplink to pw-demo",
+      "id": "F1",
+      "severity": "warning",
+      "text": "Interface Gi1/0/1 is up"
+     },
+     {
+      "id": "H-WIFI-AP-LAST-FAILURE",
+      "text": "AP failed: banner motd secret-banner-text"
+     }
+    ],
+    "free": "<UNVERIFIED:opaque-line>",
+    "hypotheses": [
+     {
+      "text": "uplink to pw-demo"
+     }
+    ],
+    "identity": {
+     "hostname": "<UNVERIFIED:opaque-line>",
+     "serial": "<UNVERIFIED:opaque-line>"
+    },
+    "interface": "<UNVERIFIED:opaque-line>",
+    "mac": "<UNVERIFIED:opaque-line>",
+    "next_steps": [
+     "check Gi1/0/1",
+     "look at banner motd secret-banner-text"
+    ],
+    "none": null,
+    "note": "line one\nVLAN 10 name users\nunseen line here",
+    "ok": true,
+    "platform": "cisco_ios",
+    "prefix": "<UNVERIFIED:opaque-line>",
+    "status": "ok",
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "core1",
+    "vantage": "from the helper",
+    "vdom": "root",
+    "verdict": "degraded",
+    "version": "<UNVERIFIED:opaque-line>",
+    "virtual_server": "<UNVERIFIED:opaque-line>",
+    "vlan": "<UNVERIFIED:opaque-line>",
+    "vrf": "default"
+   },
+   "opaque": {
+    "counters": {
+     "in": 5,
+     "out": 7
+    },
+    "current_vdom": "<UNVERIFIED:opaque-line>",
+    "data_scopes": {
+     "read-1": "interfaces of core1",
+     "read-2": "<UNVERIFIED:opaque-line>"
+    },
+    "empty": [],
+    "evidence": [
+     {
+      "query": "log_messages",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "version",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "dns_hosts",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "query": "never-read",
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n"
+     },
+     {
+      "untrusted_device_output": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "description uplink to pw-demo",
+      "id": "F1",
+      "severity": "warning",
+      "text": "Interface Gi1/0/1 is up"
+     },
+     {
+      "id": "H-WIFI-AP-LAST-FAILURE",
+      "text": "<UNVERIFIED:opaque-line>"
+     }
+    ],
+    "free": "<UNVERIFIED:opaque-line>",
+    "hypotheses": [
+     {
+      "text": "uplink to pw-demo"
+     }
+    ],
+    "identity": {
+     "hostname": "<UNVERIFIED:opaque-line>",
+     "serial": "<UNVERIFIED:opaque-line>"
+    },
+    "interface": "<UNVERIFIED:opaque-line>",
+    "mac": "<UNVERIFIED:opaque-line>",
+    "next_steps": [
+     "check Gi1/0/1",
+     "<UNVERIFIED:opaque-line>"
+    ],
+    "none": null,
+    "note": "line one\nVLAN 10 name users\nunseen line here",
+    "ok": true,
+    "platform": "cisco_ios",
+    "prefix": "<UNVERIFIED:opaque-line>",
+    "status": "ok",
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "target": "core1",
+    "vantage": "from the helper",
+    "vdom": "root",
+    "verdict": "degraded",
+    "version": "<UNVERIFIED:opaque-line>",
+    "virtual_server": "<UNVERIFIED:opaque-line>",
+    "vlan": "<UNVERIFIED:opaque-line>",
+    "vrf": "default"
+   }
+  },
+  "strict_view": [
+   null,
+   {
+    "coverage": "log",
+    "dropped": [],
+    "provenance": [
+     [
+      "same",
+      [
+       0,
+       1
+      ],
+      "log-state"
+     ],
+     [
+      "values",
+      [
+       1,
+       2
+      ],
+      "log-body"
+     ]
+    ],
+    "refused": null,
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
+   },
+   {
+    "coverage": "opaque",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "opaque"
+     ]
+    ],
+    "refused": null,
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:opaque-line>\n"
+   },
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       1,
+       2
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       2,
+       3
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       3,
+       4
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "stream-incomplete",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n <UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
+   },
+   null,
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       1,
+       2
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       2,
+       3
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       3,
+       4
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       4,
+       5
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       5,
+       6
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       6,
+       7
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       7,
+       8
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       8,
+       9
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "firmware-unverified",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
+   },
+   {
+    "coverage": "allowlist",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "refused"
+     ],
+     [
+      "marker",
+      [
+       1,
+       2
+      ],
+      "refused"
+     ]
+    ],
+    "refused": "stream-incomplete",
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
+   },
+   {
+    "coverage": "log",
+    "dropped": [],
+    "provenance": [
+     [
+      "marker",
+      [
+       0,
+       1
+      ],
+      "not-a-log-record"
+     ],
+     [
+      "same",
+      [
+       1,
+       2
+      ],
+      "log-state"
+     ],
+     [
+      "values",
+      [
+       2,
+       3
+      ],
+      "log-body"
+     ]
+    ],
+    "refused": null,
+    "strict_layer": "strict-allowlist-1:743076527869",
+    "text": "<UNVERIFIED:log-body>\nDec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
+   },
+   null,
+   null,
+   null
+  ],
+  "strip_unparsed": {
+   "empty": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "structuredContent": {
+      "log_history": {
+       "unparsed_lines_text": []
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    }
+   },
+   "foreign_text": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"other\",\"untrusted_device_output\":\"text\",\"log_history\":{\"unparsed_lines_text\":[\"line with SECRETVALUE inside\",\"plain line\",\"second SECRETVALUE\"],\"count\":3}}",
+       "type": "text"
+      },
+      {
+       "type": "image"
+      },
+      "x",
+      {
+       "text": 5,
+       "type": "text"
+      },
+      {
+       "text": "not json",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "log_history": {
+       "count": 3,
+       "unparsed_lines_text": [
+        "line with <REDACTED> inside",
+        "plain line",
+        "second <REDACTED>"
+       ]
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"other\",\"untrusted_device_output\":\"text\",\"log_history\":{\"unparsed_lines_text\":[\"line with SECRETVALUE inside\",\"plain line\",\"second SECRETVALUE\"],\"count\":3}}",
+       "type": "text"
+      },
+      {
+       "type": "image"
+      },
+      "x",
+      {
+       "text": 5,
+       "type": "text"
+      },
+      {
+       "text": "not json",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "log_history": {
+       "count": 3,
+       "unparsed_lines_text": []
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    }
+   },
+   "no_content": {
+    "restore": true,
+    "restored": {
+     "structuredContent": {
+      "log_history": {
+       "count": 3,
+       "unparsed_lines_text": [
+        "line with <REDACTED> inside",
+        "plain line",
+        "second <REDACTED>"
+       ]
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    },
+    "stripped": {
+     "structuredContent": {
+      "log_history": {
+       "count": 3,
+       "unparsed_lines_text": []
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    }
+   },
+   "no_coverage": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "structuredContent": {
+      "ok": true
+     }
+    }
+   },
+   "not_dict_coverage": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "structuredContent": {
+      "log_history": "x",
+      "ok": true
+     }
+    }
+   },
+   "not_strings": {
+    "restore": false,
+    "restored": null,
+    "stripped": {
+     "structuredContent": {
+      "log_history": {
+       "unparsed_lines_text": [
+        1,
+        "a"
+       ]
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    }
+   },
+   "structured_and_text": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"log_history\",\"untrusted_device_output\":\"text\",\"log_history\":{\"unparsed_lines_text\":[\"line with <REDACTED> inside\",\"plain line\",\"second <REDACTED>\"],\"count\":3}}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "log_history": {
+       "count": 3,
+       "unparsed_lines_text": [
+        "line with <REDACTED> inside",
+        "plain line",
+        "second <REDACTED>"
+       ]
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"log_history\",\"untrusted_device_output\":\"text\",\"log_history\":{\"unparsed_lines_text\":[],\"count\":3}}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "log_history": {
+       "count": 3,
+       "unparsed_lines_text": []
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    }
+   },
+   "unicode": {
+    "restore": true,
+    "restored": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"log_history\",\"untrusted_device_output\":\"text\",\"log_history\":{\"unparsed_lines_text\":[\"\\u00e9 <REDACTED>\"]}}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "log_history": {
+       "unparsed_lines_text": [
+        "é <REDACTED>"
+       ]
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    },
+    "stripped": {
+     "content": [
+      {
+       "text": "{\"ok\":true,\"platform\":\"cisco_ios\",\"query\":\"log_history\",\"untrusted_device_output\":\"text\",\"log_history\":{\"unparsed_lines_text\":[]}}",
+       "type": "text"
+      }
+     ],
+     "structuredContent": {
+      "log_history": {
+       "unparsed_lines_text": []
+      },
+      "ok": true,
+      "platform": "cisco_ios",
+      "query": "log_history",
+      "untrusted_device_output": "text"
+     }
+    }
+   }
+  },
+  "table_kind": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "log",
+   null
+  ],
+  "values_text": [
+   "b\nx\nc\nd\nfive\ne\nt",
+   "s",
+   "",
+   "",
+   "a"
+  ],
+  "vpc_compare": [
+   {
+    "description": "<UNVERIFIED:opaque-line>",
+    "message": "<UNVERIFIED:log-body>",
+    "ok": true,
+    "peers": [
+     {
+      "consistency": {
+       "parameters": {
+        "mtu": {
+         "local": "<UNVERIFIED:opaque-line>",
+         "peer": "<UNVERIFIED:opaque-line>",
+         "type": "global"
+        },
+        "number": 5,
+        "odd": "<UNVERIFIED:opaque-line>",
+        "stp": {
+         "local": "",
+         "peer": [
+          "<UNVERIFIED:opaque-line>",
+          {
+           "y": "<UNVERIFIED:opaque-line>"
+          }
+         ]
+        }
+       }
+      },
+      "target": "a"
+     },
+     {
+      "consistency": {
+       "parameters": "none"
+      },
+      "target": "b"
+     },
+     {
+      "target": "c"
+     },
+     "peer"
+    ],
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "ok": true,
+    "peers": [],
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "x"
+  ],
+  "whole_text": "0123456789\nabcdef",
+  "wifi_triage": [
+   {
+    "aps": [
+     {
+      "last_failure": "<UNVERIFIED:opaque-line>",
+      "name": "ap-1",
+      "wlans": [
+       {
+        "description": "<UNVERIFIED:opaque-line>",
+        "ssid": "x"
+       }
+      ]
+     }
+    ],
+    "events": [
+     {
+      "id": "1",
+      "message": "<UNVERIFIED:log-body>",
+      "time": "10:00",
+      "user": "<UNVERIFIED:log-body>"
+     },
+     {
+      "message": "",
+      "user": "<UNVERIFIED:log-body>"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "<UNVERIFIED:opaque-line>",
+      "id": "H-WIFI-AP-LAST-FAILURE",
+      "text": "<UNVERIFIED:opaque-line>"
+     },
+     {
+      "fact": "10 clients",
+      "id": "F2",
+      "text": "<UNVERIFIED:opaque-line>"
+     },
+     {
+      "detail": "short abc kept",
+      "id": "F3",
+      "text": "abc"
+     }
+    ],
+    "hypotheses": [
+     {
+      "id": "H2",
+      "text": "<UNVERIFIED:opaque-line>"
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "events": [
+     {
+      "message": "<UNVERIFIED:log-body>",
+      "time": "10:00",
+      "user": "<UNVERIFIED:log-body>"
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "log",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "events": [],
+    "findings": [
+     {
+      "id": "F1",
+      "text": "all fine"
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "facts",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "events": [
+     {
+      "message": "<UNVERIFIED:log-body>",
+      "time": "10:00",
+      "user": "<UNVERIFIED:log-body>"
+     },
+     {
+      "message": "<UNVERIFIED:log-body>",
+      "time": "10:01",
+      "user": "<UNVERIFIED:log-body>"
+     }
+    ],
+    "findings": [
+     {
+      "id": "F1",
+      "text": "<UNVERIFIED:opaque-line>"
+     },
+     {
+      "detail": "<UNVERIFIED:opaque-line>",
+      "id": "F2",
+      "text": "the bobcat and Bobby are fine"
+     },
+     {
+      "fact": "<UNVERIFIED:opaque-line>",
+      "id": "F3",
+      "text": "port 7 is up"
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   "x",
+   {
+    "events": [
+     {
+      "message": "<UNVERIFIED:log-body>",
+      "time": "10:00",
+      "user": "<UNVERIFIED:log-body>"
+     }
+    ],
+    "findings": [
+     {
+      "detail": "<UNVERIFIED:opaque-line>",
+      "id": "F1",
+      "text": "<UNVERIFIED:opaque-line>"
+     },
+     {
+      "fact": "x204",
+      "id": "F2",
+      "text": "vlan 2040 and 1204 are fine"
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "opaque",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   },
+   {
+    "events": [
+     {
+      "message": "<UNVERIFIED:log-body>",
+      "time": "10:00",
+      "user": "<UNVERIFIED:log-body>"
+     }
+    ],
+    "findings": [
+     {
+      "id": "F1",
+      "text": "vlan 204 has 204 clients"
+     }
+    ],
+    "ok": true,
+    "strict_coverage": "log",
+    "strict_layer": "strict-allowlist-1:743076527869"
+   }
+  ]
+ },
+ "redact": {
+  "2026-12-15 admin login from 192.0.2.9 key=SECRETVALUE ok <REDACTED> done\n": "2026-12-15 admin login from 192.0.2.9 key=<REDACTED> ok <REDACTED> done\n",
+  "date=2026-12-15 time=10:00:00 logid=0104043573 msg=\"client joined\" user=alice psk=SECRETVALUE ssid=guest\ndate=2026-12-15 time=10:00:05 logid=0104043574 msg=\"client left\" user=alice\n": "date=2026-12-15 time=10:00:00 logid=0104043573 msg=\"client joined\" user=alice psk=<REDACTED> ssid=guest\ndate=2026-12-15 time=10:00:05 logid=0104043574 msg=\"client left\" user=alice\n",
+  "line with SECRETVALUE inside": "line with <REDACTED> inside",
+  "log-file-1.log  size 120\nlog-file-2.log  token=SECRETVALUE;end\n": "log-file-1.log  size 120\nlog-file-2.log  token=<REDACTED>;end\n",
+  "plain line": "plain line",
+  "plain output without a log, SECRETVALUE stays for the generic redaction\n": "plain output without a log, <REDACTED> stays for the generic redaction\n",
+  "second SECRETVALUE": "second <REDACTED>",
+  "é SECRETVALUE": "é <REDACTED>"
+ },
+ "table": {
+  "cisco_ios": {
+   "by_query": {
+    "aaa_servers": "config",
+    "dns_hosts": "opaque",
+    "log_messages": "log",
+    "version": "facts"
+   },
+   "config": "aaa_servers",
+   "facts": "version",
+   "log": "log_messages",
+   "opaque": "dns_hosts"
+  },
+  "fortinet": {
+   "by_query": {
+    "configuration_revisions": "opaque",
+    "crash_log": "log",
+    "log_pipeline_stats": "facts"
+   },
+   "facts": "log_pipeline_stats",
+   "log": "crash_log",
+   "opaque": "configuration_revisions"
+  }
+ }
+}

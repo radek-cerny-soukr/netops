@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import access, cisco_accounts, exec_exos, exec_fortios, exec_ios
+from netops_admin import access, cisco_accounts, exec_exos, exec_ios
+from netops_admin.fortinet_execution import exec_fortios
 
 
 class Shell:
@@ -388,7 +389,8 @@ def test_ssh_keepalives_are_opt_in():
 
 
 def test_terminal_reports_wait_without_losing_the_delayed_disconnect_diagnostic(monkeypatch):
-    transport = access.session
+    from netops_core import transport_session as transport
+
     shell = object.__new__(transport.Session)
     shell._closed, shell._fd, shell._pending = False, 7, b"\r"
     shell.host, shell.seen_bytes, shell.max_transcript_bytes = "sw-lab", 0, 4096

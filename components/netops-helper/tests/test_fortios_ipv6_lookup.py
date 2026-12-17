@@ -27,7 +27,7 @@ from netops_core.audit import Recorder
 import netops_helper.audit as audit
 import netops_helper.engine as engine
 from netops_helper import proxy as proxy_module
-from netops_helper import read_policy, route_ipv6, switch_managed, tables
+from netops_helper import plugin_host, read_policy, route_ipv6, switch_managed, tables
 from netops_helper.auth import TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.query_catalog.model import Slot
@@ -78,7 +78,7 @@ def test_query_is_one_typed_ipv6_lookup_not_the_ipv4_details_command():
     assert "details" not in query.command and "info routing-table" not in query.command
     assert dict(query.slots) == {"address": Slot("addresses", "ipv6_lookup")}
     assert query.high_volume is False and query.group is None and query.pty is False
-    assert query.command in read_policy._FORTINET_COMMANDS
+    assert query.command in plugin_host.capability("read.commands.FORTINET_COMMANDS", "fortinet")
     assert "ipv6_route_lookup" in proxy_module.READ_QUERY_NAMES["fortinet"]
     assert proxy_module.READ_QUERY_SLOTS["fortinet"]["ipv6_route_lookup"] == {
         "address": {"inventory": "addresses", "kind": "ipv6_lookup"}}

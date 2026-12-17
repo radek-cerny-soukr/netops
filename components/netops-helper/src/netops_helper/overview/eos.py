@@ -6,7 +6,7 @@ import re
 
 from netops_core import tested
 
-from .. import normalization, port_errors, switch_mlag_eos, switch_mlag_eos_interfaces, tables, triage_health
+from .. import normalization, switch_mlag_eos, switch_mlag_eos_interfaces, triage_health
 from .model import DeviceFacts, ReadSpec, missing, refused_lines
 
 _PLATFORM = "arista_eos"
@@ -78,6 +78,7 @@ def _resources(facts, text):
 
 
 def _interfaces(facts, text):
+    from .. import tables
     rows, unknown = tables.cisco("interface", text, "eos")
     states = {}
     status_start = status_end = 0
@@ -138,6 +139,7 @@ def _error_detail(text):
 
 
 def _errors(facts, text, physical_ports):
+    from .. import port_errors
     rows, unknown = port_errors.tabular(_PLATFORM, text)
     detail = _error_detail(text)
     entries = []

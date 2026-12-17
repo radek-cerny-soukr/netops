@@ -1,8 +1,11 @@
 """Regression tests of generate_api_changes.py (plan point E1): every reviewed section survives, writes are atomic."""
-import copy
 import ast
+import contextlib
+import copy
+import io
 import json
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -38,17 +41,31 @@ def released():
     return sorted(path for path in HERE.glob("api-changes-*.json"))
 
 
-def run(before, after, versions, out, reasons=None, draft=False, cwd=None):
+def run(before, after, versions, out, reasons=None, draft=False, *, isolated=False):
     work = Path(out).parent
     (work / "before.json").write_text(json.dumps(before))
     (work / "after.json").write_text(json.dumps(after))
-    command = [sys.executable, "-B", str(HERE / "generate_api_changes.py"), str(work / "before.json"), str(work / "after.json"),
+    command = [str(HERE / "generate_api_changes.py"), str(work / "before.json"), str(work / "after.json"),
                "--from-version", versions[0], "--to-version", versions[1], "--out", str(out)]
     if reasons:
         command += ["--reasons", str(reasons)]
     if draft:
         command.append("--draft")
-    return subprocess.run(command, capture_output=True, text=True, cwd=cwd or HERE, timeout=60)
+    if isolated:
+        return subprocess.run([sys.executable, "-B", *command], capture_output=True, text=True, cwd=HERE, timeout=60)
+    # Run the complete script with fresh globals but reuse verify_state's registry.
+    stderr = io.StringIO()
+    code = 0
+    with contextlib.chdir(HERE), mock.patch.object(sys, "argv", command), contextlib.redirect_stderr(stderr):
+        try:
+            runpy.run_path(command[0], run_name="__main__")
+        except SystemExit as error:
+            if isinstance(error.code, str):
+                print(error.code, file=sys.stderr)
+                code = 1
+            else:
+                code = error.code or 0
+    return subprocess.CompletedProcess(command, code, stderr=stderr.getvalue())
 
 
 class Sections(unittest.TestCase):
@@ -110,7 +127,7 @@ class Sections(unittest.TestCase):
         out.write_text(json.dumps(self.declaration(inputs=inputs_of(mcp(), after), **copy.deepcopy(SECTIONS))))
         reasons = self.work / "reasons.json"
         reasons.write_text(json.dumps({"target_scope response": "Limits added."}))
-        self.assertEqual(run(mcp(), after, ("1.0.5", "1.0.6"), out, reasons=reasons).returncode, 0)
+        self.assertEqual(run(mcp(), after, ("1.0.5", "1.0.6"), out, reasons=reasons, isolated=True).returncode, 0)
         first = out.read_bytes()
         self.assertEqual(run(mcp(), after, ("1.0.5", "1.0.6"), out, reasons=reasons).returncode, 0)
         self.assertEqual(out.read_bytes(), first)
@@ -139,7 +156,7 @@ class Sections(unittest.TestCase):
         out = self.work / "api-changes-1.0.5-1.0.6.json"
         text = json.dumps(self.declaration(**copy.deepcopy(SECTIONS)))
         out.write_text(text)
-        done = run(mcp(), mcp(), ("1.0.5", "1.0.6"), out)
+        done = run(mcp(), mcp(), ("1.0.5", "1.0.6"), out, isolated=True)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("records none", done.stderr)
         self.assertEqual(out.read_text(), text)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from importlib import resources
 
 import pytest
 from fake_fortios import FakeFortiOS as FakeFortiOS800
@@ -133,8 +132,8 @@ def test_protected_interface_missing_from_snapshot_is_refused(tmp_path):
 
 
 def test_inverse_over_script_limit_is_refused(tmp_path, monkeypatch):
-    from netops_admin import fortios
-    monkeypatch.setattr(fortios, "SAFEGUARD_SCRIPT_LIMIT", 10)
+    from netops_admin import plugin_host
+    monkeypatch.setattr(plugin_host.native("admin.fortios"), "SAFEGUARD_SCRIPT_LIMIT", 10)
     device = FakeFortiOS()
     assert "safeguard script limit" in rejected(tmp_path, device, policy())
 
@@ -329,7 +328,8 @@ def test_running_operation_makes_doctor_refuse(tmp_path):
 
 
 def test_19a_cleanup_removes_only_its_own_safeguard(tmp_path):
-    from netops_admin import exec_fortios, fortios, readiness
+    from netops_admin import fortios, readiness
+    from netops_admin.fortinet_execution import exec_fortios
     device = FakeFortiOS()
     rt = runtime(tmp_path, device)
     device.unreachable_after_apply = lambda lines: lines[0] == "config firewall policy"
@@ -359,18 +359,17 @@ def test_19a_cleanup_removes_only_its_own_safeguard(tmp_path):
 
 
 def test_binding_changes_with_the_content_of_a_profile(tmp_path, monkeypatch):
-    import shutil
-    from importlib import resources
     from netops_admin import enrollment
     device = FakeFortiOS()
     rt = runtime(tmp_path, device)
     configured = rt.config.devices["lab"]
     before = enrollment.binding(configured, {}, "fw", rt.config)
-    package = tmp_path / "pkg"
-    shutil.copytree(resources.files("netops_admin") / "profiles", package / "profiles")
-    target = package / "profiles" / "fortios-firewall-policy.json"
-    target.write_text(target.read_text() + "\n")
-    monkeypatch.setattr(enrollment.resources, "files", lambda name: package)
+    files = profiles.profile_sources()
+    target = tmp_path / "fortios-firewall-policy.json"
+    original = next(path for name, _, _, path in files if name == target.name)
+    target.write_bytes(original.read_bytes() + b"\n")
+    monkeypatch.setattr(profiles, "profile_sources", lambda: [
+        (name, os, table, target if name == target.name else path) for name, os, table, path in files])
     assert enrollment.binding(configured, {}, "fw", rt.config) != before
 
 
@@ -443,7 +442,8 @@ def test_update_to_deny_needs_logtraffic(tmp_path):
 
 
 def test_value_requires_must_name_a_later_attribute():
-    data = json.loads((resources.files("netops_admin") / "profiles" / "fortios-firewall-policy.json").read_text())
+    path = next(p for name, _, _, p in profiles.profile_sources() if name == "fortios-firewall-policy.json")
+    data = json.loads(path.read_bytes())
     data["value_requires"] = {"logtraffic": {"all": ["action"]}}
     with pytest.raises(profiles.ProfileError, match="value_requires"):
         profiles.parse_profile(data)

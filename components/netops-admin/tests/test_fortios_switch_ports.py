@@ -8,7 +8,8 @@ from test_execute import make_runtime
 from test_fortios_switch_vlans import KEY, SERIAL, FortiSwitchLab, ask
 from test_mcp_server import arguments, call, mcp_server
 
-from netops_admin import engine, exec_fortios, execute, fortios
+from netops_admin import engine, execute, fortios
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_core.fortios import tokenize
 

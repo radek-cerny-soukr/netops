@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 from dataclasses import dataclass, field
+from functools import cache
 import ipaddress
 import math
 from pathlib import Path, PurePosixPath
@@ -17,14 +18,9 @@ from .config_limits import ConfigurationLimits
 from .query_catalog.cisco import IOS_ADMIN_READS, IOS_XE_ADMIN_READS, XE_LOG_HISTORY
 from .query_catalog.model import DEVICE_TYPES
 
-from .read_policy import (
-    PLATFORM_MAP,
-    READ_QUERIES,
-    normalize_platform,
-    read_query_definition,
-    validate_inventory_item,
-    validate_query_inventory,
-)
+from netops_core.platforms import HELPER_CATALOGS as PLATFORM_MAP
+from netops_core.read.policy import normalize_platform
+from .query_catalog import READ_QUERIES
 
 CONSUMER = "helper"
 TLS_CERT_DIR = Path("/etc/netops-helper/certs")
@@ -80,7 +76,7 @@ ADMIN_BOUNDED_ROLE = "admin-bounded"
 CATALOGUE_ROLE_BOUNDARY = "catalogue"
 ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"})
 CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "extreme_exos"})
-INVENTORY_PLATFORM_NAMES = tuple("extreme_exos" if name == "exos" else name for name in core.platforms.PLATFORMS)
+INVENTORY_PLATFORM_NAMES = core.platforms.HELPER_INVENTORY
 CREDENTIAL_KINDS = ("password", "ssh-key")
 SNMP_CREDENTIAL_KIND = "snmpv3-authpriv"
 SNMP_LEGACY_KIND = "snmp-community"
@@ -218,8 +214,8 @@ def _checked_ports(where: str, name: str, value: Any) -> list:
     for port in items:
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65_535:
             raise InventoryError(
-                "%s: %s must hold whole numbers between 1 and 65535, got %r"
-                % (where, name, port)
+                "%s: %s must hold whole numbers between 1 and 65535, got %s"
+                % (where, name, type(port).__name__)
             )
     if len(set(items)) != len(items):
         raise InventoryError("%s: %s must be unique" % (where, name))
@@ -236,13 +232,13 @@ def _checked_port_ranges(where: str, name: str, value: Any) -> list:
             or any(isinstance(part, bool) or not isinstance(part, int) for part in item)
         ):
             raise InventoryError(
-                "%s: %s must hold [start, end] pairs of whole numbers, got %r"
-                % (where, name, item)
+                "%s: %s must hold [start, end] pairs of whole numbers, got %s"
+                % (where, name, type(item).__name__)
             )
         start, end = item
         if not 1 <= start <= end <= 65_535:
             raise InventoryError(
-                "%s: %s must hold ranges between 1 and 65535, got %r" % (where, name, item)
+                "%s: %s must hold ranges between 1 and 65535, got %s" % (where, name, type(item).__name__)
             )
         result.append([start, end])
     result.sort()
@@ -261,8 +257,8 @@ def _checked_egress(where: str, value: Any) -> dict:
     for item in addresses:
         if ipv4_literal(item) is None:
             raise InventoryError(
-                "%s: egress addresses must hold canonical IPv4 literals, got %r"
-                % (where, item)
+                "%s: egress addresses must hold canonical IPv4 literals, got %s"
+                % (where, type(item).__name__)
             )
     if len(set(addresses)) != len(addresses):
         raise InventoryError("%s: egress addresses must be unique" % where)
@@ -271,15 +267,15 @@ def _checked_egress(where: str, value: Any) -> dict:
     )
     if not all(safe_dns_name(name) for name in names):
         raise InventoryError(
-            "%s: egress tls_server_names must hold canonical lowercase DNS names, got %r"
-            % (where, names)
+            "%s: egress tls_server_names must hold canonical lowercase DNS names, got %s"
+            % (where, type(names).__name__)
         )
     if len(set(names)) != len(names):
         raise InventoryError("%s: egress tls_server_names must be unique" % where)
     for name in ("allow_icmp", "allow_dns"):
         if not isinstance(value[name], bool):
             raise InventoryError(
-                "%s: egress %s must be true or false, got %r" % (where, name, value[name])
+                "%s: egress %s must be true or false, got %s" % (where, name, type(value[name]).__name__)
             )
     ports = {
         name: _checked_ports(where, "egress " + name, value[name])
@@ -317,7 +313,7 @@ def _checked_platform(where: str, value: Any) -> str | None:
     if not isinstance(value, str) or value not in PLATFORM_MAP:
         raise InventoryError(
             "%s: ssh_platform must be null, one of %s, or a supported alias,"
-            " got %r" % (where, ", ".join(INVENTORY_PLATFORM_NAMES), value)
+            " got %s" % (where, ", ".join(INVENTORY_PLATFORM_NAMES), type(value).__name__)
         )
     profile = PLATFORM_MAP[value]
     return "fortios" if profile == "fortinet" else profile
@@ -345,11 +341,13 @@ def _checked_inventory_groups(where: str, item: dict) -> tuple[str, ...]:
 
 
 def _checked_queries(where: str, platform: str | None, value: Any, device_types: tuple = ()) -> tuple:
+    from .read_policy import read_query_definition
+
     items = _bounded_list(where, "enabled_queries", value, MAX_QUERIES)
     for query in items:
         if not isinstance(query, str) or SAFE_QUERY_NAME.fullmatch(query) is None:
             raise InventoryError(
-                "%s: enabled_queries must hold catalogue query names, got %r" % (where, query)
+                "%s: enabled_queries must hold catalogue query names, got %s" % (where, type(query).__name__)
             )
     if len(set(items)) != len(items):
         raise InventoryError("%s: enabled_queries must be unique" % where)
@@ -379,6 +377,12 @@ def _checked_queries(where: str, platform: str | None, value: Any, device_types:
     return tuple(items)
 
 
+def validate_inventory_item(category: str, value: str) -> str:
+    """Expose the policy validator to the proxy without loading the registry on import."""
+    from . import read_policy
+    return read_policy.validate_inventory_item(category, value)
+
+
 def _checked_read_inventory(where: str, value: Any) -> dict:
     if not isinstance(value, dict):
         raise InventoryError(
@@ -403,20 +407,20 @@ def _checked_read_inventory(where: str, value: Any) -> dict:
                 or any(ord(character) < 32 or ord(character) == 127 for character in item)
             ):
                 raise InventoryError(
-                    "%s: read_inventory %s holds an unsafe value %r"
-                    % (where, category, item)
+                    "%s: read_inventory %s holds an unsafe value"
+                    % (where, category)
                 )
             try:
                 validated = validate_inventory_item(category, item)
-            except ValueError as error:
+            except ValueError:
                 raise InventoryError(
-                    "%s: read_inventory %s holds an unsafe value %r (%s)"
-                    % (where, category, item, error)
+                    "%s: read_inventory %s holds an unsafe value"
+                    % (where, category)
                 ) from None
             if validated != item:
                 raise InventoryError(
-                    "%s: read_inventory %s must hold the canonical form %r, got %r"
-                    % (where, category, validated, item)
+                    "%s: read_inventory %s must hold the canonical form"
+                    % (where, category)
                 )
             clean.append(item)
         if len(set(clean)) != len(clean):
@@ -490,7 +494,7 @@ def _checked_roots(where: str, value: Any) -> tuple:
     roots = _bounded_list(where, "sftp_roots", value, MAX_ROOTS)
     for root in roots:
         if not isinstance(root, str):
-            raise InventoryError("%s: sftp_roots must hold strings, got %r" % (where, root))
+            raise InventoryError("%s: sftp_roots must hold strings, got %s" % (where, type(root).__name__))
         if (
             not root.startswith("/")
             or root.startswith("//")
@@ -502,7 +506,7 @@ def _checked_roots(where: str, value: Any) -> tuple:
         ):
             raise InventoryError(
                 "%s: sftp_roots must hold canonical absolute paths below the root"
-                " directory, got %r" % (where, root)
+                " directory, got %s" % (where, type(root).__name__)
             )
     if len(set(roots)) != len(roots):
         raise InventoryError("%s: sftp_roots must be unique" % where)
@@ -523,8 +527,8 @@ def _checked_rate_limit(where: str, value: Any) -> dict:
         or not 1 <= window <= 3_600
     ):
         raise InventoryError(
-            "%s: rate_limit requests must be 1 to 60 and window_seconds 1 to 3600, got %r"
-            % (where, value)
+            "%s: rate_limit requests must be 1 to 60 and window_seconds 1 to 3600, got %s"
+            % (where, type(value).__name__)
         )
     return {"requests": requests, "window_seconds": window}
 
@@ -631,8 +635,8 @@ def _checked_role_boundary(
         return None
     if item.get("role_boundary") != CATALOGUE_ROLE_BOUNDARY:
         raise RoleError(
-            "%s: account_role %r requires role_boundary %r, got %r"
-            % (where, ADMIN_BOUNDED_ROLE, CATALOGUE_ROLE_BOUNDARY, item.get("role_boundary"))
+            "%s: account_role %r requires role_boundary %r, got %s"
+            % (where, ADMIN_BOUNDED_ROLE, CATALOGUE_ROLE_BOUNDARY, type(item.get("role_boundary")).__name__)
         )
     if platform not in ADMIN_BOUNDED_PLATFORMS:
         raise RoleError(
@@ -745,6 +749,8 @@ def _field(name: str, problem: str = "is invalid"):
 
 
 def section(entry: Device, kinds: dict | None = None) -> HelperSection:
+    from .read_policy import validate_query_inventory
+
     where = "device %s: helper section" % entry.name
     item = entry.helper
     with _field("helper", "must be an object"):
@@ -763,7 +769,7 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
         if role != ACCOUNT_ROLE and role != ADMIN_BOUNDED_ROLE:
             raise RoleError(
                 "%s: account_role must be %r, an account the operator has not declared"
-                " read-only is refused, got %r" % (where, ACCOUNT_ROLE, role)
+                " read-only is refused, got %s" % (where, ACCOUNT_ROLE, type(role).__name__)
             )
     with _field("helper.ssh_platform", "is invalid (accepted: %s)" % ", ".join(INVENTORY_PLATFORM_NAMES)):
         platform = _checked_platform(where, item["ssh_platform"])
@@ -798,8 +804,8 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
     with _field("helper.fortios_output_standard_verified"):
         if not isinstance(verified, bool):
             raise InventoryError(
-                "%s: fortios_output_standard_verified must be true or false, got %r"
-                % (where, verified)
+                "%s: fortios_output_standard_verified must be true or false, got %s"
+                % (where, type(verified).__name__)
             )
     with _field("helper.egress"):
         egress = _checked_egress(where, item["egress"])
@@ -902,9 +908,15 @@ def _checked_rest(rest_credential: Any, rest_pin: Any, platform: str | None, ite
             raise InventoryError("FortiOS REST requires a certificate SHA-256 pin or tls_ca_certificate")
 
 
-FORTIOS_READ_ONLY_REFUSED_QUERIES = tuple(
-    name for name, entry in READ_QUERIES["fortinet"].items() if entry.read_only_account == "refused"
-)
+@cache
+def _fortios_read_only_refused_queries():
+    return tuple(name for name, entry in READ_QUERIES["fortinet"].items() if entry.read_only_account == "refused")
+
+
+def __getattr__(name):
+    if name == "FORTIOS_READ_ONLY_REFUSED_QUERIES":
+        return _fortios_read_only_refused_queries()
+    raise AttributeError(name)
 
 
 _REST_ALTERNATIVE = {
@@ -924,7 +936,7 @@ def section_warnings(name: str, section: Any) -> list:
         " %s with helper.fortios_rest_credential; see docs/fortios-wifi-rest.md"
         % ((name, query) + _REST_ALTERNATIVE.get(query, ("stations", "wifi_clients")))
         for query in section.enabled_queries
-        if query in FORTIOS_READ_ONLY_REFUSED_QUERIES
+        if query in _fortios_read_only_refused_queries()
     ]
 
 
@@ -938,13 +950,13 @@ def egress_policy(value: Any, where: str = "egress policy") -> dict:
         value["schema_version"], bool,
     ):
         raise InventoryError(
-            "%s: unknown egress policy schema %r, expected %d"
-            % (where, value["schema_version"], POLICY_SCHEMA)
+            "%s: unknown egress policy schema %s, expected %d"
+            % (where, type(value["schema_version"]).__name__, POLICY_SCHEMA)
         )
     if value["profile"] not in PROFILES:
         raise InventoryError(
-            "%s: profile must be one of %s, got %r"
-            % (where, ", ".join(PROFILES), value["profile"])
+            "%s: profile must be one of %s, got %s"
+            % (where, ", ".join(PROFILES), type(value["profile"]).__name__)
         )
     for name, expected in (
         ("backend", BACKEND),
@@ -955,13 +967,13 @@ def egress_policy(value: Any, where: str = "egress policy") -> dict:
         if value[name] != expected:
             raise InventoryError(
                 "%s: %s must be %r, the reviewed Compose contract knows no other value,"
-                " got %r" % (where, name, expected, value[name])
+                " got %s" % (where, name, expected, type(value[name]).__name__)
             )
     resolvers = _bounded_list(where, "dns_resolvers", value["dns_resolvers"], MAX_DNS_RESOLVERS)
     for item in resolvers:
         if ipv4_literal(item) is None:
             raise InventoryError(
-                "%s: dns_resolvers must hold canonical IPv4 literals, got %r" % (where, item)
+                "%s: dns_resolvers must hold canonical IPv4 literals, got %s" % (where, type(item).__name__)
             )
     if len(set(resolvers)) != len(resolvers):
         raise InventoryError("%s: dns_resolvers must be unique" % where)
@@ -969,22 +981,21 @@ def egress_policy(value: Any, where: str = "egress policy") -> dict:
     for item in lans:
         if not isinstance(item, str):
             raise InventoryError(
-                "%s: lan_cidrs must hold canonical IPv4 networks, got %r" % (where, item)
+                "%s: lan_cidrs must hold canonical IPv4 networks, got %s" % (where, type(item).__name__)
             )
         try:
             network = ipaddress.ip_network(item, strict=True)
-        except ValueError as error:
+        except ValueError:
             raise InventoryError(
-                "%s: lan_cidrs must hold canonical IPv4 networks, got %r (%s)"
-                % (where, item, error)
+                "%s: lan_cidrs must hold canonical IPv4 networks" % where
             ) from None
         if network.version != 4 or str(network) != item:
             raise InventoryError(
-                "%s: lan_cidrs must hold canonical IPv4 networks, got %r" % (where, item)
+                "%s: lan_cidrs must hold canonical IPv4 networks, got %s" % (where, type(item).__name__)
             )
         if not any(network.subnet_of(private) for private in RFC1918_NETWORKS):
             raise InventoryError(
-                "%s: lan_cidrs must stay inside RFC1918 space, got %r" % (where, item)
+                "%s: lan_cidrs must stay inside RFC1918 space, got %s" % (where, type(item).__name__)
             )
     if len(set(lans)) != len(lans):
         raise InventoryError("%s: lan_cidrs must be unique" % where)

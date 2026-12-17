@@ -10,6 +10,7 @@ from jsonschema import validate
 
 from history_support import EXOS_ANSWERS, FIXTURES, exos, fortigate, history, structured, error  # noqa: F401
 from netops_helper import server
+from support.wifi_plugin import patch_get
 from netops_helper.clients import oui, report as client_report
 from netops_helper.history import kinds, store
 from test_history_capture import _multi_vdom_replay, stored
@@ -469,7 +470,7 @@ def fortiap_rest(history, monkeypatch, *, enabled=("system_status",)):
                 row["vlan_id"] = 10 * index
         return result
 
-    monkeypatch.setattr(wifi_rest, "get", get)
+    patch_get(monkeypatch, get)
     return get_calls
 
 

@@ -1,8 +1,10 @@
+from inspect import unwrap
 from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import exec_fortios, fortios
+from netops_admin import fortios
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 
 ADMINS = 'config system admin\n edit "operator"\n set accprofile "ops-profile"\n next\nend\n'
@@ -94,4 +96,4 @@ def test_the_fortios_prompt_ends_on_dollar_or_hash_and_continues_on_an_angle():
     assert spec.anchor == b"\nfw-example"
     assert spec.ends == (b"$ ", b"# ")
     assert spec.continuation == b"\n> "
-    assert spec.error is fortios.cli_error
+    assert spec.error is unwrap(fortios.cli_error)

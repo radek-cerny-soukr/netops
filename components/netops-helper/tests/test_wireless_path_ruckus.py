@@ -878,3 +878,19 @@ def test_locate_ruckus_cannot_confirm_association_without_ap_read(wire, monkeypa
     assert sent == ["show current-active-clients all"] + (["show ap all"] if failure == "transport" else [])
     assert result["reads"] == len(sent)
     assert "fixture private detail" not in str(result)
+
+
+@pytest.mark.parametrize("field", ["Status", "User/IP", "PhysicalLink"])
+def test_wifi_findings_omit_unrecognized_device_values(wire, monkeypatch, field):
+    marker = "DIAGNOSTIC_CANARY"
+    answers = triage_answers()
+    if field == "PhysicalLink":
+        command = "show ap mac " + AP_MAC
+        answers[command] = answers[command].replace("Up 1000Mbps full", "Up 100Mbps half " + marker)
+    else:
+        command = "show current-active-clients mac " + CLIENT_MAC
+        value = "Authorized" if field == "Status" else "198.51.100.6"
+        answers[command] = answers[command].replace(field + "= " + value, field + "= " + marker)
+    unleashed(monkeypatch, answers, [])
+    result = engine.triage_wifi(ruckus_target(*TRIAGE_QUERIES), mac=CLIENT_MAC)
+    assert result["findings"] and marker not in str(result["findings"])

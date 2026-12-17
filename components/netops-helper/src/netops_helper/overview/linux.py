@@ -4,7 +4,7 @@ from collections import Counter
 import json
 import re
 
-from .. import linux_tables, normalization, query_catalog
+from .. import normalization, query_catalog
 from .model import DeviceFacts, ReadSpec, missing
 
 LINK_STATE = "interfaces.admin_up_down"
@@ -102,6 +102,7 @@ def _reportable_link(name, *, connected=(), kind=None):
 
 
 def _link_json(text):
+    from .. import linux_tables
     try:
         rows = json.loads(text, object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
@@ -155,6 +156,7 @@ def _link_json(text):
 
 
 def _brief(text):
+    from .. import linux_tables
     rows, unknown = linux_tables.parse("interface", text)
     states = {row["name"]: (row["admin_status"] == "up", row["oper_status"] == "down") for row in rows}
     ambiguous = {name for name, count in Counter(row["name"] for row in rows).items() if count > 1}

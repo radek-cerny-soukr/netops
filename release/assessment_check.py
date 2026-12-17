@@ -47,6 +47,7 @@ def load_assessments(released_path=None, *, image=None):
     repository_path = Path(__file__).resolve().with_name("vulnerability-assessments.json")
     historical_path = repository_path.with_name("historical-vulnerability-assessments.json")
     released, historical, repository = defaultdict(list), defaultdict(list), defaultdict(list)
+    architecture_records = []
     sources = [(historical_path, historical), (repository_path, repository)]
     if released_path:
         sources.insert(0, (Path(released_path), released))
@@ -67,6 +68,12 @@ def load_assessments(released_path=None, *, image=None):
             raise ValueError("assessments must be a list of records with id, package, version and type: " + str(path))
         for item in records:
             identity = item["id"], item["package"], item["version"], item["type"]
+            if "fix_unavailable_for" in item:
+                # Only current repository decisions can authorize an APK exception.
+                # They coexist with the general assessment for the same package.
+                if assessments is repository and applies_to_image(item, image):
+                    architecture_records.append(item)
+                continue
             if assessments is historical and "image_digests" not in item:
                 raise ValueError("historical assessments require image_digests")
             candidates = assessments[identity]
@@ -83,7 +90,34 @@ def load_assessments(released_path=None, *, image=None):
             repository[identity] = records
     # A repository identity without a matching record still supersedes the release asset.
     released.update(repository)
-    return [item for records in released.values() for item in records]
+    return [item for records in released.values() for item in records] + architecture_records
+
+
+def finding_identity(item):
+    return tuple(item.get(k) for k in ("id", "package", "version", "type"))
+
+
+def written_assessment(item):
+    return (item.get("exploitable") is False
+            and isinstance(item.get("reasoning"), str) and bool(item["reasoning"].strip())
+            and isinstance(item.get("evidence"), str) and bool(item["evidence"].strip()))
+
+
+def assessed_apks(assessments, platform):
+    approved, refused = set(), set()
+    for item in assessments:
+        if item.get("type") != "apk":
+            continue
+        scope = item.get("fix_unavailable_for")
+        if "fix_unavailable_for" not in item:
+            if item.get("exploitable") is True:
+                refused.add(finding_identity(item))
+            continue
+        if not isinstance(scope, list) or platform not in scope:
+            continue
+        valid = all(value in ("linux/amd64", "linux/arm64") for value in scope) and written_assessment(item)
+        (approved if valid else refused).add(finding_identity(item))
+    return approved - refused
 
 
 def gate_image(gate, digest=None, architecture=None):
@@ -182,22 +216,32 @@ def fix_problem(item, finding):
 
 def check(gate, assessments, image=None):
     status = gate.get("status")
-    if status == "pass":
+    exceptions = gate.get("fix_unavailable_assessed", [])
+    if status == "pass" and not exceptions:
         return 0, "no finding needs an assessment"
-    if status != "needs-assessment":
+    if status not in ("pass", "needs-assessment"):
         return 1, "gate status %s" % status
+    if exceptions:
+        index = gate.get("apk_index")
+        if (not isinstance(index, dict) or index.get("source") != "https"
+                or not isinstance(index.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", index["sha256"])):
+            return 1, "APK exceptions require an HTTPS APKINDEX with a SHA-256 digest"
+        if any(entry.get("severity") != "High" for entry in exceptions):
+            return 1, "only High findings qualify for an APK exception"
     image = image or gate_image(gate)
-    key = lambda item: (item.get("id"), item.get("package"), item.get("version"), item.get("type"))
-    valid = [item for item in assessments if item.get("exploitable") is False
-             and isinstance(item.get("reasoning"), str) and item["reasoning"].strip()
-             and isinstance(item.get("evidence"), str) and item["evidence"].strip()]
+    valid = [item for item in assessments if "fix_unavailable_for" not in item and written_assessment(item)]
     indexed = defaultdict(list)
     for item in valid:
-        indexed[key(item)].append(item)
-    label = lambda entry: "|".join(str(part) for part in key(entry))
+        indexed[finding_identity(item)].append(item)
+    label = lambda entry: "|".join(str(part) for part in finding_identity(entry))
     missing, mismatched, conflicting = set(), set(), set()
+    platform = "linux/" + (image.get("architecture") or "")
+    approved = assessed_apks((item for item in assessments if not binding_problem(item, image)), platform)
+    for entry in exceptions:
+        if finding_identity(entry) not in approved:
+            missing.add(label(entry))
     for entry in gate.get("assessment_required", []):
-        candidates = indexed.get(key(entry))
+        candidates = indexed.get(finding_identity(entry))
         if not candidates:
             missing.add(label(entry))
             continue

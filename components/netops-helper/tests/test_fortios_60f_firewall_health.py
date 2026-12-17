@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.shells import patch_shell
 from netops_helper import engine
 from netops_helper import fortios_diagnostics as d
 from netops_helper import proxy
@@ -330,7 +331,7 @@ def _engine_target(**inventory):
 def test_the_engine_answers_a_dns_name_ping_on_the_60f_as_tested(wire, audit_log, monkeypatch) -> None:
     session, shell = _shell()
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     result = engine.fortios_diagnostics(_engine_target(diagnostic_names=(NAME,)), "ping", NAME, INTERFACE, 2, 10,
                                         16000)
     assert result["ok"] is True and result["cleanup"] == "verified" and result["identity"] == SIXTY_F
@@ -343,7 +344,7 @@ def test_the_engine_answers_a_dns_name_ping_on_the_60f_as_tested(wire, audit_log
 def test_the_engine_audits_an_ipv6_probe_target(wire, audit_log, monkeypatch) -> None:
     session, shell = _shell()
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     result = engine.fortios_diagnostics(_engine_target(addresses=(LINK_LOCAL,)), "traceroute", LINK_LOCAL,
                                         INTERFACE, 1, 10, 16000)
     assert result["ok"] and result["untrusted_device_output"].startswith("tracert6 to " + LINK_LOCAL)
@@ -354,7 +355,7 @@ def test_the_engine_audits_an_ipv6_probe_target(wire, audit_log, monkeypatch) ->
 def test_the_engine_does_not_audit_an_unenrolled_probe_name(wire, audit_log, monkeypatch) -> None:
     session, shell = _shell()
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     with pytest.raises(ValueError, match="not enrolled"):
         engine.fortios_diagnostics(_engine_target(), "ping", NAME, INTERFACE, 2, 10)
     assert not session.sent
@@ -365,7 +366,7 @@ def test_the_engine_does_not_audit_an_unenrolled_probe_name(wire, audit_log, mon
 def test_the_engine_names_a_foreign_source_as_the_reason(wire, audit_log, monkeypatch) -> None:
     session, shell = _shell()
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     result = engine.fortios_diagnostics(_engine_target(addresses=(PUBLIC_OTHER, "192.0.2.99")), "ping", PUBLIC_OTHER,
                                         INTERFACE, 2, 10, 16000, source_address="192.0.2.99")
     assert result["ok"] is False and result["error_code"] == "source_not_local"
@@ -392,7 +393,7 @@ def test_the_engine_answers_60f_sessions_without_a_tuple_with_both_directions(wi
     # hook=in dir=reply (not pre/post); the client must get both directions with their addresses and complete=true.
     session, shell = _shell("logs")
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     result = engine.fortios_diagnostics(_engine_target(diagnostic_recipes=("sessions",), addresses=(PUBLIC_OTHER,)),
                                         "sessions", PUBLIC_OTHER, INTERFACE, 8, 10, 16000)
     assert result["untrusted_device_output"] == SESSIONS_PROJECTED_60F

@@ -8,7 +8,7 @@ from netops_admin import (endpoint_neighbors, exos, exos_aaa, exos_acl, exos_g44
                           exos_services, membership, oneshot, port_guard)
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
-from netops_admin.exec_fortios import PromptSpec
+from netops_admin.fortinet_execution import PromptSpec
 
 TIMER_TOLERANCE_SECONDS = 10
 UNSAVED_MARKER = b"*"

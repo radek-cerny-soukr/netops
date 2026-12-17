@@ -7,8 +7,11 @@ import socket
 
 import pytest
 
+from netops_admin import plugin_host
+
 from fortiadc_audit_fixture import EXPORT, _insert
-from netops_admin import execute, fortiadc_snmp, mcp_server
+from netops_admin import execute, mcp_server
+from netops_admin.fortinet_execution import fortiadc_snmp
 from netops_admin.access import AuditSessionLost
 from netops_admin.errors import Rejected
 from netops_admin.fortios_secrets import value_tag
@@ -42,6 +45,7 @@ class FakeSNMP(FakeADC):
         self.keys = None
         self.vault_values = dict(SLOTS)
         self.writes = []
+        self.proofs = []
         self.foreign_scope_changed = False
         self.agents = "status : enable\n"
         self.interface = measured_section("system interface")
@@ -112,19 +116,20 @@ def appliance(tmp_path, monkeypatch):
     device.device = runtime.config.devices["adc"]
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
 
-    async def poll(address, user, bundle):
+    async def poll(snmp, address, user, bundle):
+        device.proofs.append((len(device.writes), user))
         tags = bundle.tags(b"test")
         if device.keys is None:
             return False
         stored = {field: value_tag(b"test", field, value) for field, value in zip(fortiadc_snmp.SLOTS, device.keys)}
         return address == device.device.address and user == KEY and stored == tags
 
-    async def discover(address):
+    async def discover(snmp, address):
         device.discovered.append(address)
         return device.discovery
 
-    monkeypatch.setattr(fortiadc_snmp, "_poll", poll)
-    monkeypatch.setattr(fortiadc_snmp, "_discover", discover, raising=False)
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_snmp", "fortiadc"), "_poll", poll)
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_snmp", "fortiadc"), "_discover", discover, raising=False)
     return device, runtime
 
 
@@ -201,6 +206,7 @@ def test_usm_username_length_is_checked_before_writing(appliance):
 
 
 def test_undo_delete_refuses_rotated_vault_reference(appliance):
+    # A new bundle alone is valid. Only comparison with the previous plan can reject the rotation.
     device, _ = appliance
     apply("create", "create")
     _, deleted = apply("delete", "delete")
@@ -255,7 +261,7 @@ def test_failed_proof_compensates_only_the_owned_create(appliance, monkeypatch, 
     device, runtime = appliance
     calls = []
 
-    async def fail(address, user, bundle):
+    async def fail(snmp, address, user, bundle):
         calls.append((address, user))
         if conflict == "scope":
             device.foreign_scope_changed = True
@@ -267,7 +273,7 @@ def test_failed_proof_compensates_only_the_owned_create(appliance, monkeypatch, 
             monkeypatch.setattr(device, "check_query", lambda cmd: query(cmd).replace(MANAGER, "192.0.2.89"))
         raise RuntimeError(SLOTS["ADC_AUTH"])
 
-    monkeypatch.setattr(fortiadc_snmp, "_poll", fail)
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_snmp", "fortiadc"), "_poll", fail)
     args = request("create", "probe-failed")
     ready = mcp_server.admin_preview(**args)
     assert ready["result"] == "ready", ready
@@ -305,12 +311,12 @@ def test_recovery_after_a_lost_session_still_requires_credential_proof(appliance
 
     calls = []
 
-    async def fail_poll(address, user, bundle):
+    async def fail_poll(snmp, address, user, bundle):
         calls.append((address, user))
         return False
 
     monkeypatch.setattr(device, "fortiadc_audit_read", disconnect_after_create)
-    monkeypatch.setattr(fortiadc_snmp, "_poll", fail_poll)
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_snmp", "fortiadc"), "_poll", fail_poll)
     args = request("create", "disconnected")
     ready = mcp_server.admin_preview(**args)
     result = mcp_server.admin_apply(**args, expected_plan_sha256=ready["plan_sha256"])
@@ -321,6 +327,13 @@ def test_recovery_after_a_lost_session_still_requires_credential_proof(appliance
 
 
 def test_real_snmpv3_responder_from_an_active_event_loop(monkeypatch):
+    def discover(address):
+        plugin_host.plugin_call("fortiadc_snmp.require_discovery", "fortiadc", dict(address=address))
+
+    def prove(access, plan):
+        plugin_host.plugin_call("fortiadc_snmp.prove_credentials", "fortiadc",
+                                dict(access=plugin_host.as_api(access), plan=plan))
+
     from types import SimpleNamespace
 
     from pysnmp.carrier.asyncio.dgram import udp
@@ -336,14 +349,14 @@ def test_real_snmpv3_responder_from_an_active_event_loop(monkeypatch):
 
     def client():
         async def running_loop():
-            fortiadc_snmp.require_discovery(address)
+            discover(address)
             for keys in ((auth, priv), (priv, priv), (auth, auth)):
-                access.secret_bundle = SimpleNamespace(_value_for=dict(zip(fortiadc_snmp.SLOTS, keys)).__getitem__)
+                access.secret_bundle = SimpleNamespace(value_for=dict(zip(fortiadc_snmp.SLOTS, keys)).__getitem__)
                 if keys == (auth, priv):
-                    fortiadc_snmp.prove_credentials(access, plan)
+                    prove(access, plan)
                 else:
                     with pytest.raises(Rejected, match="credentials could not be verified"):
-                        fortiadc_snmp.prove_credentials(access, plan)
+                        prove(access, plan)
 
         asyncio.run(running_loop())
 
@@ -368,9 +381,9 @@ def test_real_snmpv3_responder_from_an_active_event_loop(monkeypatch):
                 await asyncio.to_thread(client)
                 destination = silent.getsockname()
                 with pytest.raises(Rejected, match="discovery report was not received"):
-                    await asyncio.to_thread(fortiadc_snmp.require_discovery, address)
+                    await asyncio.to_thread(discover, address)
                 with pytest.raises(Rejected, match="credentials could not be verified"):
-                    await asyncio.to_thread(fortiadc_snmp.prove_credentials, access, plan)
+                    await asyncio.to_thread(prove, access, plan)
             finally:
                 agent.close_dispatcher()
 
@@ -396,3 +409,5 @@ def test_delete_compensates_after_foreign_configuration_change(appliance, monkey
     assert result["result"] == "reverted", result
     assert device.keys is not None and device.foreign_scope_changed
     assert len(device.writes) == 3
+    # The restored user must pass the credential probe after the inverse write.
+    assert device.proofs[-1] == (3, KEY)

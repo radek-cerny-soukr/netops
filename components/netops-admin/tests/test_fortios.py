@@ -74,7 +74,7 @@ def test_verify_reports_a_wrong_value_and_a_foreign_change(fortios_snapshot):
                     NEW_ENTRY.replace('"added"', '"other"'))
     result = verify(document, wrong)
     assert result["result"] == "mismatch"
-    assert result["differences"] == ["comment: expected 'added', found 'other'"]
+    assert result["differences"] == ["comment: expected str (length 5), found str (length 5)"]
     foreign = replace(replace(fortios_snapshot, "end\nconfig firewall addrgrp\n", NEW_ENTRY),
                       'set comment "unused"', 'set comment "changed by someone"')
     assert verify(document, foreign)["differences"] == ["configuration outside the planned object changed"]

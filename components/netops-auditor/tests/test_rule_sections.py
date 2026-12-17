@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from support.rule_engine import substitute
+
 from netops_auditor import cli, engine, l1_exos, l1_fortios, management
 from netops_auditor.engine import NOT_EVALUATED, CatalogError, evaluate, load_catalog, section_missing
 from test_cli import complete, invoke, run_args, write_config
@@ -62,10 +64,10 @@ def positive(platform, rule):
 
 
 def expected_reason(platform, rule, text, policy, name):
-    probe = engine._STATUS.get(rule.check)
+    probe = engine.rule_engine().checks[rule.check].status
     if probe is not None:
         # The argument the engine gives the probe: an Auditor context for context-aware checks.
-        argument = engine.AuditContext(management_policy=policy) if rule.check in engine._AUDITOR else policy
+        argument = engine.AuditContext(management_policy=policy) if engine.rule_engine().checks[rule.check].audit_context else policy
         state, reason = probe(PARSERS[platform].parse(text), argument)
         if state == NOT_EVALUATED:
             return reason
@@ -207,12 +209,13 @@ def test_a_run_over_a_read_only_view_is_incomplete(tmp_path, capsys):
 
 def catalog_copy(tmp_path, monkeypatch, platform, change):
     folder = tmp_path / "catalog"
-    shutil.copytree(engine.CATALOG_DIR, folder)
+    folder.mkdir()
+    shutil.copyfile(engine.catalog_path(platform), folder / f"{platform}.json")
     path = folder / ("%s.json" % platform)
     document = json.loads(path.read_text(encoding="utf-8"))
     change(document["rules"][1])
     path.write_text(json.dumps(document), encoding="utf-8")
-    monkeypatch.setattr(engine, "CATALOG_DIR", folder)
+    substitute(monkeypatch, folder)
     return document["rules"][1]["id"]
 
 

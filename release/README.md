@@ -11,7 +11,7 @@ Sign the assembled `testing-kit/netops-$VERSION-SHA256SUMS` with the TEST key an
 
 ## Acceptance before signing
 
-Both the Codex CLI and the Claude Code report must exist and pass before signing. The PowerShell gate refuses signing when either report is missing (`NOT RUN`) or has checks that did not run. For 1.0.23, it also requires the two amd64 installations and the completed amd64 transfer from the pinned 1.0.22 release; the earlier amd64 upgrade report is not valid. A supplied Debian arm64 installation must pass as well.
+Both the Codex CLI and the Claude Code report must exist and pass before signing. The PowerShell gate refuses signing when either report is missing (`NOT RUN`) or has checks that did not run. For 1.0.24, it also requires the two amd64 installations and the completed amd64 transfer from the pinned 1.0.23 release. Signing also requires an API change declaration for the 1.0.23–1.0.24 pair. The gate rejects the earlier amd64 upgrade report. A supplied Debian arm64 installation must pass as well.
 
 Run the report gate with `--acceptance` and the PowerShell gate with `-CheckOnly` and `-Cosign` on the same assets. Only the release workflow signs the checksum list.
 
@@ -19,12 +19,16 @@ Run the report gate with `--acceptance` and the PowerShell gate with `-CheckOnly
 
 `vulnerability-assessments.json` supplies the written assessments shipped with a release. Each record identifies a finding by `id`, `package`, `version` and `type`; coverage requires `exploitable: false` and nonempty `reasoning` and `evidence` strings. These are application applicability assessments, not claims that a vulnerable upstream package was repaired.
 
-A High/Critical finding whose Grype fix state is `fixed` normally blocks release. The following fields document the limited exception when the scanner names an upstream fix that has not yet been released:
+A Critical finding whose Grype fix state is `fixed` always blocks release.
+
+A fixable High Alpine package finding can pass only if a written repository assessment lists the platform in `fix_unavailable_for` and the pinned Alpine branch's main index shows that the fix is unavailable for that architecture. Grype must confirm the image platform and Alpine branch. The scan summary and JSON list these exceptions separately with the index timestamp and SHA-256. The gate fetches APKINDEX from the official Alpine CDN over HTTPS with certificate verification, but it does not verify the index signature or freshness. Local indexes supplied with `--apk-index` are for offline tests only. The release assessment check rejects exceptions based on them.
+
+For other package types, a fixable High finding blocks release unless a written assessment documents an unreleased upstream fix with the following fields.
 
 | Field | Required value |
 |---|---|
 | `fixed_version_not_released` | Boolean `true`; asserts that the reported fix is not available yet. |
-| `fix_unavailable_versions` | Nonempty list of version strings, exactly matching Grype's `vulnerability.fix.versions` list, including order. A different fix version is not covered. |
+| `fix_unavailable_versions` | Nonempty list of version strings matching Grype's `vulnerability.fix.versions` list in any order. A different fix version is not covered. |
 | `fix_unavailable_evidence` | HTTPS URL with a host, pointing to evidence that those fix versions have not been released. |
 | `fix_unavailable_checked` | Calendar date in `YYYY-MM-DD` form when availability was checked; between 0 and 14 days before the scan/signing day, inclusive. Future dates and timestamps are invalid. |
 

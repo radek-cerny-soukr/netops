@@ -88,14 +88,14 @@ def test_junos_port_overview_two_timed_reads(monkeypatch):
     text = output('details')
     replies = {command: text}
     auth, calls = replay(monkeypatch, replies)
-    original = tables.response_envelope
+    original = tables.services().response_envelope
     times = iter(['2026-11-17T21:00:00+00:00', '2026-11-17T21:00:30+00:00',
                   '2026-11-17T21:01:00+00:00'])
 
     def capture_time(*args, **kwargs):
         return {**original(*args, **kwargs), 'captured_at': next(times)}
 
-    monkeypatch.setattr(tables, 'response_envelope', capture_time)
+    monkeypatch.setattr(tables.services(), 'response_envelope', capture_time)
     first = engine.switch_read(auth, 'interface_errors', **INTERFACE)
     assert first['status'] == 'ok', first['unparsed']
     row = first['records'][0]

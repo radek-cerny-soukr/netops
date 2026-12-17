@@ -523,25 +523,39 @@ def support_errors(readme, verified, version, notes_exist=False):
     supported = legacy_devices or section(readme, "## Supported platforms")
     evidence_doc = legacy_devices or verified
     evidence_path = "README" if legacy_devices else "docs/verified-support.md"
-    lines = [line for line in LIVE_LINE.finditer(evidence_doc) if line.group(1) == version]
+    measurements = list(LIVE_LINE.finditer(evidence_doc))
+    lines = [line for line in measurements if line.group(1) == version]
     evidence_version = version
-    if not lines and re.fullmatch(r"1\.0\.[1-9][0-9]*", version):
-        # The text names the release whose live verification it carries: the evidence keeps its real version, which
-        # need not be the predecessor (the last device verification may be older than the previous release).
-        named = re.compile(
-            r"(?:NetOps " + re.escape(version) + r" carries forward the device verification of NetOps (1\.0\.[0-9]+)\.(?: .*)?"
-            r"|The NetOps (1\.0\.[0-9]+) device verification results apply to that release and to the documented "
-            r"firmware builds and operations\. Live device verification of NetOps " + re.escape(version) + r" is unconfirmed\.)")
-        for line in evidence_doc.splitlines():
-            reference = named.fullmatch(line)
-            if reference is None:
-                continue
-            earlier = reference.group(1) or reference.group(2)
-            if int(earlier.rsplit(".", 1)[1]) < int(version.rsplit(".", 1)[1]):
-                evidence_version = earlier
-                lines = [found for found in LIVE_LINE.finditer(evidence_doc) if found.group(1) == evidence_version]
-                break
-    errors = [] if lines else [evidence_path + " has no live verification of NetOps " + version]
+    errors = []
+    if re.fullmatch(r"1\.0\.[1-9][0-9]*", version):
+        # Historical results keep the date and scope of the newest measured release.
+        # Only the direct predecessor can supply a carry-forward claim.
+        series, patch = version.rsplit(".", 1)
+        current = int(patch)
+        direct = f"{series}.{current - 1}"
+        document_lines = evidence_doc.splitlines()
+        prefix = f"NetOps {version} carries forward the device verification of NetOps "
+        claims = [line for line in document_lines if line.startswith(prefix)]
+        if claims:
+            expected = f"{prefix}{direct}."
+            if any(line != expected and not line.startswith(expected + " ") for line in claims):
+                errors.append(f"{evidence_path} can carry forward device verification only from NetOps {direct}")
+            elif not lines:
+                evidence_version = direct
+        elif not lines:
+            dated = (int(line.group(1).rsplit(".", 1)[1]) for line in measurements
+                     if re.fullmatch(r"1\.0\.[0-9]+", line.group(1)))
+            previous = max((n for n in dated if n < current), default=None)
+            historical_reference = (
+                f"The NetOps {series}.{previous} device verification results apply to that release and to the documented "
+                f"firmware builds and operations. Live device verification of NetOps {version} is unconfirmed."
+            )
+            if previous is not None and historical_reference in document_lines:
+                evidence_version = f"{series}.{previous}"
+        if evidence_version != version:
+            lines = [line for line in measurements if line.group(1) == evidence_version]
+    if not lines:
+        errors.append(evidence_path + " has no live verification of NetOps " + version)
     rows = {row.split("|")[1].strip(): row for row in supported.splitlines() if row.startswith("| ")}
     for line in lines:
         pairs = LIVE_FIRMWARE.findall(line.group(0))
@@ -647,6 +661,8 @@ HELPER_TOOL_PACKAGES = ("history", "backup", "topology", "clients")
 def helper_package_errors(root):
     errors = []
     packages = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["packages"]
+    if isinstance(packages, dict):
+        packages = packages["find"]["include"]
     base = root / "components/netops-helper/src/netops_helper"
     for name in HELPER_TOOL_PACKAGES:
         directory = base / name
@@ -662,6 +678,22 @@ def helper_package_errors(root):
                                   + str(path.relative_to(root)))
                     break
     return errors
+
+
+def import_boundary_errors(root):
+    # The checker belongs to the release tooling, even when checking another export.
+    path = Path(__file__).resolve().parents[1] / "components/netops-core/tests/support/check_gates.py"
+    spec = importlib.util.spec_from_file_location("core_check_gates", path)
+    gates = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gates)
+    results = gates.check(root / "components/netops-core")
+    errors = []
+    for detail in results["core_stdlib"]:
+        if detail.endswith("outside the standard library: netops"):
+            errors.append("Core may import only the shared product version")
+        else:
+            errors.append("unexpected Core dependency in " + detail)
+    return errors + results["roles"] + results["runtime"]
 
 
 def check(root, release=False, until_freeze=False, private_names=None, reports=None):
@@ -721,17 +753,7 @@ def check(root, release=False, until_freeze=False, private_names=None, reports=N
         module = ast.parse((component / "src" / ("netops_" + role) / "__init__.py").read_text())
         if not any(isinstance(node, ast.ImportFrom) and node.module == "netops" and any(alias.name == "__version__" for alias in node.names) for node in module.body):
             errors.append("component does not import product version: " + role)
-    for path in (root / "components/netops-core/src/netops_core").rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.ImportFrom) and node.level:
-                continue
-            imports = [name.name for name in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-            for name in imports:
-                if name.split(".")[0] == "netops":
-                    if not isinstance(node, ast.ImportFrom) or node.module != "netops" or any(alias.name != "__version__" for alias in node.names):
-                        errors.append("Core may import only the shared product version")
-                elif name.split(".")[0] not in sys.stdlib_module_names | {"netops_core"}:
-                    errors.append("unexpected Core dependency in " + str(path.relative_to(root)))
+    errors.extend(import_boundary_errors(root))
     if release and not until_freeze:
         return errors
     if reports is not None:

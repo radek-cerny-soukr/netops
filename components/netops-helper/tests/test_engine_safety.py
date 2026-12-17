@@ -686,19 +686,11 @@ def test_the_legacy_profile_is_the_only_thing_the_transport_forwards(monkeypatch
     assert engine._refused_host_key_algorithms(auth(legacy_ssh="rsa-sha1")) == []
 
 
-def test_legacy_ssh_profile_tables_share_one_vocabulary() -> None:
+def test_legacy_ssh_profiles_have_one_source() -> None:
     from netops_core import legacy_ssh as core_legacy
 
     assert LEGACY_SSH_PROFILES == ("rsa-sha1", "rsa-sha1-dh14")
     assert tuple(core_legacy.PROFILES) == LEGACY_SSH_PROFILES
-    assert set(engine._SSH_LEGACY_PROFILES) == {None, *LEGACY_SSH_PROFILES}
-    assert set(engine._SSH_LEGACY_KEX) == {None, *LEGACY_SSH_PROFILES}
-    assert engine._SSH_LEGACY_PROFILES[None] == ()
-    assert engine._SSH_LEGACY_PROFILES["rsa-sha1"] == engine._LEGACY_SSH_HOST_KEY_ALGS
-    assert engine._SSH_LEGACY_PROFILES["rsa-sha1-dh14"] == engine._LEGACY_SSH_HOST_KEY_ALGS
-    assert engine._SSH_LEGACY_KEX == {
-        None: (), "rsa-sha1": (), "rsa-sha1-dh14": ("diffie-hellman-group14-sha1",),
-    }
     assert core_legacy.openssh_options(None) == ()
     assert core_legacy.openssh_options("rsa-sha1") == (
         "HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedAlgorithms=+ssh-rsa",

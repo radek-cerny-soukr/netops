@@ -4,10 +4,15 @@ import ast
 import json
 from pathlib import Path
 import runpy
+import sys
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+from release.support_records import fortinet_audit_resources  # noqa: E402
+
 
 
 class VerifiedFirmwareTest(unittest.TestCase):
@@ -62,7 +67,7 @@ class VerifiedFirmwareTest(unittest.TestCase):
 
     def test_tested_fortiswitch_builds_track_the_auditor_evidence(self):
         # Managed switches keep their own tested list in the FortiSwitch Auditor (firmware warnings only).
-        source = (ROOT / "components/netops-auditor/src/netops_auditor/fortiswitch_audit.py").read_text(encoding="utf-8")
+        source = (fortinet_audit_resources() / "fortiswitch_audit.py").read_text(encoding="utf-8")
         assignment = next(node for node in ast.parse(source).body if isinstance(node, ast.Assign)
                           and any(getattr(target, "id", None) == "TESTED_SWITCH_FIRMWARE" for target in node.targets))
         registered = set(ast.literal_eval(assignment.value))

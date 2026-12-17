@@ -179,7 +179,7 @@ def _operate(args, finish, *, require_export=True) -> int:
         if target.platform == "junos":
             from netops_admin import junos_cycle as cycle_adapter
         elif target.platform == "fortios":
-            from netops_admin import exec_fortios as cycle_adapter
+            from netops_admin.fortinet_execution import exec_fortios as cycle_adapter
         elif target.platform == "nxos":
             from netops_admin import exec_nxos as cycle_adapter
         elif target.platform in ios.PLATFORMS:
@@ -758,7 +758,7 @@ def _main(argv=None, *, require_export=True) -> int:
             return {"ready": 0, "read": 0, "confirmed": 0, "unknown": EXIT_UNKNOWN,
                     "incomplete": EXIT_NOT_CONFIRMED, "refused": EXIT_REJECTED}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == "certificate-import":
-            from netops_admin import fortiadc_certificate_import
+            from netops_admin.fortinet_execution import import_certificate
             from netops_admin.config import load_config
             config = load_config(args.config)
             device = config.devices.get(args.device)
@@ -767,7 +767,7 @@ def _main(argv=None, *, require_export=True) -> int:
             runtime = build_runtime(config, require_export=require_export)
             if args.confirm:
                 runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
-            result = fortiadc_certificate_import.import_certificate(runtime, device,
+            result = import_certificate(runtime, device,
                                                  args.name, args.certificate, args.key, args.confirm)
             _emit(result)
             return {"unknown": EXIT_UNKNOWN, "refused": EXIT_REJECTED}.get(result["result"], 0)

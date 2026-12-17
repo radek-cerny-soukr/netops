@@ -2,8 +2,10 @@ import contextlib
 import copy
 import errno
 import hashlib
+import pickle
 import sys
 from contextlib import ExitStack
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -1127,8 +1129,12 @@ class SystematicCaptureInjection(unittest.TestCase):
         first = {"mappings": [{"key": list(key)} for key in rows], "excluded": [], "failures": [], "complete": True, "stable": True}
         last_keys = [key for key in rows if key != KNOWN or final_has_target]
         last = {"mappings": [{"key": list(key)} for key in last_keys], "excluded": [], "failures": [], "complete": True, "stable": True}
-        scope = SimpleNamespace(inventory=mock.Mock(side_effect=[first, last]), release=lambda: None)
+        entries = [first]
+        scope = SimpleNamespace(inventory=mock.Mock(side_effect=lambda directory: copy.deepcopy(entries.pop(0) if entries else last)),
+                                release=lambda: None)
         proof = {"kind": "reaped", "replacement_key": None}
+        poller = mock.Mock()
+        poller.return_value.poll.return_value = []
         times = [100.0]
 
         def clock():
@@ -1140,7 +1146,8 @@ class SystematicCaptureInjection(unittest.TestCase):
                                          (col.os, "stat", {"side_effect": proc.stat}), (col, "process", {"side_effect": process}),
                                          (col, "terminal_exit", {"return_value": proof}), (col, "verified_exit", {"return_value": KNOWN}),
                                          (col, "close_binding", {}), (col, "shim", {"return_value": {"fixed": True}}),
-                                         (col, "clock", {"side_effect": clock})):
+                                         (col, "clock", {"side_effect": clock}), (col, "pidfd_events", {"return_value": 0}),
+                                         (col.select, "poll", {"new": poller})):
                 stack.enter_context(mock.patch.object(target, name, **kwargs))
             return col.sample(None, PATH, INIT, 90, CID, {key: copy.deepcopy(row) for key, row in rows.items()},
                               base.runtime_fixture(), handles, 99.0, scope=scope)
@@ -1963,13 +1970,21 @@ class RetryReasonProfile(unittest.TestCase):
                 self.assertEqual(actual, {"passed": False, "reason": "unbounded-runtime-parent-retry"})
 
 
+@cache
+def _scope_template(with_health):
+    # Build both full 851-sample traces once per scenario. Keep only bytes so
+    # mutations of nested inventories cannot reach another test or subtest.
+    legacy = health_trace() if with_health else base.observed_fixture(base.fixture())
+    return pickle.dumps((legacy, scope_base.scope_fixture(legacy, outside=True)))
+
+
+def scope_pair(*, with_health=False):
+    # Only the in-memory fixture above is deserialized, never external data.
+    return pickle.loads(_scope_template(with_health))
+
+
 def scoped_vanish(stage="inside-mapping", *, in_raw=False):
-    trace = base.fixture()
-    base.insert(trace, 10, 13, base.root_health(argv=["runc", "init"]))
-    base.insert(trace, 13, 17, base.process(200, 10100, 51000, base.HEALTH, base.SHIM))
-    trace["samples"][17]["exited"] = [[200, 10100]]
-    legacy = base.observed_fixture(trace)
-    scoped = scope_base.scope_fixture(legacy, outside=True)
+    legacy, scoped = scope_pair(with_health=True)
     sample = scoped["samples"][17]
     first = sample["scope"]["inventories"][0]
     if stage == "inside-mapping":
@@ -2142,8 +2157,7 @@ class VanishedProfileBinding(unittest.TestCase):
 
 
 def scoped_unobserved(count=1, where=0):
-    legacy = base.observed_fixture(base.fixture())
-    scoped = scope_base.scope_fixture(legacy, outside=True)
+    legacy, scoped = scope_pair()
     sample = scoped["samples"][17]
     inventory = sample["scope"]["inventories"][where]
     pids = [600 + index for index in range(count)]
@@ -2480,8 +2494,7 @@ class ZombieProfile(unittest.TestCase):
 
 
 def scoped_helper():
-    legacy = base.observed_fixture(base.fixture())
-    scoped = scope_base.scope_fixture(legacy, outside=True)
+    legacy, scoped = scope_pair()
     sample = scoped["samples"][17]
     now = sample["time"]
     first = sample["scope"]["inventories"][0]
@@ -4018,6 +4031,329 @@ class StableRetryHealthControls(unittest.TestCase):
                     self.assertIsNot(type(error), col.RuntimeExecTransition)
                 else:
                     self.fail("Unstable or foreign retry was accepted")
+
+
+
+def zombie_trace():
+    return scope_pair(with_health=True)[1]
+
+
+class ZombieInFinalInventory(unittest.TestCase):
+    """Sample 550: the known health leader is a zombie (state Z, empty command, pidfd not yet readable)
+    in the final stable inventory; its parent reaps it only later in the same snapshot."""
+
+    def collect(self, phases, *, prior_change=None, binding_change=False, persists=False, other_empty=None,
+                exits_plainly=False, budget_left=None):
+        trace = zombie_trace()
+        before, current = trace["samples"][16], trace["samples"][17]
+        now, key = current["time"], (200, 10100)
+        previous = {tuple(row["key"]): copy.deepcopy(row) for row in before["processes"]}
+        if prior_change:
+            previous[key].update(copy.deepcopy(prior_change))
+        handles = {k: {"key": k, "directory": 1000 + k[0], "pidfd": 2000 + k[0], "evidence": copy.deepcopy(row["binding"])}
+                   for k, row in previous.items()}
+        if binding_change:
+            handles[key]["evidence"]["procdir_identity"] = [9, 99999]
+        rows = {row["key"][0]: row for row in current["processes"]}
+        mapping = next(item for item in before["scope"]["inventories"][-1]["mappings"] if item["key"] == list(key))
+        template = current["scope"]["inventories"][-1]
+        state = {"phase": "leader-zombie", "schedule": list(phases), "waits": [], "fd_waits": {}, "inventories": 0}
+        ticks = [now - .2 + budget_left] if budget_left is not None else []
+        test = self
+
+        def inventory(directory):
+            state["inventories"] += 1
+            entry = copy.deepcopy(template)
+            if state["phase"] == "leader-zombie":
+                entry["mappings"].append(dict(copy.deepcopy(mapping), verified_at=now))
+                for name in ("cgroup_pids", "visible_pids", "end_cgroup_pids", "end_visible_pids"):
+                    entry[name] = sorted(entry[name] + [200])
+            elif state["phase"] == "zombie":
+                entry["vanished"] = [{"pid": 200, "key": list(key), "local_pid": 200, "stage": "inside-mapping",
+                                      "error": "ProcessExited", "errno": None, "verified_absent_at": now,
+                                      "zombie": {"pidfd_events": 1, "key": list(key), "state": "Z", "local_key": [200, key[1]],
+                                                 "local_state": "Z", "verified_at": now}}]
+                entry["visible_pids"] = sorted(entry["visible_pids"] + [200])
+                entry["end_visible_pids"] = sorted(entry["end_visible_pids"] + [200])
+                entry["stable"] = False
+            return entry
+
+        def process(pid, path, shim_pid, cid, runtime, handle, previous_row=None, partial=None):
+            if pid == 200 and exits_plainly:
+                state["phase"] = "reaped"
+                raise FileNotFoundError(errno.ENOENT, "exited")
+            if pid == 200 or pid == other_empty:
+                partial.update(key=list(handle["key"]))
+                raise col.EvidenceError("empty-process-command")
+            return copy.deepcopy(rows[pid])
+
+        def proc_stat(pid):
+            if pid == 200:
+                if state["phase"] == "reaped":
+                    raise FileNotFoundError(errno.ENOENT, "reaped")
+                return key, 90
+            return tuple(rows[pid]["key"]), rows[pid]["parent"][0]
+
+        def stat_detail_at(directory, pid):
+            test.assertEqual(directory, 1000 + pid)
+            if pid != 200:
+                return tuple(rows[pid]["key"]), rows[pid]["parent"][0], "S"
+            if state["phase"] == "reaped" and not persists:
+                raise FileNotFoundError(errno.ENOENT, "reaped")
+            return key, 90, "Z"
+
+        def events(fd):
+            if fd != 2200 or state["phase"] == "leader-zombie":
+                return 0
+            return col.select.POLLIN | (col.select.POLLHUP if state["phase"] == "reaped" and not persists else 0)
+
+        class Poll:
+            def __init__(self):
+                self.fds = {}
+
+            def register(self, fd, mask):
+                self.fds[fd] = mask
+
+            def poll(self, milliseconds):
+                test.assertIs(type(milliseconds), int)
+                test.assertTrue(0 <= milliseconds <= 20, milliseconds)
+                if milliseconds > 0:
+                    for fd in self.fds:
+                        state["fd_waits"][fd] = state["fd_waits"].get(fd, 0) + milliseconds
+                if any(mask == 0 for mask in self.fds.values()):
+                    test.assertEqual(self.fds, {2200: 0}, "reap wait must use only the verified health pidfd")
+                    state["waits"].append(milliseconds)
+                    if state["schedule"]:
+                        state["phase"] = state["schedule"].pop(0)
+                found = [(fd, events(fd) & (mask | col.select.POLLHUP)) for fd, mask in self.fds.items()]
+                return [(fd, event) for fd, event in found if event]
+
+        permissions = {name: copy.deepcopy(previous[key][name]) for name in ("uids", "gids", "groups", "nnp", "caps")}
+        pin = previous[key]["binding"]["procdir_identity"]
+        scope = SimpleNamespace(inventory=mock.Mock(side_effect=inventory), release=lambda: None)
+        with ExitStack() as stack:
+            for name, value in (("process", process), ("proc_stat", proc_stat), ("stat_detail_at", stat_detail_at)):
+                stack.enter_context(mock.patch.object(col, name, side_effect=value))
+            stack.enter_context(mock.patch.object(col, "clock", side_effect=lambda: ticks.pop(0) if ticks else now))
+            for name, value in (("shim", copy.deepcopy(current["shim"])), ("cgroup_path", trace["cgroup"]),
+                                ("cgroup_at", trace["cgroup"]), ("permissions_at", permissions)):
+                stack.enter_context(mock.patch.object(col, name, return_value=value))
+            stack.enter_context(mock.patch.object(col, "close_binding"))
+            stack.enter_context(mock.patch.object(col.select, "poll", Poll))
+            stack.enter_context(mock.patch.object(col.os, "fstat", return_value=SimpleNamespace(st_dev=pin[0], st_ino=pin[1])))
+            actual = col.sample(None, trace["cgroup"], tuple(base.INIT), 90, CID, previous, trace["runtime"], handles,
+                                before["time"], scope=scope)
+        trace["samples"][17] = actual
+        return trace, actual, state
+
+    def test_baseline_without_zombie_passes(self):
+        self.assertIs(assessed(zombie_trace(), require_scope=True)["passed"], True)
+
+    def test_sample_550_reaped_after_one_wait_is_closed_and_passes(self):
+        trace, actual, state = self.collect(["reaped"])
+        self.assertIs(actual["scope"]["closed"], True, actual["failures"])
+        self.assertEqual(actual["failures"], [])
+        self.assertEqual(state["waits"], [20])
+        self.assertEqual(state["fd_waits"], {2200: 20})
+        self.assertEqual(actual["scope"]["capture_passes"], 1)
+        self.assertEqual(len(actual["scope"]["inventories"]), 3)
+        self.assertEqual(actual["scope"]["reap_waits"],
+                         [{"pids": [200], "requested_seconds": .020, "elapsed_seconds": 0, "hangup": [200]}])
+        self.assertEqual(actual["exited"], [[200, 10100]])
+        self.assertEqual(actual["exit_proofs"][0]["kind"], "reaped")
+        self.assertIn({"kind": "verified-known-exit-during-snapshot", "key": [200, 10100]}, actual["races"])
+        self.assertEqual([item["reason"] for item in actual["scope"]["observed_failures"]], ["empty-process-command"])
+        self.assertIs(assessed(trace, require_scope=True)["passed"], True)
+
+    def test_zombie_seen_by_inventory_is_waited_until_reaped_and_passes(self):
+        trace, actual, state = self.collect(["zombie", "reaped"])
+        self.assertIs(actual["scope"]["closed"], True, actual["failures"])
+        self.assertEqual(state["waits"], [20, 20])
+        self.assertEqual(state["fd_waits"], {2200: 40})
+        self.assertEqual(actual["scope"]["capture_passes"], 2)
+        self.assertEqual([len(entry.get("vanished", [])) for entry in actual["scope"]["inventories"]], [0, 0, 1, 0])
+        self.assertIs(assessed(trace, require_scope=True)["passed"], True)
+
+    def test_persistent_zombie_fails_after_at_most_three_waits(self):
+        for phases in ([], ["zombie"], ["zombie", "zombie", "zombie"]):
+            with self.subTest(phases=phases):
+                trace, actual, state = self.collect(phases)
+                self.assertIs(actual["scope"]["closed"], False)
+                self.assertEqual(state["waits"], [20, 20, 20])
+                self.assertLessEqual(sum(item["requested_seconds"] for item in actual["scope"]["reap_waits"]), .060)
+                self.assertLessEqual(state["fd_waits"].get(2200, 0), 60, "every positive wait on the pidfd counts")
+                self.assertEqual(actual["scope"]["capture_passes"], 3)
+                reasons = [item["reason"] for item in actual["failures"]]
+                self.assertIn("known-health-zombie-not-reaped", reasons)
+                self.assertIn("known-health-exit-unproven", reasons)
+                self.assertFalse(assessed(trace, require_scope=True)["passed"])
+
+    def test_foreign_or_unbound_pid_never_borrows_the_wait(self):
+        for options in ({"binding_change": True}, {"prior_change": {"key": [200, 10101]}},
+                        {"prior_change": {"argv": list(base.HEALTH[:-1]) + ["serve"]}},
+                        {"prior_change": {"uids": [0] * 4, "gids": [0] * 4}}):
+            with self.subTest(options=options):
+                trace, actual, state = self.collect(["reaped"], **options)
+                self.assertEqual(state["waits"], [])
+                self.assertNotIn("reap_waits", actual["scope"])
+                self.assertIs(actual["scope"]["closed"], False)
+                self.assertFalse(assessed(trace, require_scope=True)["passed"])
+
+    def test_other_process_with_empty_command_is_not_waited(self):
+        trace, actual, state = self.collect(["reaped"], other_empty=101)
+        self.assertEqual(state["waits"], [20])
+        self.assertIs(actual["scope"]["closed"], False)
+        self.assertIn(101, [item.get("pid") for item in actual["failures"]])
+        self.assertFalse(assessed(trace, require_scope=True)["passed"])
+
+    def test_terminal_wait_of_a_key_not_waited_for_is_capped_by_the_budget_left(self):
+        trace, actual, state = self.collect([], exits_plainly=True, budget_left=.005)
+        self.assertEqual(state["waits"], [])
+        self.assertNotIn("reap_waits", actual["scope"])
+        self.assertEqual(actual["exited"], [[200, 10100]])
+        self.assertLessEqual(actual["exit_proofs"][0]["terminal_wait"]["requested_seconds"], .005 + 1e-9)
+        self.assertLessEqual(state["fd_waits"].get(2200, 0), 5)
+
+    def test_disappearance_from_inventory_without_proof_of_reap_fails(self):
+        trace, actual, state = self.collect(["reaped"], persists=True)
+        self.assertEqual(state["waits"], [20])
+        self.assertIs(actual["scope"]["closed"], False)
+        self.assertIn({"pid": 200, "reason": "known-health-exit-unproven"}, actual["failures"])
+        self.assertFalse(assessed(trace, require_scope=True)["passed"])
+
+
+ZOMBIE_PARENT = r"""
+import ctypes, os, select, sys, threading, time
+delay = float(sys.argv[1])
+child = os.fork()
+if child == 0:
+    os.read(0, 1)
+    def rest():
+        os.read(0, 1)
+        os._exit(0)
+    threading.Thread(target=rest).start()
+    ctypes.CDLL(None).syscall({"x86_64": 60, "aarch64": 93}[os.uname().machine], 0)
+    os._exit(3)
+pidfd = os.pidfd_open(child)
+print(child, flush=True)
+select.select([pidfd], [], [])
+time.sleep(delay)
+reap_started = time.clock_gettime(time.CLOCK_BOOTTIME)
+os.waitpid(child, 0)
+print(repr(reap_started), flush=True)
+"""
+
+
+def cgroup_v2():
+    try:
+        rows = Path("/proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return False
+    return len(rows) == 1 and rows[0].startswith("0::/")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux") and hasattr(col.os, "pidfd_open") and cgroup_v2(),
+                     "Linux pidfd and cgroup v2 required")
+class RealZombieReapedByOtherParent(unittest.TestCase):
+    """Real kernel: the leader of a process that is not a child of the collector exits first (state Z,
+    empty command, pidfd not readable), the rest of the group exits later and its own parent reaps it late."""
+
+    def run_sample(self, delay):
+        import subprocess
+        import threading
+        parent = subprocess.Popen([sys.executable, "-I", "-c", ZOMBIE_PARENT, str(delay)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        handles = {}
+        try:
+            pid = int(parent.stdout.readline())
+            path = col.cgroup_path(pid)
+            handle = col.pin_process(pid, path)
+            key = handle["key"]
+            handles[key] = handle
+            init, _ = col.proc_stat(col.os.getpid())
+            handles[init] = col.pin_process(init[0], path)
+            prior = base.process(pid, key[1], 51000, base.HEALTH, [parent.pid, 1])
+            prior.update(binding=handle["evidence"], read_started_at=col.clock(), read_finished_at=col.clock())
+            init_row = dict(base.process(init[0], init[1], 51000, ["init"], [1, 1]), binding=handles[init]["evidence"])
+            parent.stdin.write(b"x")
+            parent.stdin.flush()
+            for _ in range(2000):
+                if col.stat_detail_at(handle["directory"], pid)[2] == "Z":
+                    break
+                threading.Event().wait(.001)
+            self.assertEqual(col.stat_detail_at(handle["directory"], pid)[2], "Z")
+            self.assertEqual(col.pidfd_events(handle["pidfd"]), 0, "leader zombie must keep the pidfd unreadable")
+            calls, phases = [0], []
+
+            def inventory(directory):
+                calls[0] += 1
+                try:
+                    col.stat_detail_at(handle["directory"], pid)
+                    phase = "zombie" if col.pidfd_events(handle["pidfd"]) & col.select.POLLIN else "mapped"
+                except (FileNotFoundError, ProcessLookupError):
+                    phase = "reaped"
+                phases.append(phase)
+                entry = {"mappings": [{"key": list(init)}], "excluded": [], "failures": [], "complete": True,
+                         "stable": phase != "zombie", "vanished": []}
+                if phase == "mapped":
+                    entry["mappings"].append({"key": list(key)})
+                elif phase == "zombie":
+                    entry["vanished"].append({"pid": pid, "key": list(key), "zombie": {"state": "Z"}})
+                if calls[0] == 2:
+                    parent.stdin.write(b"x")
+                    parent.stdin.flush()
+                return entry
+
+            original = col.process
+
+            def process(target, *args, **kwargs):
+                return original(target, *args, **kwargs) if target == pid else copy.deepcopy(init_row)
+
+            scope = SimpleNamespace(inventory=mock.Mock(side_effect=inventory), release=lambda: None)
+            with mock.patch.object(col, "process", side_effect=process), \
+                    mock.patch.object(col, "shim", return_value={"key": [1, 1]}):
+                actual = col.sample(None, path, init, 1, CID, {key: prior}, {}, handles, prior["read_started_at"], scope=scope)
+            parent.stdin.close()
+            reap_started = float(parent.stdout.readline())
+            self.assertEqual(parent.wait(timeout=10), 0)
+            return actual, phases, reap_started, key
+        finally:
+            if parent.poll() is None:
+                parent.kill()
+                parent.wait()
+            for stream in (parent.stdin, parent.stdout):
+                with contextlib.suppress(OSError):
+                    stream.close()
+            for item in handles.values():
+                with contextlib.suppress(OSError):
+                    col.close_binding(item)
+
+    def test_closed_only_after_late_reap_by_its_own_parent(self):
+        actual, phases, reap_started, key = self.run_sample(.030)
+        self.assertIs(actual["scope"]["closed"], True, actual["failures"])
+        self.assertIs(actual["complete"], True)
+        self.assertEqual(phases[:2], ["mapped", "mapped"])
+        self.assertEqual(phases[-1], "reaped")
+        self.assertTrue(1 <= len(actual["scope"]["reap_waits"]) <= 3)
+        self.assertTrue(all(item["requested_seconds"] <= .020 for item in actual["scope"]["reap_waits"]))
+        self.assertEqual(actual["exited"], [list(key)])
+        proof = actual["exit_proofs"][0]
+        self.assertEqual((proof["kind"], proof["proc_missing"]), ("reaped", True))
+        self.assertGreaterEqual(proof["read_started_at"], reap_started)
+        self.assertIn({"kind": "verified-known-exit-during-snapshot", "key": list(key)}, actual["races"])
+        self.assertEqual([item["reason"] for item in actual["scope"]["observed_failures"]], ["empty-process-command"])
+        self.assertLessEqual(actual["time"] - actual["read_started_at"], .2)
+
+    def test_zombie_not_reaped_within_the_budget_fails(self):
+        actual, phases, reap_started, key = self.run_sample(.5)
+        self.assertIs(actual["scope"]["closed"], False)
+        self.assertEqual(len(actual["scope"]["reap_waits"]), 3)
+        self.assertTrue(all(item["requested_seconds"] <= .020 for item in actual["scope"]["reap_waits"]))
+        self.assertNotIn("reaped", phases)
+        reasons = [item["reason"] for item in actual["failures"]]
+        self.assertIn("known-health-zombie-not-reaped", reasons)
+        self.assertIn("known-health-exit-unproven", reasons)
+        self.assertLess(actual["time"], reap_started)
 
 
 if __name__ == "__main__":

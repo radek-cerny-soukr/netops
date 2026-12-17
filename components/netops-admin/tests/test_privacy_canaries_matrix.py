@@ -121,7 +121,10 @@ def _iosxe(text: str) -> str:
 
 
 def _fortiadc_snmp(text: str) -> str:
-    from netops_admin import fortiadc_plan, fortiadc_snmp
+    from netops_admin.fortinet_execution import fortiadc_snmp
+    from netops_admin import plugin_host
+
+    fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 
     other_slot = next(slot for slot in fortiadc_snmp.SLOTS if f"set {slot} " not in text)
     text += (f"\nset {other_slot} ENC FixtureCiphertext\nset security-level authpriv\nset auth-proto sha256\n"

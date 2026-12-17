@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import errno
 import fcntl
-import json
 import os
 import re
 import stat
@@ -10,6 +9,8 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .audit_events import AuditPersistenceError, encode_record
 
 COMPONENTS = ("helper", "auditor", "admin")
 STATUSES = ("started", "ok", "failed")
@@ -64,14 +65,40 @@ class AuditFieldError(ValueError):
     pass
 
 
-class AuditPersistenceError(RuntimeError):
-    pass
+def separated_record(descriptor: int, start: int, encoded: bytes) -> bytes:
+    """Keep an interrupted Core or Admin line separate from the next record."""
+    if start and os.pread(descriptor, 1, start - 1) != b"\n":
+        return b"\n" + encoded
+    return encoded
+
+
+def _write_all(descriptor: int, data: bytes | memoryview, failure: str) -> None:
+    while data:
+        count = os.write(descriptor, data)
+        if count <= 0:
+            raise OSError(failure)
+        data = data[count:]
+    os.fsync(descriptor)
+
+
+def append_record(descriptor: int, start: int, encoded: bytes) -> None:
+    """Under the caller's exclusive lock, undo a failed Core or Admin append."""
+    try:
+        _write_all(descriptor, encoded, "short write to the audit log")
+    except BaseException:
+        os.ftruncate(descriptor, start)
+        raise
+
+
+def append_gateway_record(descriptor: int, encoded: bytes) -> None:
+    """Gateway holds the lock and requires operator recovery of incomplete tails."""
+    _write_all(descriptor, memoryview(encoded), "No audit write progress")
 
 
 def _checked_count(name, value, smallest) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < smallest:
         raise AuditFieldError(
-            "%s must be a whole number of at least %d, got %r" % (name, smallest, value)
+            "%s must be a whole number of at least %d, got %s" % (name, smallest, type(value).__name__)
         )
     return value
 
@@ -117,10 +144,10 @@ class Recorder:
     ) -> None:
         if component not in COMPONENTS:
             raise AuditFieldError(
-                "component must be one of %s, got %r" % (", ".join(COMPONENTS), component)
+                "component must be one of %s, got %s" % (", ".join(COMPONENTS), type(component).__name__)
             )
         if not isinstance(path, (str, Path)) or not str(path).strip():
-            raise AuditFieldError("path must be a file system path, got %r" % (path,))
+            raise AuditFieldError("path must be a file system path, got %s" % type(path).__name__)
         self._path = Path(path)
         self._component = component
         self._segment_bytes = _checked_count("segment_bytes", segment_bytes, 1)
@@ -155,8 +182,7 @@ class Recorder:
         descriptor = _owned_descriptor(self._path, os.O_RDWR | os.O_APPEND)
         try:
             current = os.fstat(descriptor).st_size
-            if current and os.pread(descriptor, 1, current - 1) != b"\n":
-                encoded = b"\n" + encoded
+            encoded = separated_record(descriptor, current, encoded)
         except BaseException:
             os.close(descriptor)
             raise
@@ -172,19 +198,7 @@ class Recorder:
             raise
         return descriptor, current, encoded.removeprefix(b"\n")
 
-    @staticmethod
-    def _append(descriptor, start, encoded) -> None:
-        try:
-            written = 0
-            while written < len(encoded):
-                count = os.write(descriptor, encoded[written:])
-                if count <= 0:
-                    raise OSError("short write to the audit log")
-                written += count
-            os.fsync(descriptor)
-        except BaseException:
-            os.ftruncate(descriptor, start)
-            raise
+    _append = staticmethod(append_record)
 
     def _rotate(self) -> None:
         if self._retained_segments == 1:
@@ -217,7 +231,7 @@ class Recorder:
 
     def _checked_fields(self, event, fields) -> dict:
         if not isinstance(event, str) or not event.strip():
-            raise AuditFieldError("event must be a non-empty string, got %r" % (event,))
+            raise AuditFieldError("event must be a non-empty string, got %s" % type(event).__name__)
         unknown = sorted(name for name in fields if name not in FIELDS)
         if unknown:
             raise AuditFieldError(
@@ -228,7 +242,7 @@ class Recorder:
         status = fields.get("status")
         if "status" in fields and status not in STATUSES:
             raise AuditFieldError(
-                "status must be one of %s, got %r" % (", ".join(STATUSES), status)
+                "status must be one of %s, got %s" % (", ".join(STATUSES), type(status).__name__)
             )
         operation_id = fields.get("operation_id")
         if "operation_id" in fields and (
@@ -236,8 +250,8 @@ class Recorder:
             or OPERATION_ID.fullmatch(operation_id) is None
         ):
             raise AuditFieldError(
-                "operation_id must look like op_ followed by 32 hexadecimal characters, got %r"
-                % (operation_id,)
+                "operation_id must look like op_ followed by 32 hexadecimal characters, got %s"
+                % type(operation_id).__name__
             )
         return dict(fields)
 
@@ -249,9 +263,7 @@ class Recorder:
             **self._checked_fields(event, fields),
         }
         try:
-            encoded = (
-                json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n"
-            ).encode("utf-8")
+            encoded = encode_record(payload)
         except (TypeError, ValueError, RecursionError) as error:
             raise AuditFieldError(
                 "audit record of %r is not serializable as json: %s" % (event, error)

@@ -20,7 +20,8 @@ from test_schema_runtime import request as schema_request, setup as schema_setup
 from test_admin_wait_and_recovery_regressions import (DeviceTime, changed_back_by_hand, changed_elsewhere_by_hand, killed_after_the_change,
                                          killed_in_the_removal, safeguard_deleted_by_hand, wait_for_expiry)
 
-from netops_admin import enrollment, exec_schema_fortios, execute, schema_runtime
+from netops_admin import enrollment, execute, schema_runtime
+from netops_admin.fortinet_execution import exec_schema_fortios
 from netops_admin.config import DEFAULT_LIMITS, Config
 from netops_admin.errors import BudgetExhausted, Rejected
 from approved_apply import approved_apply, preview_hash

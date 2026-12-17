@@ -44,6 +44,14 @@
 !release/notes-*.md
 !release/acceptance/
 !release/acceptance/api-changes-*.json
+!release/tests/
+!release/tests/support/
+!release/tests/support/parity_record.py
+!release/tests/fixtures/
+!release/tests/fixtures/parita-1.0.23/
+!release/tests/fixtures/parita-1.0.23/zaznamy/
+!release/tests/fixtures/parita-1.0.23/zaznamy/zaznamy.json
+!release/tests/fixtures/parita-1.0.23/zaznamy/hranice.json
 **/__pycache__
 **/*.pyc
 **/.pytest_cache

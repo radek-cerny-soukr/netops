@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import fortiadc_audit_fixture
-from netops_admin import access
+from netops_admin import access, plugin_host
 from netops_admin.access import AuditSessionLost, DeviceAccess
 from netops_admin.errors import Rejected
 from netops_core import session
@@ -159,7 +159,7 @@ def test_malformed_export_is_unreadable_with_its_integrity_reason(wired, variant
 
 
 def test_export_beyond_the_byte_budget_closes_the_session_with_its_class(wired, monkeypatch):
-    monkeypatch.setattr(access, "FORTIADC_AUDIT_BYTES", 40_000)
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_audit", "fortiadc"), "MAX_BYTES", 40_000)
     wired.install()
     reader = DeviceAccess(device())
     with reader.operation():
@@ -170,7 +170,7 @@ def test_export_beyond_the_byte_budget_closes_the_session_with_its_class(wired, 
 
 
 def test_pager_beyond_the_continuation_limit_closes_the_session_with_its_class(wired, monkeypatch):
-    from netops_auditor import fortiadc_audit
+    fortiadc_audit = plugin_host.native("admin.fortiadc_audit", "fortiadc")
     monkeypatch.setattr(fortiadc_audit, "MAX_PAGES", 8)
     wired.install(page_lines=40)
     reader = DeviceAccess(device())

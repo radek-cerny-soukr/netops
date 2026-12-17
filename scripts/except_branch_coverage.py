@@ -6,7 +6,10 @@ per module, every `except` handler and every `else:` of a `try` statement: how m
 are, how many the suite entered and the lines of those it never entered. A handler counts
 as entered when the first statement of its body ran. The run fails when the coverage of a
 module or of the component falls below the floor recorded in except_branch_coverage.json,
-so a change can never lower it; --min overrides the component floor, --report-only prints
+keeping the Core security-state floor separate from the additional disclosure and plugin
+modules so neither group can dilute the other. Core also runs Helper, measuring only
+plugins from Core during that suite. A joint run reuses the Helper measurements.
+--min overrides the component floor, --report-only prints
 without judging and --write-baseline records the measured floors. --jobs N (or
 NETOPS_EXCEPT_COVERAGE_JOBS) runs the test modules of a component in N pytest processes under
 the same coverage configuration, each with its own TMPDIR and HOME, and combines their data;
@@ -16,6 +19,13 @@ status from every pytest process. Saved data alone cannot prove those statuses.
 
 For a release, retain the .coverage.* files from successful full runs in
 DIR/<component>/ (for example DIR/netops-core/), with source paths as measured.
+Saved runs read only the supplied directories. For --check-coverage-dir, retain
+both Core shards and the Helper shards measured with Core source limited to
+netops_core/plugins/ in DIR/netops-core/ under distinct file names. Keep the
+Helper shards in DIR/netops-helper/ as well for its own check. With separate
+shard directories use netops-core --coverage-data-dir CORE --coverage-data-dir HELPER.
+Omitting the Helper contribution can undercount plugin coverage. Never include
+Helper measurements of Core security-state or disclosure modules.
 Run python3 -B scripts/except_branch_coverage.py --check-coverage-dir DIR --json branches.json
 to check all recorded module and component floors without running pytest or updating
 the baseline. A component name limits the check to that component. The tables go to
@@ -48,11 +58,12 @@ finally:
     sys.path.pop(0)
 
 BASELINE = Path(__file__).with_suffix(".json")
-MODULES = {
+SECURITY_MODULES = {
     "netops-auditor": ("netops_auditor/collect.py", "netops_auditor/store.py", "netops_auditor/cli.py"),
     "netops-admin": ("netops_admin/execute.py", "netops_admin/notify.py", "netops_admin/state.py", "netops_admin/audit.py"),
     "netops-helper": ("netops_helper/proxy.py", "netops_helper/engine.py"),
-    "netops-core": ("netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py"),
+    "netops-core": ("netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py",
+                    "netops_core/transport_session.py"),
 }
 PYTEST = ("-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider")
 SUMMARY_LINES = 60
@@ -61,7 +72,8 @@ JOBS_ENVIRONMENT = "NETOPS_EXCEPT_COVERAGE_JOBS"
 # exceed: they run after the other modules of their component, one at a time.
 ALONE = {
     "netops-helper": ("tests/test_cli_closed_output.py", "tests/test_proxy_contracts.py"),
-    "netops-admin": ("tests/test_malformed_inputs.py",),
+    "netops-admin": ("tests/test_malformed_inputs.py", "tests/test_storage_and_notification.py"),
+    "netops-auditor": ("tests/test_resource_limits.py", "tests/test_fortiadc_collect.py"),
 }
 
 
@@ -104,10 +116,25 @@ def branches_of(source: str) -> list[Branch]:
     return sorted(found, key=lambda branch: (branch.line, branch.kind))
 
 
-def _coverage_config(directory: Path, source: Path) -> Path:
+def discovered_modules(package: Path) -> tuple[str, ...]:
+    """Track every handler in shared disclosure code and in any plugin, including nested packages."""
+    modules = []
+    for directory in ("disclosure", "disclosure_strict", "plugins"):
+        for path in (package / directory).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            if "except" in source and branches_of(source):
+                modules.append(path.relative_to(package.parent).as_posix())
+    return tuple(sorted(modules))
+
+
+MODULES = dict(SECURITY_MODULES)
+MODULES["netops-core"] += discovered_modules(ROOT / "components/netops-core/src/netops_core")
+
+
+def _coverage_config(directory: Path, *sources: Path) -> Path:
     import coverage
 
-    lines = ["[run]", "branch = True", "parallel = True", "source =", "    %s" % source]
+    lines = ["[run]", "branch = True", "parallel = True", "source =", *("    %s" % source for source in sources)]
     if tuple(int(part) for part in coverage.__version__.split(".")[:2]) >= (7, 10):
         lines.append("patch = subprocess")
     rc = directory / "coveragerc"
@@ -215,32 +242,52 @@ def _run_parallel(component: str, command: list[str], component_root: Path, envi
     return _combined_status(list(statuses.values())), failures
 
 
-def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs: int = 1
-            ) -> tuple[list[ModuleResult], int, list[str]]:
-    import coverage
-
+def _run_suite(component: str, pytest_args: list[str], log_path: Path | None, jobs: int,
+               workspace: Path, *extra_sources: Path) -> tuple[int, list[str]]:
+    workspace.mkdir()
     component_root = ROOT / "components" / component
     package = component_root / "src" / MODULES[component][0].split("/", 1)[0]
+    data = workspace / ".coverage"
+    rc = _coverage_config(workspace, package, *extra_sources)
+    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", COVERAGE_RCFILE=str(rc), COVERAGE_FILE=str(data))
+    command = [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", str(rc), *PYTEST, *pytest_args]
+    if jobs > 1:
+        with open(log_path or os.devnull, "w", encoding="utf-8") as log:
+            status, failures = _run_parallel(component, command, component_root, environment, workspace, jobs, log)
+    else:
+        output = log_path or workspace / "pytest.log"
+        with open(output, "w", encoding="utf-8") as log:
+            status = subprocess.run(command, cwd=component_root, env=environment, stdout=log,
+                                    stderr=subprocess.STDOUT, check=False).returncode
+        failures = []
+        if status != 0:
+            text = output.read_text(encoding="utf-8", errors="replace")
+            failures = failed_tests(text) or text.splitlines()[-SUMMARY_LINES:]
+    return status, failures
+
+
+def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs: int = 1,
+            *, helper_results: dict | None = None) -> tuple[list[ModuleResult], int, list[str]]:
+    import coverage
+
     with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
         workspace = Path(directory).resolve()
-        data = workspace / ".coverage"
-        rc = _coverage_config(workspace, package)
-        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", COVERAGE_RCFILE=str(rc), COVERAGE_FILE=str(data))
-        command = [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", str(rc), *PYTEST, *pytest_args]
-        if jobs > 1:
-            with open(log_path or os.devnull, "w", encoding="utf-8") as log:
-                status, failures = _run_parallel(component, command, component_root, environment, workspace, jobs, log)
-        else:
-            output = log_path or workspace / "pytest.log"
-            with open(output, "w", encoding="utf-8") as log:
-                status = subprocess.run(command, cwd=component_root, env=environment, stdout=log,
-                                        stderr=subprocess.STDOUT, check=False).returncode
-            failures = []
-            if status != 0:
-                text = output.read_text(encoding="utf-8", errors="replace")
-                failures = failed_tests(text) or text.splitlines()[-SUMMARY_LINES:]
+        directories = [workspace / component]
+        status, failures = _run_suite(component, pytest_args, log_path, jobs, directories[0])
+        if component == "netops-core" and "netops-helper" in MODULES and any(
+                path.startswith("netops_core/plugins/") for path in MODULES[component]):
+            helper = workspace / "netops-helper"
+            plugins = ROOT / "components/netops-core/src/netops_core/plugins"
+            helper_log = log_path.with_name("except-coverage-netops-helper.log") if log_path else None
+            helper_status, helper_failures = _run_suite("netops-helper", pytest_args, helper_log, jobs, helper, plugins)
+            if helper_results is not None:
+                measured = read_parallel_data("netops-helper", [helper], workspace / ".coverage")
+                helper_results["netops-helper"] = measured, helper_status, helper_failures
+            directories.append(helper)
+            status = _combined_status([status, helper_status])
+            failures.extend("netops-helper: " + failure for failure in helper_failures)
         try:
-            results = read_parallel_data(component, [workspace], data)
+            results = read_parallel_data(component, directories, workspace / ".coverage")
         except coverage.exceptions.NoDataError as error:
             raise coverage.exceptions.NoDataError("pytest exit %d: %s" % (status, error)) from error
         return results, status, failures
@@ -254,6 +301,18 @@ def _total(results: list[ModuleResult]) -> tuple[int, int]:
     return sum(len(result.covered) for result in results), sum(result.counted for result in results)
 
 
+def _groups(component: str, results: list[ModuleResult]):
+    """The original component floor continues to cover exactly the security-state modules."""
+    if component != "netops-core":
+        yield "", results
+        return
+    security = SECURITY_MODULES[component]
+    yield "", [result for result in results if result.module in security]
+    yield "disclosure", [result for result in results if result.module not in security
+                         and not result.module.startswith("netops_core/plugins/")]
+    yield "plugins", [result for result in results if result.module.startswith("netops_core/plugins/")]
+
+
 def render(component: str, results: list[ModuleResult]) -> str:
     rows = ["| component | module | except/else branches | covered | not covered | % | not covered (line:kind) |",
             "|---|---|---|---|---|---|---|"]
@@ -261,9 +320,11 @@ def render(component: str, results: list[ModuleResult]) -> str:
         missed = ", ".join("%d:%s" % (branch.line, branch.kind) for branch in result.missed) or "-"
         rows.append("| %s | %s | %d | %d | %d | %.1f | %s |" % (
             component, result.module, result.counted, len(result.covered), len(result.missed), result.percent, missed))
-    covered, counted = _total(results)
-    rows.append("| %s | **total** | %d | %d | %d | %.1f | |" % (
-        component, counted, covered, counted - covered, 100.0 * covered / counted if counted else 100.0))
+    for group, members in _groups(component, results):
+        covered, counted = _total(members)
+        label = group or ("security state" if component == "netops-core" else "total")
+        rows.append("| %s | **%s** | %d | %d | %d | %.1f | |" % (
+            component, label, counted, covered, counted - covered, 100.0 * covered / counted if counted else 100.0))
     return "\n".join(rows)
 
 
@@ -271,28 +332,34 @@ def judge(component: str, results: list[ModuleResult], baseline: dict, minimum: 
     recorded = baseline.get("components", {}).get(component)
     if recorded is None:
         return ["no baseline recorded for %s; run with --write-baseline" % component]
-    errors = []
+    missing = recorded["modules"].keys() - {result.module for result in results}
+    errors = ["missing measurements for %s" % module for module in sorted(missing)]
     for result in results:
-        floor = recorded["modules"].get(result.module, {}).get("min_percent")
+        entry = recorded["modules"].get(result.module, {})
+        if result.counted < entry.get("branches", 0):
+            errors.append("%s: fewer measured branches than recorded" % result.module)
+        floor = entry.get("min_percent")
         if floor is None:
             errors.append("no baseline recorded for %s" % result.module)
         elif result.percent + 1e-9 < floor:
             errors.append("%s: except-branch coverage %.1f%% fell below the recorded floor %d%%" % (
                 result.module, result.percent, floor))
-    covered, counted = _total(results)
-    percent = 100.0 * covered / counted if counted else 100.0
-    floor = recorded["min_percent"] if minimum is None else minimum
-    if percent + 1e-9 < floor:
-        errors.append("%s: except-branch coverage %.1f%% fell below the floor %s%%" % (component, percent, floor))
+    for group, members in _groups(component, results):
+        covered, counted = _total(members)
+        percent = 100.0 * covered / counted if counted else 100.0
+        floor = recorded.get(group, {}).get("min_percent") if group else recorded["min_percent"]
+        if not group and minimum is not None:
+            floor = minimum
+        if floor is None:
+            errors.append("no baseline recorded for %s" % group)
+        elif percent + 1e-9 < floor:
+            errors.append("%s: except-branch coverage %.1f%% fell below the floor %s%%" % (
+                group or component, percent, floor))
     return errors
 
 
 def record(baseline: dict, component: str, results: list[ModuleResult]) -> None:
-    covered, counted = _total(results)
-    baseline.setdefault("components", {})[component] = {
-        "branches": counted,
-        "covered": covered,
-        "min_percent": _floor(100.0 * covered / counted if counted else 100.0),
+    entry = baseline.setdefault("components", {})[component] = {
         "modules": {
             result.module: {
                 "branches": result.counted,
@@ -303,6 +370,11 @@ def record(baseline: dict, component: str, results: list[ModuleResult]) -> None:
             for result in results
         },
     }
+    for group, members in _groups(component, results):
+        covered, counted = _total(members)
+        target = entry.setdefault(group, {}) if group else entry
+        target.update(branches=counted, covered=covered,
+                      min_percent=_floor(100.0 * covered / counted if counted else 100.0))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -319,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-dir", type=Path, help="keep the pytest output of each component here")
     parser.add_argument("--pytest-arg", action="append", default=[], help="extra argument for pytest (repeatable)")
     parser.add_argument("--coverage-data-dir", action="append", type=Path, default=[],
-                        help="read .coverage.* from completed pytest shards for one component (repeatable)")
+                        help="read .coverage.* from completed shards (repeat for Core and plugin-limited Helper data)")
     parser.add_argument("--jobs", type=int, default=None,
                         help="pytest processes per component, one test module each (default: $%s or 1)"
                         % JOBS_ENVIRONMENT)
@@ -355,7 +427,10 @@ def main(argv: list[str] | None = None) -> int:
     baseline = json.loads(arguments.baseline.read_text(encoding="utf-8")) if arguments.baseline.exists() else {}
     errors: list[str] = []
     measured: dict[str, list[dict]] = {}
-    for component in arguments.components:
+    cached = {}
+    # Run Core before Helper so each suite runs once even with both components requested.
+    components = sorted(arguments.components, key=lambda name: name != "netops-core")
+    for component in components:
         log_path = None
         if arguments.log_dir:
             arguments.log_dir.mkdir(parents=True, exist_ok=True)
@@ -369,8 +444,11 @@ def main(argv: list[str] | None = None) -> int:
                 with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
                     results = read_parallel_data(component, directories, Path(directory) / ".coverage")
                 status = 0
+            elif component in cached:
+                results, status, failures = cached[component]
             else:
-                results, status, failures = measure(component, arguments.pytest_arg, log_path, arguments.jobs)
+                results, status, failures = measure(component, arguments.pytest_arg, log_path, arguments.jobs,
+                                                    helper_results=cached if "netops-helper" in components else None)
         except coverage.exceptions.CoverageException as error:
             paths = " in " + ", ".join(map(str, directories)) if directories else ""
             errors.append("%s: %s%s" % (component, error, paths))
@@ -401,7 +479,8 @@ def main(argv: list[str] | None = None) -> int:
         baseline["description"] = (
             "Floors of scripts/except_branch_coverage.py: per component and module the number of except/else "
             "branches of a try statement (branches_in_source counts handlers without a measurable statement too), how many "
-            "the test suite entered and the measured percentage rounded down; the gate fails below these floors."
+            "the test suite entered and the measured percentage rounded down; the gate fails below these floors. "
+            "Core totals separate security state, disclosure and plugins. Only plugins include Helper tests."
         )
         arguments.baseline.write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if arguments.json:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from netops_helper import read_policy
+from netops_helper import plugin_host, read_policy
 from netops_helper.query_catalog.fortiadc import QUERIES
 
 
@@ -117,7 +117,7 @@ def test_exact_commands_slots_and_volume() -> None:
         )
         for name, query in QUERIES.items()
     } == EXPECTED
-    assert read_policy._FORTIADC_COMMANDS == {
+    assert plugin_host.capability("read.commands.FORTIADC_COMMANDS", "fortinet") == {
         query.command for name, query in QUERIES.items() if not read_policy.is_read_sequence("fortiadc", name)
     }
 

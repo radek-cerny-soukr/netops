@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_auditor import checks_fortios
 from netops_auditor import query
 from netops_auditor.engine import Rule, load_catalog
 from netops_auditor.findings import Finding
@@ -391,8 +390,8 @@ def test_rule_detail_of_an_unknown_rule_is_an_error():
 
 
 def test_the_shipped_catalog_passes_the_same_whitelist():
-    assert checks_fortios is not None
     rules = load_catalog("fortios")
+    assert rules
     listed = query.list_rules(rules)
     assert len(listed) == len(rules)
     for item in listed:

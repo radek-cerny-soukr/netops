@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from netops_admin import engine, exec_fortios, execute, oneshot, readiness
+from netops_admin import engine, execute, oneshot, readiness
 from netops_admin.errors import Rejected
 from test_fortios_oneshot import Interrupted, Switch, apply, prepare, runtime_for
 
@@ -34,7 +34,8 @@ def test_recover_blocks_unrestored_port_and_requires_readback(tmp_path, monkeypa
 def test_no_model_based_qualification_code_remains():
     """The model of the device no longer selects a qualification; the helpers that read it are gone."""
     import inspect
-    from netops_admin import exec_exos, exec_fortios, exec_ios, exec_junos, exec_nxos
+    from netops_admin import exec_exos, exec_ios, exec_junos, exec_nxos
+    from netops_admin.fortinet_execution import exec_fortios
 
     for name in ("live_verified", "observed_model", "USE_SNAPSHOT_MODEL", "MODEL_MISMATCH"):
         assert not hasattr(oneshot, name), name
@@ -77,7 +78,7 @@ def test_doctor_lists_the_action_alike_for_every_model_and_build():
 
 
 def test_preview_shows_no_qualification_even_with_fortigate_model_evidence(tmp_path, monkeypatch):
-    from netops_admin import fortios
+    from netops_admin import fortios, plugin_host
 
     switch = Switch("fg80-spare")
     runtime = runtime_for(tmp_path, switch)
@@ -94,6 +95,6 @@ def test_preview_shows_no_qualification_even_with_fortigate_model_evidence(tmp_p
         return profile
 
     monkeypatch.setattr(engine, "find_profile", profiles)
-    monkeypatch.setattr(exec_fortios, "find_profile", profiles)
+    monkeypatch.setattr(plugin_host.host().profiles, "find_profile", plugin_host._service(profiles))
     _, preview = prepare(runtime, switch, "port-bounce")
     assert not any("verification" in check or "automated tests" in check for check in preview["prechecks"])

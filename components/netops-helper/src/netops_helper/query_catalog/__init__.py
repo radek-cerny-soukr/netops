@@ -2,23 +2,41 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Mapping
 
+from ..plugin_host import read_catalogue
 from .arista import QUERIES as ARISTA_EOS_QUERIES
 from .cisco import IOS_QUERIES, IOS_XE_QUERIES, NXOS_QUERIES
 from .extreme import QUERIES as EXTREME_EXOS_QUERIES
 from .fabric_engine import QUERIES as FABRIC_ENGINE_QUERIES
-from .fortiadc import QUERIES as FORTIADC_QUERIES
-from .fortinet import QUERIES as FORTINET_QUERIES
 from .junos import ELS_QUERIES as JUNIPER_JUNOS_ELS_QUERIES
 from .junos import JUNOS_QUERIES as JUNIPER_JUNOS_QUERIES
 from .linux import QUERIES as LINUX_QUERIES
-from .model import Query
+from .model import Query, slot_contract
 from .ruckus import QUERIES as RUCKUS_UNLEASHED_QUERIES
 from .ruckus_zoneflex import QUERIES as RUCKUS_ZONEFLEX_QUERIES
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _FortinetQueries(Mapping[str, Query]):
+    """Resolve the fixed catalogue only when this family's queries are inspected."""
+
+    profile: str
+
+    def __getitem__(self, name):
+        return getattr(read_catalogue(), self.profile)[name]
+
+    def __iter__(self):
+        return iter(getattr(read_catalogue(), self.profile))
+
+    def __len__(self):
+        return len(getattr(read_catalogue(), self.profile))
+
+
+FORTINET_QUERIES = _FortinetQueries("fortinet")
+FORTIADC_QUERIES = _FortinetQueries("fortiadc")
 READ_QUERIES: Mapping[str, Mapping[str, Query]] = MappingProxyType({
     "linux": LINUX_QUERIES,
     "fortinet": FORTINET_QUERIES,
@@ -34,6 +52,22 @@ READ_QUERIES: Mapping[str, Mapping[str, Query]] = MappingProxyType({
     "ruckus_zoneflex": RUCKUS_ZONEFLEX_QUERIES,
     "fortiadc": FORTIADC_QUERIES,
 })
+
+
+# Fixed reads that the proxy authorizes through enrollment and the read policy, not through the general query list.
+PROXY_EXCLUDED = frozenset({("linux", "overview_link_statistics")})
+
+
+def proxy_read_tables(
+    catalog: Mapping[str, Mapping[str, Query]] = READ_QUERIES,
+) -> tuple[dict[str, frozenset[str]], dict[str, dict[str, dict[str, dict[str, object]]]]]:
+    """The query names and slot contracts of every platform for the proxy, derived from the Query declarations."""
+    names = {platform: frozenset(name for name in queries if (platform, name) not in PROXY_EXCLUDED)
+             for platform, queries in catalog.items()}
+    slots = {platform: {name: slot_contract(query) for name, query in queries.items()
+                        if query.slots and (platform, name) not in PROXY_EXCLUDED}
+             for platform, queries in catalog.items()}
+    return names, slots
 
 
 # Declarations are independent of the overview adapters. The base catalogue stays

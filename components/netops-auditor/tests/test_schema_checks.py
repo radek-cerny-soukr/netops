@@ -7,7 +7,7 @@ import pytest
 
 from netops_core import fortios
 from netops_core.schema import Library, SchemaError
-from netops_auditor import schema_checks
+from netops_core.plugins.ft.audit import schema_checks
 
 
 def document(version="7.6.7", build="3704"):
@@ -296,7 +296,7 @@ end
 
 
 def test_many_references_reuse_a_target_index_without_rescanning_objects(monkeypatch):
-    import netops_auditor.schema_checks as checks
+    import netops_core.plugins.ft.audit.schema_checks as checks
     original=checks._target_sets;builds=[]
     def observe(targets,table,ancestors,source,cache):
         before=len(cache);result=original(targets,table,ancestors,source,cache)
@@ -358,3 +358,15 @@ def test_upgrade_unmeasured_integer_bounds_are_unknown():
     hits,coverage=compare(change,'config firewall addrgrp\n edit g\n set count 50\n next\nend\n')
     assert hits==[]
     assert coverage["not_evaluated"]==[{"path":"firewall addrgrp","attribute":"count","reason":"target integer bounds are not measured"}]
+
+
+def test_scoped_cli_translates_plugin_refusals_and_rejects_missing_policy(tmp_path, capsys):
+    from netops_auditor import cli
+
+    options = ["--full-snapshot", "--catalog-vdoms"]
+    code, output = invoke(tmp_path, capsys, options)
+    assert code == cli.EXIT_ERROR and not output.out
+    assert "scoped catalog cannot be evaluated: scoped audit requires explicit global" in output.err
+    code, output = invoke(tmp_path, capsys, [*options, "--policy", str(tmp_path / "missing.json")])
+    assert code == cli.EXIT_ERROR and not output.out
+    assert "scoped catalog policy cannot be loaded" in output.err

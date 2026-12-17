@@ -1,3 +1,6 @@
+import hashlib
+import io
+import tarfile
 import json
 import os
 from pathlib import Path
@@ -7,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import scan_gate
@@ -93,7 +97,7 @@ class Evaluate(unittest.TestCase):
             with self.subTest(missing=field):
                 assessment = self.unavailable_assessment()
                 del assessment[field]
-                self.assertEqual(scan_gate.evaluate(report([match("Critical", "fixed")]), NOW,
+                self.assertEqual(scan_gate.evaluate(report([match("High", "fixed")]), NOW,
                                                     [assessment])["status"], "fail")
 
     def test_unavailable_fix_date_boundary(self):
@@ -128,6 +132,10 @@ class Evaluate(unittest.TestCase):
     def test_fixable_critical_fails_even_with_unfixed(self):
         r = scan_gate.evaluate(report([match("Critical", "fixed"), match("High", "not-fixed", "CVE-2")]), NOW)
         self.assertEqual(r["status"], "fail")
+
+    def test_critical_cannot_use_dated_unavailable_fix(self):
+        result = scan_gate.evaluate(report([match("Critical", "fixed")]), NOW, [self.unavailable_assessment()])
+        self.assertEqual(result["status"], "fail")
 
     def test_unfixed_high_is_never_pass(self):
         for state in ("not-fixed", "wont-fix", "unknown", None):
@@ -187,6 +195,195 @@ class Command(unittest.TestCase):
 
     def test_rc_empty_file_is_unknown(self):
         self.assertEqual(self.run_gate("")[0], 2)
+
+
+class AlpineFix(unittest.TestCase):
+    """CLI with a reduced Alpine main APKINDEX and isolated repository assessments."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.release = self.root / "release"
+        self.release.mkdir()
+        source = Path(scan_gate.__file__).resolve().parent
+        for name in ("scan_gate.py", "assessment_check.py", "apk_index.py"):
+            shutil.copy(source / name, self.release)
+        shutil.copy(source.parent / "Dockerfile", self.root)
+        self.index = self.root / "APKINDEX.tar.gz"
+        self.record = dict(id="CVE-2026-38753", package="busybox", version="1.37.0-r32", type="apk",
+                           exploitable=False, reasoning="No local AWK execution", evidence="Reviewed startup",
+                           fix_unavailable_for=["linux/arm64"])
+        self.finding = match("High", "fixed", self.record["id"], "busybox")
+        self.finding["artifact"].update(version="1.37.0-r32", type="apk")
+        self.finding["vulnerability"]["fix"]["versions"] = ["1.37.0-r34"]
+        self.write_index("1.37.0-r32")
+
+    def write_index(self, *versions, arch="aarch64", package="busybox"):
+        content = "".join(f"P:{package}\nV:{v}\nA:{arch}\n\n" for v in versions).encode()
+        with tarfile.open(self.index, "w:gz") as archive:
+            item = tarfile.TarInfo("APKINDEX")
+            item.size = len(content)
+            archive.addfile(item, io.BytesIO(content))
+
+    def scan(self, arch, version="3.24.1"):
+        ref = "example/app@sha256:" + "a" * 64
+        data = report([self.finding], datetime.now(timezone.utc).isoformat())
+        data["source"] = {"type": "image", "target": {"userInput": ref, "repoDigests": [ref],
+                                                      "os": "linux", "architecture": arch}}
+        data["distro"] = {"name": "alpine", "version": version}
+        return data
+
+    def gate(self, expected, *, arch="arm64", records=None, asset=False, data=None):
+        repo = self.release / "vulnerability-assessments.json"
+        repo.write_text(json.dumps([self.record] if records is None else records))
+        (self.root / "asset.json").write_text(json.dumps([self.record]))
+        (self.root / "report.json").write_text(json.dumps(data or self.scan(arch)))
+        proc = subprocess.run([sys.executable, "-B", "release/scan_gate.py", "report.json", "--name", "linux/" + arch,
+                               "--apk-index", self.index.name, "--summary", "summary", "--output", "gate.json",
+                               *(["--assessments", "asset.json"] if asset else [])],
+                              cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+        result = json.loads((self.root / "gate.json").read_text())
+        if expected == 2:
+            self.assertEqual(result["status"], "unknown")
+            return result
+        self.assertEqual(len(result["fixable_blocking"]), expected)
+        self.assertEqual(len(result["fix_unavailable_assessed"]), 1 - expected)
+        return result
+
+    def test_assessed_unpublished_fix_visible_in_both_outputs(self):
+        result = self.gate(0)
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["fix_unavailable_assessed"][0]["id"], self.record["id"])
+        info = result["apk_index"]
+        self.assertEqual(info["repository"], "v3.24/main/aarch64")
+        self.assertEqual(info["sha256"], hashlib.sha256(self.index.read_bytes()).hexdigest())
+        summary = (self.root / "summary").read_text()
+        for value in ("Fix not published for this architecture (assessed)", info["sha256"], info["downloaded_at"]):
+            self.assertIn(value, summary)
+
+    def test_any_published_fix_blocks(self):
+        for version in ("1.37.0-r34", "1.37.0-r100", "1.38.0-r0"):
+            with self.subTest(version=version):
+                self.write_index(version, "1.37.0-r32")
+                self.gate(1)
+        self.finding["vulnerability"]["fix"]["versions"].append("1.37.0-r33")
+        self.write_index("1.37.0-r33")
+        self.gate(1)
+
+    def test_requires_matching_repository_assessment(self):
+        self.gate(1, records=[])
+        self.gate(1, records=[], asset=True)
+        for change in (dict(exploitable=True), dict(reasoning=" "), dict(evidence=""), dict(version="1.37.0-r31"),
+                       dict(fix_unavailable_for="linux/arm64"), dict(fix_unavailable_for=["linux/amd64"])):
+            with self.subTest(change=change):
+                self.gate(1, records=[dict(self.record, **change)])
+        self.gate(1, arch="amd64")
+
+    def test_conflicting_decision_blocks(self):
+        self.gate(1, records=[self.record, dict(self.record, exploitable=True)])
+
+    def test_local_index_cannot_authorize_release(self):
+        self.assertEqual(self.gate(0)["apk_index"]["source"], "local")
+        proc = subprocess.run([sys.executable, "-B", "release/assessment_check.py", "gate.json"],
+                              cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("APKINDEX", proc.stdout)
+
+    def https_gate(self, second):
+        data = self.scan("arm64")
+        with patch("apk_index.urlopen", side_effect=[io.BytesIO(self.index.read_bytes()), io.BytesIO(second)]) as fetch:
+            gate = scan_gate.evaluate(data, datetime.now(timezone.utc), [self.record], platform="linux/arm64")
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_args.args[0].full_url,
+                         "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/APKINDEX.tar.gz")
+        return gate
+
+    def test_different_https_downloads_block(self):
+        second = self.index.read_bytes()
+        self.write_index("1.37.0-r31")
+        result = self.https_gate(second)
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["apk_index"]["error"], "ValueError")
+        self.assertEqual(result["fix_unavailable_assessed"], [])
+
+    def test_recheck_scoped_assessment_and_reject_asset_fallback(self):
+        gate = self.https_gate(self.index.read_bytes())
+        self.assertEqual(gate["status"], "pass")
+        self.assertEqual(gate["apk_index"]["source"], "https")
+        gate["image"] = scan_gate.scan_image(self.scan("arm64"))
+        (self.root / "gate.json").write_text(json.dumps(gate))
+        (self.root / "asset.json").write_text(json.dumps([self.record]))
+        for records, expected in (([self.record], 0), ([], 1), ([dict(self.record, exploitable=True)], 1)):
+            (self.release / "vulnerability-assessments.json").write_text(json.dumps(records))
+            proc = subprocess.run([sys.executable, "-B", "release/assessment_check.py", "gate.json",
+                                   "--assessments", "asset.json"], cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+
+    def test_amd64_uses_its_own_index_and_pin(self):
+        self.record["fix_unavailable_for"] = ["linux/amd64"]
+        self.write_index("1.37.0-r32", arch="x86_64")
+        base = self.root / "Dockerfile"
+        base.write_text(base.read_text().replace("alpine3.24", "alpine3.25"))
+        data = self.scan("amd64", "3.25")
+        self.assertEqual(self.gate(0, arch="amd64", data=data)["apk_index"]["repository"], "v3.25/main/x86_64")
+        base.write_text("")
+        self.gate(1, arch="amd64", data=data)
+
+    def test_unavailable_corrupt_or_unrelated_index_blocks(self):
+        self.index.unlink()
+        self.gate(1)
+        self.write_index("1.37.0-r32")
+        self.index.write_bytes(self.index.read_bytes()[:-4])
+        self.gate(1)
+        self.write_index("1.37.0-r32", arch="x86_64")
+        self.gate(1)
+        self.write_index("invalid")
+        self.gate(1)
+
+    def test_critical_blocks_even_with_assessment_and_unpublished_fix(self):
+        self.finding["vulnerability"]["severity"] = "Critical"
+        self.assertEqual(self.gate(1)["fixable_blocking"][0]["severity"], "Critical")
+
+    def test_numeric_revision(self):
+        self.write_index("1.37.0-r9")
+        self.gate(0)
+        self.write_index("1.37.0-r100")
+        self.gate(1)
+
+    def test_missing_package_blocks(self):
+        self.write_index("1.37.0-r32", package="busybox-binsh")
+        self.gate(1)
+
+    def test_installed_at_or_above_fix_blocks(self):
+        for version in ("1.37.0-r34", "1.37.0-r35"):
+            with self.subTest(version=version):
+                self.finding["artifact"]["version"] = self.record["version"] = version
+                self.gate(1)
+
+    def test_noarch_package_in_platform_index(self):
+        self.write_index("1.37.0-r32", arch="noarch")
+        self.gate(0)
+
+    def test_name_must_match_image(self):
+        data = self.scan("amd64")
+        self.assertIn("architecture amd64", self.gate(2, data=data)["reason"])
+        self.assertEqual(scan_gate.evaluate(data, datetime.now(timezone.utc), [self.record],
+                                            platform="linux/arm64", apk_index=self.index)["status"], "fail")
+
+    def test_name_alone_cannot_establish_image_platform(self):
+        data = self.scan("arm64")
+        del data["source"]["target"]["architecture"]
+        self.gate(1, data=data)
+
+    def test_requires_matching_alpine_branch(self):
+        for version in ("3.23.9", "3.240.0", None):
+            with self.subTest(version=version):
+                self.gate(1, data=self.scan("arm64", version))
+        data = self.scan("arm64")
+        del data["distro"]
+        self.gate(1, data=data)
 
 
 class ImageIdentity(unittest.TestCase):

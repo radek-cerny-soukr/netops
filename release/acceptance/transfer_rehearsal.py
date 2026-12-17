@@ -25,7 +25,7 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def receipt(commit, image, run, targets, completed, *, rehearsal=True):
+def receipt(commit, image, run, targets, completed, *, rehearsal=True, pair=None):
     if tuple(name for name, body in completed) != gate.TRANSFER_STEPS:
         raise ValueError("incomplete or unordered transfer")
 
@@ -45,10 +45,11 @@ def receipt(commit, image, run, targets, completed, *, rehearsal=True):
         "results": "\n".join(c["log_sha256"] for c in checks),
     }
     protocols = [record("protocol", name, details[name]) for name in gate.TRANSFER_PROTOCOLS]
-    version, revision, source = gate.TRANSFER_SOURCE
-    fields = [version, revision, source, gate.TRANSFER_VERSION, commit, image, run, targets]
+    pair = pair or gate.transfer_pair()
+    version, revision, source = pair.source
+    fields = [version, revision, source, pair.target, commit, image, run, targets]
     protocol = digest("\n".join(fields + [c["log_sha256"] for c in checks + protocols]))
-    return dict(schema="netops-acceptance-transfer/1", version=gate.TRANSFER_VERSION, rehearsal=rehearsal,
+    return dict(schema="netops-acceptance-transfer/1", version=pair.target, rehearsal=rehearsal,
                 from_version=version, from_commit=revision, from_image=source, candidate_commit=commit,
                 candidate_image=image, run_id=run, targets_sha256=targets, protocol_sha256=protocol,
                 overall="PASS", checks=checks, protocols=protocols)
@@ -64,28 +65,21 @@ def docker(*args):
     return result.stdout.strip()
 
 
-def images(candidate, commit, acceptance):
-    archive = HERE.parent / "tests/fixtures/release-1.0.22/netops-1.0.22-manifest.json"
-    manifest = json.loads(archive.read_text())
-    image = manifest["image"]
-    if (manifest["version"], manifest["source"]["commit"],
-            image["name"] + "@" + image["index_digest"]) != gate.TRANSFER_SOURCE:
-        raise ValueError("unverified bridge")
-    source = image["name"] + "@" + image["platforms"]["amd64"]["digest"]
+def images(candidate, commit, acceptance, pair):
     info, = json.loads(docker("image", "inspect", "--", candidate))
     labels = info["Config"]["Labels"] or {}
     if (info["Architecture"] != "amd64" or info["Os"] != "linux" or
             labels.get("org.opencontainers.image.revision") != commit or
-            labels.get("org.opencontainers.image.version") != gate.TRANSFER_VERSION):
+            labels.get("org.opencontainers.image.version") != pair.target):
         raise ValueError("candidate identity mismatch")
     # Execute by immutable local ID. Only a pinned registry reference can identify a P7 image.
     identity = info["Id"]
     if acceptance:
         repository, _, identity = candidate.partition("@")
-        if (repository != image["name"] or not gate.DIGEST.fullmatch(identity)
+        if (repository != pair.source[2].split("@")[0] or not gate.DIGEST.fullmatch(identity)
                 or candidate not in (info.get("RepoDigests") or [])):
             raise ValueError("unverified candidate digest")
-    return source, info["Id"], identity
+    return pair.amd64, info["Id"], identity
 
 
 def fixture_log(raw, version):
@@ -104,7 +98,8 @@ def fixture_log(raw, version):
 def run_fixture(args):
     run = secrets.token_hex(16)
     volume = f"{args.prefix}-{run}"
-    source, candidate, identity = images(args.image, args.commit, args.acceptance)
+    pair = gate.transfer_pair()
+    source, candidate, identity = images(args.image, args.commit, args.acceptance, pair)
     completed = []
     targets = None
     active = None
@@ -131,6 +126,7 @@ def run_fixture(args):
                 "-v", volume + ":/scratch", "-v", f"{ROOT}/tests:/tests:ro",
                 "-v", f"{ROOT}/components/netops-admin/tests:/admin-tests:ro",
                 "-v", f"{HERE}/transfer_fixture.py:/fixture.py:ro", "-e", "PYTHONPATH=/tests:/admin-tests",
+                "-e", f"NETOPS_SOURCE_VERSION={pair.source[0]}", "-e", f"NETOPS_TARGET_VERSION={pair.target}",
                 "-e", f"NETOPS_STATE_DIR=/scratch/{side}", "-e", f"NETOPS_STATE_KEY_DIR=/scratch/{side}-keys",
                 "-e", "NETOPS_RUNTIME_DIR=/pytmp/runtime", "-e", "NETOPS_SERVER_NAME=test.example.invalid",
                 "-e", "NETOPS_BIND_IP=127.0.0.1", "-e", "NETOPS_PORT=8443",
@@ -140,7 +136,7 @@ def run_fixture(args):
             if not match or (targets is not None and match[1] != targets):
                 raise ValueError("fixture identity mismatch")
             targets = match[1]
-            version = gate.TRANSFER_SOURCE[0] if old else gate.TRANSFER_VERSION
+            version = pair.source[0] if old else pair.target
             finish(step, fixture_log(match[2], version), started)
     finally:
         if active:
@@ -153,7 +149,7 @@ def run_fixture(args):
         raise ValueError("unexpected volume removal")
     # Keep the run-specific part of Docker's reply without publishing the operator's prefix.
     finish("cleanup", json.dumps({"removed_volume": removed.removeprefix(args.prefix + "-")}), started)
-    return receipt(args.commit, identity, run, targets, completed, rehearsal=not args.acceptance)
+    return receipt(args.commit, identity, run, targets, completed, rehearsal=not args.acceptance, pair=pair)
 
 
 def main():

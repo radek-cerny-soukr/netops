@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from support.shells import patch_shell
 from conftest import _target
 from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
@@ -22,7 +23,7 @@ from netops_helper import adc_monitoring, disclosure, engine, fortiadc_diagnosti
 from netops_helper import fortios_diagnostics as recipes
 from netops_helper import schema_read as reader
 from netops_helper import tool_visibility
-from netops_helper.query_catalog import READ_QUERIES
+from netops_helper.plugin_host import read_catalogue
 from netops_helper.query_catalog.model import VISIBILITY_CLASSES
 from test_error_branches_helper_engine import _OpenSession, audit_log  # noqa: F401
 import test_fortiadc_adc_logs_logs as adc_logs
@@ -82,7 +83,7 @@ def _diagnostic(monkeypatch, replay, target, *args, session=_OpenSession, **opti
     """The server tool over the real engine and diagnostic shell; every call replays a new recorded session."""
     shell = engine._FortiosDiagnosticShell
     monkeypatch.setattr(engine.core_session, "fortinet_session", session)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell(replay()))
+    patch_shell(monkeypatch, engine, lambda opened: shell(replay()))
     monkeypatch.setattr(server, "_paged_auth", lambda *_: target)
     return _modes(lambda: server.fortios_diagnostics(target.alias, *args, **options))
 
@@ -274,7 +275,8 @@ def _switch(monkeypatch, query="ipv6_routing_table"):
 
 
 def _classify(monkeypatch, query, value):
-    monkeypatch.setitem(READ_QUERIES["fortinet"], query, replace(READ_QUERIES["fortinet"][query], visibility=value))
+    queries = read_catalogue().fortinet
+    monkeypatch.setitem(queries, query, replace(queries[query], visibility=value))
 
 
 def test_switch_read_of_an_opaque_query_keeps_only_the_read_metadata(monkeypatch):

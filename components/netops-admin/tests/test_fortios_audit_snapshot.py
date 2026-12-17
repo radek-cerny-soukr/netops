@@ -10,7 +10,8 @@ from test_af34_secrets import keyed_enrollment, lab, runtime_for  # noqa: F401 (
 from test_fortios_firewall_commit import ADDRESS, POLICY, Lab, STEP_ADDRESS, STEP_POLICY, batch
 from test_fortios_oneshot import Switch, apply, prepare, runtime_for as switch_runtime
 
-from netops_admin import exec_fortios, execute, fortios_redact
+from netops_admin import execute, fortios_redact
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import DeviceAccess
 from netops_admin.errors import Rejected
 

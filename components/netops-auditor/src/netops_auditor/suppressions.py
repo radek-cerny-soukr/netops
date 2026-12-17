@@ -41,7 +41,7 @@ def _checked_now(now) -> datetime:
 
 def _checked_tenant(value) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise SuppressionError("tenant must be a non-empty string, got %r" % (value,))
+        raise SuppressionError("tenant must be a non-empty string, got %s" % type(value).__name__)
     try:
         return checked_component("tenant", value)
     except FingerprintError as error:
@@ -50,13 +50,13 @@ def _checked_tenant(value) -> str:
 
 def _checked_text(index: int, name: str, value) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise SuppressionError("suppression %d: %s must be a non-empty string, got %r" % (index, name, value))
+        raise SuppressionError("suppression %d: %s must be a non-empty string, got %s" % (index, name, type(value).__name__))
     return value
 
 
 def _checked_version(index: int, value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise SuppressionError("suppression %d: rule_version must be an integer, got %r" % (index, value))
+        raise SuppressionError("suppression %d: rule_version must be an integer, got %s" % (index, type(value).__name__))
     return value
 
 
@@ -69,7 +69,7 @@ def _checked_moment(index: int, name: str, value) -> datetime:
             parsed = None
     if parsed is None or parsed.strftime(MOMENT_FORMAT) != value:
         raise SuppressionError(
-            "suppression %d: %s must be ISO 8601 UTC %s, got %r" % (index, name, MOMENT_FORMAT, value)
+            "suppression %d: %s must be ISO 8601 UTC %s, got %s" % (index, name, MOMENT_FORMAT, type(value).__name__)
         )
     return parsed.replace(tzinfo=timezone.utc)
 
@@ -93,7 +93,7 @@ class Suppression:
 
 def _shape(index: int, item) -> None:
     if not isinstance(item, dict):
-        raise SuppressionError("suppression %d: must be an object, got %r" % (index, item))
+        raise SuppressionError("suppression %d: must be an object, got %s" % (index, type(item).__name__))
     missing = [name for name in ITEM_FIELDS if name not in item]
     if missing:
         raise SuppressionError("suppression %d: missing fields: %s" % (index, ", ".join(missing)))
@@ -120,8 +120,7 @@ def _suppression(index: int, item, tenant: str) -> Suppression:
         raise SuppressionError("suppression %d: %s" % (index, error)) from None
     if item["fingerprint"] != expected:
         raise SuppressionError(
-            "suppression %d: fingerprint %r does not match components, expected %s"
-            % (index, item["fingerprint"], expected)
+            "suppression %d: fingerprint does not match components" % index
         )
     return Suppression(
         fingerprint=expected,
@@ -151,7 +150,7 @@ def _read(path: Path) -> dict:
     except ValueError as error:
         raise SuppressionError("suppression file %s is not valid JSON: %s" % (path, error)) from None
     if not isinstance(document, dict):
-        raise SuppressionError("suppression file %s must hold an object, got %r" % (path, document))
+        raise SuppressionError("suppression file %s must hold an object, got %s" % (path, type(document).__name__))
     if "version" not in document:
         raise SuppressionError("suppression file %s: missing document fields: version" % path)
     return document
@@ -162,7 +161,7 @@ def _document(path: Path) -> dict:
     version = document["version"]
     if isinstance(version, bool) or version != FILE_VERSION:
         raise SuppressionError(
-            "suppression file %s: unknown suppression file version %r, expected %d" % (path, version, FILE_VERSION)
+            "suppression file %s: unknown suppression file version %s, expected %d" % (path, version if type(version) is int else type(version).__name__, FILE_VERSION)
         )
     missing = [name for name in DOCUMENT_FIELDS if name not in document]
     if "tenant" in missing:
@@ -177,11 +176,11 @@ def _document(path: Path) -> dict:
         raise SuppressionError("suppression file %s: unknown document fields: %s" % (path, ", ".join(unknown)))
     if not isinstance(document["suppressions"], list):
         raise SuppressionError(
-            "suppression file %s: suppressions must be a list, got %r" % (path, document["suppressions"])
+            "suppression file %s: suppressions must be a list, got %s" % (path, type(document["suppressions"]).__name__)
         )
     if not isinstance(document["tenant"], str) or not document["tenant"].strip():
         raise SuppressionError(
-            "suppression file %s: tenant must be a non-empty string, got %r" % (path, document["tenant"])
+            "suppression file %s: tenant must be a non-empty string, got %s" % (path, type(document["tenant"]).__name__)
         )
     try:
         checked_component("tenant", document["tenant"])

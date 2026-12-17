@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 import pytest
-from netops_admin import fortios, exec_exos, exec_fortios, exos, execute
+from netops_admin import fortios, exec_exos, exos, execute
+from netops_admin.fortinet_execution import exec_fortios
 from netops_core.fortios import parse
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request, audit_lines

@@ -4,6 +4,8 @@ import types
 
 import pytest
 
+from refusal_messages import assert_type_only
+
 from netops_core import hostkey as hostkey_module
 from netops_core import ssh as ssh_module
 from netops_core.hostkey import (
@@ -97,17 +99,17 @@ def fake_clock(monkeypatch):
 
 
 @pytest.mark.parametrize("value", (None, 5, b"host"))
-def test_a_host_that_is_not_text_is_refused_naming_the_value(value):
+def test_a_host_that_is_not_text_is_refused_naming_the_type(value):
     with pytest.raises(HostKeyError) as caught:
         keyscan_argv(value, PORT, 5.0)
-    assert_sentence(caught, "host must be", repr(value))
+    assert_type_only(caught.value, "host must be a bare host name or address", value)
 
 
 @pytest.mark.parametrize("host", ("fw?a", "fw#a", "fw a", "fw\ta", "-oProxy", "a@b", "a/b", "ssh://a"))
-def test_a_host_with_a_url_or_option_mark_is_refused_naming_the_value(host):
+def test_a_host_with_a_url_or_option_mark_is_refused_naming_the_type(host):
     with pytest.raises(HostKeyError) as caught:
         keyscan_argv(host, PORT, 5.0)
-    assert_sentence(caught, "host must be", repr(host))
+    assert_type_only(caught.value, "host must be a bare host name or address", host)
     with pytest.raises(HostKeyError):
         probe_argv(host, PORT, 5.0, "/w/known_hosts", None)
 
@@ -120,23 +122,23 @@ def test_the_first_and_the_last_port_are_usable(port):
 
 
 @pytest.mark.parametrize("port", (0, 65536, -1, "22", 22.0, True))
-def test_a_port_outside_the_range_is_refused_naming_the_value(port):
+def test_a_port_outside_the_range_is_refused_naming_the_type(port):
     with pytest.raises(HostKeyError) as caught:
         keyscan_argv(HOST, port, 5.0)
-    assert_sentence(caught, "port must be", repr(port))
+    assert_type_only(caught.value, "port must be a whole number between 1 and 65535", port)
 
 
 @pytest.mark.parametrize("seconds", (0, -1.0, float("inf"), float("nan"), "5", None, True))
-def test_a_timeout_that_is_not_a_positive_number_is_refused_naming_the_value(seconds):
+def test_a_timeout_that_is_not_a_positive_number_is_refused_naming_the_type(seconds):
     with pytest.raises(HostKeyError) as caught:
         keyscan_argv(HOST, PORT, seconds)
-    assert_sentence(caught, "timeout must be", repr(seconds))
+    assert_type_only(caught.value, "timeout must be a positive number of seconds", seconds)
 
 
 def test_an_unknown_key_type_is_refused_listing_the_known_ones():
     with pytest.raises(HostKeyError) as caught:
         keyscan_argv(HOST, PORT, 5.0, "dsa")
-    assert_sentence(caught, "key type must be one of ", repr("dsa"))
+    assert_type_only(caught.value, "key type must be one of ed25519, ecdsa, rsa", "dsa")
     assert ", ".join(KEY_TYPES) in message(caught)
 
 
@@ -158,16 +160,21 @@ def test_a_blob_with_a_character_outside_base64_is_refused_not_cleaned_up():
 
 
 @pytest.mark.parametrize("blob", (None, "", "   ", 7))
-def test_a_blob_that_is_not_text_is_refused_naming_the_value(blob):
+def test_a_blob_that_is_not_text_is_refused_naming_the_type(blob):
     with pytest.raises(HostKeyError) as caught:
         fingerprint_of(blob)
-    assert_sentence(caught, "host key blob must be", repr(blob))
+    assert_type_only(caught.value, "host key blob must be a non-empty base64 string", blob)
 
 
 def test_a_pin_that_is_not_a_fingerprint_is_refused_with_the_field_name_first():
     with pytest.raises(HostKeyError) as caught:
         matching_line([LINE], "SHA256:short")
-    assert_sentence(caught, "host_key_fingerprint must hold", repr("SHA256:short"))
+    assert_type_only(
+        caught.value,
+        "host_key_fingerprint must hold the sha256 host key fingerprint of the device as ssh-keygen -lf"
+        " prints it (SHA256: followed by 43 base64 characters), no first contact trust",
+        "SHA256:short",
+    )
 
 
 def test_matching_line_counts_every_offered_key_that_did_not_match():
@@ -354,15 +361,15 @@ def test_the_probe_accepts_a_known_hosts_file_of_exactly_the_cap():
 def test_a_host_key_line_that_carries_a_line_break_is_refused(tmp_path, line):
     with pytest.raises(HostKeyError) as caught:
         known_hosts_file(str(tmp_path), line)
-    assert_sentence(caught, "host key line must be a single line", repr(line))
+    assert_type_only(caught.value, "host key line must be a single line", line)
     assert not (tmp_path / "known_hosts").exists()
 
 
 @pytest.mark.parametrize("line", ("", "  ", None))
-def test_an_empty_host_key_line_is_refused_naming_the_value(tmp_path, line):
+def test_an_empty_host_key_line_is_refused_naming_the_type(tmp_path, line):
     with pytest.raises(HostKeyError) as caught:
         known_hosts_file(str(tmp_path), line)
-    assert_sentence(caught, "host key line must be a non-empty single line", repr(line))
+    assert_type_only(caught.value, "host key line must be a non-empty single line", line)
 
 
 def test_a_known_hosts_file_that_exists_already_is_not_overwritten(tmp_path):

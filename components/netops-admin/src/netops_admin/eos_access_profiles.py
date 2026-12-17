@@ -86,7 +86,7 @@ def interface_state(table, lines):
             continue
         name, value = _value(table, line)
         if name is None or name in state:
-            unsupported.append("unsupported %s line %r" % (table, " ".join(line.split()[:3])))
+            unsupported.append("unsupported %s line" % table)
             continue
         state[name] = value
     return state, unsupported
@@ -148,10 +148,10 @@ def vlan_list(text):
     for part in text.split(","):
         low, _, high = part.partition("-")
         if not low.isdigit() or (high and not high.isdigit()):
-            raise refusal("the DHCP snooping VLAN list %r is not a VLAN list" % text)
+            raise refusal("the DHCP snooping VLAN list is not a VLAN list")
         numbers.update(range(int(low), int(high or low) + 1))
     if not numbers or min(numbers) < 1 or max(numbers) > 4094:
-        raise refusal("the DHCP snooping VLAN list %r is outside 1..4094" % text)
+        raise refusal("the DHCP snooping VLAN list is outside 1..4094")
     ordered, runs = sorted(numbers), []
     for number in ordered:
         if runs and number == runs[-1][1] + 1:
@@ -207,7 +207,7 @@ def _interface_line(table, name, value):
     if table == QOS and name == "trust" and value == "disabled":
         return "no qos trust"
     if not re.fullmatch(pattern, value):
-        raise refusal("%s %r is not a valid EOS value" % (name, value))
+        raise refusal("%s is not a valid EOS value" % name)
     if table == POE and name == "limit":
         return "poe limit %s watts" % value
     return prefix + value
@@ -280,9 +280,9 @@ def canonical_changes(table, changes):
         try:
             watts = float(changes["limit"])
         except ValueError:
-            raise refusal("limit %r is not a number of watts" % changes["limit"]) from None
+            raise refusal("limit is not a number of watts") from None
         if not 0 < watts < 100:
-            raise refusal("limit %r is outside 0..99.99 watts" % changes["limit"])
+            raise refusal("limit is outside 0..99.99 watts")
         return dict(changes, limit="%.2f" % watts)
     return changes
 

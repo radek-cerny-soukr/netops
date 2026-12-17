@@ -5,7 +5,14 @@ import tracemalloc
 
 import pytest
 
+from netops_core import config_compare
 from netops_helper import configuration
+
+
+def _edit_script(a, b, charged, head=0, tail=0):
+    """The Core edit script (`netops_core.config_compare`) charged to this role's memory budget."""
+    return config_compare.edit_script(a, b, charged, head, tail, budget=lambda staged=0: configuration._budget(staged))
+
 
 
 @pytest.fixture(autouse=True)
@@ -20,13 +27,13 @@ def empty_cache():
 def test_review_trace_exhausts_18100000_bytes(monkeypatch):
     monkeypatch.setattr(configuration, '_ACTIVE_BUDGET', 18_100_000)
     with pytest.raises(configuration.ConfigurationBudgetError):
-        configuration._edit_script(array('i', [1]) * 1500, array('i', [2]) * 1500, [0])
+        _edit_script(array('i', [1]) * 1500, array('i', [2]) * 1500, [0])
 
 
 def test_3000_edits_still_succeed_with_room_for_the_whole_trace(monkeypatch):
     monkeypatch.setattr(configuration, '_ACTIVE_BUDGET', 64 * 1024 * 1024)
     charged = [0]
-    hunks = configuration._edit_script(array('i', [1]) * 1500, array('i', [2]) * 1500, charged)
+    hunks = _edit_script(array('i', [1]) * 1500, array('i', [2]) * 1500, charged)
     assert hunks == [(list(range(1500)), list(range(1500)))]
     actual = sys.getsizeof(hunks)
     for hunk in hunks:
@@ -49,7 +56,7 @@ def test_trace_and_fragmented_reconstruction_peak_is_reserved(monkeypatch):
     monkeypatch.setattr(configuration, '_budget', recording)
     tracemalloc.start()
     try:
-        hunks = configuration._edit_script(a, b, [0])
+        hunks = _edit_script(a, b, [0])
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -59,8 +66,8 @@ def test_trace_and_fragmented_reconstruction_peak_is_reserved(monkeypatch):
 
 def test_empty_side_result_is_charged_and_budgeted(monkeypatch):
     charged = [0]
-    assert configuration._edit_script(array('i'), array('i', [1]), charged) == [(range(0), range(1))]
+    assert _edit_script(array('i'), array('i', [1]), charged) == [(range(0), range(1))]
     assert charged[0] > 0
     monkeypatch.setattr(configuration, '_ACTIVE_BUDGET', 1)
     with pytest.raises(configuration.ConfigurationBudgetError):
-        configuration._edit_script(array('i'), array('i', [1]), [0])
+        _edit_script(array('i'), array('i', [1]), [0])

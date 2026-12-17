@@ -60,8 +60,6 @@ REASONS = ("history_capacity", "history_store_incompatible", "history_unavailabl
            "output_limit", "policy_scope", "redaction_changed")
 RECORD_KEYS = frozenset({"version", "snapshot_id", "alias", "platform", "kind", "unit", "captured_at", "started_at",
                          "status", "step", "source_scope", "reads", "missing", "rows", "row_count", "truncated"})
-SOURCE_KEYS = frozenset({"profile", "query", "parameters"})
-SOURCE_OPTIONAL_KEYS = frozenset({"data_scope", "transport"})
 KIND = re.compile(r"[a-z0-9][a-z0-9_]{0,31}")
 SERIAL = re.compile(r"S[A-Z0-9]{11,15}")
 SNAPSHOT_ID = re.compile(r"hs_[0-9a-f]{32}")
@@ -419,21 +417,9 @@ def _check_step(step: object) -> None:
 
 
 def _check_sources(source_scope: object) -> list[dict[str, Any]]:
-    if not isinstance(source_scope, list) or not source_scope:
-        raise ValueError("source_scope lists every source of the snapshot")
-    for source in source_scope:
-        if (not isinstance(source, dict) or not SOURCE_KEYS <= set(source) <= SOURCE_KEYS | SOURCE_OPTIONAL_KEYS
-                or not isinstance(source["profile"], str) or not isinstance(source["query"], str)
-                or source.get("transport", "ssh") not in ("ssh", "https")
-                or ("data_scope" in source and (
-                    not isinstance(source["data_scope"], dict)
-                    or not set(source["data_scope"]) <= {"vdom", "vdom_mode", "data_scope", "projection"}
-                    or not all(isinstance(value, str) for value in source["data_scope"].values())))
-                or not isinstance(source["parameters"], dict)
-                or not all(isinstance(k, str) and isinstance(v, (str, int)) and not isinstance(v, bool)
-                           for k, v in source["parameters"].items())):
-            raise ValueError("invalid source scope")
-    return source_scope
+    """The source list of a stored snapshot (the rule is `history.check_sources` of the plugin)."""
+    from .. import plugin_host
+    return plugin_host.plugin_call("history.check_sources", "fortinet", dict(source_scope=source_scope))
 
 
 def _encode(record: dict[str, Any]) -> tuple[bytes, int]:
@@ -923,7 +909,7 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
           data_scope: Callable[[dict[str, Any]], object] | None = None) -> None:
     """Authorize the exact sources of a stored step under the currently enrolled policy."""
     from types import SimpleNamespace
-    from netops_helper import fortios_vdom, sources
+    from netops_helper import fortios_vdom, plugin_host, sources
     from netops_helper.proxy import Proxy
 
     step = record["step"]
@@ -958,31 +944,20 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
                 raise ValueError("source is outside the current plan")
             if supplied["transport"] == "https":
                 auth.require_tcp_port(auth.fortios_rest_port)
-                if not scope.https_enrolled or supplied.get("data_scope") != {"vdom": "root", "data_scope": "vdom"}:
-                    raise ValueError("FortiOS REST scope is not proven")
+                plugin_host.plugin_call("history.check_rest_source", "fortinet", dict(
+                    supplied=supplied, https_enrolled=scope.https_enrolled))
             else:
                 auth.require_tcp_port(auth.port)
                 Proxy._authorize_tool("ssh_read", {"platform": supplied["profile"], "query": supplied["query"],
                                                    "parameters": supplied["parameters"]}, auth, section,
                                       table_source=tool == "switch_read")
                 sources.commands(supplied, auth.read_inventory)
-                if sources.needs_fortios_scope(supplied):
-                    proof = supplied.get("data_scope")
-                    if not auth.fortios_output_standard_verified or not proof or data_scope is None:
-                        raise ValueError("FortiOS output scope is absent")
-                    mode, vdom, output = (proof.get(name) for name in ("vdom_mode", "vdom", "data_scope"))
-                    projected_membership = (supplied["query"] == fortios_vdom.MEMBERSHIP_QUERY
-                                            and output == "all_vdoms"
-                                            and proof.get("projection") == "interface_membership")
-                    if (mode == "disable" and (vdom, output) != ("root", "device")
-                            or mode == "multiple" and (
-                                vdom not in auth.read_inventory.get("diagnostic_vdoms", ())
-                                or not (output == "vdom" or projected_membership))
-                            or mode not in ("disable", "multiple") or data_scope(item) != proof):
-                        raise ValueError("FortiOS output scope changed")
-                    if mode == "multiple" and supplied["query"] in fortios_vdom.MEMBERSHIP_READS:
-                        membership = sources.source("fortinet", fortios_vdom.MEMBERSHIP_QUERY)
-                        required.add(_canonical(sources.session_scope(membership)))
+                if sources.needs_fortios_scope(supplied) and plugin_host.plugin_call(
+                        "history.check_output_scope", "fortinet", dict(
+                            supplied=supplied, item=item, standard_verified=auth.fortios_output_standard_verified,
+                            current_scope=data_scope, read_inventory=auth.read_inventory)):
+                    membership = sources.source("fortinet", fortios_vdom.MEMBERSHIP_QUERY)
+                    required.add(_canonical(sources.session_scope(membership)))
             verified.add(key)
         if record["rows"] and (auth.ssh_platform, arguments.get("table")) == ("juniper_junos_els", "mac_entry"):
             required.update(key for key, item in expected.items() if item["query"] == "vlans")

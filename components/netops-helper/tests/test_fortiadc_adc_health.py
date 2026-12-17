@@ -4,6 +4,7 @@ import stat
 
 import pytest
 
+from support.history_patch import patch_clock, patch_history_count, patch_utc_now  # noqa: F401
 from netops_helper import configuration
 from test_config_diff_ios_family import SPECS, _call, _ok, env  # noqa: F401
 
@@ -270,7 +271,7 @@ def test_archive_reads_legacy_filename_for_a_complete_capture(adc_spec, env, bac
 @pytest.mark.parametrize('env', ['fortiadc'], indirect=True)
 def test_archive_retains_only_newest_authenticated_captures(adc_spec, env, backup, monkeypatch):
     root, _ = backup
-    monkeypatch.setattr(configuration, '_HISTORY_COUNT', 2)
+    patch_history_count(monkeypatch, 2)
     first, second, third = (_ok(read(env)) for _ in range(3))
     assert len(list(root.glob('*/*.aesgcm'))) == 2
     assert [item['snapshot_id'] for item in third['recent_snapshots']] == [third['snapshot_id'], second['snapshot_id']]

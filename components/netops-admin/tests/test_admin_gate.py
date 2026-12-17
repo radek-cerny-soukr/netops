@@ -13,7 +13,6 @@ import hashlib
 import io
 import json
 from contextlib import redirect_stdout
-from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -218,7 +217,58 @@ def test_mode_resolution_device_header_parameter_and_unusable_input():
 
 # --- EOS poe: untested with an empty tested_versions ------------------------------------------------------------
 
-def test_eos_poe_field_is_refused_in_enforce_and_passes_in_warn(tmp_path):
+def test_eos_gate_reply_matches_released_preview(tmp_path):
+    runtime = eos_runtime(tmp_path, poe_device())
+    with gate.use(ENFORCE):
+        reply = execute.preview(runtime, "lab-ceos", poe("gate-eos-poe-1"))
+
+    # Complete 1.0.23 preview, including the two different views of firmware support.
+    remedy = ('operator: netops mode accept-firmware --platform eos --firmware "4.36.1F" '
+              '--device lab-ceos --reason "..." | netops mode set --device lab-ceos '
+              '--admin-gate warn --reason "..."')
+    expected = {
+        "result": "refused", "device": "lab-ceos",
+        "reasons": ["admin_gate enforce refuses this operation: firmware_support is untested (4.36.1F); " + remedy],
+        "reason_codes": ["firmware_not_verified"],
+        "reason_details": [{
+            "code": "firmware_not_verified", "admin_gate": "enforce", "admin_gate_source": "default",
+            "firmware_support": {"status": "untested", "observed": "4.36.1F", "tested_versions": []},
+            "remedy": remedy,
+        }],
+        "platform": "eos", "firmware": "4.36.1F",
+        "firmware_support": {"status": "untested", "platform": "Arista EOS", "device_version": "4.36.1F",
+                             "model": None, "tested_versions": [], "message": None},
+        "table": "interface", "op": "update", "key": "Ethernet12",
+        "commands": ["configure terminal", "interface Ethernet12", "poe disabled", "end"],
+    }
+    assert reply == expected
+    assert list(reply) == list(expected)
+
+
+def test_gate_refusal_preserves_optional_plan_fields_outside_fortinet():
+    # Synthetic extra fields exercise the common serializer, independently of EOS planning.
+    from types import SimpleNamespace
+
+    device = SimpleNamespace(name="lab-ceos", platform="eos")
+    plan = {"platform": "eos", "vdom": "root", "firmware_support": None,
+            "batch_steps": [{"table": "interface", "commands": [], "private": "omitted"}]}
+    detail = {"firmware_support": {"status": "untested"}, "admin_gate": "enforce", "remedy": "review"}
+    reply = execute.gate_refused(device, gate.Refused({"refusal": detail}, plan))
+    assert list(reply) == [
+        "result", "device", "reasons", "reason_codes", "reason_details", "platform", "vdom", "firmware",
+        "firmware_support", "table", "op", "key", "commands", "operations",
+    ]
+    assert reply["vdom"] == "root"
+    assert reply["operations"] == [{"table": "interface", "commands": []}]
+
+
+def test_eos_poe_field_is_refused_in_enforce_and_passes_in_warn(tmp_path, monkeypatch):
+    from netops_admin import plugin_host
+
+    def wrong_family(*args, **kwargs):
+        pytest.fail("EOS refusal delegated to Fortinet")
+
+    monkeypatch.setattr(plugin_host.native("admin.gate"), "refused_reply", wrong_family)
     device = poe_device()
     runtime = eos_runtime(tmp_path, device)
     change = poe("gate-eos-poe-1")
@@ -500,6 +550,7 @@ def test_1019_plan_and_journal_are_readable_but_its_preview_needs_renewal(served
     with gate.use(gate.parse(worker)):
         execute._preview(runtime, "lab", change, plan_out=plans)
     legacy, = plans
+    del legacy["target_model"]
     del legacy["security_modes"]["disclosure"]
     legacy["plan_sha256"] = engine.plan_digest(legacy)
     # Preview digest for this request and fake device from the 1.0.19 tree (4de65eb8).
@@ -512,6 +563,7 @@ def test_1019_plan_and_journal_are_readable_but_its_preview_needs_renewal(served
     applied = call("admin_apply", mcp_change(expected_plan_sha256=preview["plan_sha256"]), worker)
     assert applied["result"] == "confirmed"
     record = runtime.store.operation(applied["change_id"])
+    del record["plan"]["target_model"]
     del record["plan"]["security_modes"]["disclosure"]
     record["plan"]["plan_sha256"] = legacy["plan_sha256"]
     runtime.store.save(record)
@@ -564,8 +616,8 @@ def _map_digest(mapping):
 
 
 def test_golden_profile_digest_is_the_one_of_1021():
-    profiles = resources.files("netops_admin") / "profiles"
-    current = _profile_map((entry.name, entry.read_bytes()) for entry in profiles.iterdir())
+    from netops_admin.profiles import profile_sources
+    current = _profile_map((name, entry.read_bytes()) for name, _, _, entry in profile_sources())
     assert _map_digest(current) == GOLDEN_PROFILES_1021
 
 
@@ -861,7 +913,7 @@ def test_certificate_import_runs_the_gate_in_preview_and_before_the_upload(tmp_p
     from contextlib import contextmanager
 
     import test_fortiadc_adc_routing as adc
-    from netops_admin import fortiadc_certificate_import as importer
+    from netops_admin import fortinet_execution as importer
 
     wire, runtime = adc.setup_runtime(tmp_path)
     device = runtime.config.devices["adc"]
@@ -883,7 +935,8 @@ def test_certificate_import_runs_the_gate_in_preview_and_before_the_upload(tmp_p
     def login(_device, credential):
         yield HTTPSWire()
 
-    monkeypatch.setattr(importer, "certificate_https", login)
+    from netops_admin import plugin_host
+    monkeypatch.setattr(plugin_host.native("admin.fortiadc_certificate_import", "fortiadc"), "certificate_https", login)
     cert_path, key_path = _certificate(tmp_path)
     with gate.use(ENFORCE):
         refused = importer.import_certificate(runtime, device, "gate-test", cert_path, key_path)

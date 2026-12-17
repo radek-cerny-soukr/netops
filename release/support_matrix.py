@@ -97,9 +97,18 @@ AUDITOR_TOOLS = frozenset(("audit_collect", "audit_status", "list_rules", "rule_
                            "finding_detail", "compare", "schema_report", "findings_summary"))
 # Role -> (source file, assigned dictionary): the platform keys a role registers in the product.
 ROLE_REGISTRIES = {
-    "Auditor": ("components/netops-auditor/src/netops_auditor/platforms.py", "PLATFORMS"),
     "Admin": ("components/netops-admin/src/netops_admin/profiles.py", "PLATFORM_NAMES"),
 }
+# The Auditor derives its platforms and their inventory aliases from the Core manifest, so no literal dictionary
+# names them. A child interpreter reads the registry of the tree under check.
+AUDITOR_PROBE = r"""
+import json, sys
+root = sys.argv[1]
+for part in ("src", "components/netops-core/src", "components/netops-auditor/src"):
+    sys.path.insert(0, root + "/" + part)
+from netops_auditor.platforms import PLATFORMS
+print(json.dumps({key: list(platform.aliases) for key, platform in PLATFORMS.items()}))
+"""
 KINDS = ("live", "replay", "unit")
 # These Helper tools have evidence rows but no column in the normalized read matrix.
 TOOLS_WITHOUT_MATRIX_COLUMNS = {"admin_doctor", "history_capture", "config_backup", "topology", "client_inventory"}
@@ -114,18 +123,31 @@ LEGEND_VOCABULARY = ("✓", "docs", "unit", "–", "replay", "transit", "ARP")
 HOST_DOCKER =("rootful", "rootless", "not recorded")
 DATE_BASIS = ("measured", "changelog")
 
-# Read by a child interpreter, so that two trees can be checked from one process and no product
-# module enters this one. The Helper modules named here use only the standard library.
+# Read the same sources as load_profiles, including the native plugin's profile operations.
+ADMIN_PROBE = r"""
+import json, sys
+root = sys.argv[1]
+for part in ("src", "components/netops-core/src", "components/netops-admin/src"):
+    sys.path.insert(0, root + "/" + part)
+from netops_admin import plugin_host, profiles
+print(json.dumps([plugin_host.native("profile:" + table, platform) if platform else
+                  json.loads(entry.read_text(encoding="utf-8"))
+                  for _, platform, table, entry in profiles.profile_sources()]))
+"""
+
+# The child interpreter (--python) must support the tree's Helper proxy, Core and plugins.
+# Running the probe separately keeps their imports isolated when checking two trees.
 REGISTRY_PROBE = r"""
 import json, sys
 root = sys.argv[1]
 for part in ("src", "components/netops-core/src", "components/netops-helper/src"):
     sys.path.insert(0, root + "/" + part)
-from netops_helper import fortigate_tables, switch_managed, tables
+from netops_helper import plugin_host, proxy, tables
 from netops_helper.query_catalog import READ_QUERIES
+native = plugin_host.read_catalogue()
 bindings = {profile: dict(bound) for profile, bound in tables.BINDINGS.items()}
-bindings["fortinet"].update(fortigate_tables.QUERIES)
-bindings["fortinet:managed_switch"] = switch_managed.TABLES
+bindings["fortinet"].update(native.family.QUERIES)
+bindings["fortinet:managed_switch"] = native.managed_tables
 table_queries = {profile: {table: [query] if query else [] for table, query in bound.items()}
                  for profile, bound in bindings.items()}
 for table, family in tables.EXOS_ROUTING_QUERIES:
@@ -142,7 +164,7 @@ for profile, query in tables.PRIVATE_QUERIES:
 for bound in table_queries.values():
     if "route_all" in bound:
         bound["route"].extend(bound["route_all"])
-print(json.dumps({"tables": table_queries,
+print(json.dumps({"tables": table_queries, "tools": sorted(proxy.TOOL_ARGUMENT_SCHEMAS),
                   "queries": {profile: sorted(queries) for profile, queries in catalogue.items()}}))
 """
 
@@ -352,7 +374,9 @@ def render_role_section(data):
              f"### {ROLE_EVIDENCE_HEADING}", "",
              "Each row gives the strongest recorded evidence for a role and build, the number of evidence records, "
              "their dates, the NetOps releases they were recorded with and the build's current or historical status. "
-             "The sections below give the scope and limits of each result.", "",
+             "The sections below give the scope and limits of each result. "
+             "See [Core firmware checks](../release/support-details.md#core-firmware-checks) "
+             "for the exact model and version strings used for connection warnings.", "",
              "| Platform | Role | Build | Evidence | Records | Dates | Releases | Build status |",
              "|---|---|---|---|---|---|---|---|"]
     for row in data["devices"]["rows"]:
@@ -592,14 +616,15 @@ def current_release(root):
 
 
 def qualification_release(root, data):
-    """Use the preceding patch release when it has evidence and the product version has none."""
+    """The product version when it has host and client evidence, else the newest earlier release that has some.
+
+    The history is dated by the rows of that release. It needs no row for the releases in between."""
     current = current_release(root)
-    series, patch = current.rsplit(".", 1)
-    previous = f"{series}.{int(patch) - 1}"
     versions = {row["release"] for group in ("hosts", "clients") for row in data[group]["rows"]}
-    if current not in versions and previous in versions:
-        return previous
-    return current
+    if current in versions:
+        return current
+    earlier = [release for release in versions if _release_key(release) < _release_key(current)]
+    return max(earlier, key=_release_key) if earlier else current
 
 
 # ---------------------------------------------------------------- document parts
@@ -669,10 +694,9 @@ def render_documents(root, data):
 
 # ---------------------------------------------------------------- registry
 
-def tool_names_by_role(root):
-    by_role = {}
-    for role, path, variable in (("Helper", "components/netops-helper/src/netops_helper/proxy.py", "TOOL_ARGUMENT_SCHEMAS"),
-                                 ("Auditor", "components/netops-auditor/src/netops_auditor/mcp_server.py", "TOOL_NAMES"),
+def tool_names_by_role(root, helper=None):
+    by_role = {"Helper": set((helper if helper is not None else helper_registry(root))["tools"])}
+    for role, path, variable in (("Auditor", "components/netops-auditor/src/netops_auditor/mcp_server.py", "TOOL_NAMES"),
                                  ("Admin", "components/netops-admin/src/netops_admin/mcp_server.py", "TOOL_NAMES")):
         names = by_role[role] = set()
         for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
@@ -685,13 +709,22 @@ def tool_names_by_role(root):
     return by_role
 
 
-def tool_names(root):
-    return set().union(*tool_names_by_role(root).values())
+def _probe(root, role, source, python=None):
+    result = subprocess.run([python or sys.executable, "-I", "-B", "-c", source, str(Path(root).resolve())],
+                            capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise EvidenceError(f"{role} registry unreadable: " + (result.stderr.strip().splitlines() or ["no output"])[-1])
+    return json.loads(result.stdout)
+
+
+def auditor_registry(root, python=None):
+    """Auditor platform key -> its inventory aliases, as the Auditor of the tree registers them."""
+    return _probe(root, "Auditor", AUDITOR_PROBE, python)
 
 
 def role_platforms(root):
     """Role -> the platform keys the product registers for it (Auditor PLATFORMS, Admin PLATFORM_NAMES)."""
-    found = {}
+    found = {"Auditor": set(auditor_registry(root))}
     for role, (path, variable) in ROLE_REGISTRIES.items():
         keys = None
         for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
@@ -709,18 +742,16 @@ def role_platforms(root):
 
 
 def helper_registry(root, python=None):
-    result = subprocess.run([python or sys.executable, "-I", "-B", "-c", REGISTRY_PROBE, str(Path(root).resolve())],
-                            capture_output=True, text=True, timeout=120)
-    if result.returncode:
-        raise EvidenceError("Helper registry unreadable: " + (result.stderr.strip().splitlines() or ["no output"])[-1])
-    return json.loads(result.stdout)
+    return _probe(root, "Helper", REGISTRY_PROBE, python)
 
 
-def admin_profiles(root):
+def admin_profiles(root, python=None):
     profiles = {}
-    for path in sorted((Path(root) / "components/netops-admin/src/netops_admin/profiles").glob("*.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
-        profiles[(data["platform"], data["table"])] = data
+    for data in _probe(root, "Admin", ADMIN_PROBE, python):
+        key = data["platform"], data["table"]
+        if key in profiles:
+            raise EvidenceError(f"duplicate Admin profile: {key}")
+        profiles[key] = data
     return profiles
 
 
@@ -996,7 +1027,8 @@ def check_qualification(data, current, findings):
 
 def role_aliases(root):
     """Role -> {platform key or alias: platform key} of the Auditor and Admin registries of the code."""
-    found = {}
+    found = {"Auditor": {name: key for key, aliases in auditor_registry(root).items()
+                         for name in (key, *aliases)}}
     for role, (path, variable) in ROLE_REGISTRIES.items():
         aliases = None
         for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
@@ -1076,7 +1108,7 @@ def check_firmware(row, data, evidenced_builds, findings):
         findings.add("devices", f"{name}: platform {platform} has no tested firmware")
 
 
-def check_device_roles(root, data, findings):
+def check_device_roles(root, data, findings, helper=None):
     """The roles of the role table agree with the evidence of each listed build and with the registries of the code.
 
     A role that the code registers for a row (its `registry` keys) and that live evidence records must be shown; a
@@ -1085,7 +1117,11 @@ def check_device_roles(root, data, findings):
     row or named in `devices.unlisted` with its reason. The notes of the role cells are generated from the same
     evidence, so a ✓ always rests on live evidence on every current build. Each listed
     platform and build pair needs at least one live or replay record, regardless of role."""
-    tools = tool_names_by_role(root)
+    try:
+        tools = tool_names_by_role(root, helper)
+    except (EvidenceError, OSError, SyntaxError, UnicodeError) as error:
+        findings.add("devices", f"role registry unreadable: {error}")
+        tools = {}
     try:
         registered = role_platforms(root)
         aliases = role_aliases(root)
@@ -1229,13 +1265,16 @@ def _first_difference(left, right):
     return f"{len(a)} vs {len(b)} lines"
 
 
-def check_registry(root, data, findings, python=None):
+def check_registry(root, data, findings, python=None, *, registry=None, profiles=None):
     try:
-        registry = helper_registry(root, python)
+        if registry is None:
+            registry = helper_registry(root, python)
+        if profiles is None:
+            profiles = admin_profiles(root, python)
     except (EvidenceError, OSError, ValueError, subprocess.SubprocessError) as error:
         findings.add("registry", str(error))
         return
-    tools = tool_names(root)
+    tools = set().union(*tool_names_by_role(root, registry).values())
     tables = registry["tables"]
     for row in data["matrix"]["rows"]:
         for column, cell in zip(data["matrix"]["columns"], row["cells"]):
@@ -1261,7 +1300,6 @@ def check_registry(root, data, findings, python=None):
                 for query in tables[key].get(name, ()):
                     if query not in registry["queries"].get(profile, ()):
                         findings.add("registry", f"{where}: table {name} binds query {query} missing from the {profile} catalogue")
-    profiles = admin_profiles(root)
     for row in data["evidence"]:
         function = row.get("function") or {}
         where = f"evidence {row.get('id')}"
@@ -1278,8 +1316,9 @@ def check_registry(root, data, findings, python=None):
             findings.add("registry", f"{where}: Admin profile {function['admin_profile']} does not exist")
 
 
-def check_admin(root, data, findings):
-    profiles = admin_profiles(root)
+def check_admin(root, data, findings, profiles=None):
+    if profiles is None:
+        profiles = admin_profiles(root)
     registry = {key for key, profile in profiles.items() if profile.get("measured", True) is False}
     verified = (Path(root) / VERIFIED).read_text(encoding="utf-8")
     spec = data["admin_unmeasured"]
@@ -1332,9 +1371,15 @@ def run_check(root, evidence_path=DEFAULT_EVIDENCE, python=None):
     check_evidence(data, findings, Path(evidence_path).read_text(encoding="utf-8"))
     check_legend(data, findings)
     check_copies(root, data, findings)
-    check_device_roles(root, data, findings)
-    check_registry(root, data, findings, python)
-    check_admin(root, data, findings)
+    try:
+        helper = helper_registry(root, python)
+        profiles = admin_profiles(root, python)
+    except (EvidenceError, OSError, ValueError, subprocess.SubprocessError) as error:
+        findings.add("registry", str(error))
+        return data, findings
+    check_device_roles(root, data, findings, helper)
+    check_registry(root, data, findings, registry=helper, profiles=profiles)
+    check_admin(root, data, findings, profiles)
     return data, findings
 
 

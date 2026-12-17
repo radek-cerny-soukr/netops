@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 
-from . import locate, tables
+from . import locate
 
 # Station fields that identify this client and its association; nothing else
 # from the station or RF tables is copied.
@@ -34,6 +34,7 @@ def _management_ip(value):
     if (str(address) != value or address.is_unspecified or address.is_loopback
             or address.is_multicast or address.is_link_local):
         return None
+    from . import tables
     try:
         kind, literal = tables.literal(value)
     except (ValueError, TypeError):
@@ -96,6 +97,7 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     """`stations(auth, mac, ip)` returns the joined station records of one controller;
     `wired(endpoint, progress)` is one run of the existing wired correlation;
     `ruckus(auth, mac, ip)` (wireless path) returns the client/AP join of one Ruckus Unleashed controller."""
+    from . import tables
     kind, value = tables.literal(endpoint)
     if not 1 <= len(auths) <= locate.MAX_TARGETS or len({a.alias for a in auths}) != len(auths):
         raise ValueError(f'locate_endpoint requires 1 to {locate.MAX_TARGETS} distinct enrolled targets')
@@ -178,19 +180,12 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
                 if item not in candidates:
                     candidates.append(item)
             continue
-        identity = answer.get('identity_missing')
-        if isinstance(identity, dict):
-            # The planned device/query read failed: station/AP facts stay, the gap is admitted.
+        records, warnings, gaps = locate.fortinet('station_records', answer=answer, kind=kind, value=value)
+        if gaps:
             vantage[-1]['status'] = 'partial'
-            vantage[-1]['warnings'].append('device_identity_unavailable')
-            miss(auth.alias, 'wifi_device_identity', identity.get('reason') or 'rest_unavailable',
-                 **{key: identity[key] for key in ('error_code', 'http_status', 'failed_step') if key in identity})
-        records = [r for r in answer.get('records', ())
-                   if (kind == 'mac' and r.get('mac') == value) or (kind == 'ip' and r.get('ip') == value)]
-        if answer.get('unparsed_rows'):
-            # A skipped row may be this client, even if another binding was found.
-            vantage[-1]['status'] = 'partial'
-            miss(auth.alias, 'wifi_station', 'unparsed_rows')
+        vantage[-1]['warnings'].extend(warnings)
+        for table, reason, details in gaps:
+            miss(auth.alias, table, reason, **details)
         for row in records:
             items = _candidates(auth.alias, row)
             if len(items) > 1:
@@ -235,16 +230,13 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
         return _locate_cli_ap(found, summary, wired, checkpoint, progress, miss, missing,
                               locally_switched=(found.get('locally_switched') or any(a.alias == controller for a in ruckus_sources)),
                               port_health=c9800_port if any(a.alias == controller for a in c9800_sources) else None)
-    if not found['joined']:
-        miss(controller, 'wifi_ap', 'ap_not_joined')
-    if found['radio'] is None:
-        miss(controller, 'wifi_station', 'radio_absent')
-    ap_ip = found['ap']['management_ip']
-    if found['joined'] and ap_ip is None:
-        miss(controller, 'wifi_ap', 'ap_management_ip_invalid')
-    wireless = {'status': 'associated', **summary, 'controller': controller,
-                'client': found['client'], 'ap': found['ap'], 'radio': found['radio'], 'band': found['band'],
-                'ap_location': None, 'ap_port': None}
+    try:
+        wireless, ap_ip, gaps = locate.fortinet('association', found=found, summary=summary)
+    except ValueError:
+        miss(controller, station_table, 'read_failed')
+        return checkpoint(wireless={'status': 'not_verified', **summary})
+    for table, reason in gaps:
+        miss(controller, table, reason)
     if ap_ip is None:
         miss(None, 'wifi_ap_backhaul', 'ap_management_ip_unavailable')
         return checkpoint('incomplete', wireless)
@@ -255,17 +247,11 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
         progress(checkpoint('incomplete', {**wireless, 'ap_location': ap_result}, ap_result))
     location = wired(ap_ip, nested, ap_backhaul=True, client_mac=found['client']['mac'])
     wireless['ap_location'] = location
-    edges = [f for f in location.get('findings', ()) if f.get('edge')]
+    wireless['ap_port'], reason = locate.fortinet('backhaul', location=location)
+    if reason:
+        miss(None, 'wifi_ap_backhaul', reason)
     if location['verdict'] == 'ambiguous':
-        miss(None, 'wifi_ap_backhaul', 'ap_location_ambiguous')
         return checkpoint('ambiguous', wireless, location)
-    # Only one proven switch edge port is a backhaul; an AP that is a target's own
-    # interface is not a switch port observation.
-    if not (location['verdict'] == 'located' and len(edges) == 1):
-        miss(None, 'wifi_ap_backhaul', 'ap_location_' + location['verdict'])
-    wireless['ap_port'] = ({'vantage': edges[0]['vantage'], 'port': edges[0]['port'],
-                            'vlan_id': edges[0].get('vlan_id'), 'role': edges[0].get('role')}
-                           if location['verdict'] == 'located' and len(edges) == 1 else None)
     return checkpoint('incomplete' if missing else 'located', wireless, location)
 
 

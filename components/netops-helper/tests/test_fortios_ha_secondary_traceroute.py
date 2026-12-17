@@ -17,8 +17,9 @@ import pathlib
 
 import pytest
 
+from support.shells import patch_shell
 from netops_helper import engine
-from netops_helper import fortios_diagnostics as d
+from support.shells import recipes as d
 from test_error_branches_helper_engine import _OpenSession, _assert_audit, _diagnostic_target, audit_log  # noqa: F401
 
 FIXTURES = pathlib.Path(__file__).with_name("fixtures")
@@ -108,7 +109,7 @@ def test_a_refused_ping_source_is_reported_with_its_reason() -> None:
 def test_the_engine_passes_the_traceroute_reason_to_the_caller(wire, audit_log, monkeypatch) -> None:
     shell = engine._FortiosDiagnosticShell(_Replay(TRACEROUTE, "secondary"))
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     target = _diagnostic_target()
     target = replace(target, read_inventory={**target.read_inventory, "diagnostic_recipes": ("traceroute",),
                                              "addresses": (ADDRESS,), "interfaces": (INTERFACE,)})

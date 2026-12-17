@@ -1,6 +1,6 @@
 import pytest
 from netops_core import fortios,schema
-from netops_auditor import schema_checks
+from netops_core.plugins.ft.audit import schema_checks
 
 @pytest.mark.parametrize("tokens",["''",'""'])
 def test_empty_reference_is_not_a_missing_object_or_evaluated_reference(tokens):

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from netops_helper import engine, triage_wifi as t, wifi_rest as r
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.auth import EgressPolicy
 from test_triage_wifi import AP2, CLIENT, outputs
 from test_wifi_rest import auth, fixture
@@ -27,7 +28,7 @@ ASSOCIATED_AT = 1794161678  # association_time of the measured station row
 def device(monkeypatch):
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
     monkeypatch.setitem(t.run.__kwdefaults__, "pause", lambda seconds: None)  # three samples, no real 3 s waits
-    r._rates.clear()
+    clear_rates()
     texts = outputs()
 
     def read(target, platform, query, parameters=None):
@@ -63,7 +64,7 @@ def rest(monkeypatch, client=None, rogue=None, log=None, sample=None):
             document["total_lines"] = len(document["results"])
         return document
 
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
 
 
 def test_direct_engine_calls_check_the_rest_port_without_the_proxy(monkeypatch):
@@ -136,7 +137,7 @@ def _stale_error(rows):
 def _fail_from(first):
     def sample(number):
         if number >= first:
-            raise r.RestError("timeout", "FortiOS REST deadline exceeded")
+            raise PluginRestError("timeout", "FortiOS REST deadline exceeded")
     return sample
 
 
@@ -172,7 +173,7 @@ def test_absent_last_sample_reports_not_associated_and_keeps_the_old_error_histo
         return document
 
     get.reads = 0
-    monkeypatch.setattr(r, "get", get)
+    patch_get(monkeypatch, get)
     result = engine.triage_wifi(auth(), CLIENT)
     assert [s["status"] for s in result["chain"]["signal_samples"]["samples"]] == ["associated", "associated", "not_associated"]
     assert result["verdict"] == "client_not_associated"

@@ -25,9 +25,11 @@ except ModuleNotFoundError:
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
+from netops_core.disclosure_strict import strict_layer
 from netops_core.firmware_warnings import with_firmware_warnings
 
 from . import __version__
+
 from . import disclosure as disclosure_policy
 from . import query
 from .engine import CatalogError, available_platforms, load_catalog, run_platform
@@ -243,7 +245,7 @@ def configure(values=None) -> Configuration:
     )
     ReadOnlyStore(current.store_path).close()
     # Initialize the static allowlist before serving requests to keep its setup out of per-call memory.
-    disclosure_policy.strict_layer()
+    strict_layer()
     _CONFIGURATION = current
     return current
 
@@ -496,13 +498,14 @@ def compare(device: str, first_run_id: int, second_run_id: int, disclosure: Disc
 @mcp.tool(description="Read one operator-pinned finished schema audit report, including reference, upgrade and scoped catalog coverage.")
 @_tool_errors
 def schema_report(device: str, view: str = "findings", offset: int = 0, limit: int = 100, disclosure: Disclosure = "strict") -> dict[str, Any]:
-    from . import schema_reports
+    from .plugin_host import plugin_call
     current = configuration()
     manifest = os.environ.get("NETOPS_AUDITOR_SCHEMA_REPORTS")
     if not manifest:
         raise ToolError("no operator schema report manifest is configured")
     try:
-        return disclosure_policy.project_schema_report(schema_reports.read(manifest, current.tenant, device, view, offset, limit))
+        request = dict(manifest_path=manifest, tenant=current.tenant, device=device, view=view, offset=offset, limit=limit)
+        return disclosure_policy.project_schema_report(plugin_call("schema_reports.read", "fortios", request))
     except ValueError as error:
         raise ToolError(str(error)) from None
 

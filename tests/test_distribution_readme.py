@@ -220,18 +220,17 @@ class DistributionReadmeTest(unittest.TestCase):
         def assigned(path, name):
             for node in ast.parse((root / path).read_text()).body:
                 if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == name for t in node.targets):
-                    value = node.value
-                    return [key.value for key in value.keys] if isinstance(value, ast.Dict) else [item.value for item in value.elts]
+                    return ast.literal_eval(node.value)
             raise AssertionError(name)
 
         # The documents count the served tools: a registered Helper tool whose package has no implementation yet
         # is neither listed nor callable (netops_helper.registry). The tooling job runs without an installed product,
-        # so the registry is imported from the source tree.
+        # so import the proxy and its composed Core, plugin and role schemas from the source tree.
         for source in ('components/netops-helper/src', 'components/netops-core/src', 'src'):
             if str(root / source) not in sys.path:
                 sys.path.insert(0, str(root / source))
-        from netops_helper import registry
-        schemas = assigned('components/netops-helper/src/netops_helper/proxy.py', 'TOOL_ARGUMENT_SCHEMAS')
+        from netops_helper import proxy, registry
+        schemas = proxy.TOOL_ARGUMENT_SCHEMAS
         self.assertTrue(registry.NEW_TOOLS <= set(schemas))
         helper = len(schemas) - len(registry.unpublished())
         auditor = len(assigned('components/netops-auditor/src/netops_auditor/mcp_server.py', 'TOOL_NAMES'))
@@ -239,6 +238,7 @@ class DistributionReadmeTest(unittest.TestCase):
         admin_role, admin_path = api_compare.SERVERS[2]
         admin_source = tree.text(admin_path)
         published_admin = len(api_compare.server_tools(admin_role, admin_source, read_text=tree.text))
+        self.assertEqual((helper, auditor, published_admin), (39, 8, 19))
         without_admin = helper + auditor
         guide = (root / 'docs/quickstart-1.0.md').read_text()
         version = quickstart_version(tree.version())
@@ -257,7 +257,6 @@ class DistributionReadmeTest(unittest.TestCase):
         self.assertIn(f'It exposes {helper} Helper tool names', tools)
         readme = (root / 'README.md').read_text()
         self.assertIn(f'**{helper} Helper, {auditor} Auditor and {admin} Admin tools**', readme)
-        self.assertEqual((helper, auditor, admin), (39, 8, 19))
 
     def test_readme_is_a_short_presentation(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')

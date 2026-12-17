@@ -2,6 +2,8 @@ import json
 
 import pytest
 
+from support.rule_engine import substitute
+
 from netops_auditor import engine, platforms, l1_cli
 
 
@@ -18,7 +20,7 @@ def test_registry_reserves_platforms_and_inventory_aliases():
 
 
 def test_missing_optional_and_empty_catalog_fail_closed(tmp_path, monkeypatch):
-    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    substitute(monkeypatch, tmp_path)
     with pytest.raises(engine.CatalogError, match="catalog is missing"):
         engine.load_catalog("cisco-ios")
     with pytest.raises(engine.CatalogError, match="unknown Auditor catalog"):
@@ -29,12 +31,13 @@ def test_missing_optional_and_empty_catalog_fail_closed(tmp_path, monkeypatch):
 
 
 def test_corrupt_catalog_is_skipped_with_a_diagnostic(tmp_path, monkeypatch, caplog):
-    for path in engine.CATALOG_DIR.glob("*.json"):
+    for path in (item.path for item in engine.rule_engine().catalogs.values()):
         (tmp_path / path.name).write_bytes(path.read_bytes())
     (tmp_path / "arista-eos.json").write_text("{")
-    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    substitute(monkeypatch, tmp_path)
     assert engine.available_platforms() == tuple(key for key in platforms.PLATFORMS if key != "arista-eos")
     assert "Auditor catalog arista-eos is unavailable: catalog is not readable JSON" in caplog.text
+    assert caplog.records[-1].name == "netops_auditor.engine"
     with pytest.raises(engine.CatalogError, match="not readable JSON"):
         engine.available_platforms(require_all=True)
 
@@ -54,7 +57,7 @@ def test_cli_parser_keeps_vrf_indentation_modes_and_repeated_values():
 
 def test_unavailable_rules_prevent_healthy_cli_audit(tmp_path, monkeypatch, capsys):
     from netops_auditor import cli
-    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    substitute(monkeypatch, tmp_path)
     config = tmp_path / "input.conf"
     config.write_text("version 15.9\n")
     store = tmp_path / "audit.sqlite"
@@ -64,3 +67,29 @@ def test_unavailable_rules_prevent_healthy_cli_audit(tmp_path, monkeypatch, caps
     assert rc == cli.EXIT_ERROR
     assert "rules are unavailable" in err
     assert not out and not store.exists()
+
+
+def test_native_catalogs_use_plugin_resources_and_scope_markers():
+    from importlib.resources import files
+    from netops_auditor import plugin_host, state
+    from support.fortinet import checks_fortios
+
+    audit = files("netops_core.plugins.ft.audit")
+    assert engine.catalog_path("fortios") == audit / "fortios.json"
+    for name in ("fortiadc", "fortiswitch"):
+        assert engine.catalog_path(name) == audit / "catalog" / (name + ".json")
+    assert state.SCOPE_MARKER in checks_fortios.SCOPE_MARKERS
+    assert not state.evaluation_complete([{"rule_id": state.SCOPE_MARKER}])
+    for name in ("fortios", "fortiadc", "fortiswitch"):
+        contribution = plugin_host.capability("rule_engine", name)
+        assert engine.rule_engine().catalogs[name].scope_markers == contribution.catalogs[name].scope_markers
+        for key, check in contribution.checks.items():
+            assert engine.rule_engine().checks[key] is check
+
+
+def test_check_refuses_registration_after_engine_assembly(monkeypatch):
+    monkeypatch.setattr(engine, "_ADAPTED", dict(engine._ADAPTED))
+    engine.rule_engine()
+    with pytest.raises(engine.CheckError, match="already assembled"):
+        engine.check("late_check")(lambda tree: ())
+    assert "late_check" not in engine._ADAPTED

@@ -124,3 +124,11 @@ def test_a_command_reads_its_argument_by_position():
     assert command.argument(3) == "192.0.2.1"
     assert command.argument(9) is None
     assert command.argument(-1) is None
+
+
+@pytest.mark.parametrize("value", [b"EXOS_CANARY", {"configuration": "EXOS_CANARY"}])
+def test_wrong_configuration_type_never_echoes_the_input(value):
+    with pytest.raises(ParseError) as caught:
+        parse(value)
+    assert "EXOS_CANARY" not in str(caught.value)
+    assert type(value).__name__ in str(caught.value)

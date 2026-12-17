@@ -29,7 +29,7 @@ def test_plan_and_verify_round_trip(tmp_path, capsys):
     assert result["strict_layer"] is None
     code, result = run(capsys, "verify", "--plan", str(plan), "--snapshot", snapshot)
     assert (code, result["result"]) == (EXIT_MISMATCH, "mismatch")
-    assert result["differences"] == ["comment: expected 'reserved', found 'unused'"]
+    assert result["differences"] == ["comment: expected str (length 8), found str (length 6)"]
 
 
 def test_rejection_is_reported_with_its_own_exit_code(tmp_path, capsys):

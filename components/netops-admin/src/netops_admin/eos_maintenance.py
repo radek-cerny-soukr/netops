@@ -193,9 +193,13 @@ def _management_path(current, backup, targets):
     vrfs = {vrf for pairs in holders["switch"].values() for _name, vrf in pairs}
     old, new = _statements(current), _statements(backup)
     headers = _path_headers(current, names, vrfs) | _path_headers(backup, names, vrfs)
-    changed = sorted(header for header in headers if old.get(header) != new.get(header))
+    changed = {header for header in headers if old.get(header) != new.get(header)}
     if changed:
-        raise _path_refusal("%d statements differ, first %r" % (len(changed), changed[0].split(" ", 2)[:2]))
+        interfaces = sorted(name for name in current.interfaces.keys() | backup.interfaces.keys()
+                            if "interface " + name in changed)
+        detail = " on " + ", ".join(interfaces) if interfaces else ""
+        summary = "1 statement differs" if len(changed) == 1 else "%d statements differ" % len(changed)
+        raise _path_refusal(summary + detail)
     return sorted(names), sorted(vrfs)
 
 
@@ -205,7 +209,7 @@ def _targets(addresses):
         try:
             parsed = ipaddress.ip_address(str(value))
         except ValueError:
-            raise _path_refusal("%r is not an IP address" % str(value)[:64]) from None
+            raise _path_refusal("a management address is not an IP address") from None
         found.add(getattr(parsed, "ipv4_mapped", None) or parsed)
     return found
 

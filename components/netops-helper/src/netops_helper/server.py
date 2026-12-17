@@ -18,14 +18,16 @@ from anyio import CancelScope
 from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentContext
 from fastmcp.exceptions import ToolError
+from netops_core import tools
 from netops_core.firmware_warnings import firmware_result, with_firmware_warnings
 from pydantic import Field
 
 from . import (
-    __version__, config_visibility, derived_visibility, progress, read_visibility, registry, snmp_table,
+    __version__, config_visibility, derived_visibility, engine, read_visibility, snmp_table,
     strict_tools, tool_visibility,
 )
 from .auth import TargetAuth
+from .registry import PACKAGES
 from .engine import (
     dns_probe as engine_dns_probe,
     ftp_list as engine_ftp_list,
@@ -147,7 +149,7 @@ async def _triage(ctx: Context, function, *arguments) -> dict[str, Any]:
     The reports and the end marker both travel from the worker thread through the event loop's
     thread-safe queue, so the marker can never overtake a report.
     """
-    sink = progress.transport() or (ctx.report_progress if ctx is not None else None)
+    sink = tools.transport() or (ctx.report_progress if ctx is not None else None)
     if sink is None:
         return await asyncio.to_thread(function, *arguments)
     loop = asyncio.get_running_loop()
@@ -166,18 +168,23 @@ async def _triage(ctx: Context, function, *arguments) -> dict[str, Any]:
 
     def run() -> dict[str, Any]:
         started.append(True)
+        # Forward reports from readers still using the engine's original context.
+        reporter = getattr(engine, "progress", tools)
+        binding = reporter.bind(tools.report) if reporter is not tools else None
         try:
             return function(*arguments)
         finally:
+            if binding is not None:
+                reporter.unbind(binding)
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
     relaying = asyncio.create_task(relay())
-    token = progress.bind(lambda done, total, message: loop.call_soon_threadsafe(
+    token = tools.bind(lambda done, total, message: loop.call_soon_threadsafe(
         queue.put_nowait, (done, total, message)))
     try:
         return await asyncio.to_thread(run)
     finally:
-        progress.unbind(token)
+        tools.unbind(token)
         if not started:
             queue.put_nowait(None)
         await relaying
@@ -192,21 +199,21 @@ OverviewLimit = Annotated[int, Field(strict=True, ge=1, le=overview.MAX_TARGETS)
 OverviewTimeout = Annotated[int, Field(strict=True, ge=5, le=120)]
 
 
-InventoryGroup = Annotated[str, Field(strict=True, min_length=1, max_length=32, pattern=registry.INVENTORY_GROUP_PATTERN)]
-InventoryGroups = Annotated[list[InventoryGroup], Field(min_length=1, max_length=registry.MAX_INVENTORY_GROUPS,
+InventoryGroup = Annotated[str, Field(strict=True, min_length=1, max_length=32, pattern=tools.INVENTORY_GROUP_PATTERN)]
+InventoryGroups = Annotated[list[InventoryGroup], Field(min_length=1, max_length=tools.MAX_INVENTORY_GROUPS,
                                                          json_schema_extra={"uniqueItems": True})]
-SnapshotKind = Annotated[str, Field(strict=True, min_length=1, max_length=32, pattern=registry.KIND_PATTERN)]
-SnapshotKinds = Annotated[list[SnapshotKind], Field(min_length=1, max_length=registry.MAX_KINDS,
+SnapshotKind = Annotated[str, Field(strict=True, min_length=1, max_length=32, pattern=tools.KIND_PATTERN)]
+SnapshotKinds = Annotated[list[SnapshotKind], Field(min_length=1, max_length=tools.MAX_KINDS,
                                                     json_schema_extra={"uniqueItems": True})]
 ManagedSwitchSerial = Annotated[str, Field(strict=True, min_length=12, max_length=16, pattern=r"^S[A-Z0-9]{11,15}$")]
-ManagedSwitches = Annotated[list[ManagedSwitchSerial], Field(max_length=registry.MAX_MANAGED_SWITCHES,
+ManagedSwitches = Annotated[list[ManagedSwitchSerial], Field(max_length=tools.MAX_MANAGED_SWITCHES,
                                                              json_schema_extra={"uniqueItems": True})]
-HistorySince = Annotated[str, Field(strict=True, min_length=2, max_length=32, pattern=registry.SINCE_PATTERN)]
-HistoryUntil = Annotated[str, Field(strict=True, min_length=20, max_length=32, pattern=registry.UTC_PATTERN)]
-SelectionToken = Annotated[str, Field(strict=True, min_length=64, max_length=64, pattern=registry.SHA256_PATTERN)]
-BackupSnapshot = Annotated[str, Field(strict=True, min_length=36, max_length=36, pattern=registry.SNAPSHOT_ID_PATTERN)]
+HistorySince = Annotated[str, Field(strict=True, min_length=2, max_length=32, pattern=tools.SINCE_PATTERN)]
+HistoryUntil = Annotated[str, Field(strict=True, min_length=20, max_length=32, pattern=tools.UTC_PATTERN)]
+SelectionToken = Annotated[str, Field(strict=True, min_length=64, max_length=64, pattern=tools.SHA256_PATTERN)]
+BackupSnapshot = Annotated[str, Field(strict=True, min_length=36, max_length=36, pattern=tools.SNAPSHOT_ID_PATTERN)]
 DriftLimit = Annotated[int, Field(strict=True, ge=1_000, le=48_000)]
-TopologyAge = Annotated[int, Field(strict=True, ge=registry.MIN_AGE_SECONDS, le=registry.MAX_AGE_SECONDS)]
+TopologyAge = Annotated[int, Field(strict=True, ge=tools.MIN_AGE_SECONDS, le=tools.MAX_AGE_SECONDS)]
 ClientVlan = Annotated[int, Field(strict=True, ge=1, le=4094)]
 ClientMac = Annotated[str, Field(strict=True, min_length=12, max_length=17)]
 PLAN_FIELDS = {"remaining_ms", "started_at", "rows", "selection", "secrets"}
@@ -246,7 +253,7 @@ class ClientInventoryResult(TypedDict, total=False):
 
 
 def _unpublished(tool: str):
-    function = registry.implementation(tool)
+    function = tools.implementation(tool, packages=PACKAGES)
     if function is None:
         raise ToolError(f"{tool} is not available in this build")
     return function
@@ -311,7 +318,7 @@ async def history_capture(
     managed_switches: ManagedSwitches = Field(default_factory=lambda: None),
     limit: OverviewLimit = overview.DEFAULT_LIMIT,
     after: OverviewAlias = Field(default_factory=lambda: None),
-    timeout_seconds: OverviewTimeout = registry.DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: OverviewTimeout = tools.DEFAULT_TIMEOUT_SECONDS,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
     ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
@@ -340,7 +347,7 @@ async def history_changes(
     arguments = {"since": since, "until": until, "kinds": kinds, "selection_sha256": selection_sha256,
                  "limit": limit, "offset": offset, "max_bytes": max_bytes, "targets": targets, "groups": groups,
                  "inventory_groups": inventory_groups}
-    return await _planned(ctx, overview_plan, registry.MAX_TIMEOUT_SECONDS, _unpublished("history_changes"), arguments)
+    return await _planned(ctx, overview_plan, tools.MAX_TIMEOUT_SECONDS, _unpublished("history_changes"), arguments)
 
 
 @mcp.tool
@@ -351,7 +358,7 @@ async def config_backup(target: str, platform: str, auth_context: str = "",
     from .engine import config_backup as capture
 
     auth = _paged_auth(target, auth_context, redaction_context)
-    deadline = time.monotonic() + registry.CONFIGURATION_CALL_SECONDS
+    deadline = time.monotonic() + tools.CONFIGURATION_CALL_SECONDS
     result = await _cancellable(None, capture, deadline, auth, {"platform": platform}, _unpublished("config_backup"))
     return config_visibility.config_backup(target, result)
 
@@ -380,17 +387,17 @@ async def topology(
     targets: OverviewTargets = Field(default_factory=lambda: None),
     groups: OverviewGroups = Field(default_factory=lambda: None),
     inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
-    source: Literal[registry.TOPOLOGY_SOURCES] = "snapshot",
+    source: Literal[tools.TOPOLOGY_SOURCES] = "snapshot",
     max_age_seconds: TopologyAge = 3600,
     limit: OverviewLimit = overview.MAX_TARGETS,
-    timeout_seconds: OverviewTimeout = registry.DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: OverviewTimeout = tools.DEFAULT_TIMEOUT_SECONDS,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
     ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Build the link graph of the selected targets from stored snapshots (source=snapshot, no device reads) or a live read of at most 10 tables per target (source=live)."""
     arguments = {"source": source, "max_age_seconds": max_age_seconds}
     # A snapshot graph reads only the store; the proxy bounds it like the other store-backed calls.
-    budget = timeout_seconds if source == "live" else registry.MAX_TIMEOUT_SECONDS
+    budget = timeout_seconds if source == "live" else tools.MAX_TIMEOUT_SECONDS
     result = await _planned(ctx, overview_plan, budget, _unpublished("topology"), arguments)
     return derived_visibility.located({"overview_plan": overview_plan, "targets": targets, "groups": groups,
                                        "inventory_groups": inventory_groups}, result)
@@ -416,7 +423,7 @@ async def client_inventory(
     arguments = {"new_since": new_since, "vlan_id": vlan_id, "mac": mac, "limit": limit, "offset": offset,
                  "max_bytes": max_bytes, "as_of": as_of, "selection_sha256": selection_sha256,
                  "targets": targets, "groups": groups, "inventory_groups": inventory_groups}
-    result = await _planned(ctx, overview_plan, registry.MAX_TIMEOUT_SECONDS, _unpublished("client_inventory"),
+    result = await _planned(ctx, overview_plan, tools.MAX_TIMEOUT_SECONDS, _unpublished("client_inventory"),
                             arguments)
     return derived_visibility.located({"overview_plan": overview_plan, "targets": targets, "groups": groups,
                                        "inventory_groups": inventory_groups}, result)
@@ -950,8 +957,8 @@ def main() -> None:
 
 
 # A new tool is served only with its implementation; until then it is neither listed nor callable.
-if registry.unpublished():
-    mcp.disable(names=set(registry.unpublished()), components={"tool"})
+if hidden := tools.unpublished(packages=PACKAGES):
+    mcp.disable(names=set(hidden), components={"tool"})
 
 
 

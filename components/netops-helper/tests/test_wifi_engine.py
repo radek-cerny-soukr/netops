@@ -210,7 +210,7 @@ def test_listing_then_details_keep_individual_expiry(monkeypatch):
     read(target, "wifi_ap_status")
     clock[0] += 100
     assert read(target, "wifi_ap_status", {"wtp_id": SERIAL_1})["ok"]
-    clock[0] = 100 + engine._WTP_SEEN_TTL_SECONDS + 1
+    clock[0] = 100 + 3600 + 1
     assert engine._observed_wtp_ids(target) == frozenset({SERIAL_1})
     with pytest.raises(ValueError, match="not enrolled"):
         read(target, "wifi_ap_status", {"wtp_id": SERIAL_2})
@@ -237,9 +237,9 @@ def test_observed_ids_expire_and_are_bounded(monkeypatch):
     monkeypatch.setattr(engine.time, "monotonic", lambda: clock[0] + 10_000_000)
     assert engine._observed_wtp_ids(target) == frozenset()
     monkeypatch.undo()
-    for number in range(engine._WTP_SEEN_MAX_TARGETS + 5):
+    for number in range(64 + 5):
         engine._remember_wtp_ids(auth("wifi_ap_status", alias="t%d" % number), [SERIAL_1])
-    assert len(engine._WTP_SEEN) == engine._WTP_SEEN_MAX_TARGETS
+    assert len(engine._WTP_SEEN) == 64
 
 
 def test_wifi_triage_reads_the_client_chain_and_verifies_the_rf_id_from_its_own_listing(wire, monkeypatch):

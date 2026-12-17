@@ -20,11 +20,11 @@ COMPONENT = Path(__file__).resolve().parents[1]
 
 SCRIPT = COMPONENT / "tests" / "support" / "check_gates.py"
 
-from support.check_gates import fixture_names
+from support.check_gates import _catalog_paths, fixture_names
 
-CATALOG_DIRECTORY = COMPONENT / "src" / "netops_auditor" / "catalog"
-
-CATALOG = CATALOG_DIRECTORY / "fortios.json"
+AUDIT = Path("netops-core/src/netops_core/plugins/ft/audit")
+CATALOG = COMPONENT.parent / AUDIT / "fortios.json"
+CATALOG_FILES = _catalog_paths(COMPONENT)
 
 GATE_NAMES = (
     "fixtures_per_rule",
@@ -78,7 +78,7 @@ def _text(lines) -> str:
 
 def _rule_identifiers() -> list:
     identifiers = []
-    for path in sorted(CATALOG_DIRECTORY.glob("*.json")):
+    for path in CATALOG_FILES:
         document = json.loads(path.read_text(encoding="utf-8"))
         identifiers.extend(item["id"] for item in document["rules"])
     return identifiers
@@ -86,6 +86,8 @@ def _rule_identifiers() -> list:
 def _tree(tmp_path: Path) -> Path:
     root = tmp_path / "component"
     shutil.copytree(COMPONENT / "src", root / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(COMPONENT.parent / "netops-core/src", root.parent / "netops-core/src",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     for identifier in _rule_identifiers():
         directory = root / "tests" / "fixtures" / "rules" / identifier
         directory.mkdir(parents=True)
@@ -97,7 +99,7 @@ def _fixture(root: Path, identifier: str, name: str) -> Path:
     return root / "tests" / "fixtures" / "rules" / identifier / name
 
 def _catalog(root: Path) -> Path:
-    return root / "src" / "netops_auditor" / "catalog" / "fortios.json"
+    return root.parent / AUDIT / "fortios.json"
 
 def _patch_first_rule(root: Path, changes: dict) -> str:
     path = _catalog(root)
@@ -135,7 +137,6 @@ def _only_gate_failed(result, *gates: str) -> None:
         assert _details(result, gate), result.stdout
         assert not _passed(result, gate), result.stdout
 
-CATALOG_FILES = sorted(CATALOG_DIRECTORY.glob("*.json"))
 
 
 def test_catalog_files_are_discovered():

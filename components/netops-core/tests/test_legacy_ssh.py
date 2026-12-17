@@ -45,7 +45,7 @@ def test_free_text_is_refused(value):
     with pytest.raises(LegacySshError) as caught:
         checked(value)
     message = str(caught.value)
-    assert repr(value) in message
+    assert message.endswith("got " + type(value).__name__)
     assert "rsa-sha1" in message
 
 

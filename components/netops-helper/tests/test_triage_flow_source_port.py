@@ -17,12 +17,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.shells import patch_shell
 import netops_core.target_lock
 from netops_core.audit import Recorder
 
 import netops_helper.audit as audit
 import netops_helper.engine as engine
-from netops_helper import fortios_diagnostics as diagnostics
+from support.shells import patch_recipe, recipes as diagnostics
 from netops_helper import proxy as proxy_module
 from netops_helper import triage_flow as t
 from netops_helper.auth import TargetAuth
@@ -82,13 +83,13 @@ def wire(tmp_path, monkeypatch):
 
     Shell.created = []
     monkeypatch.setattr(engine, "read_from_device", device)
-    monkeypatch.setattr(diagnostics, "_bounded", lambda shell, command, timeout, grace=3: (state["session"], False))
+    patch_recipe(monkeypatch, "_bounded", lambda shell, command, timeout, grace=3: (state["session"], False))
     monkeypatch.setattr(netops_core.target_lock, "target_lock", lambda fingerprint: nullcontext())
     monkeypatch.setattr(engine, "_resolve_target_ipv4", lambda auth: ["192.0.2.10"])
     monkeypatch.setattr(engine, "host_key_line", lambda *a: "pinned")
     monkeypatch.setattr(engine, "_paced_connection", lambda *a: nullcontext())
     monkeypatch.setattr(engine, "DeviceCredential", lambda auth: None)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: Shell())
+    patch_shell(monkeypatch, engine, lambda session: Shell())
     monkeypatch.setattr(engine.core_session, "fortinet_session",
                         lambda *a, **k: nullcontext(SimpleNamespace(close=lambda: None)))
 
@@ -202,7 +203,7 @@ def test_restore_and_scope_failures_of_the_session_read_stay_visible_for_an_unkn
                                                                                          exception, reason):
     def fail(*a, **k):
         raise exception("untrusted exception text")
-    monkeypatch.setattr(diagnostics, "run", fail)
+    patch_recipe(monkeypatch, "run", fail)
     result = wire(UDP)
     assert result["ok"] is False and result["error_code"] == reason and result["failed_step"] == "session"
     assert {"step": "session", "reason": reason} in result["missing"]
@@ -270,7 +271,7 @@ def test_known_port_no_route_and_restore_failure_keep_their_meaning(wire, monkey
 
     def fail(*a, **k):
         raise diagnostics.RestoreUnverified("x")
-    monkeypatch.setattr(diagnostics, "run", fail)
+    patch_recipe(monkeypatch, "run", fail)
     result = wire({**UDP, "source_port": 4444}, route_dst=base.live("route_dst_internet"))
     assert result["ok"] is False and result["error_code"] == "restore_unverified"
     assert _lookup_commands(wire.sent) == [LOOKUP % 4444]

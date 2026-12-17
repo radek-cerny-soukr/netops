@@ -516,3 +516,12 @@ def test_an_incomplete_check_account_answer_is_refused_before_any_write(tmp_path
     preview = execute.preview(runtime, "sw", req("update", "switch-rest-negative", {"untagged-ports": ["10"]}))
     assert preview["result"] == "rejected" and "check account" in preview["reasons"][0]
     assert device.applied_blocks == []
+
+
+def test_vlan_tag_policy_regression_protects_member_port():
+    from netops_admin import audit_gate
+
+    document = {"platform": "exos", "table": "vlan-tag", "key": "switch-rest-management", "firmware": FIRMWARE}
+    with pytest.raises(Rejected) as refused:
+        audit_gate.check_policy(document, {"protected_ports": ["10"]}, config("tagged").decode())
+    assert refused.value.reason_codes == ["port_protected"]

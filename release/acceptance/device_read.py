@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import os
+from pathlib import Path
 import pwd
+import runpy
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blackbox
@@ -186,7 +191,89 @@ def execute(args):
     return result
 
 
+class LiveGateway:
+    """Keep delegated and instance credentials in separate MCP sessions."""
+
+    def __init__(self, version, endpoint):
+        self.version = version
+        self.endpoint = endpoint
+        self.sessions = {}
+        self.request_id = 1
+
+    def __call__(self, tool, arguments):
+        role = "auditor_token_file" if tool == "audit_collect" else "token_file"
+        url = self.endpoint["url"]
+        if role not in self.sessions:
+            parts = urlsplit(url)
+            if parts.scheme != "https" or not parts.hostname or parts.username or parts.query or parts.fragment:
+                raise ValueError("invalid Gateway URL")
+            token = Path(self.endpoint[role]).read_text().strip()
+            if not token:
+                raise ValueError("missing token")
+            context = blackbox.tls_context(cafile=self.endpoint.get("ca"))
+            session, info = blackbox.mcp_session(url, token, context)
+            if info["serverInfo"]["version"] != self.version:
+                raise ValueError("wrong Gateway version")
+            self.sessions[role] = token, context, session
+        token, context, session = self.sessions[role]
+        self.request_id += 1
+        time.sleep(2)  # Space successive device operations, including across roles.
+        status, headers, raw = blackbox.post(
+            url, {"jsonrpc": "2.0", "id": self.request_id, "method": "tools/call",
+                  "params": {"name": tool, "arguments": arguments}},
+            token=token, context=context, session=session, timeout=90)
+        reply = blackbox.decode_rpc(headers, raw, request_id=self.request_id)
+        if status != 200 or "error" in reply or reply["result"].get("isError") is not False:
+            raise ValueError("Gateway call failed")
+        return reply["result"]
+
+
+def live_scenario(argv):
+    parser = argparse.ArgumentParser(description="Serial Gateway acceptance with interactive Admin approval")
+    parser.add_argument("--config", required=True, help="private scenario input, see live-1.0.24/README.md")
+    parser.add_argument("--output", required=True, help="new directory outside the candidate tree")
+    args = parser.parse_args(argv)
+    here = Path(__file__).resolve().parent
+    protocol = {"status": "FAIL", "steps": [], "differences": []}
+    try:
+        directory = Path(args.output).resolve()
+        if directory.is_relative_to(here.parents[1]):
+            raise ValueError("output in candidate tree")
+        directory.mkdir(mode=0o700)
+        try:
+            config = json.loads(Path(args.config).read_text())
+            scenario = runpy.run_path(str(here / "live-1.0.24" / "scenario.py"))
+            identity = scenario["compare"](config, LiveGateway, protocol)
+            protocol["status"] = "PASS"
+        except (Exception, KeyboardInterrupt):
+            # Never serialize device text, arguments, exceptions or raw RPC messages.
+            failed = [s["version"] + "/" + s["step"] for s in protocol["steps"] if s["status"] == "FAIL"]
+            protocol["failed"] = failed or ["scenario"]
+            print("Failed steps", *protocol["failed"], file=sys.stderr)
+            if protocol.get("restoration") == "unverified":
+                print("Restoration unverified. Check the Admin journal before continuing.", file=sys.stderr)
+        data = (json.dumps(protocol, indent=2, sort_keys=True) + "\n").encode()
+        with os.fdopen(os.open(directory / "protocol.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+            stream.write(data)
+        if protocol["status"] == "PASS":
+            report = {**identity, "protocol_sha256": hashlib.sha256(data).hexdigest(),
+                      "checks": [{"check": "live-scenario", "status": "PASS"}]}
+            with (directory / "acceptance-live-scenario.json").open("x") as stream:
+                json.dump(report, stream, indent=2)
+                stream.write("\n")
+            print("live-scenario PASS")
+            return 0
+    except OSError:
+        print("Cannot create scenario output. Use a new directory outside the candidate.", file=sys.stderr)
+    except ValueError:
+        print("Invalid scenario output path.", file=sys.stderr)
+    print("live-scenario FAIL", file=sys.stderr)
+    return 1
+
+
 def main():
+    if sys.argv[1:2] == ["live-1.0.24"]:
+        return live_scenario(sys.argv[2:])
     parser = argparse.ArgumentParser(description="Real read-only device operation through the Helper role against a local SSH fixture")
     parser.add_argument("--compose-dir", required=True)
     parser.add_argument("--project", required=True)

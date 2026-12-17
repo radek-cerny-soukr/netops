@@ -1,6 +1,5 @@
 """Operational Junos redundancy and replication observations."""
 import re
-from .tables import scan
 
 _FIELDS = {
     'Graceful switchover': 'graceful_switchover',
@@ -37,6 +36,7 @@ def simulation_refused(query, rc, output):
 
 
 def switchover(text, record_lines):
+    from .tables import scan
     fields = {}
 
     def handle(_raw, value):
@@ -55,6 +55,7 @@ def switchover(text, record_lines):
 
 
 def mc_ae(text, record_lines):
+    from .tables import scan
     members = set()
     member = fields = None
     labels = {
@@ -93,6 +94,7 @@ def mc_ae(text, record_lines):
 
 
 def iccp(text, record_lines):
+    from .tables import scan
     # These internal clients report no peer or configured redundancy group.
     # Missing fields, other groups and additional output still go through the parser.
     if tuple(line.strip() for line in text.splitlines() if line.strip()) == _ICCP_WITHOUT_PEERS:

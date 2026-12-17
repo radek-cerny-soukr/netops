@@ -56,7 +56,7 @@ def test_anything_else_is_refused(value):
     with pytest.raises(HostKeyError) as caught:
         checked_pin(value)
     message = str(caught.value)
-    assert repr(value) in message
+    assert message.endswith("got " + type(value).__name__)
     assert PREFIX in message
     assert str(DIGEST_LENGTH) in message
 

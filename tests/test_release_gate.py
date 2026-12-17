@@ -41,6 +41,13 @@ def test_except_branch_coverage_baseline_follows_the_source() -> None:
     gate = _load_except_coverage()
     baseline = json.loads(gate.BASELINE.read_text(encoding="utf-8"))
     assert sorted(baseline["components"]) == sorted(gate.MODULES)
+    core = baseline["components"]["netops-core"]
+    assert core["min_percent"] >= 98
+    assert core["disclosure"]["min_percent"] >= 73
+    assert core["plugins"]["min_percent"] >= 31
+    assert core["plugins"]["covered"] >= 96
+    for module in ("netops_core/session.py", "netops_core/transport_session.py"):
+        assert core["modules"][module]["min_percent"] == 100
     for component, modules in gate.MODULES.items():
         recorded = baseline["components"][component]
         assert sorted(recorded["modules"]) == sorted(modules), component
@@ -52,6 +59,72 @@ def test_except_branch_coverage_baseline_follows_the_source() -> None:
                 "scripts/except_branch_coverage.py --write-baseline" % (component, module, found)
             )
 
+
+
+def test_except_branch_coverage_discovers_nested_plugins() -> None:
+    gate = _load_except_coverage()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        component = root / "components/netops-core"
+        package = component / "src/netops_core"
+        module = "plugins/example/disclosure/deep/parser.py"
+        parser = package / module
+        parser.parent.mkdir(parents=True)
+        parser.write_text("try:\n    int('bad')\nexcept ValueError:\n    handled = True\n", encoding="utf-8")
+        (package / "__init__.py").touch()
+        (component / "tests").mkdir()
+        (component / "pytest.ini").write_text("[pytest]\npythonpath = src\n", encoding="utf-8")
+        (component / "tests/test_parser.py").write_text(
+            "from netops_core.plugins.example.disclosure.deep.parser import handled\n"
+            "def test_parser(): assert handled\n", encoding="utf-8")
+        gate.ROOT = root
+        modules = gate.discovered_modules(package)
+        assert modules == ("netops_core/" + module,)
+        gate.MODULES = {"netops-core": modules}
+        results, status, failures = gate.measure("netops-core", [], None)
+        assert status == 0, failures
+        assert len(results[0].covered) == 1
+        baseline = {}
+        gate.record(baseline, "netops-core", results)
+        core = baseline["components"]["netops-core"]
+        assert core["branches"] == 0
+        assert core["plugins"] == {"branches": 1, "covered": 1, "min_percent": 100}
+        assert not gate.judge("netops-core", results, baseline, None)
+        assert gate.judge("netops-core", [], baseline, None)
+        core["modules"].clear()
+        assert any("no baseline" in error for error in gate.judge("netops-core", results, baseline, None))
+
+        # Only Helper enters the second plugin handler. Its call into shared Core
+        # must not raise the floor of a non-plugin module.
+        parser.write_text(parser.read_text(encoding="utf-8") +
+                          "def parse():\n    try: int('bad')\n    except ValueError: return 42\n",
+                          encoding="utf-8")
+        (package / "audit.py").write_text(parser.read_text(encoding="utf-8"), encoding="utf-8")
+        helper = root / "components/netops-helper"
+        (helper / "src/netops_helper").mkdir(parents=True)
+        (helper / "src/netops_helper/__init__.py").touch()
+        (helper / "tests").mkdir()
+        (helper / "pytest.ini").write_text("[pytest]\npythonpath = src ../netops-core/src\n", encoding="utf-8")
+        test = helper / "tests/test_helper.py"
+        test.write_text("import netops_helper\n"
+                        "from netops_core import audit\n"
+                        "from netops_core.plugins.example.disclosure.deep import parser\n"
+                        "def test_helper(): assert audit.parse() == parser.parse() == 42\n", encoding="utf-8")
+        gate.MODULES["netops-core"] += ("netops_core/audit.py",)
+        gate.MODULES["netops-helper"] = ("netops_helper/__init__.py",)
+        results, status, failures = gate.measure("netops-core", [], None)
+        assert status == 0, failures
+        assert [len(result.covered) for result in results] == [2, 0]
+        path = root / "baseline.json"
+        assert gate.main(["netops-helper", "netops-core", "--jobs", "2",
+                          "--write-baseline", "--baseline", str(path)]) == 0
+        recorded = json.loads(path.read_bytes())["components"]
+        assert set(recorded) == set(gate.MODULES)
+        assert recorded["netops-core"]["modules"][modules[0]]["covered"] == 2
+        path.unlink()
+        test.write_text("def test_failure(): assert False\n", encoding="utf-8")
+        assert gate.main(["netops-core", "--write-baseline", "--baseline", str(path)]) == 1
+        assert not path.exists()
 
 
 def _demo_gate(root):
@@ -310,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--jobs must be at least 1")
         os.environ["NETOPS_EXCEPT_COVERAGE_JOBS"] = str(args.jobs)
     test_except_branch_coverage_baseline_follows_the_source()
+    test_except_branch_coverage_discovers_nested_plugins()
     test_except_branch_coverage_rejects_empty_selection()
     test_except_branch_coverage_rejects_one_empty_worker()
     test_except_branch_coverage_rejects_missing_data()

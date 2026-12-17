@@ -16,7 +16,8 @@ from types import SimpleNamespace
 import pytest
 from netops_core.schema import Library
 
-from netops_admin import engine, exec_schema_fortios, execute, fortios_redact, privileges
+from netops_admin import engine, execute, fortios_redact, plugin_host, privileges
+from netops_admin.fortinet_execution import exec_schema_fortios
 from netops_admin import schema_plan, schema_policy, schema_runtime
 from netops_admin.access import DeviceAccess, SchemaAccess
 from netops_admin.errors import Rejected, StateUnreadable
@@ -97,7 +98,7 @@ def _device_access(answers, errors=None):
 
     @contextlib.contextmanager
     def session(credential, address=None):
-        yield SimpleNamespace(context=None)
+        yield SimpleNamespace(context=None, run=lambda command, **kw: read(None, command, kw["timeout_seconds"]))
 
     def read(shell, command, seconds, **options):
         return SimpleNamespace(rc=0, stdout=answers[command].encode(), stderr=(errors or {}).get(command, "").encode(),
@@ -142,7 +143,7 @@ def test_device_messages_mask_values_and_refuse_ambiguous_enc():
 
 def test_the_privilege_diagnosis_names_no_value_of_a_show_answer():
     # check 9: the diagnosis branch of privileges carried a value of show system admin into Rejected.reasons
-    command = privileges._admin_command("netops-rw")
+    command = plugin_host.exports("privileges")._admin_command("netops-rw")
     access = _device_access({command: "Command fail. Return code -61\nnot found: password CANARY-SECRET-218\n"})
     with pytest.raises(Rejected) as caught:
         privileges._read(access, command, False, privileges.FORTIOS_FIELD, entry=True)
@@ -282,12 +283,15 @@ def test_a_changed_secret_is_a_changed_rest_in_verify():
     # check 16: both verifiers changed only result and differences
     plan = engine.build_plan("fortios", _snapshot(), _request())
     changed = engine.verify(plan, _snapshot(canary_text().replace("CANARY-SECRET-09", "x")), "before")
+    assert len(changed["differences"]) == 1
+    assert "length" not in changed["differences"][0]
     assert changed["result"] == "mismatch" and changed["rest_matches"] is False and changed["secrets"] == "changed"
 
 
 def test_the_schema_account_fingerprint_binds_the_tags_of_the_administrator_table(monkeypatch):
     # check 17: the schema fingerprint bound only the public administrator table
-    monkeypatch.setattr(exec_schema_fortios, "_fingerprint_text", lambda access, text: "")
+    monkeypatch.setattr(plugin_host.native("admin.exec_schema_fortios"), "_fingerprint_text",
+                        lambda access, text, **options: "")
     monkeypatch.setattr(exec_schema_fortios.fortios, "admin_fingerprint", lambda table, text, **options: "fp")
 
     def access(password):

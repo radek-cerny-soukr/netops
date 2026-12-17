@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from netops_core.audit import Recorder
 import pytest
 
+from support.shells import patch_shell
 from conftest import (
     EXEC_CLIENT,
     FORTIOS_STATUS,
@@ -143,13 +144,13 @@ class _OpenSession:
 
 def _vdom_diagnostic(monkeypatch, shell) -> object:
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: shell)
+    patch_shell(monkeypatch, engine, lambda session: shell)
     target = _diagnostic_target()
     return replace(target, read_inventory={**target.read_inventory, "diagnostic_vdoms": ("VD1",)})
 
 
 def test_an_interface_of_another_vdom_is_refused_with_its_reason(wire, audit_log, monkeypatch) -> None:
-    from netops_helper import fortios_diagnostics as diagnostics
+    from netops_core.plugins.ft.read import fortios_diagnostics as diagnostics
     from test_fortios_diagnostics import multi
     shell = multi(interface="root")
     target = _vdom_diagnostic(monkeypatch, shell)
@@ -239,7 +240,7 @@ def test_an_ftps_pin_certificate_path_that_cannot_be_resolved_is_unavailable(tmp
 
 
 def test_the_ftp_watchdog_survives_a_control_socket_that_was_never_connected(monkeypatch) -> None:
-    monkeypatch.setattr(engine, "_FTP_TOTAL_TIMEOUT_SECONDS", 30)
+    monkeypatch.setattr(engine.transport_probe, "_FTP_TOTAL_TIMEOUT_SECONDS", 30)
     control = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     budget = engine._FTPBudget(SimpleNamespace(sock=control))
     try:
@@ -331,7 +332,7 @@ def test_a_named_passive_host_is_pinned_to_the_control_peer(passive_host, accept
     if accepted:
         assert client.makepasv() == (LOOPBACK, 50000)
     else:
-        with pytest.raises(EgressScopeError, match="FTP passive host differs from the enrolled control target"):
+        with pytest.raises(engine.api.PolicyScopeError, match="FTP passive host differs from the enrolled control target"):
             client.makepasv()
 
 

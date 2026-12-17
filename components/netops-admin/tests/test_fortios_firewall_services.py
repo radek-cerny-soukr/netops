@@ -7,6 +7,7 @@ from fake_fortios import DeviceRefused, quoted
 from netops_admin import engine, execute, fortios, profiles
 from netops_admin.config import _device
 from netops_admin.errors import Rejected
+from netops_admin.request import list_items
 from test_execute import make_runtime, request
 from test_firewall_policy import FakeFortiOS
 
@@ -339,7 +340,7 @@ def test_policy_selector_modes_match_lab_cli_and_restore_ipv4(tmp_path, label):
         if name in observed:
             field = profile.attributes[name]
             value = observed[name]
-            changes[name] = fortios.list_items(field, value, "fortios") if field.type == "name-list" else value
+            changes[name] = list_items(field, value, "fortios") if field.type == "name-list" else value
     changed = approved(rt, device, ask("firewall-services-selectors", POLICY, POLICY_ID, "update", changes))
     assert engine.observed_state(changed["plan"], fortios.shown_object(capture(label), POLICY, POLICY_ID)) == (
         changed["plan"]["predicted"]["after"]

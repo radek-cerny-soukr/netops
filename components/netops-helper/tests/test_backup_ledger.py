@@ -207,8 +207,10 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
 
     exos_events = {exos_maintenance.KIND, exos_restore.KIND}
     kinds = set(exos_events)
-    root = Path(audit_projection.__file__).parent
-    for path in root.rglob("*.py"):
+    # Admin also emits audit events inside its Fortinet plugin operations.
+    from netops_core import plugins
+    roots = (Path(audit_projection.__file__).parent, Path(plugins.__file__).parent / "ft")
+    for path in (path for root in roots for path in root.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         constants = {target.id: statement.value for statement in tree.body if isinstance(statement, ast.Assign)
                      for target in statement.targets if isinstance(target, ast.Name)}

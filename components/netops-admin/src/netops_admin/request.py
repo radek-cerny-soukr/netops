@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import json
 import re
-from dataclasses import dataclass
 
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
 from netops_admin.junos_access_profiles import DHCP as JUNOS_DHCP_SECURITY
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS
 from netops_auditor import l1_fortios
+from netops_core.profile_request import ProfileBatch, Request
 
 REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
 MAX_REQUEST_BYTES = 16384
@@ -42,37 +41,6 @@ FORTIOS_POLICY_LIST_FIELDS = frozenset((
 ))
 FORTIOS_PORT_VLAN_LISTS = frozenset(("allowed-vlans", "untagged-vlans"))
 FORTIOS_VLAN_NAME = re.compile(r"[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]{0,13}[A-Za-z0-9_.-])?")
-
-
-@dataclass(frozen=True)
-class Request:
-    device: str | None
-    table: str
-    op: str
-    key: str
-    changes: dict
-    reason: str
-    user_request: str
-    request_id: str
-    endpoint_impact: str | None = None
-
-    def fingerprint(self) -> str:
-        body = json.dumps(
-            {"device": self.device, "table": self.table, "op": self.op, "key": self.key,
-             "changes": self.changes, "reason": self.reason, "user_request": self.user_request,
-             **({"endpoint_impact": self.endpoint_impact} if self.endpoint_impact is not None else {})},
-            sort_keys=True, ensure_ascii=True, separators=(",", ":"),
-        )
-        return hashlib.sha256(body.encode("ascii")).hexdigest()
-
-
-@dataclass(frozen=True)
-class ProfileBatch(Request):
-    changes: tuple[Request, ...]
-
-    def fingerprint(self) -> str:
-        body = [step.fingerprint() for step in self.changes]
-        return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
 def inverse_profile_changes(op, before, after):
@@ -173,7 +141,7 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
     table = _text(data["table"], "table", 64)
     ops = REQUEST_OPS
     if data["op"] == "execute":
-        from netops_admin import fortiadc_ha_action, fortiadc_maintenance
+        from netops_admin.fortinet_execution import fortiadc_ha_action, fortiadc_maintenance
 
         if table not in fortiadc_ha_action.TABLES | fortiadc_maintenance.TABLES:
             ops = tuple(op for op in REQUEST_OPS if op != "execute")

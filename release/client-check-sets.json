@@ -13,7 +13,8 @@
     "1.0.20",
     "1.0.21",
     "1.0.22",
-    "1.0.23"
+    "1.0.23",
+    "1.0.24"
    ],
    "sha256": "f8f2040835e1517b8780666f6338b7ec509bf3a988c633e31b3b00f37a891424",
    "checks": [
@@ -115,6 +116,36 @@
     "session-server-poweroff",
     "session-final-rollback",
     "session-server-lock-released",
+    "session-overall"
+   ]
+  },
+  "netops-client-short/1": {
+   "versions": [
+    "1.0.24"
+   ],
+   "sha256": "5bf4ea72e15e44b0acbd2a5f8f94647ecddb66d613de08edce12a17ed823e80e",
+   "checks": [
+    "client-version",
+    "server-listen",
+    "tls-instance-ca",
+    "container-pre-client",
+    "image-inspect",
+    "client-positive-exit",
+    "client-bad-token-exit",
+    "audit-append-only",
+    "audit-request-response-correlation",
+    "call-01-helper-status-arguments",
+    "call-01-helper-status-result",
+    "call-01-helper-status-audit-pair",
+    "client-bad-token-rejected",
+    "audit-negatives-no-request",
+    "secret-scan-private",
+    "secret-scan",
+    "secret-scan-report",
+    "client-overall",
+    "session-receipts-secret-gate",
+    "session-image-revision",
+    "session-client-secret-gate",
     "session-overall"
    ]
   }

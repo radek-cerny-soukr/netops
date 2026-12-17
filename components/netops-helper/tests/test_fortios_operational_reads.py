@@ -668,3 +668,21 @@ def test_802_station_that_is_not_associated_is_an_empty_result(monkeypatch):
     assert sent == ["get system status", command]
     assert result["ok"] and result["complete"] and result["status"] == "empty"
     assert result["untrusted_device_output"] == ""
+
+
+def test_upgrade_matrix_without_build_keeps_paths_unverified(monkeypatch):
+    query = "firmware_upgrade_matrix"
+    body = (FIRMWARE / "matrix.out").read_text()
+    status = "Version: FortiGate-80F v8.0.3\nVirtual domain configuration: disable\n"
+    sent = []
+
+    def device(auth, profile, cli, **options):
+        sent.append(cli)
+        return 0, status if cli == "get system status" else body
+
+    monkeypatch.setattr(engine, "read_from_device", device)
+    monkeypatch.setattr(engine, "record", lambda *args, **fields: None)
+    result = engine.ssh_read(_target("fortinet", query), "fortinet", query, None, 0, 16000)
+    assert sent == ["get system status", "diagnose fdsm image-upgrade-matrix"]
+    assert result["status"] == "unparsed" and not result["coverage"]["complete"]
+    assert "firmware_upgrade_paths" not in result

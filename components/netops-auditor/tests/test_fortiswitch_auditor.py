@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import engine, l1_fortiswitch as l1, platforms
-from netops_auditor import fortiswitch_audit as audit
+from netops_auditor import engine, platforms
+from netops_core.plugins.ft.audit import l1_fortiswitch as l1
+from netops_core.plugins.ft.audit import fortiswitch_audit as audit
 from netops_auditor.management import FORTISWITCH_INTENT, PolicyError, validate_intent
 from netops_auditor.state import is_not_applicable
 from support.check_gates import SNAPSHOT_FACT_PATHS
@@ -78,7 +79,7 @@ def test_catalog_is_the_frozen_contract():
     assert {"stp", "lldp", "nac", "dhcp", "poe"} <= platforms.TAXONOMY
     checks = {name for name in engine.registered_checks() if name.startswith("fsw_")}
     assert checks == {rule.check for rule in catalog} and len(checks) == 27
-    document = json.loads((engine.CATALOG_DIR / "fortiswitch.json").read_text(encoding="utf-8"))
+    document = json.loads((engine.catalog_path("fortiswitch")).read_text(encoding="utf-8"))
     assert document["platform"] == "fortiswitch" and len(document["rules"]) == 27
     for rule in catalog:
         assert not (rule.rule_class == "usudek" and rule.severity == "high"), rule.id
@@ -177,10 +178,9 @@ def test_status_of_port6_is_the_only_unused_port_difference_on_the_108e():
 
 def test_platform_is_registered_with_its_parser_checks_and_collector():
     registration = platforms.PLATFORMS["fortiswitch"]
-    assert registration.parser is l1 and registration.checks_module == "checks_fortiswitch"
+    assert registration.parser is platforms.SwitchParser
     assert registration.channels == ("ssh",) and registration.aliases == ()
-    from netops_auditor import fortiswitch_collect
-    assert platforms.optional_collector("fortiswitch") is fortiswitch_collect
+    assert platforms.has_collector("fortiswitch")
     assert "fortiswitch" in engine.available_platforms(require_all=True)
 
 

@@ -19,6 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_admin import plugin_host
+
 from netops_admin import backup, cli, config as config_module, execute, fortios_maintenance, fortios_restore as restore
 from netops_admin import gate as admin_gate, state
 from netops_admin.config import Config, DEFAULT_LIMITS, Device
@@ -313,7 +315,7 @@ def bench(tmp_path, monkeypatch, capsys):
     events = []
     monkeypatch.setattr(config_module, "load_config", lambda _path: runtime.config)
     monkeypatch.setattr(cli, "build_runtime", lambda _config, **_options: runtime)
-    monkeypatch.setattr(backup, "HTTPSConnection", wire(device, events))
+    monkeypatch.setattr(plugin_host.native("admin.backup"), "HTTPSConnection", wire(device, events))
     monkeypatch.setenv("NETOPS_BACKUP_KEY", KEY)
     monkeypatch.setenv("NETOPS_BACKUP_TOKEN", TOKEN)
     monkeypatch.delenv("NETOPS_BACKUP_PASSWORD", raising=False)
@@ -779,13 +781,13 @@ def test_a_proven_restart_survives_a_later_verify_in_an_unfavourable_phase_of_th
     bench.device.reboot()
     bench.advance(25)
     export = backup.export_global
-    failures = [backup._reject("backup_transport_failed", "fixture: the control export failed once")]
+    failures = [plugin_host.native("admin.backup")._reject("backup_transport_failed", "fixture: the control export failed once")]
 
     def flaky(*args):
         if failures:
             raise failures.pop()
         return export(*args)
-    monkeypatch.setattr(backup, "export_global", flaky)
+    monkeypatch.setattr(plugin_host.native("admin.backup"), "export_global", flaky)
     rc, first = bench.verify(sent)
     assert rc == cli.EXIT_NOT_CONFIRMED and first["result"] == "restarting"
     assert first["reason_codes"] == ["backup_transport_failed"]
@@ -814,13 +816,13 @@ def test_a_kept_restart_proof_does_not_count_when_the_uptime_shows_an_older_star
     bench.device.reboot()
     bench.advance(25)
     export = backup.export_global
-    failures = [backup._reject("backup_transport_failed", "fixture: the control export failed once")]
+    failures = [plugin_host.native("admin.backup")._reject("backup_transport_failed", "fixture: the control export failed once")]
 
     def flaky(*args):
         if failures:
             raise failures.pop()
         return export(*args)
-    monkeypatch.setattr(backup, "export_global", flaky)
+    monkeypatch.setattr(plugin_host.native("admin.backup"), "export_global", flaky)
     rc, first = bench.verify(sent)
     assert first["reason_codes"] == ["backup_transport_failed"]
     booted = bench.device.boot_at

@@ -12,6 +12,7 @@ import pytest
 
 from conftest import FORTIADC_STATUS, _fortinet_wire, _target
 from netops_helper import engine, wifi_rest
+from support.wifi_plugin import patch_get
 from test_network_overview import setup  # noqa: F401 (pytest fixture)
 from test_network_overview_fortinet import controller, read
 
@@ -51,7 +52,7 @@ def test_refused_fortios_identity_names_the_refused_command(wire):
 def test_refused_identity_stops_overview_cli_and_https(setup, wire, monkeypatch):
     _fortinet_wire(wire, {"get system status": REFUSAL}, prompt="FortiGate-60F $ ")
     gets = []
-    monkeypatch.setattr(wifi_rest, "get", lambda *args, **kwargs: gets.append(args))
+    patch_get(monkeypatch, lambda *args, **kwargs: gets.append(args))
     setup.configure(controller(), extra_credentials={
         "controller-monitor": {"kind": "api-token", "value": "synthetic-monitor-material"},
     })

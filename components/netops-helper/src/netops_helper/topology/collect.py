@@ -8,7 +8,7 @@ import time
 
 from netops_core.firmware_warnings import firmware_context
 
-from .. import edp, engine, fortios_vdom, progress, sources
+from .. import edp, engine, fortios_vdom, plugin_host, progress, sources
 from ..auth import PolicyScopeError, TargetAuth
 from ..history import kinds, store
 from ..overview import adapter, model
@@ -16,10 +16,7 @@ from ..overview.runner import _alias_lane, _transport_result
 from .plan import redundancy_specs, snapshot_kind, unavailable
 
 COMPLETE = {"ok", "empty"}
-FORTI_REASONS = {
-    "vdom_unverified", "vdom_scope_required", "vdom_membership_unverified", "vdom_context_unverified",
-    "vdom_not_found", fortios_vdom.VDOM_ADMIN_GLOBAL,
-}
+FORTINET = "fortinet"
 TOPOLOGY_OPTIONAL = {
     "lldp": {"neighbor", "neighbor_port", "management_ip", "capabilities"},
     "interface": {"vlan_id", "trunk"},
@@ -63,73 +60,21 @@ class Node:
 
 
 def expected_disk_scope(auth, item, spec):
-    """Bind stored output to the current enrollment and the semantics of that exact query."""
-    names = auth.read_inventory.get("diagnostic_vdoms", ())
-    if not names:
-        return {"vdom_mode": "disable", "vdom": "root", "data_scope": "device"}
-    if len(names) != 1:
-        return None
-    query = item["query"]
-    if query == fortios_vdom.MEMBERSHIP_QUERY:
-        if spec["arguments"].get("table") in {"vlan", "port_vlan"}:
-            return {"vdom_mode": "multiple", "vdom": names[0], "data_scope": "vdom"}
-        return {"vdom_mode": "multiple", "vdom": names[0], "data_scope": "all_vdoms",
-                "projection": "interface_membership"}
-    scope = fortios_vdom.DATA_SCOPES.get(query, "vdom")
-    if query in fortios_vdom.MEMBERSHIP_READS:
-        # The normalized reader projects these tables using the separately admitted membership proof.
-        scope = "vdom"
-    if scope == "vdom":
-        return {"vdom_mode": "multiple", "vdom": names[0], "data_scope": scope}
-    return None
+    """Bind stored output to the current enrollment and the semantics of that exact query (the plugin's rule)."""
+    return plugin_host.plugin_call("history.expected_disk_scope", FORTINET, dict(auth=auth, item=item, spec=spec))
 
 
 def _scope(auth, source_scope):
-    """All applicable FortiOS selectors carry consistent, proven output scope."""
-    if auth.ssh_platform != "fortinet":
+    """All applicable FortiOS selectors carry consistent, proven output scope; the plugin's refusal is a
+    `PolicyScopeError` of the role."""
+    if auth.ssh_platform != FORTINET:
         return ()
-    applicable = [item for item in source_scope if sources.needs_fortios_scope(item)]
-    if not applicable:
-        return ()
-    found = set()
-    for item in applicable:
-        proof = item.get("data_scope", {})
-        mode, vdom, output = (proof.get(key) for key in ("vdom_mode", "vdom", "data_scope"))
-        if (mode, vdom, output) == ("disable", "root", "device"):
-            found.add((mode, vdom))
-            continue
-        projected = (item["query"] == fortios_vdom.MEMBERSHIP_QUERY and output == "all_vdoms"
-                     and proof.get("projection") == "interface_membership")
-        if (mode != "multiple" or vdom not in auth.read_inventory.get("diagnostic_vdoms", ())
-                or output != "vdom" and not projected):
-            raise PolicyScopeError("unverified topology output scope")
-        if output == "vdom" and fortios_vdom.DATA_SCOPES.get(item["query"]) == "device":
-            raise PolicyScopeError("device-wide output is not a VDOM projection")
-        if item["query"] in fortios_vdom.MEMBERSHIP_READS and not any(
-            candidate["query"] == fortios_vdom.MEMBERSHIP_QUERY
-            and candidate.get("data_scope") == {"vdom_mode": mode, "vdom": vdom, "data_scope": "all_vdoms",
-                                               "projection": "interface_membership"}
-            for candidate in applicable
-        ):
-            raise PolicyScopeError("interface ownership is not proven")
-        found.add((mode, vdom))
-    if len(found) != 1:
-        raise PolicyScopeError("inconsistent topology output scope")
-    return next(iter(found))
+    return plugin_host.plugin_call("history.output_scope", FORTINET, dict(auth=auth, source_scope=source_scope))
 
 
 def _result_reason(result):
-    for key in ("error_code", "reason", "status"):
-        reason = result.get(key)
-        if reason in FORTI_REASONS:
-            return "policy_scope"
-        if reason in model.REASONS:
-            return reason
-        if reason == "unsupported":
-            return "source_limit"
-    if result.get("coverage", {}).get("missing_fields"):
-        return "source_limit"
-    return "unparsed"
+    """The vocabulary of the FortiOS refusals applies to a result of any family, as in 1.0.23."""
+    return plugin_host.plugin_call("history.result_reason", FORTINET, dict(result=result, reasons=model.REASONS))
 
 
 def _complete_table(kind, result):

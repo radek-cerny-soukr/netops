@@ -4,6 +4,10 @@ from __future__ import annotations
 import re
 
 from netops_core.cisco_identity import is_ios_xe
+from netops_core.read.normalization import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
+    IDENTITY_FIELDS, IdentityError, RESULT_STATES, _one, _optional, counter_delta, source_record,
+    response_envelope as _response_envelope,
+)
 
 # One profile per OS; the device type (switch/router/firewall) is an inventory
 # attribute that only enables template groups, never an identity check.
@@ -11,32 +15,6 @@ IDENTITY_PROFILES = frozenset({
     "extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
     "juniper_junos", "juniper_junos_els", "linux", "fabric_engine",
 })
-IDENTITY_FIELDS = ("hostname", "model", "serial_number", "os_version", "uptime")
-
-
-class IdentityError(ValueError):
-    """Stable, non-output-bearing refusal reason."""
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
-
-def _one(text: str, pattern: str) -> str | None:
-    values = set(re.findall(pattern, text, re.MULTILINE | re.IGNORECASE))
-    if len(values) > 1:
-        raise IdentityError("identity_ambiguous")
-    return next(iter(values)).strip() if values else None
-
-
-def _optional(text: str, pattern: str, field: str, warnings: list[str] | None) -> str | None:
-    """Descriptive field: an unreadable or conflicting value is a warning, never a refusal."""
-    try:
-        return _one(text, pattern)
-    except IdentityError:
-        if warnings is not None:
-            warnings.append("identity_" + field + "_ambiguous")
-        return None
 
 
 def _junos_first_member(output: str) -> str:
@@ -198,24 +176,6 @@ def normalize_port(value: str) -> dict:
     return {'name': canonical, 'physical': parent, 'unit': int(unit) if separator else None, 'aggregate': aggregate, 'kind': kind}
 
 
-def counter_delta(before: object, after: object) -> tuple[int | None, str]:
-    """Increase of one cumulative counter between two reads of the same port.
-
-    `ok` carries the increase (zero included). `absent` means either read lacks the
-    counter. A lower second value is `reset_or_wrap`: a clear, a reload and a 32/64-bit
-    wrap look the same in two samples, so no increase is invented for it.
-    """
-    if type(before) is not int or type(after) is not int or before < 0 or after < 0:
-        return None, 'absent'
-    if after < before:
-        return None, 'reset_or_wrap'
-    return after - before, 'ok'
-
-
-RESULT_STATES = frozenset({
-    'ok', 'empty', 'not_applicable', 'unsupported', 'permission_denied',
-    'incomplete', 'unparsed', 'truncated', 'timeout', 'transport_error',
-})
 # Explicit authorization/permission refusals of every CLI.
 _PERMISSION = re.compile(
     r'(?mi)^[^\S\n]*(?:%\s*(?:Authorization failed|Authorization denied|Permission denied|Access denied)'
@@ -335,29 +295,11 @@ def output_status(output: str, *, rc: int | None = 0, truncated: bool = False, p
 
 def response_envelope(profile: str, status: str, sources: list[dict], *, identity: dict | None = None,
                       warnings: list[str] | None = None, identity_coverage: bool = True) -> dict:
-    """Identity coverage belongs to the `version` envelope only; other queries carry none."""
+    """Identity coverage belongs to the `version` envelope only; other queries carry none. The envelope is the Core's;
+    the role supplies the time of the capture."""
     from datetime import datetime, timezone
-    if status not in RESULT_STATES:
-        raise ValueError('unknown result status')
-    parsed = [field for field in IDENTITY_FIELDS if identity and identity[field] is not None]
-    if identity_coverage:
-        coverage = {'complete': status == 'ok' and len(parsed) == len(IDENTITY_FIELDS),
-                    'parsed_fields': parsed,
-                    'missing_fields': [field for field in IDENTITY_FIELDS if field not in parsed]}
-    else:
-        coverage = {'complete': False, 'parsed_fields': [], 'missing_fields': []}
-    return {
-        'schema_version': 1, 'profile': profile,
-        'captured_at': datetime.now(timezone.utc).isoformat(), 'status': status,
-        'identity': identity, 'sources': sources,
-        'coverage': coverage,
-        'warnings': list(warnings or []),
-    }
-
-
-def source_record(query: str, output: str, status: str) -> dict:
-    import hashlib
-    return {'query': query, 'content_sha256': hashlib.sha256(output.encode('utf-8')).hexdigest(), 'status': status}
+    return _response_envelope(profile, status, sources, identity=identity, warnings=warnings,
+                              identity_coverage=identity_coverage, captured_at=datetime.now(timezone.utc).isoformat())
 
 
 _EXPLICIT_RO_REFUSAL = r"(?:Authorization failed|Authorization denied|Permission denied|Access denied)"

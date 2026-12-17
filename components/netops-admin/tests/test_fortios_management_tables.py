@@ -17,7 +17,9 @@ from fake_fortios_tables import Table
 from test_af34_secrets import Crash, everything, keyed_enrollment, steps
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import access, engine, exec_fortios, execute, fortios, fortios_tab_admin as management, mcp_server, prediction
+from netops_admin import (access, engine, execute, fortios, fortios_tab_admin as management, mcp_server, plugin_host,
+                          prediction)
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
@@ -161,7 +163,7 @@ def test_api_verification_needs_one_matching_event_and_a_changed_checksum(monkey
     access = Channel(log(prior))
     plan = {"key": KEY, "op": "create", "api_checksum": "before"}
     before = management.api_events(access)
-    monkeypatch.setattr(management, "api_checksum", lambda channel: channel.checksum)
+    monkeypatch.setattr(plugin_host.native("admin.fortios_tab_admin"), "api_checksum", lambda channel: channel.checksum)
     access.log = log(prior, matching)
     with pytest.raises(Rejected, match="checksum"):
         management.verify_api_change(access, plan, before)
@@ -177,7 +179,7 @@ def test_api_verification_needs_one_matching_event_and_a_changed_checksum(monkey
 
 def test_api_undo_checks_exact_config_return(monkeypatch):
     access = Channel(log((KEY, "Delete", "operator")), checksum="changed")
-    monkeypatch.setattr(management, "api_checksum", lambda channel: channel.checksum)
+    monkeypatch.setattr(plugin_host.native("admin.fortios_tab_admin"), "api_checksum", lambda channel: channel.checksum)
     plan = {"key": KEY, "op": "delete", "api_checksum": "current", "api_return_checksum": "original"}
     with pytest.raises(Rejected, match="checksum"):
         management.verify_api_change(access, plan, {})
@@ -191,7 +193,7 @@ def test_scheduled_event_without_user_is_a_cursor_without_confirming_a_write(mon
     before = management.api_events(access)
     assert list(before.values()) == [(KEY, "Delete", None)]
     plan = {"key": KEY, "op": "delete", "api_checksum": "current"}
-    monkeypatch.setattr(management, "api_checksum", lambda channel: channel.checksum)
+    monkeypatch.setattr(plugin_host.native("admin.fortios_tab_admin"), "api_checksum", lambda channel: channel.checksum)
     with pytest.raises(Rejected, match="event"):
         management.verify_api_change(access, plan, {})
 

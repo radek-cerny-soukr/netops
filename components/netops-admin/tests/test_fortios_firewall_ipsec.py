@@ -8,7 +8,8 @@ import json
 import pytest
 
 from fake_fortios import FakeFortiOS
-from netops_admin import access, admin_accounts, engine, enrollment, exec_fortios, execute
+from netops_admin import access, admin_accounts, engine, enrollment, execute
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.fortinet_cli import Reply
 from netops_core.firmware_warnings import firmware_result

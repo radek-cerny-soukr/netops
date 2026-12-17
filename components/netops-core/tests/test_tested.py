@@ -78,3 +78,11 @@ def test_device_firmware_uses_the_platform_registry(platform, version, model, ex
 
 def test_platforms_without_firmware_evidence_do_not_warn():
     assert tested.device_firmware("linux", "6.12.111") is None
+
+
+def test_historical_firmware_is_independent_of_release_qualification():
+    for version, status in (("8.0.3 build0253", "tested"), ("8.0.3 build253", "untested"), (None, "unknown")):
+        result = tested.device_firmware("fortios", version, "FortiGate-80F")
+        assert result["status"] == status
+        assert result["tested_versions"] == [
+            "7.6.8 build3744", "7.6.9 build3752", "8.0.2 build0251", "8.0.3 build0253"]

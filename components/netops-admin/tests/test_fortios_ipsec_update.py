@@ -222,12 +222,14 @@ def test_a_selector_changed_after_the_safeguard_is_not_written_over(ipsec_lab, w
 def test_an_unreadable_clock_after_the_removal_leaves_a_refused_selector_update_unknown(ipsec_lab, monkeypatch):
     # nothing is written when the selector changed; the clock is read only after the verified removal of the
     # unused safeguard, and when it cannot be read the timed inverse may have fired before the removal
-    from netops_admin import exec_fortios
+    from netops_admin import plugin_host
+    exec_fortios = plugin_host.native("admin.exec_fortios")
+    batch = plugin_host.native("admin.batch")
     device = FakeFortiOSIPsec().seed()
     device.foreign_change = {"proposal": "aes128-sha256"}
     runtime = ipsec_lab(device)
     stopping = []
-    stop, clock = execute._stop_ipsec_before_write, exec_fortios.clock
+    stop, clock = batch.stop_ipsec_before_write, exec_fortios.clock
 
     def stop_before_write(*args, **kwargs):
         stopping.append(True)
@@ -238,7 +240,7 @@ def test_an_unreadable_clock_after_the_removal_leaves_a_refused_selector_update_
             raise OSError("synthetic unreadable clock")
         return clock(connection)
 
-    monkeypatch.setattr(execute, "_stop_ipsec_before_write", stop_before_write)
+    monkeypatch.setattr(batch, "stop_ipsec_before_write", stop_before_write)
     monkeypatch.setattr(exec_fortios, "clock", unreadable_after_the_stop)
     _preview, record = approve(runtime, selector({"dhgrp": "21"}))
     assert stopping and record["result"] == "unknown", steps(record)
@@ -433,8 +435,9 @@ def test_phase1_update_with_endpoint_impact_is_refused_with_a_specific_code(ipse
 
 
 def test_the_undo_of_a_phase1_comments_update_is_refused_too(ipsec_lab, monkeypatch):
-    from netops_admin import fortios_tab_vpn
+    from netops_admin import plugin_host
 
+    fortios_tab_vpn = plugin_host.native("admin.fortios_tab_vpn")
     runtime = ipsec_lab(gateway_device(False))
     # a record of a comments update written before the attributes were narrowed (the undo is built from the record)
     with monkeypatch.context() as earlier:

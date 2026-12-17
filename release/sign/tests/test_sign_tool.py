@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -26,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 with patch.object(sys, "path", [str(Path(HERE).resolve().parents[1] / "tests"), *sys.path]):
     from acceptance_fixture import (ARCHIVE, COUNT_CASES, FIXTURE, FROM_VERSION, RUN, TARGETS,
-                                    install_cases, transfer)
+                                    NEXT_VERSION, SCOPED_VERSION, install_cases, scope_cases, transfer, transfer_tree)
 
 TOOL = os.path.join(HERE, "..", "netops-release-sign.ps1")
 PWSH = os.environ.get("NETOPS_PWSH_IMAGE",
@@ -235,6 +236,7 @@ class SignTool(unittest.TestCase):
         self.patches = {}
         self.source = None
         self.signing_date = None
+        self.tree_version = V
 
     def candidate_reports(self):
         return {row: transfer(COMMIT, self.index_digest) if row == TRANSFER_ROW else default_report(row)
@@ -336,6 +338,7 @@ class SignTool(unittest.TestCase):
             toolcopy.write_text(source)
         os.chmod(toolcopy, 0o644)
         sourcedir = tools / "source"
+        transfer_tree(sourcedir, self.tree_version)
         for name, content in (release_docs() if self.source is None else self.source).items():
             path = os.path.join(sourcedir, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -374,7 +377,7 @@ class SignTool(unittest.TestCase):
         if fixture is not None:
             shutil.copytree(fixture, snapdir, dirs_exist_ok=True)
         script = ("$ErrorActionPreference = 'Stop'\n"
-                  "$ast = [System.Management.Automation.Language.Parser]::ParseFile('/tool.ps1', [ref]$null, [ref]$null)\n"
+                  "$ast = [System.Management.Automation.Language.Parser]::ParseFile('/tool/tool.ps1', [ref]$null, [ref]$null)\n"
                   "foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }\n"
                   + body)
         # Same owned, exact-byte tool copy as run_tool(): never relabel the real TOOL file.
@@ -382,9 +385,12 @@ class SignTool(unittest.TestCase):
         toolcopy = os.path.join(tooldir, "tool.ps1")
         shutil.copyfile(TOOL, toolcopy)
         os.chmod(toolcopy, 0o644)
+        os.chmod(tooldir, 0o755)
+        if fixture is not None:
+            transfer_tree(Path(tooldir, "source"), V)
         try:
             proc = subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", user or "%d:%d" % (os.getuid(), os.getgid()), "-e", "HOME=/tmp",
-                                   "-v", snapdir + ":/snap:Z", "-v", toolcopy + ":/tool.ps1:ro,Z",
+                                   "-v", snapdir + ":/snap:Z", "-v", tooldir + ":/tool:ro,Z",
                                    PWSH, "pwsh", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=240)
         finally:
             shutil.rmtree(tooldir)
@@ -497,6 +503,24 @@ class SignTool(unittest.TestCase):
         rc, out = self.run_tool()
         self.assertEqual(rc, 0, out)
         self.assertIn("OVERALL: PASS", out)
+
+    def test_collected_scopes(self):
+        global V
+        saved = V
+        try:
+            for case, fields, reports, expected in scope_cases(COMMIT, self.index_digest, self.digests):
+                with self.subTest(case=case):
+                    self.tree_version = V = NEXT_VERSION if case == NEXT_VERSION else SCOPED_VERSION
+                    self.reports = {row: default_report(row) for row in ROWS
+                                    if row.startswith(("actions-", "engine-")) or row == "code-review"}
+                    self.reports.update(reports)
+                    self.patches["acceptance"] = lambda data, _: data.update(fields)
+                    rc, out = self.run_tool()
+                    self.assertEqual(rc, expected, out)
+                    self.assertIn("OVERALL: " + ("FAIL" if expected else "PASS"), out)
+                    self.assertNotIn("check stopped", out)
+        finally:
+            V = saved
 
     def test_candidate_acceptance_rows(self):
         rc, out = self.run_tool()
@@ -709,6 +733,8 @@ foreach ($statement in $ast.EndBlock.Statements) {
     if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) { break }
     . ([scriptblock]::Create($statement.Extent.Text))
 }
+$SourceDir = '/tool/source'
+$Repository = 'radek-cerny-soukr/netops'
 $manifest = Read-Json '/snap/netops-1.0.22-manifest.json'
 $listed = Read-Sums '/snap' '/snap/netops-1.0.22-SHA256SUMS'
 Test-Acceptance '/snap' $manifest $listed
@@ -1186,8 +1212,9 @@ if (@($script:Rows | Where-Object { $_.Status -cne "PASS" }).Count) { exit 1 }
 
     def unavailable_fix(self, age_days=0):
         self.signing_date = datetime(2026, 11, 13, tzinfo=timezone.utc).date()
-        self.findings = {a: [dict(FINDING, severity="High" if a == "amd64" else "Critical", state="fixed", fix_versions=["2.0"])] for a in ARCHES}
-        self.assessments = [dict(FINDING, exploitable=False, reasoning="unreachable", evidence="not imported",
+        # scan_gate honors the dated form only for High and never for type apk (the architecture form covers apk).
+        self.findings = {a: [dict(FINDING, type="deb", severity="High", state="fixed", fix_versions=["2.0"])] for a in ARCHES}
+        self.assessments = [dict(FINDING, type="deb", exploitable=False, reasoning="unreachable", evidence="not imported",
                                  fixed_version_not_released=True, fix_unavailable_versions=["2.0"],
                                  fix_unavailable_checked=(self.signing_date - timedelta(days=age_days)).isoformat(),
                                  fix_unavailable_evidence="https://example.net/releases/2.0")]
@@ -1285,6 +1312,335 @@ if (@($script:Rows | Where-Object { $_.Status -cne "PASS" }).Count) { exit 1 }
     def test_fixed_unavailable_future_check_fails(self):
         self.unavailable_fix(age_days=-1)
         self.assert_refused("fixable High/Critical")
+
+    def test_dated_exception_covers_only_high_findings_of_other_types(self):
+        # scan_gate: Critical always blocks, and an apk finding needs the architecture form.
+        for field, value in (("severity", "Critical"), ("type", "apk")):
+            with self.subTest(field=field):
+                self.unavailable_fix()
+                for findings in self.findings.values():
+                    findings[0][field] = value
+                self.assessments[0]["type"] = findings[0]["type"]
+                self.assert_refused("fixable High/Critical")
+
+    # --- Architecture exception (fix_unavailable_for), parity with scan_gate.py and assessment_check.py ---
+
+    def arch_fixture(self, severity="High", fix="1.0-r1", records=None, index=("1.0-r0",), gate_patch=None, scan_patch=None):
+        """arm64 finding libx 1.0-r0 with a fix 1.0-r1 that the aarch64 index does not carry, as in the RC of 1.0.24.
+
+        The scan, the repository record and the APKINDEX are the input of the real scan_gate.py. Its gate result goes into
+        the candidate unchanged except for the transport: the test has no network, so scan_gate reads a local index
+        and the gate names the HTTPS source that a release run would have recorded."""
+        stamp = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0)
+        self.db_built = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.db_descriptor = {"status": {"built": self.db_built}}
+        self.gate_status = "pass"
+        arch_finding = dict(id="CVE-2", package="libx", version="1.0-r0", type="apk")
+        self.findings = {"amd64": [], "arm64": [dict(arch_finding, severity=severity, state="fixed", fix_versions=[fix])]}
+        record = dict(arch_finding, exploitable=False, reasoning="not reachable", evidence="not imported",
+                      fix_unavailable_for=["linux/arm64"])
+        self.assessments = [record] if records is None else records
+        self.apk_index_versions = index
+        self.python_exit = {}
+        self.forge_pass = False
+        self.claim_exceptions = False
+        tree = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="pygate-", dir=self.data)))
+        self.python_tree = tree
+        (tree / "release").mkdir()
+        release = Path(HERE).resolve().parents[1]
+        for name in ("scan_gate.py", "assessment_check.py", "apk_index.py"):
+            shutil.copy(release / name, tree / "release")
+        shutil.copy(release.parent / "Dockerfile", tree)
+        packages = "".join("P:libx\nV:%s\nA:aarch64\n\n" % version for version in index).encode()
+        with tarfile.open(tree / "APKINDEX.tar.gz", "w:gz") as archive:
+            member = tarfile.TarInfo("APKINDEX")
+            member.size = len(packages)
+            archive.addfile(member, io.BytesIO(packages))
+
+        def scan_hook(scan, arch):
+            scan["distro"] = {"name": "alpine", "version": "3.24.4"}
+            if scan_patch:
+                scan_patch(scan, arch)
+            self.python_scans[arch] = scan
+
+        def gate_hook(gate, arch):
+            # The gate of the candidate is the real result of scan_gate.py over this scan and these records.
+            (tree / "release" / "vulnerability-assessments.json").write_text(json.dumps(self.assessments), encoding="utf-8")
+            (tree / "report.json").write_text(json.dumps(self.python_scans[arch]), encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-B", "release/scan_gate.py", "report.json", "--name", "linux/" + arch,
+                                   "--apk-index", "APKINDEX.tar.gz", "--output", "gate.json"],
+                                  cwd=tree, capture_output=True, text=True, timeout=60)
+            self.python_exit[arch] = proc.returncode
+            result = json.loads((tree / "gate.json").read_text(encoding="utf-8"))
+            if result.get("apk_index", {}).get("source") == "local":
+                result["apk_index"]["source"] = "https"
+            if self.forge_pass:
+                result["status"] = "pass"
+            if self.forge_pass and self.claim_exceptions:
+                # The gate lists every blocking finding of the scan as an assessed High exception with HTTPS evidence.
+                result["fix_unavailable_assessed"] = [
+                    {"id": m["vulnerability"]["id"], "severity": "High", "package": m["artifact"]["name"],
+                     "version": m["artifact"]["version"], "type": m["artifact"]["type"], "fix_state": "fixed",
+                     "fix_versions": m["vulnerability"]["fix"]["versions"]}
+                    for m in self.python_scans[arch]["matches"] if m["vulnerability"]["fix"]["state"] == "fixed"
+                    and m["vulnerability"]["severity"] in ("High", "Critical")]
+                result["apk_index"] = {"repository": "v3.24/main/%s" % ("aarch64" if arch == "arm64" else "x86_64"),
+                                       "sha256": "a" * 64, "source": "https"}
+                result["image"] = {"architecture": arch, "platform": "linux/" + arch, "digest": self.digests[arch]}
+            if gate_patch:
+                gate_patch(result, arch)
+            gate.clear()
+            gate.update(result)
+
+        self.python_scans = {}
+        self.patches["scan"] = scan_hook
+        self.patches["gate"] = gate_hook
+        sources = release_docs()
+        sources["Dockerfile"] = (release.parent / "Dockerfile").read_text(encoding="utf-8")
+        sources["release/vulnerability-assessments.json"] = json.dumps(self.assessments, indent=1)
+        self.source = sources
+
+    def python_verdict(self):
+        """Exit status of the CI steps scan_gate.py and assessment_check.py on the gate of each architecture (0 for both)."""
+        verdicts = {}
+        asset = Path(self.dir, assessment_name())
+        for arch in ARCHES:
+            verdicts[arch] = self.python_exit[arch]
+            if verdicts[arch] == 0:
+                proc = subprocess.run([sys.executable, "-B", "release/assessment_check.py",
+                                       str(Path(self.dir, "netops-%s-linux-%s-gate.json" % (V, arch))),
+                                       "--assessments", str(asset)],
+                                      cwd=self.python_tree, capture_output=True, text=True, timeout=60)
+                verdicts[arch] = proc.returncode
+        return verdicts
+
+    def assert_arch_parity(self, expected_pass, detail=None, claim=False, **overrides):
+        """PowerShell and both Python gates decide the same over one fixture.
+
+        A second run claims "pass" in the gate result whatever the scan says (claim: and lists the blocking findings as
+        assessed High exceptions with HTTPS evidence): the signing tool must then find the finding in the raw scan and
+        the records itself, and must come to the same verdict. claim is for the cases that the signing tool can decide
+        without the APKINDEX, which only the gate result carries."""
+        self.arch_fixture(**overrides)
+        rc, out = self.run_tool()
+        verdicts = self.python_verdict()
+        python_pass = all(code == 0 for code in verdicts.values())
+        self.assertEqual((rc == 0, python_pass), (expected_pass, expected_pass), "%s\n%s" % (verdicts, out))
+        self.assertEqual(self.cosign_log, [])
+        self.forge_pass = True
+        self.claim_exceptions = claim
+        rc, forged = self.run_tool()
+        self.assertEqual(rc == 0, expected_pass, forged)
+        if detail:
+            self.assertIn(detail, " ".join((forged if not expected_pass else out).split()))
+        return out
+
+    def test_arch_exception_for_arm64_high_passes_like_python(self):
+        out = self.assert_arch_parity(True)
+        self.assertRegex(out, r"(?m)^vulnerabilities arm64\s+PASS")
+        self.assertIn("OVERALL: PASS", out)
+        self.assertIn("architecture exceptions: 1", " ".join(out.split()))
+        self.assertIn("CVE-2 libx@1.0-r0 linux/arm64", " ".join(out.split()))
+
+    def test_arch_exception_for_critical_blocks_like_python(self):
+        self.assert_arch_parity(False, "fixable High/Critical: CVE-2|libx|1.0-r0|apk", claim=True, severity="Critical")
+
+    def test_arch_exception_blocks_when_the_index_carries_the_fix_like_python(self):
+        self.assert_arch_parity(False, "fixable High/Critical", index=("1.0-r0", "1.0-r1"))
+
+    def test_arch_exception_claimed_in_the_gate_passes_like_python(self):
+        # Positive control of the claim runs below: the gate lists the exception with the expected APKINDEX repository.
+        out = self.assert_arch_parity(True, claim=True)
+        self.assertIn("is not in APKINDEX v3.24/main/aarch64", " ".join(out.split()))
+
+    def test_arch_exception_blocks_when_the_installed_version_is_not_older_like_python(self):
+        # apk_index.missing_fix: installed < lowest fix. Equal or newer versions never qualify, whatever the gate claims.
+        for fix in ("1.0-r0", "0.9-r5"):
+            with self.subTest(fix=fix):
+                self.assert_arch_parity(False, "is not older than the lowest fix", claim=True, fix=fix)
+
+    def test_arch_exception_compares_apk_versions_numerically_like_python(self):
+        # 1.10 is newer than 1.9 (a string comparison would say older); the lowest of several fixes decides.
+        for installed, fix, expected in (("1.9-r0", "1.10-r0", True), ("1.10-r0", "1.9-r0", False), ("1.0-r9", "1.0-r10", True)):
+            with self.subTest(installed=installed, fix=fix):
+                record = dict(id="CVE-2", package="libx", version=installed, type="apk", exploitable=False,
+                              reasoning="not reachable", evidence="not imported", fix_unavailable_for=["linux/arm64"])
+
+                def edit(scan, arch, installed=installed):
+                    for match in scan["matches"]:
+                        match["artifact"]["version"] = installed
+                self.assert_arch_parity(expected, None if expected else "is not older than the lowest fix", claim=True,
+                                        records=[record], index=(installed,), fix=fix, scan_patch=edit)
+
+    def test_arch_exception_needs_the_pinned_alpine_branch_of_the_scan_like_python(self):
+        def other_branch(scan, arch):
+            scan["distro"] = {"name": "alpine", "version": "3.23.4"}
+        self.assert_arch_parity(False, "pinned Alpine branch", claim=True, scan_patch=other_branch)
+        self.assert_arch_parity(False, "pinned Alpine branch", claim=True,
+                                scan_patch=lambda scan, arch: scan.pop("distro"))
+
+    # The gate result names the APKINDEX it read. The signing tool derives the repository itself from the pinned Alpine
+    # branch and the image architecture (apk_index.repository) and refuses another one, as it refuses a missing one.
+
+    def assert_gate_refused(self, change, detail="the APKINDEX of the gate result is not v3.24/main/aarch64"):
+        for claim in (False, True):
+            with self.subTest(claim=claim):
+                self.arch_fixture(gate_patch=lambda gate, arch: change(gate) if arch == "arm64" else None)
+                self.forge_pass = claim
+                self.claim_exceptions = claim
+                rc, out = self.run_tool()
+                self.assertEqual(rc, 1, out)
+                self.assertRegex(out, r"(?m)^vulnerabilities arm64\s+FAIL")
+                self.assertIn(detail, " ".join(out.split()))
+                self.assertEqual(self.cosign_log, [])
+
+    def test_gate_index_of_another_architecture_blocks(self):
+        self.assert_gate_refused(lambda gate: gate["apk_index"].update(repository="v3.24/main/x86_64"))
+
+    def test_gate_index_of_another_alpine_branch_blocks(self):
+        self.assert_gate_refused(lambda gate: gate["apk_index"].update(repository="v3.23/main/aarch64"))
+
+    def test_gate_index_of_another_repository_of_the_branch_blocks(self):
+        self.assert_gate_refused(lambda gate: gate["apk_index"].update(repository="v3.24/community/aarch64"))
+
+    def test_gate_index_without_repository_blocks(self):
+        self.assert_gate_refused(lambda gate: gate["apk_index"].pop("repository"))
+
+    def test_gate_index_with_malformed_repository_blocks(self):
+        for value in (None, 5, ["v3.24/main/aarch64"], "v3.24/main/aarch64 ", "V3.24/main/aarch64",
+                      "v3.24/main/aa\u0000rch64"):
+            with self.subTest(value=value):
+                self.assert_gate_refused(lambda gate, value=value: gate["apk_index"].update(repository=value))
+
+    def test_arch_exception_accepts_a_dockerfile_with_crlf_line_ends(self):
+        # A Windows checkout carries CRLF; the pinned branch is read from the first line without the CR.
+        self.arch_fixture()
+        self.source["Dockerfile"] = self.source["Dockerfile"].replace("\r\n", "\n").replace("\n", "\r\n")
+        self.assertIn("\r\n", self.source["Dockerfile"])
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"(?m)^vulnerabilities arm64\s+PASS")
+
+    def test_arch_exception_for_another_architecture_blocks_like_python(self):
+        record = dict(id="CVE-2", package="libx", version="1.0-r0", type="apk", exploitable=False,
+                      reasoning="not reachable", evidence="not imported", fix_unavailable_for=["linux/amd64"])
+        self.assert_arch_parity(False, "not covered by the merged assessments", claim=True, records=[record])
+
+    def test_arch_exception_needs_a_written_assessment_like_python(self):
+        base = dict(id="CVE-2", package="libx", version="1.0-r0", type="apk", exploitable=False,
+                    reasoning="not reachable", evidence="not imported", fix_unavailable_for=["linux/arm64"])
+        for change in ({"exploitable": True}, {"exploitable": None}, {"reasoning": " "}, {"evidence": MISSING},
+                       {"fix_unavailable_for": ["linux/arm64", "linux/s390x"]}, {"fix_unavailable_for": "linux/arm64"}):
+            with self.subTest(change=change):
+                record = {k: v for k, v in dict(base, **change).items() if v is not MISSING}
+                self.assert_arch_parity(False, claim=True, records=[record])
+
+    def test_old_form_for_an_apk_finding_does_not_replace_the_arch_exception_like_python(self):
+        record = dict(id="CVE-2", package="libx", version="1.0-r0", type="apk", exploitable=False,
+                      reasoning="not reachable", evidence="not imported", fixed_version_not_released=True,
+                      fix_unavailable_checked=datetime.now(timezone.utc).date().isoformat(),
+                      fix_unavailable_evidence="https://example.net/fix", fix_unavailable_versions=["1.0-r1"])
+        self.assert_arch_parity(False, "not covered by the merged assessments", claim=True, records=[record])
+
+    def test_general_revocation_blocks_the_arch_exception_like_python(self):
+        record = dict(id="CVE-2", package="libx", version="1.0-r0", type="apk", exploitable=False,
+                      reasoning="not reachable", evidence="not imported", fix_unavailable_for=["linux/arm64"])
+        revoked = {k: v for k, v in dict(record, exploitable=True).items() if k != "fix_unavailable_for"}
+        self.assert_arch_parity(False, "not covered by the merged assessments", claim=True, records=[record, revoked])
+
+    # Gate evidence of the exception that the gate result must carry (assessment_check.py, check()).
+
+    def test_arch_exception_needs_the_https_index_evidence(self):
+        def drop(gate, arch):
+            if arch == "arm64":
+                gate["apk_index"]["source"] = "local"
+        self.arch_fixture(gate_patch=drop)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("APK exceptions require an HTTPS APKINDEX with a SHA-256 digest", " ".join(out.split()))
+        self.assertEqual(self.python_check_exit("arm64"), 1)
+
+    def python_check_exit(self, arch):
+        proc = subprocess.run([sys.executable, "-B", "release/assessment_check.py",
+                               str(Path(self.dir, "netops-%s-linux-%s-gate.json" % (V, arch))),
+                               "--assessments", str(Path(self.dir, assessment_name()))],
+                              cwd=self.python_tree, capture_output=True, text=True, timeout=60)
+        return proc.returncode
+
+    def test_arch_exception_with_malformed_index_evidence_blocks(self):
+        for change in ({"sha256": "A" * 64}, {"sha256": "ab" * 31}, {"sha256": 5}, {"source": "http"}, {"source": MISSING}):
+            with self.subTest(change=change):
+                def edit(gate, arch, change=change):
+                    if arch == "arm64":
+                        gate["apk_index"] = {k: v for k, v in dict(gate["apk_index"], **change).items() if v is not MISSING}
+                self.arch_fixture(gate_patch=edit)
+                rc, out = self.run_tool()
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(self.python_check_exit("arm64"), 1)
+        self.arch_fixture(gate_patch=lambda gate, arch: gate.pop("apk_index") if arch == "arm64" else None)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.python_check_exit("arm64"), 1)
+
+    def test_arch_exception_missing_from_the_gate_blocks(self):
+        # The raw scan has a fixable High that the gate does not list as an assessed exception.
+        self.arch_fixture(gate_patch=lambda gate, arch: gate.update(fix_unavailable_assessed=[]))
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("fixable High/Critical: CVE-2|libx|1.0-r0|apk", " ".join(out.split()))
+
+    def test_gate_exception_of_critical_severity_blocks(self):
+        def claim(gate, arch):
+            if arch == "arm64":
+                gate.update(status="pass", fixable_blocking=[], fix_unavailable_assessed=[dict(gate["fixable_blocking"][0])],
+                            apk_index={"repository": "v3.24/main/aarch64", "sha256": "a" * 64, "source": "https"},
+                            image={"architecture": arch, "platform": "linux/" + arch, "digest": self.digests[arch]})
+        self.arch_fixture(severity="Critical", gate_patch=claim)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.python_check_exit("arm64"), 1)
+        self.assertIn("only High findings qualify for an APK exception", " ".join(out.split()))
+
+    def test_gate_exception_with_other_fix_versions_blocks(self):
+        def change(gate, arch):
+            if arch == "arm64":
+                gate["fix_unavailable_assessed"][0]["fix_versions"] = ["1.0-r9"]
+        self.arch_fixture(gate_patch=change)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("fixable High/Critical", " ".join(out.split()))
+
+    def test_gate_of_another_architecture_does_not_carry_the_exception(self):
+        def change(gate, arch):
+            if arch == "arm64":
+                gate["image"] = {"architecture": "amd64", "platform": "linux/amd64", "digest": self.digests["amd64"]}
+        self.arch_fixture(gate_patch=change)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.python_check_exit("arm64"), 1)
+
+    def test_arch_exception_needs_a_verified_image_scan_like_python(self):
+        self.assert_arch_parity(False, "raw scan does not identify a verified linux/arm64 image", claim=True,
+                                scan_patch=lambda scan, arch: scan["source"]["target"].update(os="windows") if arch == "arm64" else None)
+
+    def test_arch_exception_only_from_the_repository_file_of_the_source_tree(self):
+        # Python honors architecture records only from the repository file; the release asset is a copy of it.
+        self.arch_fixture()
+        self.source["release/vulnerability-assessments.json"] = "[]\n"
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("differs from release/vulnerability-assessments.json of the source tree", " ".join(out.split()))
+        del self.source["release/vulnerability-assessments.json"]
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+
+    def test_arch_record_does_not_serve_as_the_general_assessment_like_python(self):
+        # A Medium finding of the same identity is not covered by a record that only carries fix_unavailable_for.
+        self.arch_fixture(severity="Medium")
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("not assessed for this exact package version", " ".join(out.split()))
+        self.assertEqual(self.python_check_exit("arm64"), 1)
 
     def test_assessment_for_other_version_does_not_cover(self):
         self.assessments = [dict(FINDING, version="0.9", exploitable=False, reasoning="r", evidence="e")]

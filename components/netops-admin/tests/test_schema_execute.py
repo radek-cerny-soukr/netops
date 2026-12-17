@@ -7,7 +7,8 @@ from fake_fortios import FakeFortiOS
 from test_schema_runtime import setup, request, render
 from test_schema_plan import TEXT, op
 from netops_core import fortios
-from netops_admin import execute, schema_runtime, exec_schema_fortios, enrollment
+from netops_admin import execute, schema_runtime, enrollment, plugin_host
+from netops_admin.fortinet_execution import exec_schema_fortios
 from netops_admin.config import Config, DEFAULT_LIMITS
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply, preview_hash
@@ -121,6 +122,24 @@ def test_missing_independent_read_after_mutation_fires_safeguard(tmp_path,monkey
     assert result["result"]=="reverted" and result["reason"]=="check identity unavailable"
     assert fake.addresses["source"]["comment"]=="source text"
 
+def test_incomplete_schema_audit_after_write_keeps_its_journal_step(tmp_path, monkeypatch):
+    after_audit = schema_runtime.after_audit
+    value, fake = runtime(tmp_path, monkeypatch)
+
+    # The small schema fixture lacks mandatory catalog coverage. Run the real
+    # audit after the first write, leaving the predicted audit in the fixture.
+    def enable_audit(device, lines):
+        monkeypatch.setattr(schema_runtime, "after_audit", after_audit)
+
+    fake.on_apply = enable_audit
+    result = approved_apply(value, "lab", request([op()]))
+    assert (result["result"], result["reason"]) == ("reverted", "audit incomplete")
+    steps = value.store.operation(result["change_id"])["steps"]
+    assert [item["step"] for item in steps if item["step"] in ("audit_incomplete", "audit_failed")] == [
+        "audit_incomplete"]
+    assert fake.addresses["source"]["comment"] == "source text"
+
+
 def test_postchange_audit_failure_returns_configuration(tmp_path,monkeypatch):
     value,fake=runtime(tmp_path,monkeypatch)
     # the approved preview runs the predicted audit too; take its hash before arming the fault
@@ -170,6 +189,12 @@ def test_generic_doctor_checks_bound_schema_independent_reader_and_enrollment(tm
     device=value.config.devices["lab"]
     value.store.save_enrollment("lab",{"protocol":enrollment.PROTOCOL,
         "binding":enrollment.binding(device,"f" * 64,device.firmware,value.config)})
+    # The doctor opens its session and reads accounts and audit through the plugin.
+    schema = plugin_host.native("admin.schema_runtime")
+    monkeypatch.setattr(schema, "Access", lambda base, device, **kwargs: base)
+    monkeypatch.setattr(schema, "audit_snapshot", lambda *args, **kwargs: ({}, {"fixture": True}))
+    monkeypatch.setattr(plugin_host.native("admin.exec_schema_fortios"), "accounts_check",
+                        exec_schema_fortios.accounts_check)
     report=readiness.doctor(value,"lab")
     assert report["ready"],report["checks"]
     assert report["operations"]["firewall address"]["vdom"]==["create","delete","update"]

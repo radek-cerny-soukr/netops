@@ -10,6 +10,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+from pathlib import Path
 import re
 import stat
 import urllib.parse
@@ -315,9 +316,8 @@ CLIENT_REQUIRED_CHECKS = ("secret-scan", "secret-scan-report", "session-client-s
                           "client-overall", "session-overall")
 TRANSFER_ROW = "transfer-amd64"
 TRANSFER_RUN_ID = re.compile(r"[0-9a-f]{32}")
-TRANSFER_VERSION = "1.0.23"
-TRANSFER_SOURCE = ("1.0.22", "2256bfc364efd32a8e99df1ed6422cb18dcf36a0",
-                   "ghcr.io/radek-cerny-soukr/netops@sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9")
+TransferPair = collections.namedtuple("TransferPair", "source target amd64")
+REPOSITORY = "radek-cerny-soukr/netops"
 TRANSFER_STEPS = ("source", "export", "import", "start1", "enroll", "roles", "restore", "start2", "artifacts", "cleanup")
 TRANSFER_PROTOCOLS = ("source-instance", "target-instance", "start1", "start2", "steps", "results")
 BLIND_INSTALL_ROW = re.compile(r"blind-install-([a-z0-9]+)-(amd64|arm64)")
@@ -341,6 +341,11 @@ ACTION_CHECKS = {
 REQUIRED_CHECKS = {"actions-%s-%s" % (arch, suite): names for arch in ARCHES for suite, names in ACTION_CHECKS.items()}
 REQUIRED_CHECKS["code-review"] = ("independent-review-of-diff", "no-critical-or-high-finding")
 PROBE_ROW = re.compile(r"probe-(amd64|arm64)")
+OPTIONAL_INSTALLS = {"blind-install-fedora-amd64", "blind-install-debian-arm64"}
+# Private procedures contribute only a named result and a hash of the protocol.
+RECEIPT_STEPS = {"freeze-tests", "text-review", "blind-install-rehearsal", "task-review",
+                 "collection-rehearsal", "live-scenario"}
+SCOPE_STEPS = RECEIPT_STEPS | OPTIONAL_INSTALLS | {"clients-full", "probe"}
 # Every probe records these measurements, including a documented NOT RUN for any architecture exception.
 PROBE_REQUIRED_MEASUREMENTS = ("openssl-library", "site-packages-scan", "openssl-padlock-engine")
 PROBE_ARCH_EXCEPTIONS = {"amd64": (), "arm64": ("openssl-padlock-engine",)}
@@ -828,11 +833,52 @@ def blind_install_findings(arch, report, version, platform_digests, index_digest
     return found
 
 
+def transfer_pair():
+    """Resolve the target and its immediate predecessor in the verified checkout, without importing NetOps."""
+    release = Path(HERE)
+    init = (release.parent / "src/netops/__init__.py").read_text(encoding="utf-8")
+    version = r"1\.0\.(?:0|[1-9][0-9]*)"
+    match = re.fullmatch(r'__version__ = "(' + version + r')"\s*', init)
+    if not match:
+        raise ValueError("invalid product version")
+    target = match[1]
+    fixtures = release / "tests/fixtures"
+    order = read_json(fixtures / "transfer-order.json")
+    if not isinstance(order, list):
+        raise ValueError("invalid transfer order")
+    versions = [field(item, "version") for item in order]
+    if (not all(isinstance(v, str) and re.fullmatch(version, v) for v in versions)
+            or versions != sorted(set(versions), key=lambda v: int(v.split(".")[-1]))
+            or target not in versions[1:]):
+        raise ValueError("missing or ambiguous transfer predecessor")
+    position = versions.index(target) - 1
+    previous = versions[position]
+    raw = (fixtures / f"release-{previous}/netops-{previous}-manifest.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != order[position].get("manifest_sha256"):
+        raise ValueError("unverified transfer source")
+    manifest = json.loads(raw)
+    commit = field(manifest, "source.commit")
+    name = field(manifest, "image.name")
+    index = field(manifest, "image.index_digest")
+    amd64 = field(manifest, "image.platforms.amd64.digest")
+    if (field(manifest, "schema") != "netops-release-candidate/1" or field(manifest, "product") != "netops"
+            or field(manifest, "version") != previous or field(manifest, "source.repository") != REPOSITORY
+            or not isinstance(commit, str) or not COMMIT.fullmatch(commit) or name != "ghcr.io/" + REPOSITORY
+            or field(manifest, "image.platforms.amd64.platform") != "linux/amd64" or index == amd64
+            or not all(isinstance(d, str) and DIGEST.fullmatch(d) for d in (index, amd64))):
+        raise ValueError("invalid transfer source manifest")
+    return TransferPair((previous, commit, name + "@" + index), target, name + "@" + amd64)
+
+
 def transfer_findings(accepted, report):
     """Match the collector's pins and the ordered UTF-8 transcripts checked by Get-TransferProblem."""
+    try:
+        pair = transfer_pair()
+    except (OSError, ValueError):
+        return ["unverified transfer version or source manifest"]
     origin = tuple(report.get(key) for key in ("from_version", "from_commit", "from_image"))
-    if (origin != TRANSFER_SOURCE or report.get("schema") != "netops-acceptance-transfer/1"
-            or report.get("version") != TRANSFER_VERSION or report.get("overall") != "PASS"
+    if (origin != pair.source or report.get("schema") != "netops-acceptance-transfer/1"
+            or report.get("version") != pair.target or report.get("overall") != "PASS"
             or report.get("rehearsal") is not False):
         return ["invalid transfer origin, schema, version or result"]
     for key, pattern in (("run_id", TRANSFER_RUN_ID), ("targets_sha256", HEX64), ("protocol_sha256", HEX64)):
@@ -843,7 +889,7 @@ def transfer_findings(accepted, report):
 
     # load_acceptance_set has already matched both candidate fields to the release manifest.
     run, targets = report["run_id"], report["targets_sha256"]
-    fields = [*origin, TRANSFER_VERSION, accepted.commit, accepted.image, run, targets]
+    fields = [*origin, pair.target, accepted.commit, accepted.image, run, targets]
     for kind, key, names in (("step", "checks", TRANSFER_STEPS), ("protocol", "protocols", TRANSFER_PROTOCOLS)):
         items = report.get(key)
         if not isinstance(items, list) or len(items) != len(names):
@@ -1002,6 +1048,29 @@ def admin_shards_findings(report):
     return found
 
 
+def scope_findings(accepted, rows, clients):
+    """Derive the exact signed rows from the declaration, never from the reports supplied."""
+    scope = accepted.manifest.get("scope")
+    if not isinstance(scope, dict) or set(scope) != {"mode", "candidate_commit", "steps"} \
+            or scope["candidate_commit"] != accepted.commit:
+        return ["missing or invalid acceptance scope for the candidate commit"]
+    steps = scope["steps"]
+    if not isinstance(steps, list) or not all(isinstance(s, str) and s in SCOPE_STEPS for s in steps) \
+            or len(set(steps)) != len(steps) or scope["mode"] != ("extended" if steps else "standard"):
+        return ["invalid acceptance scope mode or steps"]
+    expected = {*REQUIRED_CHECKS, *engine_rows(accepted.version), *CLIENT_ROWS, TRANSFER_ROW,
+                "blind-install-debian-amd64", *(set(steps) & (RECEIPT_STEPS | OPTIONAL_INSTALLS))}
+    if "probe" in steps:
+        expected.update("probe-" + arch for arch in ARCHES)
+    found = ["required scope report missing: " + row for row in sorted(expected - rows)]
+    if rows - expected:
+        found.append("report outside declared scope")
+    client_set = "netops-client-acceptance/1" if "clients-full" in steps else "netops-client-short/1"
+    if any(client["check_set"] != client_set for client in clients):
+        found.append("client check set does not match the declared scope")
+    return found
+
+
 def acceptance_findings(accepted, required, historical=False):
     """Structural findings of the signed acceptance set, as (file, kind) pairs.
 
@@ -1025,6 +1094,14 @@ def acceptance_findings(accepted, required, historical=False):
     clients = []
     probe_measurements = {}
     engines = engine_rows(accepted.version)
+    version = tuple(map(int, accepted.version.split(".")))
+    scoped = version >= (1, 0, 24)
+    requires_transfer = version > (1, 0, 22)
+    if requires_transfer and (field(accepted.release, "schema") != "netops-release-candidate/1"
+                              or field(accepted.release, "product") != "netops"
+                              or field(accepted.release, "source.repository") != REPOSITORY
+                              or field(accepted.release, "image.name") != "ghcr.io/" + REPOSITORY):
+        findings.append((release_name, "invalid transfer candidate manifest or image name"))
     for row, report in sorted(accepted.reports.items()):
         file = "acceptance-%s.json" % row
         if row in CLIENT_ROWS:
@@ -1039,13 +1116,24 @@ def acceptance_findings(accepted, required, historical=False):
         if problems:
             findings.extend((file, kind) for kind in problems)
             continue
-        if row == TRANSFER_ROW and accepted.version == TRANSFER_VERSION:
+        if row == TRANSFER_ROW:
+            if not requires_transfer or report.get("version") != accepted.version:
+                findings.append((file, "transfer target does not match candidate version"))
+                continue
             findings.extend((file, kind) for kind in transfer_findings(accepted, report))
             continue
+        if scoped and row in RECEIPT_STEPS:
+            digest = report.get("protocol_sha256")
+            if not isinstance(digest, str) or not HEX64.fullmatch(digest) \
+                    or [c["check"] for c in report["checks"]] != [row]:
+                findings.append((file, "invalid scope receipt"))
         install = BLIND_INSTALL_ROW.fullmatch(row)
         if install:
+            system = field(report, "host.os")
+            if scoped and nonempty(system) and system.split(" ", 1)[0].lower() != install.group(1):
+                findings.append((file, "blind installation operating system differs from row"))
             findings.extend((file, kind) for kind in blind_install_findings(
-                install.group(2), report, accepted.version, digests, accepted.image, historical))
+                install.group(2), report, accepted.version, digests, accepted.image, historical and not scoped))
             continue
         if row in engines and local_engine_rows(accepted.version):
             findings.extend((file, kind) for kind in engine_findings(*engines[row], report))
@@ -1061,7 +1149,13 @@ def acceptance_findings(accepted, required, historical=False):
         findings.extend((manifest_name, kind) for kind in client_set_findings(clients))
     rows = {entry["row"] for entry in accepted.manifest["reports"]
             if isinstance(entry, dict) and isinstance(entry.get("row"), str)}
-    if accepted.version == TRANSFER_VERSION:
+    if (scoped or not historical) and len(probe_measurements) == len(ARCHES) \
+            and probe_measurements["amd64"] != probe_measurements["arm64"]:
+        findings.append((manifest_name, "the image probes of the platforms ran different measurements"))
+    if scoped:
+        findings.extend((manifest_name, kind) for kind in scope_findings(accepted, rows, clients))
+        return findings
+    if requires_transfer:
         if TRANSFER_ROW not in rows:
             findings.append((manifest_name, "required transfer report missing: " + TRANSFER_ROW))
         if "blind-upgrade-amd64" in rows:
@@ -1081,8 +1175,6 @@ def acceptance_findings(accepted, required, historical=False):
     for arch in ARCHES:
         if "probe-" + arch not in rows:
             findings.append((manifest_name, "image probe report missing for platform " + arch))
-    if len(probe_measurements) == len(ARCHES) and probe_measurements["amd64"] != probe_measurements["arm64"]:
-        findings.append((manifest_name, "the image probes of the platforms ran different measurements"))
     return findings
 
 
@@ -1151,7 +1243,7 @@ def main():
     parser.add_argument("directory")
     parser.add_argument("--acceptance", action="store_true",
                         help="require the signed acceptance set (acceptance manifest, release manifest, checksum list, client, "
-                             "blind installation, transfer-amd64 for 1.0.23, image probe and engine reports: engine-amd64-<role> from 1.0.18, the Admin "
+                             "blind installation, transfer-amd64 from the preceding release, declared scope from 1.0.24, engine-amd64-<role> from 1.0.18, the Admin "
                              "row with the admin_shards of merge_admin_reports.py; actions-<arch>-engine-<role> before); a directory with an acceptance manifest is always "
                              "checked this way. Use it for every set that is signed or published.")
     args = parser.parse_args()

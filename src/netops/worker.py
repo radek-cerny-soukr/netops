@@ -14,15 +14,14 @@ from . import __version__
 from .files import MAX_MESSAGE, RUNTIME, STATE, TARGET_LOCK_DIR, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS, read_private
 from .ipc import peer_uid
 from .bootstrap import role_environment
+from netops_core import tools as core_tools
+from netops_core.tools import PROGRESS_TOOLS
 from .state import AUDITOR_DEFAULTS, admin_devices, auditor_settings
 from .redaction import placeholder_paths, redact
 
-PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
-                            "history_capture", "topology"})
-# Helper calls whose planning or capture runs in an owned thread and whose cancellation clears the pending
-# request: the multi-target reads (netops_helper.registry.MULTI_TARGET) and the device-wide configuration backup.
-OWNED_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
-CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
+# The worker owns these calls until their pending requests have been cleared.
+OWNED_TOOLS = core_tools.MULTI_TARGET_PROGRESS | {"config_backup"}
+CANCELLABLE_TOOLS = OWNED_TOOLS
 # Helper waits at most 45 seconds for the shared slot, or less if timeout_seconds is shorter.
 # A request whose wait expires is refused with ROLE_BUSY and never runs.
 # The worker subtracts the wait only from an integer overview_plan.remaining_ms.
@@ -92,8 +91,7 @@ def _redacted_result(result, secrets, metadata=None, helper_tool=None):
     # kept out of the redaction and put back unchanged.
     restore = None
     if metadata is not None:
-        from netops_helper.page_metadata import strip_page_metadata
-        result, restore = strip_page_metadata(result, metadata)
+        result, restore = core_tools.strip_page_metadata(result, metadata)
     restore_log = None
     if helper_tool is not None:
         from netops_helper.device_logs import strip_log_output
@@ -114,19 +112,19 @@ def _encode_response(response):
     return json.dumps(response, separators=(",", ":")).encode() + b"\n"
 
 def _pagination_refusal(error):
-    """The engine's PaginationRefused anywhere in the __cause__/__context__ graph of error, else None.
+    """Find a page refusal or snapshot mismatch in the __cause__/__context__ graph of error.
 
     The type decides. A fallback accepts only an exception whose whole text is one of the fixed
     refusal messages (a wrapper that drops the cause); a longer or different text never matches.
     """
-    from netops_helper.engine import PaginationRefused, _PAGINATION_CODES, _pagination_refused
+    from netops_helper.engine import PaginationRefused, SnapshotIncomparable, _PAGINATION_CODES, _pagination_refused
     pending, seen, exact = [error], set(), None
     while pending:
         current = pending.pop()
         if current is None or id(current) in seen:
             continue
         seen.add(id(current))
-        if isinstance(current, PaginationRefused):
+        if isinstance(current, (PaginationRefused, SnapshotIncomparable)):
             return current
         if exact is None:
             try:
@@ -259,8 +257,8 @@ class HelperBridge:
 
     async def tools(self, server):
         from netops_helper.proxy import PRIVATE_ARGUMENTS
-        from netops_helper.registry import STRICT_SCHEMA_TOOLS, unpublished
-        hidden = unpublished()
+        from netops_helper.registry import PACKAGES
+        hidden = core_tools.unpublished(packages=PACKAGES)
         descriptors = [(tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)) for tool in await server.list_tools()]
         descriptors = [descriptor for descriptor in descriptors if descriptor["name"] not in hidden]
         for descriptor in descriptors:
@@ -268,13 +266,12 @@ class HelperBridge:
             for private in PRIVATE_ARGUMENTS:
                 schema.get("properties", {}).pop(private, None)
             schema["required"] = [item for item in schema.get("required", []) if item not in PRIVATE_ARGUMENTS]
-            if descriptor["name"] in STRICT_SCHEMA_TOOLS:
+            if descriptor["name"] in core_tools.STRICT_SCHEMA_TOOLS:
                 schema["additionalProperties"] = False
         descriptors.append(self.proxy._target_scope_tool())
         return descriptors
 
     async def call(self, server, name, arguments, sink=None, waited=0.0):
-        from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, page_metadata
         from netops_helper.strict_tools import strict_result
         if name == "ftp_list":
             return {"content": [{"type": "text", "text": "unencrypted_protocol: FTP/FTPS is unavailable in the SSH/HTTPS-only default profile"}], "isError": True}
@@ -302,18 +299,21 @@ class HelperBridge:
                 plan["remaining_ms"] = max(0, plan["remaining_ms"] - int(waited * 1000))
             if isinstance(plan, dict) and (rows := plan.get("rows")):
                 selection_targets = [row["target"] for row in rows]
-            from netops_helper import progress
-            reporting = progress.bind_transport(sink) if sink is not None else None
             from netops_core.firmware_warnings import firmware_result
+            from netops_helper import progress
 
             with firmware_result() as finish:
+                # The overview, history and topology readers still use Helper's progress context.
+                if sink is not None:
+                    reporting = core_tools.bind_transport(sink)
+                    helper_reporting = progress.bind_transport(sink)
                 try:
                     result = await server.call_tool(params["name"], params["arguments"])
                     structured = result.structured_content
-                    metadata = page_metadata(structured, name) if not result.is_error else None
+                    metadata = core_tools.page_metadata(structured, name) if not result.is_error else None
                     if metadata is not None and isinstance(structured.get("untrusted_device_output"), str):
                         page = {**metadata, "untrusted_device_output": structured["untrusted_device_output"]}
-                    elif metadata is not None and name in HISTORY_PAGED_TOOLS:
+                    elif metadata is not None and name in core_tools.HISTORY_PAGED_TOOLS:
                         # A structured store page has no device text field; its protocol metadata must survive too.
                         page = dict(metadata)
                     payload = {"content": [item.model_dump(by_alias=True, exclude_none=True) for item in result.content], "structuredContent": result.structured_content, "isError": result.is_error, "_meta": result.meta or {}}
@@ -335,8 +335,9 @@ class HelperBridge:
                     else:
                         response = {"jsonrpc": "2.0", "id": request_id, "result": _pagination_refusal_result(refusal)}
                 finally:
-                    if reporting is not None:
-                        progress.unbind_transport(reporting)
+                    if sink is not None:
+                        progress.unbind_transport(helper_reporting)
+                        core_tools.unbind_transport(reporting)
                 _firmware_response(response, finish)
             transformed = self.proxy.response(json.dumps(response).encode())
             response = json.loads(transformed) if transformed else {"error": {"message": "Response refused"}}
@@ -349,7 +350,7 @@ class HelperBridge:
             payload = {"version": __version__, "transport": "HTTPS Streamable HTTP", **self.proxy._helper_status_payload()}
             payload = strict_result(name, arguments, payload) or payload
             result = {"content": [{"type": "text", "text": json.dumps(payload)}], "structuredContent": payload, "isError": False}
-        metadata = page_metadata(result.get("structuredContent"), name) if not result.get("isError") else None
+        metadata = core_tools.page_metadata(result.get("structuredContent"), name) if not result.get("isError") else None
         result = await _owned_thread(_redacted_result, result, (*self.proxy.session_secrets, *self.proxy.transport_secrets),
                                      metadata, name)
         if page is not None:

@@ -407,14 +407,14 @@ def test_eos_ssh_sources_come_from_the_write_account_only(monkeypatch):
 
 def test_prepared_preview_keeps_the_precheck_order_without_a_firmware_line(tmp_path, monkeypatch):
     _, runtime, name, port, adapter, req, _, _, _, _ = setup("nxos", tmp_path, monkeypatch)
-    build_plan = execute.engine.build_plan
+    build_plan = execute.engine.build_plan_with_operation
 
     def prepend(*args, **kwargs):
-        plan = build_plan(*args, **kwargs)
+        plan, operation = build_plan(*args, **kwargs)
         plan["prechecks"].insert(0, "Independent precheck")
-        return plan
+        return plan, operation
 
-    monkeypatch.setattr(execute.engine, "build_plan", prepend)
+    monkeypatch.setattr(execute.engine, "build_plan_with_operation", prepend)
     result = adapter.preview(runtime, name, "port-bounce", req(port))
     assert result["result"] == "ready", result
     assert result["prechecks"][0] == "Independent precheck"

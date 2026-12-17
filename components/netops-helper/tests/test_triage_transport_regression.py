@@ -69,8 +69,8 @@ def test_down_member_through_real_config_read_and_triage(wire):
 
 
 def test_local_config_refusal_neither_blames_device_nor_advances_progress(wire, monkeypatch):
-    from netops_helper import config_fortiadc
-    # Remove precisely the grant whose absence caused the live regression.
+    from netops_core.plugins.ft.disclosure import config_fortiadc
+    # Remove precisely the grant whose absence caused the live regression (the plugin's adapter reads the configuration).
     monkeypatch.setattr(config_fortiadc, 'OBJECT_SECTIONS',
                         config_fortiadc.OBJECT_SECTIONS - {'load-balance real-server'})
     reports = []

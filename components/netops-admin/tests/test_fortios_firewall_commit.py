@@ -12,7 +12,7 @@ from fake_020 import FortiOS767
 from fake_fortios import DeviceRefused, quoted
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios
+from netops_admin import engine, execute, fortios, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_core.fortios import tokenize
@@ -525,7 +525,7 @@ def test_command_limit_counts_each_step_and_the_safeguard_script_limit_all_steps
     assert refused["result"] == "rejected" and "more than %d commands" % (longest - 1) in " ".join(refused["reasons"])
     together = fortios.safeguard_script_length(plan["inverse"])
     assert max(fortios.safeguard_script_length(step["inverse"]) for step in plan["batch_steps"]) < together
-    monkeypatch.setattr(fortios, "SAFEGUARD_SCRIPT_LIMIT", together - 1)
+    monkeypatch.setattr(plugin_host.native("admin.fortios"), "SAFEGUARD_SCRIPT_LIMIT", together - 1)
     refused = execute.preview(runtime(tmp_path / "script", device), "lab", batch(*STEPS))
     assert refused["result"] == "rejected" and refused["reason_codes"] == ["safeguard_script_limit"], refused
     assert not device.applied_blocks

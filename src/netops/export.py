@@ -7,31 +7,20 @@ import os
 import re
 import sys
 
+from netops_core import transfer_export
+from netops_core.transfer_export import ExportRefused
+
 from . import __version__, access_tokens, auditor_delegation, operator, state_key, state_seal
 from .bootstrap import demote, role_environment
-from .export_format import MAX_BYTES, SCHEMA, check_payload, seal
+from .export_format import MAX_BYTES, seal
 from .files import STATE, UIDS, read_private
 from .state import OperatorAccessError, StateCompatibilityError, auditor_settings, read_state_settings
-
-
-class ExportRefused(OperatorAccessError):
-    pass
 
 
 BUSY = ("Export refused: NetOps is running or another operator command holds the state. "
         "Stop NetOps with docker compose stop, then run the export again. Nothing was written.")
 TERMINAL = ("Export refused: the export is binary; redirect the output to a file, "
             "for example: docker compose run --rm -T netops export > netops.export")
-PROBLEMS = {
-    "unfinished": ("Export refused: an Admin change is not finished on {device} (operation {operation}). "
-                   "Finish it or resolve it with the Admin recover command, then export again. Nothing was written."),
-    "armed": ("Export refused: a safeguard is armed on {device} (operation {operation}). "
-              "Wait until the change is confirmed or reverted, or resolve it with the Admin recover command, "
-              "then export again. Nothing was written."),
-    "blocked": ("Export refused: Admin device {device} is blocked ({reason}). Resolve it with the Admin recover "
-                "or unblock command, then export again. A block is not exported, so the new instance would not "
-                "know about it. Nothing was written."),
-}
 
 
 @contextmanager
@@ -148,33 +137,12 @@ def _role(role, *, enabled=True):
     return json.loads(raw)
 
 
-def _payload():
-    gateway = _role("gateway")
-    enabled = gateway["settings"]["admin_enabled"]
-    admin, problems, confirmed = _role("admin", enabled=enabled)
-    if problems:
-        raise ExportRefused("\n".join(PROBLEMS[item["kind"]].format(**item) for item in problems))
-    data = {"gateway": gateway, "helper": _role("helper"), "auditor": _role("auditor")}
-    if enabled:
-        data["admin"] = admin
-    if not all(grant["profile"] in data["auditor"]["delegated"] for grant in gateway["auditor_delegation"].values()):
-        raise ExportRefused("Export refused: missing delegated Auditor profile. Nothing was written.")
-    return {"schema": SCHEMA, "roles": sorted(data), **data}, confirmed
-
-
 def build_payload() -> dict:
-    with _locked():
-        payload, _ = _payload()
-        check_payload(payload)
-        return payload
+    return transfer_export.build_payload(_locked, _role)
 
 
 def check_ready() -> list[str]:
-    try:
-        build_payload()
-    except (OperatorAccessError, StateCompatibilityError) as error:
-        return str(error).splitlines()
-    return []
+    return transfer_export.check_ready(_locked, _role, operator_errors=(OperatorAccessError, StateCompatibilityError))
 
 
 def main(args) -> int:
@@ -182,10 +150,10 @@ def main(args) -> int:
         if not args.check and sys.stdout.isatty():
             raise ExportRefused(TERMINAL)
         with _locked() as key:
-            payload, confirmed = _payload()
+            payload, confirmed = transfer_export.collect_payload(_role)
             summary = "NetOps " + __version__ + ", schema 1, roles: " + ", ".join(payload["roles"])
             if args.check:
-                check_payload(payload)
+                transfer_export.check_payload(payload)
                 print(f"Ready to export {summary}. {confirmed} confirmed Admin changes cannot be undone "
                       "after import.", file=sys.stderr)
             else:
@@ -193,7 +161,7 @@ def main(args) -> int:
                 sys.stdout.buffer.write(data)
                 sys.stdout.buffer.flush()
                 print(f"Exported {summary}. SHA-256 {hashlib.sha256(data).hexdigest()}", file=sys.stderr)
-    except (OperatorAccessError, StateCompatibilityError) as error:
+    except (ExportRefused, OperatorAccessError, StateCompatibilityError) as error:
         print(error, file=sys.stderr)
         return 2
     return 0

@@ -33,7 +33,7 @@ def compare(auth, arguments):
     requested = arguments["platform"]
     for right in ("read", "compare"):
         configuration.require(auth, requested, right)
-    platform = engine._DIFF_PLATFORMS[requested]
+    platform = engine._diff_platform(requested)
     base, other = arguments.get("base_snapshot"), arguments.get("other_snapshot")
     offset, limit = arguments.get("offset", 0), arguments.get("limit", 48_000)
     configuration.page_arguments(offset, limit)

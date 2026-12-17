@@ -1,22 +1,13 @@
 """Collect connection-level firmware warnings for a single tool result."""
 
-from contextlib import contextmanager
-from contextvars import Context, ContextVar
-from functools import wraps
-from inspect import iscoroutinefunction
 import re
-from threading import Lock
 
-from . import cisco_identity, fabric_engine, fortios, nxos_config, platforms, prompt, tested
+from . import cisco_identity, fabric_engine, fortios, nxos_config, platforms, prompt, support, tested
+from .support import (  # noqa: F401
+    DOCS, firmware_context, firmware_result, observed_identity, observed_model, observed_version,
+    with_firmware_warnings,
+)
 
-
-DOCS = "docs/verified-support.md"
-_OBSERVATIONS = ContextVar("firmware_observations", default=None)
-# Admin's profile names differ from the Core inventory names.
-_PROFILE_NAMES = {
-    "ios": "cisco_ios", "iosxe": "cisco_xe", "nxos": "cisco_nxos", "eos": "arista_eos",
-    "junos": "juniper_junos", "ruckus": "ruckus_unleashed",
-}
 _VERSION_TOKEN = r"[0-9][A-Za-z0-9_.()+:-]{0,95}"
 _VERSION = "(" + _VERSION_TOKEN + ")"
 _MODEL = r"([A-Za-z0-9][A-Za-z0-9_.()+:-]{0,95})"
@@ -50,142 +41,31 @@ _IDENTITY_COMMANDS = {
 _MODEL_COMMANDS = {"exos": {"show switch"}}
 
 
-class _Observations:
-    def __init__(self):
-        self.lock = Lock()
-        self.targets = {}
-        self.models = {}
-
-    def record(self, target, result):
-        with self.lock:
-            previous = self.targets.get(target)
-            if previous is None or previous["status"] == tested.UNKNOWN or result["status"] == tested.UNTESTED:
-                self.targets[target] = result
-
-    def record_model(self, target, model):
-        with self.lock:
-            self.models[target] = model
-
-    def model(self, target):
-        with self.lock:
-            observed = self.targets.get(target)
-            return (observed or {}).get("model") or self.models.get(target)
-
-    def version(self, target):
-        with self.lock:
-            return (self.targets.get(target) or {}).get("device_version")
-
-    def settled(self, target, observed):
-        """The observation compared again with the model that a model-only read (show switch) named afterwards:
-        a Switch Engine build is tested on named models only, and show version names none."""
-        model = self.models.get(target)
-        if (observed["status"] == tested.UNTESTED and observed["model"] is None and model is not None
-                and observed["platform"] in _MODEL_COMMANDS):
-            return tested.device_firmware(observed["platform"], observed["device_version"], model) or observed
-        return observed
-
-    def append(self, result):
-        if not isinstance(result, dict):
-            return result
-        with self.lock:
-            settled = ((target, self.settled(target, observed)) for target, observed in self.targets.items())
-            warnings = [_warning(target, observed, self.models.get(target))
-                        for target, observed in settled if observed["status"] != tested.TESTED]
-        return {**result, "warnings": [*result.get("warnings", ()), *warnings]} if warnings else result
-
-
-def _warning(target, result, model=None):
-    status = result["status"]
-    platform, version = result["platform"], result["device_version"]
-    if status == tested.UNKNOWN:
-        message = f"Firmware version could not be read for {target}. See {DOCS}."
-    else:
-        message = f"Untested firmware on {target} ({platform} {version}). See {DOCS}."
-    return {
-        "code": tested.WARNING_CODES[status], "target": target, "platform": platform,
-        "model": result["model"] or model, "device_version": version, "verified_versions": result["tested_versions"],
-        "message": message, "docs": DOCS,
-    }
-
-
-@contextmanager
-def _bound(observations):
-    token = _OBSERVATIONS.set(observations)
-    try:
-        yield
-    finally:
-        _OBSERVATIONS.reset(token)
-
-
-def firmware_context():
-    """Create a worker context that shares only the current firmware observations."""
-    context = Context()
-    context.run(_OBSERVATIONS.set, _OBSERVATIONS.get())
-    return context
-
-
-@contextmanager
-def firmware_result():
-    """Yield the function that adds observations when this scope owns the result."""
-    if _OBSERVATIONS.get() is not None:
-        yield lambda result: result
-    else:
-        with _bound(observations := _Observations()):
-            yield observations.append
-
-
-def with_firmware_warnings(function):
-    """Attach warnings outside the operation payload, once at the outermost result boundary."""
-    if iscoroutinefunction(function):
-        @wraps(function)
-        async def wrapped(*args, **kwargs):
-            with firmware_result() as finish:
-                return finish(await function(*args, **kwargs))
-    else:
-        @wraps(function)
-        def wrapped(*args, **kwargs):
-            with firmware_result() as finish:
-                return finish(function(*args, **kwargs))
-    return wrapped
-
-
 def catalog_platform(profile):
     """The Core inventory platform for an inventory or Admin profile name, when known."""
     if not isinstance(profile, str):
         return None
     try:
-        return platforms.normalize(_PROFILE_NAMES.get(profile, profile))
+        return platforms.normalize(platforms.ADMIN_PROFILES.get(profile, profile))
     except platforms.PlatformError:
         return None
 
 
+def _identity(result, model):
+    platform, version = result["platform"], result["device_version"]
+    if platform == fabric_engine.PLATFORM:
+        return platforms.device_identity(platform, result.get("fabric_release"), model, build=version)
+    return platforms.device_identity(platform, version, model)
+
+
 def observe(target, platform, version=None, model=None):
     """Record the result of reading firmware identity."""
-    if target and (observations := _OBSERVATIONS.get()) is not None:
-        result = tested.device_firmware(catalog_platform(platform), version, model)
-        if result is not None:
-            observations.record(target, result)
-
-
-def observed_model(target):
-    """The model observed for target in the current result scope (an identity or a model-only read), or None."""
-    observations = _OBSERVATIONS.get()
-    return observations.model(target) if observations is not None and target else None
-
-
-def observed_version(target):
-    """The firmware version observed for target in the current result scope (an identity read), or None."""
-    observations = _OBSERVATIONS.get()
-    return observations.version(target) if observations is not None and target else None
+    if target and support.collecting():
+        observe_tested(target, tested.device_firmware(catalog_platform(platform), version, model))
 
 
 def observe_tested(target, result):
-    """Record a result of tested.support() for a target whose tested list its function keeps itself.
-
-    Managed FortiSwitch units are no independent Core targets (VERIFIED_FIRMWARE); the Auditor compares
-    their builds with its own tested list and reports the result through the same warnings."""
-    if target and (observations := _OBSERVATIONS.get()) is not None and isinstance(result, dict):
-        observations.record(target, result)
+    support.observe_tested(target, result, identity=_identity)
 
 
 def _one(pattern, text):
@@ -196,9 +76,15 @@ def _one(pattern, text):
     return None
 
 
+def exos_version(output):
+    """The unique release including its patch as reported by show version."""
+    parts = _one(_VERSION_RECORDS["exos"], output)
+    return "-".join(part for part in parts if part) if parts else None
+
+
 def observe_cli(target, profile, command, status, output):
     """Use a response from the existing transport. Only identity commands supply a version."""
-    if _OBSERVATIONS.get() is None or not target or status == 255:
+    if not support.collecting() or not target or status == 255:
         return
     platform = catalog_platform(profile)
     if platform in _MODEL_COMMANDS and command in _MODEL_COMMANDS[platform]:
@@ -207,7 +93,7 @@ def observe_cli(target, profile, command, status, output):
                 output = output.decode("utf-8", "replace")
             model = _one(_MODEL_RECORDS[platform], output.replace("\r", ""))
             if model is not None:
-                _OBSERVATIONS.get().record_model(target, model)
+                support.observe_model(target, platform, model)
         return
     if platform not in tested.VERIFIED_FIRMWARE or command not in _IDENTITY_COMMANDS.get(platform, ()):
         return
@@ -236,30 +122,33 @@ def observe_cli(target, profile, command, status, output):
             version = cisco_identity.release(output, xe=platform == "cisco_xe")
             model = _one(_MODEL_RECORDS[platform], output)
         else:
-            version = _one(_VERSION_RECORDS.get(platform), output)
+            version = exos_version(output) if platform == "exos" else _one(_VERSION_RECORDS.get(platform), output)
             if platform.startswith("juniper_junos") and version is None:
                 version = _one(r"^JUNOS (?:Software Release|Base OS boot)[ \t]+\[" + _VERSION + r"\]", output)
-            if platform == "exos" and version is not None:
-                version = "-".join(part for part in version if part)
             if platform == "ruckus_unleashed" and version is not None:
                 version = " ".join(version.split())
             model = _one(_MODEL_RECORDS.get(platform), output)
     observe(target, platform, version, model)
 
 
-def observe_fortios_config(target, text):
-    """Use the firmware header of an existing FortiOS configuration read."""
+def fortios_config_identity(text):
+    """Keep the difference between a missing header and a malformed first header."""
     for line in text.lstrip("\ufeff").splitlines():
         header = line.strip()
-        if not header.startswith("#config-version="):
-            continue
-        match = fortios.CONFIG_HEADER.match(header)
-        if match is None:
-            observe(target, "fortios")
-        else:
-            model, release, build = match.group("model", "version", "build")
-            observe(target, "fortios", f"{release} build{build}", model)
-        return
+        if header.startswith("#config-version="):
+            match = fortios.CONFIG_HEADER.match(header)
+            if match is None:
+                return platforms.device_identity("fortios")
+            return platforms.device_identity("fortios", match["version"], match["model"], build=match["build"])
+    return None
+
+
+def observe_fortios_config(target, text):
+    """Use the firmware header of an existing FortiOS configuration read."""
+    identity = fortios_config_identity(text)
+    if identity is not None:
+        version = f"{identity.version} build{identity.build}" if identity.version else None
+        observe(target, "fortios", version, identity.model)
 
 
 def observe_fortios_api(target, document):
@@ -278,5 +167,11 @@ def observe_fortios_api(target, document):
 
 def observe_fabric_engine(target, identity: fabric_engine.Identity | None):
     # Call after reading SOFTWARE, which can establish the image build.
-    observe(target, fabric_engine.PLATFORM, identity.build if identity else None,
-            identity.model if identity else None)
+    if target and support.collecting():
+        result = tested.device_firmware(fabric_engine.PLATFORM, identity.build if identity else None,
+                                        identity.model if identity else None)
+        if result is not None:
+            # Keep SysDescr alongside the selected image, including when SOFTWARE was inconclusive.
+            if identity:
+                result["fabric_release"] = identity.version
+            observe_tested(target, result)

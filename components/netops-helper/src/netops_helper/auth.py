@@ -22,13 +22,8 @@ from .inventory import (CONFIG_ONLY_ADMIN_PROFILES, INVENTORY_CATEGORIES, Invent
                         unique_object, zoneflex_catalogue_only)
 from .query_catalog.cisco import IOS_XE_ADMIN_READS
 from .query_catalog.model import DEVICE_TYPES
-from .read_policy import (
-    READ_QUERIES,
-    normalize_platform,
-    read_query_definition,
-    validate_inventory_item,
-    validate_query_inventory,
-)
+from netops_core.read.policy import normalize_platform
+from .query_catalog import READ_QUERIES
 
 
 class AuthenticationContextError(ValueError):
@@ -284,6 +279,8 @@ def _normalize_egress(value: object) -> EgressPolicy:
 
 
 def _normalize_inventory(value: object) -> dict[str, tuple[str, ...]]:
+    from .read_policy import validate_inventory_item
+
     if not isinstance(value, dict) or any(
         key not in INVENTORY_CATEGORIES
         or not isinstance(values, list)
@@ -320,6 +317,8 @@ def _normalize_ssh_policy(
     platform: object,
     queries: object,
 ) -> tuple[str | None, tuple[str, ...]]:
+    from .read_policy import read_query_definition
+
     if platform is None:
         normalized_platform = None
     elif isinstance(platform, str):
@@ -408,6 +407,8 @@ class TargetAuth:
 
     @classmethod
     def decode(cls, expected_alias: str, context: str) -> "TargetAuth":
+        from .read_policy import read_query_definition, validate_query_inventory
+
         try:
             padding = "=" * (-len(context) % 4)
             raw = urlsafe_b64decode((context + padding).encode("ascii"))

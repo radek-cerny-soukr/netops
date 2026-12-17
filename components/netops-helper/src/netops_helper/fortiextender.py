@@ -1,4 +1,4 @@
-"""FortiExtender modem status and unit firmware reported by FortiGate."""
+"""FortiExtender inventory, modem status and unit firmware reported by FortiGate."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 from .sanitize_forti import redact_operational_credentials
 
 
+EXTENDER_LIST_QUERY = "extender_list"
 EXTENDER_MODEM_QUERY = "extender_modem_status"
 EXTENDER_FIRMWARE_QUERY = "extender_firmware"
 _MODEM_SIGNAL_FIELDS = frozenset({"signal_strength", "rssi", "signal_rsrq", "signal_rsrp",
@@ -40,6 +41,45 @@ def refusal_hint(text):
     """The explanation of a measured FortiOS refusal of an extender read, or None."""
     lowered = text.lower()
     return next((hint for marker, hint in _REFUSAL_HINTS if marker in lowered), None)
+
+
+def fortiextender_list(output):
+    """Project only a closed entry's id. Its edit key can be an unrelated name."""
+    from .read_policy import FORTIOS_EXTENDER_SERIAL
+
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    serials = []
+    state = "header"
+    serial = None
+    complete = True
+    for line in lines:
+        if state == "header" and line == "config extension-controller extender":
+            state = "table"
+        elif state == "table" and line == "end":
+            state = "closed"
+        elif state == "table" and re.fullmatch(r'edit (?:"[^"]+"|[^"\s]+)', line):
+            state = "entry"
+            serial = None
+        elif state == "entry" and line == "next":
+            if serial and serial not in serials:
+                serials.append(serial)
+            else:
+                complete = False
+            state = "table"
+        elif state == "entry" and line == "config wan-extension":
+            state = "wan"
+        elif state == "wan" and line == "end":
+            state = "entry"
+        elif state in {"entry", "wan"} and (field := re.fullmatch(r"set ([a-z0-9-]+) (.+)", line)):
+            if field[1] == "id":
+                value = field[2]
+                if value.startswith('"') and value.endswith('"'):
+                    value = value[1:-1]
+                serial = value if state == "entry" and serial is None and FORTIOS_EXTENDER_SERIAL.fullmatch(value) else ""
+        else:
+            complete = False
+    complete = complete and (not lines or state == "closed")
+    return {"status": "ok" if complete else "incomplete", "complete": complete, "serials": serials}
 
 
 def fortiextender_modem_status(output, requested=None):

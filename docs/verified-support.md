@@ -6,9 +6,9 @@ Use this guide to check which hosts, device models, firmware builds and operatio
 
 The Core `VERIFIED_FIRMWARE` registry for connection warnings follows the live firmware evidence in [support-evidence.json](../release/support-evidence.json).
 
-The NetOps 1.0.21 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.23 is unconfirmed.
+The NetOps 1.0.21 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.24 is unconfirmed.
 
-Host qualification and MCP client acceptance of NetOps 1.0.23 are recorded only in its signed acceptance reports. See [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
+Host qualification and MCP client acceptance of NetOps 1.0.24 are recorded only in its signed acceptance reports. See [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
 
 ## Roles by platform
 
@@ -45,7 +45,7 @@ Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0
 
 ### Role evidence by build
 
-Each row gives the strongest recorded evidence for a role and build, the number of evidence records, their dates, the NetOps releases they were recorded with and the build's current or historical status. The sections below give the scope and limits of each result.
+Each row gives the strongest recorded evidence for a role and build, the number of evidence records, their dates, the NetOps releases they were recorded with and the build's current or historical status. The sections below give the scope and limits of each result. See [Core firmware checks](../release/support-details.md#core-firmware-checks) for the exact model and version strings used for connection warnings.
 
 | Platform | Role | Build | Evidence | Records | Dates | Releases | Build status |
 |---|---|---|---|---|---|---|---|

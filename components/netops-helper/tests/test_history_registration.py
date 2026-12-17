@@ -368,6 +368,11 @@ def test_registry_is_the_one_source_of_the_branch_sets():
     # The tools whose call a client disconnect cancels: every multi-target tool and the configuration backup.
     assert worker.CANCELLABLE_TOOLS == gateway.CANCELLABLE_TOOLS == set(registry.MULTI_TARGET) | {"config_backup"}
     assert worker.PROGRESS_TOOLS == gateway.PROGRESS_TOOLS >= registry.PROGRESS_TOOLS
+    # The Helper reports progress per target for exactly the multi-target tools; the gateway and the worker add the
+    # four single-target triage tools. Both lists come from the one declaration of netops_core.
+    from netops_core import progress_tools
+    assert registry.PROGRESS_TOOLS == set(registry.MULTI_TARGET) == progress_tools.TARGET_PROGRESS
+    assert worker.PROGRESS_TOOLS is gateway.PROGRESS_TOOLS is progress_tools.PROGRESS_TOOLS
     assert worker.OWNED_TOOLS == set(registry.MULTI_TARGET) | {"config_backup"}
     assert registry.LONG_TOOLS <= proxy.LONG_TOOLS
     assert {name: proxy.TRIAGE_READS[name] for name in registry.MULTI_TARGET} == registry.MULTI_TARGET

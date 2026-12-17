@@ -1,5 +1,6 @@
 """Radio context and source time must not masquerade as client signal measurements."""
 from netops_helper import triage_wifi as t, wifi_rest as r, wifi_parse
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_diagnostic import triage, live_answer
 from test_wifi_rest import auth, fixture
 from test_triage_wifi import fixture as cli_fixture
@@ -30,7 +31,7 @@ def test_fetch_time_does_not_establish_measurement_age(monkeypatch):
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     def get(a, path):
         return fixture('device_query' if path == r.DEVICES else 'monitor_wifi_' + path.rsplit('/', 1)[-1])
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     client = engine.wifi_clients(auth())['records'][0]
     assert client['fetched_at'] == client['captured_at']
     assert client['measurement_age_seconds'] is None
@@ -65,7 +66,7 @@ def test_ap_engine_keeps_utilization_age_separate_in_full_and_summary(monkeypatc
     monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
     def get(a, path):
         return fixture('monitor_wifi_' + path.rsplit('/', 1)[-1])
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     for summary in (False, True):
         result = engine.wifi_aps_live(auth(), summary=summary)
         assert result['ok']

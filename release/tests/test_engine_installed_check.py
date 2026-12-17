@@ -37,6 +37,42 @@ class InstalledMismatches(unittest.TestCase):
     def test_identical_installation_has_no_mismatch(self):
         self.assertEqual(self.compare(), [])
 
+    def test_installed_core_checks_plugin_startup_even_when_all_files_match(self):
+        source = self.root / "components/netops-core/src"
+        for base in (source, self.installed):
+            package = base / "netops_core"
+            (package / "plugins").mkdir(parents=True)
+            (package / "__init__.py").write_text("")
+            (package / "plugins/__init__.py").write_text("")
+            (package / "plugins/example.py").write_text("import builtins\ngetattr(builtins, '__import__')('netops_admin')")
+        (self.installed / "netops_admin").mkdir()
+        (self.installed / "netops_admin/__init__.py").write_text("")
+        with mock.patch.object(sys, "path", [str(self.installed), *sys.path]):
+            found = ENGINE.installed_mismatches(source, self.installed, self.root)
+            self.assertTrue(any("netops_admin" in error for error in found), found)
+            for base in (source, self.installed):
+                (base / "netops_core/plugins/example.py").write_text("import json")
+            self.assertEqual(ENGINE.installed_mismatches(source, self.installed, self.root), [])
+
+    def test_nested_plugin_requires_exact_installed_files(self):
+        source = self.root / "components/netops-core/src"
+        plugin = Path("netops_core/plugins/example/sub")
+        data = plugin / "data/table.json"
+        for base in (source, self.installed):
+            (base / data.parent).mkdir(parents=True)
+            for package in (plugin, *plugin.parents[:-1]):
+                (base / package / "__init__.py").write_text("")
+            (base / data).write_text("{}")
+        with mock.patch.object(sys, "path", [str(self.installed), *sys.path]):
+            self.assertEqual(ENGINE.installed_mismatches(source, self.installed, self.root), [])
+            (self.installed / data).unlink()
+            stale = plugin / "stale.py"
+            (self.installed / stale).write_text("")
+            self.assertEqual(ENGINE.installed_mismatches(source, self.installed, self.root), [
+                str(source.relative_to(self.root) / data),
+                "extra installed file " + str(stale),
+            ])
+
     def test_changed_and_missing_installed_files_are_reported(self):
         (self.installed / PACKAGE / "sub" / "data.py").write_text("DATA = (1, 3)\n")
         (self.installed / PACKAGE / "__init__.py").unlink()

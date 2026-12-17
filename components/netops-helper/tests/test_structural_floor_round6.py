@@ -35,6 +35,7 @@ import re
 import pytest
 
 from netops.redaction import redact as product_redact
+from netops_core.disclosure import response_chain as core_chain
 from netops_helper import proxy_sanitize as P
 from netops_helper import sanitize as S
 from netops_helper.proxy import Proxy
@@ -319,13 +320,14 @@ def test_text_without_a_difference_takes_no_floor_pass(monkeypatch):
     # Without an account rule (or with the 1.0.8 text) redact() does not compute the chain floor.
     def fail(*args):
         raise AssertionError("floor computed")
-    monkeypatch.setattr(S, "_later_layers", fail)
+    monkeypatch.setattr(core_chain, "_later_layers", fail)
     # Since 1.0.19 the last step (class credential-attribute, a value replacement local to the line) masks the value of
     # the display set line too; it computes no floor either.
     assert redact("set password x\npassword: y\nENC abc") == "set password <REDACTED>\npassword: <REDACTED>\nENC <REDACTED>"
     assert redact("username a secret 5 x") == "username a secret 5 <REDACTED>"
     # And the proxy only when its new rule changed the text.
-    monkeypatch.setattr(S, "_covering_floor", fail)
+    monkeypatch.setattr(core_chain, "_covering_floor", fail)
+    monkeypatch.setattr(S, "_covering_floor", fail)  # the proxy reads its floor from the role: both symbols must stay unused
     assert sanitize_text("secret 5 x\nset passwd y") == "secret 5 <REDACTED>\nset passwd y"
 
 
@@ -423,7 +425,7 @@ def test_fuzz_corpus_reaches_the_floor_passes(monkeypatch):
     # The corpus exercises both floors: redact() masks text the current chain would show, and so
     # does the proxy (not only cases that the current rules already cover).
     calls = {"redact": 0, "proxy": 0}
-    original = S._covering_floor
+    original = core_chain._covering_floor
 
     def counted(plain, released, output, later):
         covered = original(plain, released, output, later)
@@ -431,7 +433,8 @@ def test_fuzz_corpus_reaches_the_floor_passes(monkeypatch):
             calls["proxy" if "_sanitize_text" in later.__qualname__ else "redact"] += 1
         return covered
 
-    monkeypatch.setattr(S, "_covering_floor", counted)
+    monkeypatch.setattr(core_chain, "_covering_floor", counted)   # the chain of the role
+    monkeypatch.setattr(S, "_covering_floor", counted)            # the floor of the proxy reads it from the role
     for text in FUZZ[:CASES // 4]:
         _redact(text)
         sanitize_text(text)

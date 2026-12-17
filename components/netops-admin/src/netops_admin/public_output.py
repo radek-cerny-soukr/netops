@@ -16,8 +16,10 @@ def public_text(text: str) -> str:
 
 
 def public_value(value) -> str:
-    """The repr of a stored value for a diagnostic (engine.verify: "<attribute>: expected …, found …")."""
-    return public_text(repr(value))
+    """Describe a mismatch without publishing the stored configuration."""
+    if isinstance(value, (str, bytes, tuple, list, dict)):
+        return "%s (length %d)" % (type(value).__name__, len(value))
+    return type(value).__name__
 
 
 def _secret_member(name, value) -> bool:

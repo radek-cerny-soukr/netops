@@ -1,0 +1,2420 @@
+{
+ "admit": [
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "disable_root_device",
+   "outcome": "ok",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "root",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "standard_not_verified",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "root",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": false
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "no_scope",
+   "outcome": "policy_scope",
+   "source": {
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "empty_scope",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {},
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "none-fn",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "no_scope_function",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "root",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": {
+    "data_scope": "device",
+    "vdom": "x",
+    "vdom_mode": "disable"
+   },
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "function_other_scope",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "root",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": null,
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "function_none",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "root",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "disable_wrong_output",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "vdom",
+     "vdom": "root",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "disable_non_root",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "blue",
+     "vdom_mode": "disable"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "mode_other",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "root",
+     "vdom_mode": "x"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "multiple_not_enrolled",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "vdom",
+     "vdom": "blue",
+     "vdom_mode": "multiple"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue"
+    ],
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "multiple_enrolled",
+   "outcome": "ok",
+   "source": {
+    "data_scope": {
+     "data_scope": "vdom",
+     "vdom": "blue",
+     "vdom_mode": "multiple"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue"
+    ],
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "multiple_enrolled_output_device",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "device",
+     "vdom": "blue",
+     "vdom_mode": "multiple"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  },
+  {
+   "fn": "proof",
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue"
+    ],
+    "managed_switches": [
+     "S108ENTF00000001",
+     "S108ENTF00000002"
+    ]
+   },
+   "name": "multiple_all_vdoms_projection_other_query",
+   "outcome": "policy_scope",
+   "source": {
+    "data_scope": {
+     "data_scope": "all_vdoms",
+     "projection": "interface_membership",
+     "vdom": "blue",
+     "vdom_mode": "multiple"
+    },
+    "parameters": {
+     "managed_switch": "S108ENTF00000001"
+    },
+    "profile": "fortinet",
+    "query": "managed_switch_mac"
+   },
+   "verified": true
+  }
+ ],
+ "check_sources": [
+  {
+   "expected": {
+    "returned": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1",
+       "n": 5
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ]
+   },
+   "name": "ok",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "returned": [
+     {
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "q",
+      "transport": "https"
+     }
+    ]
+   },
+   "name": "ok_https_no_scope",
+   "value": [
+    {
+     "parameters": {},
+     "profile": "fortinet",
+     "query": "q",
+     "transport": "https"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "source_scope lists every source of the snapshot"
+   },
+   "name": "empty",
+   "value": []
+  },
+  {
+   "expected": {
+    "error": "source_scope lists every source of the snapshot"
+   },
+   "name": "not_list",
+   "value": {
+    "profile": "x"
+   }
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "not_dict",
+   "value": [
+    "x"
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "missing_key",
+   "value": [
+    {
+     "profile": "fortinet",
+     "query": "q"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "extra_key",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "extra": 1,
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "profile_not_str",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": 1,
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "bad_transport",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac",
+     "transport": "telnet"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "scope_not_dict",
+   "value": [
+    {
+     "data_scope": "x",
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "scope_extra_key",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable",
+      "x": "y"
+     },
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "scope_value_not_str",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": 1,
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "returned": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "projection": "interface_membership",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1",
+       "n": 5
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ]
+   },
+   "name": "scope_projection_ok",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "projection": "interface_membership",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "managed_switch": "S1",
+      "n": 5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "params_not_dict",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": [],
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "param_bool",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "a": true
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "param_float",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "a": 1.5
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  },
+  {
+   "expected": {
+    "error": "invalid source scope"
+   },
+   "name": "param_key_int",
+   "value": [
+    {
+     "data_scope": {
+      "data_scope": "device",
+      "vdom": "root",
+      "vdom_mode": "disable"
+     },
+     "parameters": {
+      "1": "a"
+     },
+     "profile": "fortinet",
+     "query": "managed_switch_mac"
+    }
+   ]
+  }
+ ],
+ "comparable": [
+  {
+   "expected": true,
+   "name": "same",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "step_differs",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S2",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "scope_differs",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "other",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": true,
+   "name": "transport_default_ssh",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac",
+      "transport": "ssh"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "transport_https",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac",
+      "transport": "https"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "params_differ",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S2"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": true,
+   "name": "subset_empty_first",
+   "one": {
+    "rows": [],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     },
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "vlans"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": true,
+   "name": "subset_empty_second",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     },
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "vlans"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "subset_with_rows",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     },
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "vlans"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "subset_with_rows_reverse",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     },
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "vlans"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "subset_empty_but_scope_differs",
+   "one": {
+    "rows": [],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "o",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     },
+     {
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "vlans"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "disjoint_empty",
+   "one": {
+    "rows": [],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "parameters": {},
+      "profile": "fortinet",
+      "query": "vlans"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": true,
+   "name": "both_empty_equal",
+   "one": {
+    "rows": [],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  },
+  {
+   "expected": false,
+   "name": "scope_missing_one_side",
+   "one": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   },
+   "two": {
+    "rows": [
+     {
+      "k": 0
+     }
+    ],
+    "source_scope": [
+     {
+      "data_scope": {
+       "data_scope": "device",
+       "vdom": "root",
+       "vdom_mode": "disable"
+      },
+      "parameters": {
+       "managed_switch": "S1"
+      },
+      "profile": "fortinet",
+      "query": "managed_switch_mac"
+     }
+    ],
+    "step": {
+     "arguments": {
+      "table": "mac_entry"
+     },
+     "id": "mac@S1",
+     "tool": "switch_read"
+    }
+   }
+  }
+ ],
+ "data_scope": [
+  {
+   "expected": {
+    "data_scope": "vdom",
+    "vdom": "blue",
+    "vdom_mode": "multiple"
+   },
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": {
+     "data_scope": "vdom",
+     "vdom": "blue",
+     "vdom_mode": "multiple"
+    }
+   }
+  },
+  {
+   "expected": {
+    "vdom": "root",
+    "vdom_mode": "disable"
+   },
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": {
+     "vdom": "root",
+     "vdom_mode": "disable"
+    }
+   }
+  },
+  {
+   "expected": null,
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": {
+     "data_scope": "vdom",
+     "vdom": "red",
+     "vdom_mode": "multiple"
+    }
+   }
+  },
+  {
+   "expected": null,
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": {
+     "vdom": "root",
+     "vdom_mode": "multiple"
+    }
+   }
+  },
+  {
+   "expected": null,
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": "x"
+   }
+  },
+  {
+   "expected": null,
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {}
+  },
+  {
+   "expected": null,
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": {
+     "vdom": "blue",
+     "vdom_mode": "disable"
+    }
+   }
+  },
+  {
+   "expected": null,
+   "inventory": {
+    "diagnostic_vdoms": [
+     "blue",
+     "green"
+    ]
+   },
+   "source": {
+    "data_scope": null
+   }
+  },
+  {
+   "expected": null,
+   "inventory": {},
+   "source": {
+    "data_scope": {
+     "data_scope": "vdom",
+     "vdom": "blue",
+     "vdom_mode": "multiple"
+    }
+   }
+  }
+ ],
+ "units": {
+  "cases": [
+   {
+    "authorized": [
+     [
+      "counters",
+      null
+     ],
+     [
+      "counters",
+      "S108ENTQ00000001"
+     ],
+     [
+      "interface",
+      null
+     ],
+     [
+      "mac",
+      null
+     ],
+     [
+      "route4",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "interface",
+       null
+      ],
+      [
+       "counters",
+       null
+      ],
+      [
+       "counters",
+       "S108ENTQ00000001"
+      ],
+      [
+       "mac",
+       null
+      ]
+     ],
+     []
+    ],
+    "explicit": [],
+    "name": "defaults_only",
+    "platform": "fortinet",
+    "requested": [],
+    "stored": [],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "interface",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "interface",
+       null
+      ]
+     ],
+     [
+      [
+       [
+        "mac",
+        null
+       ],
+       "policy_scope"
+      ],
+      [
+       [
+        "mac",
+        "S108ENTQ00000001"
+       ],
+       "policy_scope"
+      ]
+     ]
+    ],
+    "explicit": [],
+    "name": "stored_unauthorized_enrolled_switch",
+    "platform": "fortinet",
+    "requested": [],
+    "stored": [
+     [
+      "mac",
+      "S108ENTQ00000001"
+     ],
+     [
+      "mac",
+      null
+     ],
+     [
+      "interface",
+      null
+     ]
+    ],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "interface",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "interface",
+       null
+      ]
+     ],
+     [
+      [
+       [
+        "counters",
+        null
+       ],
+       "policy_scope"
+      ],
+      [
+       [
+        "mac",
+        null
+       ],
+       "policy_scope"
+      ]
+     ]
+    ],
+    "explicit": [],
+    "name": "stored_unauthorized_withheld_switch",
+    "platform": "fortinet",
+    "requested": [],
+    "stored": [
+     [
+      "mac",
+      "S108ENTQ00000002"
+     ],
+     [
+      "counters",
+      "S108ENTQ00000002"
+     ]
+    ],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [],
+     [
+      [
+       [
+        "mac",
+        null
+       ],
+       "policy_scope"
+      ]
+     ]
+    ],
+    "explicit": [],
+    "name": "withheld_next_to_kind_policy_scope",
+    "platform": "fortinet",
+    "requested": [],
+    "stored": [
+     [
+      "mac",
+      null
+     ],
+     [
+      "mac",
+      "S108ENTQ00000002"
+     ]
+    ],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "interface",
+      null
+     ],
+     [
+      "lag",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "interface",
+       null
+      ],
+      [
+       "lag",
+       null
+      ]
+     ],
+     []
+    ],
+    "explicit": [
+     "lag"
+    ],
+    "name": "explicit_authorized",
+    "platform": "fortinet",
+    "requested": [
+     [
+      "lag",
+      null,
+      null
+     ]
+    ],
+    "stored": [],
+    "wanted": [
+     "lag",
+     "interface"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "interface",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "interface",
+       null
+      ]
+     ],
+     [
+      [
+       [
+        "route4",
+        null
+       ],
+       "policy_scope"
+      ],
+      [
+       [
+        "lag",
+        null
+       ],
+       "unsupported_platform"
+      ]
+     ]
+    ],
+    "explicit": [
+     "lag",
+     "route4"
+    ],
+    "name": "explicit_reason_unserved",
+    "platform": "fortinet",
+    "requested": [
+     [
+      "lag",
+      null,
+      "unsupported_platform"
+     ],
+     [
+      "route4",
+      null,
+      null
+     ]
+    ],
+    "stored": [],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "counters",
+      "S108ENTQ00000001"
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "counters",
+       "S108ENTQ00000001"
+      ]
+     ],
+     []
+    ],
+    "explicit": [
+     "counters"
+    ],
+    "name": "explicit_served_through_other_units",
+    "platform": "fortinet",
+    "requested": [
+     [
+      "counters",
+      null,
+      "source_limit"
+     ],
+     [
+      "counters",
+      "S108ENTQ00000001",
+      null
+     ]
+    ],
+    "stored": [],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [],
+     [
+      [
+       [
+        "mac",
+        "S108ENTQ00000001"
+       ],
+       "policy_scope"
+      ]
+     ]
+    ],
+    "explicit": [
+     "mac"
+    ],
+    "name": "explicit_reason_none_policy_scope",
+    "platform": "fortinet",
+    "requested": [
+     [
+      "mac",
+      "S108ENTQ00000001",
+      null
+     ]
+    ],
+    "stored": [],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "interface",
+      null
+     ],
+     [
+      "mac",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "mac",
+       null
+      ]
+     ],
+     [
+      [
+       [
+        "mac",
+        null
+       ],
+       "policy_scope"
+      ]
+     ]
+    ],
+    "explicit": [],
+    "name": "wanted_filters",
+    "platform": "fortinet",
+    "requested": [],
+    "stored": [
+     [
+      "interface",
+      null
+     ],
+     [
+      "mac",
+      "S108ENTQ00000002"
+     ]
+    ],
+    "wanted": [
+     "mac"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "interface",
+      null
+     ],
+     [
+      "mac",
+      null
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "interface",
+       null
+      ],
+      [
+       "mac",
+       null
+      ]
+     ],
+     [
+      [
+       [
+        "mac",
+        null
+       ],
+       "policy_scope"
+      ]
+     ]
+    ],
+    "explicit": [],
+    "name": "non_fortinet_no_enrolled",
+    "platform": "exos",
+    "requested": [],
+    "stored": [
+     [
+      "mac",
+      "S108ENTQ00000001"
+     ]
+    ],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   },
+   {
+    "authorized": [
+     [
+      "mac",
+      null
+     ],
+     [
+      "mac",
+      "S108ENTQ00000001"
+     ],
+     [
+      "mac",
+      "S108ENTQ00000002"
+     ]
+    ],
+    "enrolled_inventory": {
+     "managed_switches": [
+      "S108ENTQ00000001",
+      "S108ENTQ00000002"
+     ]
+    },
+    "expected": [
+     [
+      [
+       "mac",
+       null
+      ],
+      [
+       "mac",
+       "S108ENTQ00000001"
+      ],
+      [
+       "mac",
+       "S108ENTQ00000002"
+      ]
+     ],
+     []
+    ],
+    "explicit": [],
+    "name": "serial_order",
+    "platform": "fortinet",
+    "requested": [],
+    "stored": [
+     [
+      "mac",
+      "S108ENTQ00000002"
+     ]
+    ],
+    "wanted": [
+     "interface",
+     "counters",
+     "mac",
+     "arp4",
+     "nd6",
+     "route4",
+     "route6",
+     "bgp4",
+     "bgp6",
+     "ospf4",
+     "ospf6",
+     "lldp",
+     "lag",
+     "port_vlan",
+     "dhcp_binding",
+     "dhcp",
+     "user_devices",
+     "wifi_clients",
+     "poe",
+     "redundancy"
+    ]
+   }
+  ],
+  "default_kinds": [
+   "interface",
+   "counters",
+   "mac",
+   "arp4",
+   "nd6",
+   "bgp4",
+   "bgp6",
+   "ospf4",
+   "ospf6",
+   "lldp",
+   "dhcp_binding"
+  ],
+  "kind_order": [
+   "interface",
+   "counters",
+   "mac",
+   "arp4",
+   "nd6",
+   "route4",
+   "route6",
+   "bgp4",
+   "bgp6",
+   "ospf4",
+   "ospf6",
+   "lldp",
+   "lag",
+   "port_vlan",
+   "dhcp_binding",
+   "dhcp",
+   "user_devices",
+   "wifi_clients",
+   "poe",
+   "redundancy"
+  ]
+ }
+}

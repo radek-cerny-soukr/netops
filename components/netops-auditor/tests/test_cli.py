@@ -9,11 +9,15 @@ from pathlib import Path
 
 import pytest
 
+from support.rule_engine import substitute
+
+from netops_core import transport_rest
+
 from netops_auditor import cli
 from netops_auditor import sarif
 from netops_auditor.collect import ChannelEvent, CollectError, Snapshot
 from netops_auditor import l1_exos, l1_fortios, platforms
-from netops_auditor.engine import CATALOG_DIR, available_platforms, load_catalog
+from netops_auditor.engine import catalog_path, available_platforms, load_catalog
 from netops_auditor.store import Store
 from netops_auditor.findings import fingerprint_of
 from netops_auditor.suppressions import FILE_VERSION as SUPPRESSION_FILE_VERSION
@@ -138,7 +142,7 @@ def test_snapshot_sha256_is_the_digest_of_the_file_bytes(tmp_path, capsys):
 
 def test_rules_version_names_the_catalog(tmp_path, capsys):
     path = write_config(tmp_path, clean_text())
-    catalog = CATALOG_DIR / "fortios.json"
+    catalog = catalog_path("fortios")
     expected = "fortios:%d:%s" % (
         len(json.loads(catalog.read_text(encoding="utf-8"))["rules"]),
         hashlib.sha256(catalog.read_bytes()).hexdigest(),
@@ -155,7 +159,7 @@ def test_catalog_read_error_names_the_reason_without_the_installed_path(tmp_path
     catalogs.mkdir()
     # A real OSError of the catalog file: here its name holds a directory.
     (catalogs / "fortios.json").mkdir()
-    monkeypatch.setattr(engine, "CATALOG_DIR", catalogs)
+    substitute(monkeypatch, catalogs)
     code, out, err = audit(capsys, write_config(tmp_path, clean_text()))
     assert (code, out) == (2, "")
     assert err == "error: cannot read catalog fortios: Is a directory\n"
@@ -166,7 +170,7 @@ def test_catalog_discovery_warning_names_the_reason_without_the_installed_path(t
     from netops_auditor import engine
 
     (tmp_path / "fortios.json").mkdir()
-    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    substitute(monkeypatch, tmp_path)
     assert "fortios" not in engine.available_platforms()
     assert "Auditor catalog fortios is unavailable: Is a directory" in caplog.text
     assert str(tmp_path) not in caplog.text
@@ -178,8 +182,8 @@ def test_rules_and_rules_version_come_from_one_read_of_the_catalog(tmp_path, cap
     catalogs = tmp_path / "catalog"
     catalogs.mkdir()
     catalog = catalogs / "fortios.json"
-    catalog.write_bytes((CATALOG_DIR / "fortios.json").read_bytes())
-    monkeypatch.setattr(engine, "CATALOG_DIR", catalogs)
+    catalog.write_bytes(catalog_path("fortios").read_bytes())
+    substitute(monkeypatch, catalogs)
     reads = []
     read_bytes, read_text = Path.read_bytes, Path.read_text
 
@@ -342,7 +346,7 @@ FUTURE = "2099-01-01T00:00:00Z"
 
 
 def rule_version(rule_id):
-    document = json.loads((CATALOG_DIR / "fortios.json").read_text(encoding="utf-8"))
+    document = json.loads(catalog_path("fortios").read_text(encoding="utf-8"))
     return {item["id"]: item["version"] for item in document["rules"]}[rule_id]
 
 
@@ -1066,7 +1070,7 @@ def test_rest_collect_firmware_warning_uses_the_export_header(tmp_path, capsys, 
     # Header from the FortiOS capture in Admin's interface-addressing fixtures.
     header = f"#config-version=FGT60F-7.6.8-FW-build{build}-260929:opmode=0:vdom=0:user=fixture-user\n" if build else ""
     opener = FakeOpener(fingerprint=TLS_FINGERPRINT, body=(header + clean_text()).encode())
-    monkeypatch.setattr(cli.collect, "_open", opener)
+    monkeypatch.setattr(transport_rest, "open_connection", opener)
     inventory_path = write_inventory(tmp_path, [rest_item()])
     vault_path = write_vault(tmp_path)
 
@@ -1138,8 +1142,9 @@ def test_a_section_written_with_its_header_is_an_error_not_a_finding(tmp_path, c
     assert out == ""
     assert err.startswith("error: ")
     assert "completeness:" in err
-    assert "'config system global'" in err
-    assert "'system global'" in err
+    assert "required section includes the platform fortios header (config <section>)" in err
+    assert "the check needs the section alone" in err
+    assert "system global" not in err
     assert INCOMPLETE_RULE not in err
 
 
@@ -1836,7 +1841,7 @@ def test_an_exos_configuration_is_audited_by_the_exos_catalog(tmp_path, capsys):
     report = json.loads(out)
     assert report["platform"] == "exos"
     assert report["findings"] == []
-    catalog = CATALOG_DIR / "exos.json"
+    catalog = catalog_path("exos")
     count = len(json.loads(catalog.read_text())["rules"])
     assert report["rules_version"] == f"exos:{count}:{hashlib.sha256(catalog.read_bytes()).hexdigest()}"
 
@@ -2203,6 +2208,21 @@ def test_merge_sarif_keeps_every_result_under_one_run(tmp_path, capsys):
     assert "merged %d results from 3 files" % len(run["results"]) in out
 
 
+@pytest.mark.parametrize("output_kind", ["directory", "hardlink"])
+def test_merge_sarif_refuses_an_unsafe_output_without_damaging_input(tmp_path, capsys, output_kind):
+    source = write_sarif(tmp_path, capsys, "fw", clean_text(), "fw")
+    before = source.read_bytes()
+    output = tmp_path / "out"
+    if output_kind == "directory":
+        output.mkdir()
+    else:
+        output.hardlink_to(source)
+    code, out, err = invoke(capsys, ["merge-sarif", "--output", str(output), str(source)])
+    assert code == cli.EXIT_ERROR and not out
+    assert "cannot write SARIF" in err
+    assert source.read_bytes() == before
+
+
 def test_merge_sarif_takes_rule_descriptions_from_every_input(tmp_path, capsys):
     declaring = write_sarif(tmp_path, capsys, "fw-a", dirty_text(), "fw-a")
     document = json.loads(declaring.read_text(encoding="utf-8"))
@@ -2342,3 +2362,14 @@ def test_write_regular_preserves_io_error_and_closes(tmp_path, monkeypatch):
     assert caught.value is error
     assert path.read_bytes() == b""
     proxy.close.assert_called_once()
+
+
+def test_recorded_defaults_to_standard_disclosure(tmp_path):
+    from netops_auditor.store import DEFAULT_DISCLOSURE
+
+    args = SimpleNamespace(store=tmp_path / "audit.db", tenant="example", baseline_accept=False)
+    record = SimpleNamespace(name="fw")
+    snapshot = SimpleNamespace(sha256="a" * 64, source="ssh")
+    cli._recorded(args, record, snapshot, "fortios:0:example", (), (), {}, {})
+    with Store(args.store) as store:
+        assert store.last_run(args.tenant, record.name)["disclosure_at_capture"] == DEFAULT_DISCLOSURE

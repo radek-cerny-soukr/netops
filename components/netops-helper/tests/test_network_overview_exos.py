@@ -16,6 +16,7 @@ import pytest
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
+from netops_core.read import overview as core_overview
 from netops_helper import audit, engine, proxy, server
 from netops_helper.overview import model, runner
 from netops_helper.query_catalog.extreme import QUERIES
@@ -477,7 +478,9 @@ def test_x440_deadline_preserves_priority_reads(setup, monkeypatch, license_seco
               "licenses": license_seconds}
     durations = {command(query): timing.get(query, 1.5) for query in BASE}
     now = 100.0
-    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now))
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(core_overview, "time", clock)  # the Budget of the Core reads the clock of its module
 
     def delayed(cmd, allowed):
         nonlocal now
@@ -515,7 +518,9 @@ def test_x440_live_read_times_leave_a_small_reserve_for_optics(setup, monkeypatc
         table[command("interface_transceiver", interface=port)] = 0, sample.read_text()
         durations[command("interface_transceiver", interface=port)] = seconds
     now = 100.0
-    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now))
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(core_overview, "time", clock)  # the Budget of the Core reads the clock of its module
 
     def delayed(cmd, allowed):
         nonlocal now
@@ -775,7 +780,9 @@ def test_default_call_does_not_queue_the_x440_behind_other_targets(setup, monkey
     assert [row["target"] for row in first["devices"]] == [f"vm-{index}" for index in range(4)]
     assert first["selection"]["next_after"] == "vm-3" and first["selection"]["remaining"] == 1
     now = 100.0
-    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now))
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(core_overview, "time", clock)  # the Budget of the Core reads the clock of its module
 
     def delayed(cmd, allowed):
         nonlocal now

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from netops_core import ssh
+from netops_core.read import overview as core_overview
 from netops_helper import engine, proxy, server
 from netops_helper.overview import model, runner
 from test_network_overview import setup  # noqa: F401
@@ -194,7 +195,7 @@ def single_clock(monkeypatch):
     now = float(math.ceil(time.monotonic()))
     clock = SimpleNamespace(**{name: getattr(time, name) for name in dir(time) if not name.startswith("_")})
     clock.monotonic = lambda: now
-    for module in (proxy, server, runner, engine):
+    for module in (proxy, server, runner, core_overview, engine):
         monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(engine, "_now", clock.monotonic)
     assert (now + model.READ_SECONDS) - now == model.READ_SECONDS

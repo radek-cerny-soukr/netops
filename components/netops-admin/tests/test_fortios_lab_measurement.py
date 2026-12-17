@@ -183,6 +183,12 @@ def _check_lab_permissions(tree, path, admin_root):
         for value in _lab_permission_values(node):
             if isinstance(value, ast.Constant):
                 assert value.value is False or (value.value is True and path == admin_root / "cli.py"), location
+            elif path == admin_root / "legacy.py":
+                # The adapter may only forward the caller's flag unchanged.
+                assert isinstance(node, ast.Call) and ast.unparse(node.func) in {
+                    "execute.preview", "execute.apply", "execute.preview_undo", "execute.undo",
+                }, location
+                assert ast.unparse(value) == "call.allow_lab", location
             else:
                 assert path in forwarding, location
                 assert all(child.id in {"allow_lab", "changeset_owner", "changeset", "enrolling"}
@@ -212,6 +218,18 @@ def test_product_lab_permission_defaults_and_call_sites_are_cli_only():
 def test_lab_permission_guard_detects_statically_known_keyword_values(source, module):
     with pytest.raises(AssertionError, match=module):
         _check_lab_permissions(ast.parse(source), Path("netops") / module, Path("netops_admin"))
+
+
+@pytest.mark.parametrize("source", [
+    "execute.apply(runtime, device, request, allow_lab=True)",
+    "execute.undo(runtime, change_id, reason, allow_lab=not call.allow_lab)",
+    "execute.preview(runtime, device, request, allow_lab=call.apply)",
+    "other.preview(runtime, device, request, allow_lab=call.allow_lab)",
+])
+def test_legacy_adapter_cannot_grant_or_redirect_lab_permission(source):
+    root = Path("netops_admin")
+    with pytest.raises(AssertionError, match="legacy.py"):
+        _check_lab_permissions(ast.parse(source), root / "legacy.py", root)
 
 
 def outcome(function, *arguments, **kwargs):
@@ -492,7 +510,7 @@ def test_lab_safeguarded_recovery_can_confirm_without_creating_evidence(tmp_path
                                                      ("FGR60F", "FortiGate-Rugged-60F")])
 def test_measurement_normalizes_fortios_model_prefixes(header, platform):
     snapshot = f"#config-version={header}-7.6.8-FW-build3744-123:opmode=0:vdom=0"
-    assert execute._measurement_target(snapshot, "apply") == {
+    assert execute.actions.measurement_target(snapshot, "apply") == {
         "platform": platform, "version": "7.6.8 build3744", "operation": "apply"}
 
 

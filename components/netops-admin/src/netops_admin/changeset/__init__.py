@@ -36,20 +36,14 @@ from __future__ import annotations
 
 import re
 
+from netops_core.changeset import DOCUMENT_FIELDS, ID_PATTERN, MAX_FILE_BYTES, MAX_STEPS, MIN_STEPS, step_request_id
+from netops_admin import plugin_host
+
 from netops_admin.slots import ONESHOT_ACTIONS, SECRET_KINDS
 
 # changeset_id, its steps and the request_id of a step (<changeset_id>:<NN>)
-ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{5,60}")
-MIN_STEPS, MAX_STEPS = 2, 8
-MAX_FILE_BYTES = 64 * 1024
-DOCUMENT_FIELDS = ("changeset_id", "reason", "user_request", "steps")
 # a step is a request of admin_preview without the shared fields
 STEP_SHARED_FIELDS = ("reason", "user_request", "request_id")
-
-
-def step_request_id(changeset_id: str, index: int) -> str:
-    """The request_id of step index (1-based): <changeset_id>:<NN>."""
-    return "%s:%02d" % (changeset_id, index)
 
 
 # the reason codes of the changeset (slots.REASON_CODES lists them with their owner)
@@ -62,14 +56,14 @@ CODES = (
 # schema transactions and FortiADC certificate imports are also excluded by kind.
 STEP_UNSUPPORTED_OPS = ("save", "clear", "execute", "failover", "reboot", "checkpoint", "upgrade")
 STEP_UNSUPPORTED_KINDS = ("save", "clear", "system-reboot", *ONESHOT_ACTIONS, *SECRET_KINDS, "schema-transaction",
-                          "fortiadc-certificate-import")
+                          *plugin_host.exports("state").STEP_UNSUPPORTED_KINDS)
 # the undo of a step is exactly undo-<change_id>; undo-<change_id>-<n> belongs only to secret-remove
 UNDO_REQUEST_ID = re.compile(r"undo-[0-9a-f]{32}")
 
 # MCP tools; published only with the implementation (see implementation)
 TOOL_NAMES = ("admin_changeset_preview", "admin_changeset_apply", "admin_changeset_undo_preview",
               "admin_changeset_undo")
-# the tools whose success is reverted (gateway, src/netops/results.py)
+# the tools whose success is reverted (gateway, netops_core/tools.py)
 UNDO_TOOL = "admin_changeset_undo"
 # operator subcommands of netops-admin changeset; each takes --config
 CLI_COMMANDS = ("preview", "apply", "status", "undo", "list")

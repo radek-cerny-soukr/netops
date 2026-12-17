@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .engine import EVALUATED, RULE_STATES
-from .platforms import PLATFORMS, is_snapshot_marker
+from netops_core.rules import is_not_applicable, unevaluated_rules
+
+from .engine import rule_engine
+from .platforms import PLATFORMS
+from .plugin_host import capability
 
 STATE_NEW = "new"
 STATE_OPEN_KNOWN = "open-known"
@@ -35,7 +38,7 @@ class Classification:
     not_evaluated: tuple = ()
 
 
-SCOPE_MARKER = "fortios.scope.vdom-unsupported"
+SCOPE_MARKER, = capability("rule_engine", "fortios").catalogs["fortios"].scope_markers
 UNEVALUATED_RULES = frozenset({SCOPE_MARKER, *(key + ".snapshot.incomplete" for key in PLATFORMS)})
 
 
@@ -43,62 +46,12 @@ def suppressions_for_device(suppressions, device) -> tuple:
     return tuple(item for item in suppressions if getattr(item, "device", device) == device)
 
 
-def is_not_applicable(reason) -> bool:
-    return reason.partition(":")[0] == "not-applicable"
-
-
 def coverage(findings, statuses=None) -> dict:
-    # Classification is derived from persisted rule IDs and reasons, so old runs
-    # and every caller use the same interpretation without changing stored data.
-    from .checks_fortiadc import inherent_gap
-    inherent, actionable = [], []
-    failed = set()
-    for item in findings:
-        rule = item["rule_id"] if hasattr(item, "keys") else getattr(item, "rule_id", None)
-        failed.add(rule)
-        if rule == SCOPE_MARKER or is_snapshot_marker(rule):
-            actionable.append({"rule_id": rule, "reason": "snapshot-incomplete"})
-    for rule, item in sorted((statuses or {}).items()):
-        if item["required"] and item["status"] != EVALUATED:
-            reason = item.get("reason", "")
-            gap = {"rule_id": rule, "reason": reason}
-            (inherent if inherent_gap(rule, reason) and item["status"] == "not-evaluated" else actionable).append(gap)
-    counts = None
-    if statuses:
-        counts = {name.replace("-", "_"): 0 for name in RULE_STATES}
-        for item in statuses.values():
-            counts[item["status"].replace("-", "_")] += 1
-    result = {"complete": not inherent and not actionable, "inherent_gaps": inherent,
-              "actionable_gaps": actionable, "counts": counts}
-    if statuses:
-        outcomes = dict.fromkeys(("pass", "fail", "not_evaluated", "not_applicable"), 0)
-        rule_outcomes = {}
-        not_applicable_reasons = {}
-        for rule, item in sorted(statuses.items()):
-            if not item["required"] and is_not_applicable(item["reason"]):
-                outcome = "not_applicable"
-                not_applicable_reasons[rule] = item["reason"]
-            elif item["status"] == EVALUATED:
-                outcome = "fail" if rule in failed else "pass"
-            else:
-                outcome = "not_evaluated"
-            outcomes[outcome] += 1
-            rule_outcomes[rule] = outcome
-        result["rule_outcomes"] = rule_outcomes
-        result["outcomes"] = outcomes
-        result["not_applicable_reasons"] = not_applicable_reasons
-        evaluated = outcomes["pass"] + outcomes["fail"]
-        if evaluated:
-            result["score"] = round(100 * outcomes["pass"] / evaluated, 2)
-    return result
+    return rule_engine().coverage(findings, statuses)
 
 
 def evaluation_complete(findings, statuses=None) -> bool:
-    return coverage(findings, statuses)["complete"]
-
-
-def unevaluated_rules(statuses) -> frozenset:
-    return frozenset(rule for rule, item in (statuses or {}).items() if item["status"] != EVALUATED)
+    return rule_engine().evaluation_complete(findings, statuses)
 
 
 def stored_statuses(store, tenant, run_id) -> dict:

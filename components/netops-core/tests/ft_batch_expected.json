@@ -1,0 +1,352 @@
+{
+ "api": {
+  "checksum_changed": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "step",
+     "starting_state_changed",
+     null
+    ],
+    [
+     "finish",
+     "rejected",
+     "plan changed",
+     null,
+     [
+      "plan_changed"
+     ]
+    ]
+   ],
+   "value": "rejected"
+  },
+  "checksum_match": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "step",
+     "starting_state_verified",
+     null
+    ],
+    [
+     "finish",
+     "rejected",
+     "plan changed",
+     null,
+     [
+      "plan_changed"
+     ]
+    ]
+   ],
+   "value": "rejected"
+  },
+  "cleanup_unverified": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removal_unverified",
+     null
+    ],
+    [
+     "finish",
+     "unknown",
+     "safeguard cleanup unverified",
+     null,
+     null
+    ]
+   ],
+   "value": "unknown"
+  },
+  "clock_unreadable": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "finish",
+     "unknown",
+     "the timed inverse may have run; inspect the FortiOS API administrator and event log",
+     "fortios_api_safeguard_expiry_unverified",
+     null
+    ]
+   ],
+   "value": "unknown"
+  },
+  "late": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "finish",
+     "unknown",
+     "the timed inverse may have run; inspect the FortiOS API administrator and event log",
+     "fortios_api_safeguard_expiry_unverified",
+     null
+    ]
+   ],
+   "value": "unknown"
+  },
+  "state_changed": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "step",
+     "starting_state_changed",
+     null
+    ],
+    [
+     "finish",
+     "rejected",
+     "plan changed",
+     null,
+     [
+      "plan_changed"
+     ]
+    ]
+   ],
+   "value": "rejected"
+  },
+  "state_unverified": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "finish",
+     "unknown",
+     "API administrator starting state could not be verified",
+     null,
+     null
+    ]
+   ],
+   "value": "unknown"
+  }
+ },
+ "identity_match": {
+  "value": null
+ },
+ "identity_missing_entry": {
+  "codes": [
+   "undo_identity_mismatch"
+  ],
+  "raised": "Rejected",
+  "reasons": [
+   "the object identity of step 1 differs from the original creation"
+  ]
+ },
+ "identity_other": {
+  "codes": [
+   "undo_identity_mismatch"
+  ],
+  "raised": "Rejected",
+  "reasons": [
+   "the object identity of step 1 differs from the original creation"
+  ]
+ },
+ "identity_unjournaled": {
+  "codes": [
+   "undo_identity_mismatch"
+  ],
+  "raised": "Rejected",
+  "reasons": [
+   "step 1 of the original batch has no verified object identity"
+  ]
+ },
+ "ipsec": {
+  "cleanup_unverified": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removal_unverified",
+     null
+    ],
+    [
+     "token",
+     false
+    ],
+    [
+     "finish",
+     "unknown",
+     "safeguard cleanup unverified",
+     null,
+     null
+    ]
+   ],
+   "value": "unknown"
+  },
+  "clock_unreadable": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "token",
+     true
+    ],
+    [
+     "finish",
+     "unknown",
+     "the timed inverse may have run before the safeguard was removed",
+     null,
+     null
+    ]
+   ],
+   "value": "unknown"
+  },
+  "late": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "token",
+     true
+    ],
+    [
+     "finish",
+     "unknown",
+     "the timed inverse may have run before the safeguard was removed",
+     null,
+     null
+    ]
+   ],
+   "value": "unknown"
+  },
+  "state_changed": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "token",
+     true
+    ],
+    [
+     "finish",
+     "rejected",
+     "plan changed",
+     null,
+     [
+      "plan_changed"
+     ]
+    ]
+   ],
+   "value": "rejected"
+  },
+  "state_unverified": {
+   "guard_cleared": true,
+   "steps": [
+    [
+     "step",
+     "safeguard_removed",
+     null
+    ],
+    [
+     "token",
+     true
+    ],
+    [
+     "finish",
+     "rejected",
+     "plan changed",
+     null,
+     [
+      "plan_changed"
+     ]
+    ]
+   ],
+   "value": "rejected"
+  }
+ },
+ "phase2_changed": {
+  "value": [
+   "the Phase 2 selector changed after the approved preview",
+   [
+    "plan_changed"
+   ]
+  ]
+ },
+ "phase2_missing": {
+  "value": [
+   "the Phase 2 selector no longer exists",
+   [
+    "plan_changed"
+   ]
+  ]
+ },
+ "phase2_same": {
+  "value": null
+ },
+ "phase2_unreadable": {
+  "value": [
+   "the check account could not read the scoped IPsec output",
+   [
+    "clear_readback_unreadable"
+   ]
+  ]
+ },
+ "return_differs": {
+  "codes": [
+   "unspecified_refusal"
+  ],
+  "raised": "Rejected",
+  "reasons": [
+   "the check account could not verify the restored firewall policy and UUID"
+  ]
+ },
+ "return_matches": {
+  "value": [
+   {
+    "new_uuid": "66666666-7777-8888-9999-000000000000"
+   }
+  ]
+ },
+ "return_no_warning": {
+  "value": []
+ },
+ "return_wrong_uuid": {
+  "codes": [
+   "unspecified_refusal"
+  ],
+  "raised": "Rejected",
+  "reasons": [
+   "the check account could not verify the restored firewall policy and UUID"
+  ]
+ }
+}

@@ -11,8 +11,8 @@ redaction lengthened the text (`x` -> `<REDACTED>`), the cut took the END line o
 and the product no longer hid its body, which the 1.0.8 chain with the same limit hid.
 
 Every place that cuts a ``redact()`` output before it leaves for the AI client passes
-``cut_bytes=max_bytes`` (``engine._fortiadc_logs``, the FortiOS ``logs`` recipe, the other
-FortiOS recipes, ``engine._fortiadc_diagnostics``); the output then hides the floor itself, so
+``cut_bytes=max_bytes`` (the FortiADC logs, the FortiOS ``logs`` recipe, the other
+FortiOS recipes and the FortiADC diagnostics of ``diagnostic_reads``); the output then hides the floor itself, so
 every prefix does (``sanitize._redact_credentials``). The tests run the exact review input through
 the real engine paths (fake transport), then the proxy and the product, and compare with the
 1.0.8 chain with the same limit; a differential fuzz cuts the ``redact()`` output at random
@@ -33,6 +33,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.shells import patch_shell
+from netops_core.disclosure import credential_steps, response_chain as core_chain
 from netops_helper import sanitize as S
 from netops_helper.sanitize import redact
 from support.secret_floor import secret_floor
@@ -113,7 +115,7 @@ def _transport(monkeypatch):
     monkeypatch.setattr(engine, "host_key_line", lambda *a: "pinned")
     monkeypatch.setattr(engine, "_paced_connection", lambda *a: nullcontext())
     monkeypatch.setattr(engine, "DeviceCredential", lambda auth: None)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda *a, **k: None)
+    patch_shell(monkeypatch, engine, lambda *a, **k: None)
     monkeypatch.setattr(engine.core_session, "fortinet_session",
                         lambda *a, **k: nullcontext(SimpleNamespace(close=lambda: None)))
     return engine
@@ -122,40 +124,43 @@ def _transport(monkeypatch):
 def _auth(platform):
     # redaction_secrets: the known secrets of the target (TargetAuth.redaction_secrets) that the engine masks.
     return SimpleNamespace(alias="lab", secrets=(), redaction_secrets=(), host_key_fingerprint="pin", port=22,
-                           login="ro", legacy_ssh=False, ssh_platform=platform)
+                           login="ro", legacy_ssh=False, ssh_platform=platform, require_ssh_query=lambda *a: None)
 
 
+# The recipes run in the plugin (the engine hands the call over), so the fake transport replaces the plugin's recipes.
 def _fortiadc_diagnostics(monkeypatch, raw, max_bytes):
-    from netops_helper import fortios_diagnostics as d
+    from netops_core.plugins.ft.read import fortios_diagnostics as d
     engine = _transport(monkeypatch)
-    monkeypatch.setattr(d, "adc_validate", lambda *a, **k: None)
+    monkeypatch.setattr(d.Diagnostics, "adc_validate", lambda self, *a, **k: None)
     monkeypatch.setattr(d, "adc_authorize", lambda *a, **k: None)
-    monkeypatch.setattr(d, "adc_run", lambda *a, **k: (raw, False, ("FortiADC-KVM", "7.6.7", "0676")))
+    monkeypatch.setattr(d.Diagnostics, "adc_run",
+                        lambda self, *a, **k: (raw, False, ("FortiADC-KVM", "7.6.7", "0676")))
     return engine.fortios_diagnostics.__wrapped__(_auth("fortiadc"), "ping", IP, "", 3, 1, max_bytes)
 
 
 def _fortios_ping(monkeypatch, raw, max_bytes):
-    from netops_helper import fortios_diagnostics as d
+    from netops_core.plugins.ft.read import fortios_diagnostics as d
     engine = _transport(monkeypatch)
-    monkeypatch.setattr(d, "validate", lambda *a, **k: None)
-    monkeypatch.setattr(d, "authorize", lambda *a, **k: None)
-    monkeypatch.setattr(d, "run", lambda *a, **k: (raw, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
+    monkeypatch.setattr(d.Diagnostics, "validate", lambda self, *a, **k: None)
+    monkeypatch.setattr(d.Diagnostics, "authorize", lambda self, *a, **k: None)
+    monkeypatch.setattr(d.Diagnostics, "run",
+                        lambda self, *a, **k: (raw, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
     return engine.fortios_diagnostics.__wrapped__(_auth("fortinet"), "ping", IP, "port2", 3, 1, max_bytes)
 
 
 def _fortios_logs(monkeypatch, raw, max_bytes):
-    from netops_helper import fortios_diagnostics as d
+    from netops_core.plugins.ft.read import fortios_diagnostics as d
     engine = _transport(monkeypatch)
-    monkeypatch.setattr(d, "validate", lambda *a, **k: None)
-    monkeypatch.setattr(d, "authorize", lambda *a, **k: None)
+    monkeypatch.setattr(d.Diagnostics, "validate", lambda self, *a, **k: None)
+    monkeypatch.setattr(d.Diagnostics, "authorize", lambda self, *a, **k: None)
     log = {"output": raw, "state": "ok", "filter": {"category": "traffic"}, "found": 1, "loaded": 1,
            "matched": 1, "returned": 1, "time_range": None, "truncated": False}
-    monkeypatch.setattr(d, "run", lambda *a, **k: (log, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
+    monkeypatch.setattr(d.Diagnostics, "run", lambda self, *a, **k: (log, False, ("FortiGate-60F", "7.6.8", "3744"), "root"))
     return engine.fortios_diagnostics.__wrapped__(_auth("fortinet"), "logs", IP, "", 3, 1, max_bytes)
 
 
 def _fortiadc_logs(monkeypatch, raw, max_bytes):
-    from netops_helper import fortiadc_diagnostics as adc
+    from netops_core.plugins.ft.read import fortiadc_diagnostics as adc
     engine = _transport(monkeypatch)
     monkeypatch.setattr(adc, "validate", lambda *a, **k: None)
     monkeypatch.setattr(adc, "authorize", lambda *a, **k: None)
@@ -314,21 +319,21 @@ def test_fuzz_case_143_private_key_armor_in_a_masked_set_value():
 
 def test_fuzz_case_143_leaks_without_the_private_key_rest(monkeypatch):
     # The 1.0.19 behaviour before the fix: the masked armor leaves the key body to the later layers, which show it.
-    monkeypatch.setattr(S, "_private_key_rests", lambda plain, forti: [])
+    monkeypatch.setattr(credential_steps, "private_key_rests", lambda plain, forti: [])
     assert redact(CASE_143) == 'set password "<REDACTED>"\n圼圽圾\n-----END RSAPRIVATE KEY-----'
     assert (34, ["圼", "圽"]) in _case_143_leaks(CASE_143)
 
 
 def test_fuzz_finds_the_leak_without_the_cut_floor(monkeypatch):
     # The r6 behaviour (the floor checked over the whole output only): the fuzz finds a leak.
-    monkeypatch.setattr(S, "_cut", lambda value, size: value)
+    monkeypatch.setattr(core_chain, "_cut", lambda value, size: value)
     leaks, _ = _fuzz_leaks(CASES, first=True)
     assert leaks
 
 
 def test_review_input_leaks_without_the_cut_floor(monkeypatch):
     # The review finding, reproduced with the cut step switched off.
-    monkeypatch.setattr(S, "_cut", lambda value, size: value)
+    monkeypatch.setattr(core_chain, "_cut", lambda value, size: value)
     raw = _review_raw(899)
     returned = _cut(redact(raw, cut_bytes=1000), 1000)
     assert returned == "A" * 899 + "\ntacacs-server key <REDACTED>\n-----BEGIN RSAPRIVATE KEY-----\n" \

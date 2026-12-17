@@ -7,7 +7,8 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request
 
-from netops_admin import exec_fortios, execute
+from netops_admin import execute
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_core.target_lock import TargetBusy, TargetLockError
 

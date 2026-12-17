@@ -1,10 +1,14 @@
-"""Concrete reads shared by live topology and periodic snapshot capture."""
+"""Concrete reads shared by live topology and periodic snapshot capture.
+
+The step builders are the Core's; the reads of a FortiGate (local and per FortiLink child) and the coverage of its
+links are the Fortinet plugin's (``plugin_host``), selected by the profile of the target."""
 
 from __future__ import annotations
 
-from .. import sources
+from netops_core.history_kinds import ssh_step, table_step  # noqa: F401  (the public names of this module)
+
+from .. import plugin_host, sources
 from ..cdp import PROFILES as CDP_PROFILES
-from ..history.kinds import step_id as history_step_id
 from ..overview import adapter
 from ..overview.model import ReadSpec
 
@@ -12,23 +16,12 @@ LINK_KINDS = ("lldp", "interface", "lag", "port_vlan", "vlan")
 FORTINET = "fortinet"
 
 
-def table_step(kind, table, serial=None):
-    arguments = {"table": table}
-    if serial is not None:
-        arguments["managed_switch"] = serial
-    return {"id": history_step_id(kind, serial), "tool": "switch_read", "arguments": arguments}
-
-
-def ssh_step(kind, profile, query):
-    return {"id": kind, "tool": "ssh_read", "arguments": {"platform": profile, "query": query, "parameters": {}}}
-
-
 def redundancy_specs(scope):
     """Reuse the overview's read declarations for redundancy, including its data dependencies."""
     module = adapter(scope.platform)
     if module is None:
         return {}
-    result = {"system_status": ReadSpec("system_status", "system_status", ("redundancy",))} \
+    result = {"system_status": ReadSpec(*plugin_host.capability("history.REDUNDANCY_READ", FORTINET))} \
         if scope.platform == FORTINET else {}
     for spec in module.plan(scope):
         if "redundancy" in spec.fields and spec.transport == "ssh" and not spec.parameters:
@@ -51,7 +44,10 @@ def snapshot_kind(spec):
 def plan(scope, arguments):
     """Order the authorized prefix so neighbor and port identity evidence run first."""
     profile = scope.platform
-    serials = scope.read_inventory.get("managed_switches", ()) if profile == FORTINET else ()
+    if profile == FORTINET:
+        return plugin_host.plugin_call("history.topology_plan", FORTINET, dict(
+            scope=scope, switch_sources=sources.switch_sources, ssh_step=ssh_step,
+            redundancy_queries=[(name, spec.query) for name, spec in redundancy_specs(scope).items()]))
     specs = []
 
     def add(kind, table, serial=None):
@@ -63,11 +59,6 @@ def plan(scope, arguments):
         if supported:
             specs.append(spec)
 
-    # Keep each enrolled FortiLink child's LLDP and port proof adjacent. A controller may
-    # have more children than the live command budget; the proxy reports the omitted reads.
-    for serial in sorted(serials):
-        add("lldp", "lldp_neighbor", serial)
-        add("interface", "interface", serial)
     add("lldp", "lldp_neighbor")
     add("interface", "interface")
     if profile in CDP_PROFILES:
@@ -77,16 +68,7 @@ def plan(scope, arguments):
         specs.append(ssh_step("edp", profile, query))
 
     add("port_vlan", "port_vlan")
-    if profile == FORTINET:
-        # FortiOS offers an aggregate lookup for an explicitly selected interface.
-        # The generic interface allowlist also contains physical ports, so it cannot
-        # serve as a list of known aggregates. FortiLink lag uses the registered FortiLink reader.
-        for serial in sorted(serials):
-            add("lag", "lag", serial)
-            add("port_vlan", "port_vlan", serial)
-            add("vlan", "vlan", serial)
-    else:
-        add("lag", "lag")
+    add("lag", "lag")
     add("vlan", "vlan")
 
     for name, spec in redundancy_specs(scope).items():
@@ -96,13 +78,12 @@ def plan(scope, arguments):
 
 def unavailable(scope, specs):
     """Required coverage that has no qualified read for this profile or FortiLink child."""
+    if scope.platform == FORTINET:
+        return plugin_host.plugin_call("history.unavailable", FORTINET, dict(scope=scope, specs=specs))
     available = {snapshot_kind(spec) for spec in specs}
     coverage = [("lldp", None)]
-    if ("lldp", None) in available or scope.platform == FORTINET:
+    if ("lldp", None) in available:
         coverage.extend((kind, None) for kind in LINK_KINDS[1:])
-    if scope.platform == FORTINET:
-        coverage.extend((kind, serial) for serial in scope.read_inventory.get("managed_switches", ())
-                        for kind in LINK_KINDS)
     if not any(kind.startswith("red_") for kind, _ in available):
         coverage.append(("redundancy", None))
     return sorted(set(coverage) - available, key=lambda unit: (unit[1] or "", unit[0]))

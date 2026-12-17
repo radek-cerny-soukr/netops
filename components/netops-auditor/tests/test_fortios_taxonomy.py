@@ -2,7 +2,11 @@ import json
 
 import pytest
 
-from netops_auditor import cli, engine, fortios_audit, l1_fortios, platforms
+from netops_core import transport_rest
+from netops_core.plugins.ft.audit.collect_rest import REST_TARGET
+
+from netops_auditor import cli, engine, l1_fortios, platforms
+from netops_core.plugins.ft.audit import fortios_audit
 from test_cli import (
     DEVICE, TENANT, TLS_FINGERPRINT, audit, clean_text, gather, rest_item, write_config, write_inventory, write_vault,
 )
@@ -156,11 +160,11 @@ def test_default_elided_snapshot(tmp_path, capsys, monkeypatch, channel, case):
         assert code == cli.EXIT_OK
     else:
         opener = FakeOpener(fingerprint=TLS_FINGERPRINT, body=text.encode())
-        monkeypatch.setattr(cli.collect, "_open", opener)
+        monkeypatch.setattr(transport_rest, "open_connection", opener)
         database = tmp_path / "audit.sqlite"
         code, out, err = gather(capsys, write_inventory(tmp_path, [rest_item()]), as_json=True,
                                 vault_path=write_vault(tmp_path), store=database)
-        assert opener.targets() == (cli.collect.REST_TARGET,)
+        assert opener.targets() == (REST_TARGET,)
         assert code == cli.EXIT_OK
         status_code = cli.main(["status", "--tenant", TENANT, "--device", DEVICE,
                                 "--store", str(database), "--json"])

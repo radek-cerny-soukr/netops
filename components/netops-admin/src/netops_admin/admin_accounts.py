@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from netops_admin import audit, cisco_accounts, fortios, fortios_tab_admin, fortios_write_scope
+from netops_admin import plugin_host
+from netops_admin import audit, cisco_accounts, fortios, fortios_tab_admin
 from netops_admin.errors import Rejected
 
 
@@ -48,8 +49,8 @@ def match(record, observed, *, side=None):
     return record.get("fp_version") is None and observed == record.get("accounts")
 
 
-def is_plan(plan):
-    return plan.get("platform") == "fortios" and plan.get("table") == fortios_tab_admin.TABLE
+_ft = plugin_host.exports("privileges")
+is_plan = _ft.is_plan
 
 
 def verify(runtime, plan, snapshot, expect):
@@ -75,27 +76,13 @@ def check_write_state(runtime, adapter, access, device, record, plan):
 
 
 def bind_plan(access, device, plan, observed, clock, monotonic):
-    table = fortios._admin_table(access.query(fortios.QUERY_ADMINS))
-    fortios_tab_admin.check_accounts_table(table)
-    entry = table.entries.get(plan["key"])
-    if (entry is None or fortios_tab_admin.trust_digest(table) != observed.trust
-            or fortios_tab_admin.clean(fortios_tab_admin.state(entry)) != plan["predicted"]["before"]):
-        raise Rejected(["the administrator slots differ between the inventory and configuration readback"],
-                       reason_codes=["plan_changed"])
-    fortios_tab_admin.path_prechecks(access, device, plan, table, clock, monotonic)
-    plan.update(accounts_fp=observed.accounts, trust_before=observed.trust,
-                trust_after=fortios_tab_admin.trust_digest(table, plan["key"], plan["predicted"]["after"]),
-                host_key_fingerprint=device.host_key_fingerprint)
-    return sorted(table.entries.keys() - {*device.accounts, device.rescue_admin["name"]})
+    table, fields, untracked = _ft.bind_plan(access.query(fortios.QUERY_ADMINS), device, plan, observed)
+    fortios_tab_admin.path_prechecks(access, device, plan, table, plugin_host._service(clock), monotonic)
+    plan.update(fields)
+    return untracked
 
 
-def require_device(device, plan):
-    fortios_write_scope.require_plan(device, plan)
-    # Journals written before trusthost approvals bound the SSH pin have no such field.
-    pin = plan.get("host_key_fingerprint")
-    if pin is not None and pin != device.host_key_fingerprint:
-        raise Rejected(["the configured SSH host key fingerprint differs from the approved trusthost plan"],
-                       reason_codes=["plan_changed"])
+require_device = _ft.require_device
 
 
 def exact_undo(plan, original):
@@ -105,24 +92,7 @@ def exact_undo(plan, original):
             and plan["predicted"]["after"] == original["predicted"]["before"])
 
 
-def audit_tolerance(plan):
-    """For a trusthost plan, accept a changed fortios.mgmt.admin-no-trusthost finding of the target account when the
-    finding before is the one of the approved slots before and the set of unrestricted families does not grow: a
-    change of one family or of the number of slots keeps the other family as it was. A family that becomes
-    unrestricted (reset to the default slots) stays a new blocking finding; other accounts are compared as before."""
-    if not is_plan(plan):
-        return None
-    from netops_admin import audit_gate
-
-    key = plan["key"]
-    expected = fortios_tab_admin.audit_evidence(key, plan["predicted"]["before"])
-
-    def tolerated(before, after, evidence):
-        return (after[0] == audit_gate.TRUSTHOST_RULE and evidence.get("admin") == key
-                and before == (after[0], after[1], audit_gate.signature(expected))
-                and set(evidence.get("unrestricted", "").split()) <= set(expected["unrestricted"].split()))
-
-    return tolerated
+audit_tolerance = _ft.audit_tolerance
 
 
 class ForcedLoginFailure(Rejected):
@@ -135,11 +105,9 @@ def verify_fresh(access, device, plan, side, clock, monotonic, *, fail_check=Fal
             raise ForcedLoginFailure(["the new check account login failed (simulated by the acceptance runtime)"],
                                      reason_codes=[fortios_tab_admin.SOURCE])
         answer = access.fresh_fortios_query(fortios_tab_admin.readback_command(plan), check=check)
-        if fortios_tab_admin.readback_parse(answer, plan) != plan["predicted"][side]:
-            raise Rejected(["a new administrator SSH session did not see the expected slots"],
-                           reason_codes=[fortios_tab_admin.SOURCE])
+        _ft.verify_fresh(answer, plan, side)
     table = fortios._admin_table(access.query(fortios.QUERY_ADMINS))
-    return fortios_tab_admin.path_prechecks(access, device, plan, table, clock, monotonic, side=side)
+    return fortios_tab_admin.path_prechecks(access, device, plan, table, plugin_host._service(clock), monotonic, side=side)
 
 
 def _steps(record):

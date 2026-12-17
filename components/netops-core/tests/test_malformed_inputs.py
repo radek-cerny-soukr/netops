@@ -26,7 +26,8 @@ _guard_spec.loader.exec_module(guard)
 
 import pytest
 
-from netops_core import audit, hostkey, inventory, legacy_ssh, platforms, prompt, session, sftp, ssh, vault
+from netops_core import audit, hostkey, inventory, legacy_ssh, platforms, prompt, sftp, ssh, vault
+from netops_core import transport_session as session
 
 COMPONENT = Path(__file__).resolve().parents[1]
 SECONDS = 60

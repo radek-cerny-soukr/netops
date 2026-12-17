@@ -342,24 +342,56 @@ def test_command_line_writes_copies_and_checks(tmp_path):
     assert mapping.stat().st_mode & 0o077 == 0
 
 
-def _json_strings(value):
+def _parity_metadata(field, value):
+    """Only the reference fields checked by the parity tests have these non-device meanings."""
+    match field:
+        # A bridge ID also has 16 hex digits. Only generated digest slots may hide one.
+        case ("k_parity", "engine_events.json", "page_text", str(key)):
+            if not re.fullmatch(r"(?:plain|whole_lines|record_lines)\|[0-9]+\|[0-9]+\|[0-9]+", key):
+                return False
+        case ("k_parity", "engine_events.json", "schema_reports", int(), "pages", str(key)):
+            if not re.fullmatch(r"[0-9]+\|[0-9]+", key):
+                return False
+        case ("k_parity", "tables_parse.json", "cases", int(), 3 | 4):
+            pass
+        case ("k_parity", "wifi_schema.json", "wifi", scenario, "outcome", "message"):
+            # The pinned validator describes the required input format, never the supplied address.
+            example = _mac(0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff)
+            if scenario in ("clients_bad_mac", "rogue_bad_mac"):
+                return value == f"invalid_argument: MAC must be lower-case {example}"
+            return (scenario in ("triage_bad_ip", "triage_bad_mac", "triage_no_selector", "triage_two_selectors")
+                    and value == f"invalid_argument: exactly one of mac (lower-case {example}), "
+                                 "ip (IPv4) or name (hostname) is required")
+        case ("k_parity", "read_policy.json", "normalize", _, 0, "v"):
+            return value == b"fortinet".hex()  # a bytes input to the platform type check
+        case ("k_parity", "transport_lanes.json", "pacing", _, "saved"):
+            return value == "4057c00000000000"  # packed 95.0 in the pacing cases
+        case ("k_parity", "engine_events.json", "audit_fields", _, "arguments", "address"):
+            return value == "0" + _ipv4(1, 2, 3, 4)  # deliberately malformed probe target
+        case _:
+            return False
+    return re.fullmatch(r"[0-9a-f]{16}", value) is not None  # digest(result)[:16]
+
+
+def _json_strings(value, field):
     if isinstance(value, dict):
         for key, item in value.items():
             yield str(key)
-            yield from _json_strings(item)
+            yield from _json_strings(item, (*field, key))
     elif isinstance(value, list):
-        for item in value:
-            yield from _json_strings(item)
-    elif isinstance(value, str):
+        for index, item in enumerate(value):
+            yield from _json_strings(item, (*field, index))
+    elif isinstance(value, str) and not _parity_metadata(field, value):
         yield value
 
 
-def _fixture_text(path):
+def _fixture_text(path, root):
     """CLI text of a fixture; a JSON fixture contributes its decoded strings (escaped line feeds hide addresses)."""
     text = path.read_text(errors="replace")
     if path.suffix == ".json":
         try:
-            return "\n".join(item for item in _json_strings(json.loads(text)) if not _VENDOR_GUID_URL.fullmatch(item))
+            strings = _json_strings(json.loads(text), path.relative_to(root).parts)
+            return "\n".join(item for item in strings if not _VENDOR_GUID_URL.fullmatch(item))
         except ValueError:
             return text
     return text
@@ -371,7 +403,7 @@ def _fixture_residuals(root):
         text = path.read_text(errors="replace")
         leftovers += [f"{path.relative_to(root)}: {kind}" for kind in anonymize.Anonymizer.credential_markers(text)]
     for directory in sorted({path.parent for path in root.rglob("*") if path.suffix in (".txt", ".json")}):
-        texts = {path: _fixture_text(path) for path in sorted(directory.iterdir()) if path.suffix in (".txt", ".json")}
+        texts = {path: _fixture_text(path, root) for path in sorted(directory.iterdir()) if path.suffix in (".txt", ".json")}
         engine = anonymize.Anonymizer()
         for text in texts.values():
             engine.prime(text)
@@ -424,6 +456,13 @@ def test_every_forbidden_credential_type_fails_the_fixture_guard_without_disclos
     assert text not in " ".join(findings)
 
 
+def test_wifi_format_example_does_not_exempt_an_actual_address():
+    field = ("k_parity", "wifi_schema.json", "wifi", "clients_bad_mac", "outcome", "message")
+    assert list(_json_strings(f"invalid_argument: MAC must be lower-case {SITE_MAC}", field))
+    assert list(_json_strings("invalid_argument: MAC must be lower-case " + _mac(170, 187, 204, 221, 238, 255),
+                              (*field[:-1], "output")))
+
+
 def test_committed_fixtures_hold_no_site_identifiers():
     """Every committed fixture, not only the real captures: credential markers in every file; MAC/IP and host-name
     fields in CLI text and in the strings of JSON fixtures. Reports contain only file names and finding types for
@@ -440,6 +479,33 @@ def test_the_fixture_check_reads_json_strings_and_only_listed_synthetic_names_pa
     assert f"capture.json: ipv4 {_ipv4(*LAN, 9)}" in findings
     assert any(item.startswith("status.txt: ") and item.endswith("branch-office-7") for item in findings)
     assert not any(item.endswith(" leaf2") for item in findings)
+
+
+def test_only_the_encoded_platform_is_exempt_in_normalization_inputs(tmp_path):
+    folder = tmp_path / "k_parity"
+    folder.mkdir()
+    platform = b"fortinet".hex()
+    sample = {"normalize": [[{"$": "bytes", "v": value}] for value in (platform, SITE_HEX)],
+              "output": platform}
+    (folder / "read_policy.json").write_text(json.dumps(sample))
+    findings = _fixture_residuals(tmp_path)
+    assert sum(item.endswith("bare mac " + platform) for item in findings) == 1
+    assert any(item.endswith("bare mac " + SITE_HEX) for item in findings)
+
+
+def test_parity_metadata_does_not_hide_identifiers_elsewhere(tmp_path):
+    folder = tmp_path / "k_parity"
+    folder.mkdir()
+    bridge = "8000" + SITE_HEX
+    address = _ipv4(*LAN, 9)
+    sample = {"page_text": {"plain|0|0|1000": bridge, "invalid": SITE_MAC}, "output": bridge,
+              "audit_fields": [{"arguments": {"address": address}}]}
+    (folder / "engine_events.json").write_text(json.dumps(sample))
+    findings = _fixture_residuals(tmp_path)
+    assert not _parity_metadata(("k_parity", "engine_events.json", "page_text", "digest"), bridge)
+    assert sum(item.endswith("bare mac " + bridge) for item in findings) == 1
+    assert any(item.endswith("mac " + SITE_MAC) for item in findings)
+    assert any(item.endswith("ipv4 " + address) for item in findings)
 
 
 @pytest.mark.parametrize('profile,directory,query', [

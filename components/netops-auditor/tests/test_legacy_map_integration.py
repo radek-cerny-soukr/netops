@@ -1,0 +1,297 @@
+"""Role catalogues against the operation keys of the released 1.0.23 components."""
+
+from contextlib import nullcontext
+from dataclasses import replace
+import hashlib
+import json
+from pathlib import Path
+import re
+from types import SimpleNamespace
+
+import pytest
+
+# The engine runs all three roles together. Standalone Auditor installations may omit the others.
+pytest.importorskip("netops_admin")
+pytest.importorskip("netops_helper")
+
+from netops_admin import cli as admin_cli, config, fabric_engine_fabric, profiles, zoneflex_admin
+from netops_admin import mcp_server as admin_mcp
+from netops_auditor import cli as audit_cli, engine, query
+from netops_auditor import mcp_server as audit_mcp
+from netops_core import formats, legacy, registry
+from netops_core.api import CapabilityKind, Family, MissingOperation, PluginResources
+from netops_core.domain import Operation, Role, RoleKeys
+from netops_core.registry import Registry
+from netops_helper.query_catalog import READ_QUERIES
+
+
+COMPONENTS = Path(__file__).resolve().parents[2]
+# Independent of MANIFEST and the adapter. The shared keys apply only in their own column.
+SYSTEMS = {
+    "exos": ("xt", "extreme_exos", "exos", "exos"),
+    "fabric_engine": ("xt", "fabric_engine", "fabric-engine", "fabric_engine"),
+    "cisco_ios": ("cs", "cisco_ios", "cisco-ios", "ios"),
+    "cisco_xe": ("cs", "cisco_xe", "cisco-ios", "iosxe"),
+    "cisco_nxos": ("cs", "cisco_nxos", "cisco-nxos", "nxos"),
+    "arista_eos": ("ar", "arista_eos", "arista-eos", "eos"),
+    "juniper_junos": ("ju", "juniper_junos", "juniper-junos", "junos"),
+    "juniper_junos_els": ("ju", "juniper_junos_els", "juniper-junos", None),
+    "ruckus_unleashed": ("ru", "ruckus_unleashed", "ruckus", "ruckus"),
+    "ruckus_zoneflex": ("ru", "ruckus_zoneflex", "ruckus", "ruckus_zoneflex"),
+    "linux": ("lx", "linux", "linux", "linux"),
+}
+GRAMMARS = {"exos": formats.LineGrammar, "fabric_engine": formats.TextGrammar,
+            "cisco_nxos": formats.CommandGrammar}
+
+
+def released_operations():
+    # Pin only the fields used for dispatch. SHA-256 of sorted JSON rows extracted
+    # from components tree add81f08d5d379300d7de7bb520c2d64d24f209c (1.0.23).
+    sources = json.loads((COMPONENTS / "netops-helper/docs/query-sources.json").read_text())
+    queries = [(q["profile"], q["query"]) for q in sources["queries"].values()
+               if q["profile"] not in ("fortinet", "fortiadc")]
+    rules = [(path.stem, rule["id"])
+             for path in (COMPONENTS / "netops-auditor/src/netops_auditor/catalog").glob("*.json")
+             if path.stem not in ("fortios", "fortiadc", "fortiswitch")
+             for rule in json.loads(path.read_text())["rules"]]
+    operations = []
+    for path in (COMPONENTS / "netops-admin/src/netops_admin/profiles").glob("*.json"):
+        profile = json.loads(path.read_text())
+        if profile["platform"] not in ("fortios", "fortiadc"):
+            operations.extend((profile["platform"], profile["table"], field, op)
+                              for field in ("ops", "undo_ops") for op in profile.get(field, ()))
+    for rows, digest in (
+        (queries, "39b78e9ea595614f58979e357a41ef09b9cc380e1187905da0769c6bd20de0f1"),
+        (rules, "ade37fa3f638fdf04a02ab4d0a10032a8029c0a14dc4b93a09ad68c352910306"),
+        (operations, "3c3eadefffb65101c067f5a1cbb7193440475e3cc90a1eb50cdfee598cdd1357"),
+    ):
+        assert hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest() == digest
+
+    expected = {}
+    for os, (_, helper, auditor, admin) in SYSTEMS.items():
+        for role in Role:
+            if role != Role.ADMIN or admin:
+                expected[Operation(role, os, "disclosure")] = CapabilityKind.DISCLOSURE
+        if os in GRAMMARS:
+            expected[Operation(Role.ADMIN, os, "secret_syntax")] = CapabilityKind.DISCLOSURE
+        for key, name in queries:
+            if key == helper:
+                expected[Operation(Role.HELPER, os, name)] = CapabilityKind.QUERY
+        for key, name in rules:
+            if key == auditor:
+                expected[Operation(Role.AUDITOR, os, name)] = CapabilityKind.RULE
+        for key, table, field, op in operations:
+            if key != admin:
+                continue
+            operation, kind = admin_operation(os, table, field, op)
+            expected[operation] = kind
+    return expected
+
+
+def admin_operation(os, table, field, op):
+    pair = os == "fabric_engine" and table in ("virtual-ist", "smlt")
+    name = f"pair:{table}:{op}" if pair else f"{table}:{op}"
+    if field == "undo_ops":
+        name = f"undo:{name}"
+    special = pair or os in ("linux", "ruckus_zoneflex")
+    kind = CapabilityKind.STEP_ADAPTER if special else CapabilityKind.PROFILE
+    return Operation(Role.ADMIN, os, name), kind
+
+
+def test_paired_undo_matches_catalogue():
+    # The released paired profiles have no undo verbs. Exercise both prefixes together.
+    profile = SimpleNamespace(platform="fabric_engine", table="smlt", ops=("update",), undo_ops=("restore",))
+    catalog = legacy.admin([profile], pair_tables={"smlt"}, zoneflex_tables=())
+    forward, undo = catalog[profile.platform]
+    assert forward.operation == "pair:smlt:update"
+    assert undo.operation == "undo:pair:smlt:restore"
+    assert admin_operation(profile.platform, profile.table, "undo_ops", "restore") == (
+        Operation(Role.ADMIN, profile.platform, undo.operation), undo.kind
+    )
+
+
+def unused(resources, request):
+    raise AssertionError("declarations must not invoke handlers")
+
+
+@pytest.fixture(scope="module")
+def catalogs():
+    return {
+        Role.HELPER: legacy.helper(READ_QUERIES),
+        Role.AUDITOR: legacy.auditor({key: engine.load_catalog(key) for key in engine.available_platforms()}),
+        Role.ADMIN: legacy.admin(profiles.load_profiles().values(), pair_tables=fabric_engine_fabric.PAIR_PROFILES,
+                                 zoneflex_tables=zoneflex_admin.FAMILIES),
+    }
+
+
+def bindings(role, catalog):
+    return {(Operation(role, system.name, cap.operation), cap.variant.name): unused
+            for plugin in legacy.declarations(role, catalog) for system in plugin.systems
+            for cap in system.capabilities if cap.role == role}
+
+
+@pytest.fixture(scope="module")
+def views(catalogs):
+    return {role: Registry(role, bindings(role, catalog), catalogs=catalog) for role, catalog in catalogs.items()}
+
+
+def test_complete_map_matches_released_operations(views):
+    actual = {}
+    for role, view in views.items():
+        families = {p.id for p in view.plugins if p.id.adapted}
+        assert families == {f for f in Family if f.adapted}
+        systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id.adapted for s in p.systems}
+        assert systems == {os: (family, RoleKeys(*keys)) for os, (family, *keys) in SYSTEMS.items()}
+        for operation, variants in view.operations.items():
+            if operation.os in systems:
+                cap, = variants
+                assert cap.variant.name == "default" and view.select(operation).handler is unused
+                actual[operation] = cap.kind
+                if cap.kind == CapabilityKind.QUERY:
+                    key = systems[operation.os][1].helper
+                    assert cap.slots == tuple(READ_QUERIES[key][operation.name].slots)
+    assert actual == released_operations()
+
+
+def test_internal_linux_identity_does_not_add_a_public_query(views):
+    view = views[Role.HELPER]
+    assert READ_QUERIES["linux"]["version"] is READ_QUERIES["linux"]["kernel"]
+    assert legacy.LINUX_VERSION == Operation(Role.HELPER, "linux", "kernel")
+    assert view.select(legacy.LINUX_VERSION).kind == CapabilityKind.QUERY
+    with pytest.raises(MissingOperation):
+        view.select(Operation(Role.HELPER, "linux", "version"))
+
+
+def test_special_routes_and_no_implicit_admin(views, catalogs):
+    admin = views[Role.ADMIN]
+    assert admin.aliases["voss"] == admin.aliases["vsp"] == "fabric_engine"
+    assert admin.aliases["extreme_switch_engine"] == "exos"
+    assert admin.select(Operation(Role.ADMIN, "fabric_engine", "pair:smlt:update"))
+    assert admin.select(Operation(Role.ADMIN, "ruckus_zoneflex", "radio:update"))
+    assert not any(op.os == "juniper_junos_els" for op in admin.operations)
+    for os, name in (("fabric_engine", "smlt:update"), ("voss", "pair:smlt:update"),
+                     ("juniper_junos_els", "vlan:create"), ("ruckus_zoneflex", "radio:delete")):
+        with pytest.raises(MissingOperation):
+            admin.select(Operation(Role.ADMIN, os, name))
+    catalog = catalogs[Role.ADMIN]
+    extra = bindings(Role.ADMIN, catalog)
+    extra[Operation(Role.ADMIN, "juniper_junos_els", "vlan:create"), "default"] = unused
+    with pytest.raises(ValueError, match="unexpected"):
+        Registry(Role.ADMIN, extra, catalogs=catalog)
+
+
+def test_native_collision_and_duplicate_adapted_variant(monkeypatch, catalogs):
+    catalog = catalogs[Role.HELPER]
+    first = catalog["linux"][0]
+    with pytest.raises(ValueError, match="duplicate variant"):
+        Registry(Role.HELPER, catalogs={**catalog, "linux": (*catalog["linux"], first)})
+    adapted = legacy.declarations(Role.HELPER, catalog)[0]
+    system = replace(adapted.systems[0], capabilities=tuple(
+        replace(cap, handler=unused) for cap in adapted.systems[0].capabilities))
+    native = replace(adapted, id=Family.FORTINET, systems=(system,))
+    monkeypatch.setattr(registry, "PLUGINS", (native,))
+    with pytest.raises(ValueError, match="duplicate OS"):
+        Registry(Role.HELPER, catalogs=catalog)
+
+
+def test_missing_catalog_and_special_source_refused(catalogs):
+    with pytest.raises(ValueError, match="catalogue for linux"):
+        Registry(Role.HELPER, catalogs={k: v for k, v in catalogs[Role.HELPER].items() if k != "linux"})
+    with pytest.raises(ValueError, match="ZoneFlex"):
+        legacy.admin(profiles.load_profiles().values(), pair_tables=fabric_engine_fabric.PAIR_PROFILES,
+                     zoneflex_tables=())
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_disclosure_requires_a_binding_and_refuses_output_on_failure(catalogs, role):
+    catalog = catalogs[role]
+    handlers = bindings(role, catalog)
+    op = Operation(role, "exos", "disclosure")
+    del handlers[op, "default"]
+    with pytest.raises(ValueError, match="missing handler"):
+        Registry(role, handlers, catalogs=catalog)
+
+    def unavailable(resources, request):
+        raise MissingOperation(op)
+
+    handlers[op, "default"] = unavailable
+    view = Registry(role, handlers, catalogs=catalog)
+    output = []
+    with pytest.raises(MissingOperation) as error:
+        with view.pin(op, nullcontext(PluginResources("target"))) as invoke:
+            output.append(invoke("unprocessed text"))
+    assert not output and "unprocessed text" not in str(error.value)
+
+    # Fault injection after a successful startup. Selection must reject the lost
+    # binding before an output writer ever receives a callable.
+    object.__setattr__(view.select(op), "handler", None)
+    with pytest.raises(MissingOperation) as missing:
+        with view.pin(op, nullcontext(PluginResources("target"))) as invoke:
+            output.append(invoke("unprocessed text"))
+    assert missing.value.operation == op and not output
+
+
+def test_grammar_contracts_are_required_only_for_the_declared_admin_systems(catalogs):
+    assert legacy.GRAMMARS == GRAMMARS
+    catalog = catalogs[Role.ADMIN]
+    for os in GRAMMARS:
+        handlers = bindings(Role.ADMIN, catalog)
+        del handlers[Operation(Role.ADMIN, os, "secret_syntax"), "default"]
+        with pytest.raises(ValueError, match="missing handler"):
+            Registry(Role.ADMIN, handlers, catalogs=catalog)
+
+
+def test_auditor_cli_mcp_and_query_lists(views):
+    view = views[Role.AUDITOR]
+    keys = {view.systems[os].role_keys.auditor for os in SYSTEMS}
+    native = {"fortios", "fortiadc", "fortiswitch"}
+    parser = audit_cli._parser()
+    commands = next(action.choices for action in parser._actions if action.dest == "command")
+    choices = next(action.choices for action in commands["run"]._actions if action.dest == "platform")
+    for options in (choices, audit_mcp.PLATFORMS, query.PLATFORMS):
+        assert set(options) - native == keys
+    for key in keys:
+        rules = audit_mcp._rules(key)
+        expected = {op.name for op in view.operations if op.os in SYSTEMS
+                    and view.systems[op.os].role_keys.auditor == key and view.select(op).kind == CapabilityKind.RULE}
+        assert {rule.id for rule in audit_cli._load_rules(key)[0]} == expected
+        assert {item["id"] for item in query.list_rules(rules)} == expected
+
+
+def test_admin_cli_and_mcp_choices_within_each_interface(views, capsys, monkeypatch):
+    view = views[Role.ADMIN]
+    systems = {view.systems[os].role_keys.admin: os for os in SYSTEMS if view.systems[os].role_keys.admin}
+
+    def choices(command):
+        with pytest.raises(SystemExit) as result:
+            admin_cli.main([command, "--help"])
+        assert result.value.code == 0
+        return set(re.search(r"--platform \{([^}]+)\}", capsys.readouterr().out).group(1).split(","))
+
+    assert choices("plan") - {"fortios", "fortiadc"} == systems.keys()
+    unseal = {"iosxe" if key == "xe" else key for key in choices("backup-unseal") - {"fortios"}}
+    assert unseal == {key for key, os in systems.items() if os.startswith("cisco_") or os == "arista_eos"}
+    cycles = {(p.platform, p.table): p.action for p in profiles.load_profiles().values()
+              if p.platform in systems and p.action in ("poe-cycle", "port-bounce")}
+    for key, os in systems.items():
+        runtime = SimpleNamespace(config=SimpleNamespace(devices={"device": SimpleNamespace(platform=key)}))
+        for table in {table for _, table in cycles}:
+            module, action = admin_mcp._cycle(runtime, {"device": "device", "table": table})
+            assert action == cycles.get((key, table))
+            if action:
+                assert view.select(Operation(Role.ADMIN, os, f"{table}:update"))
+                # Exercise the CLI selector and request builder up to the device preview.
+                requests = []
+
+                def preview(*args, **kwargs):
+                    requests.append(args[-1])
+                    return {"result": "ready"}
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(config, "load_config", lambda path: runtime.config)
+                    patch.setattr(admin_cli, "build_runtime", lambda config: runtime)
+                    patch.setattr(module, "preview", preview)
+                    assert admin_cli.main([action, "--preview", "--device", "device", "--config", "unused",
+                                           "--port", "1", "--request-id", "cycle-test", "--reason", "check",
+                                           "--user-request", "preview"]) == 0
+                assert [(req.table, req.op) for req in requests] == [(table, "update")]

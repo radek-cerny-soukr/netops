@@ -11,50 +11,25 @@ import os
 import stat
 from pathlib import Path
 
-from netops_core.vault import SEALED_MAGIC as MAGIC
-NONCE_BYTES = 12
-TAG_BYTES = 16
-KEY_BYTES = 32
+from netops_core import state_seal
+from netops_core.state_seal import KEY_BYTES, MAGIC, SealError, is_sealed
+
 KEY_FILE_ENV = "NETOPS_STATE_KEY_FILE"
 UNAVAILABLE = ("the state key of this process is unavailable; start NetOps through its compose.yaml with the "
                "key directory of this instance mounted")
-MISMATCH = "cannot authenticate the encrypted state file; the state key does not match this state or the file is damaged"
-
-
-class SealError(ValueError):
-    pass
-
-
-def is_sealed(raw: bytes) -> bool:
-    return raw.startswith(MAGIC)
-
-
-def _associated(purpose: str) -> bytes:
-    return MAGIC + purpose.encode("ascii")
 
 
 def seal(data: bytes, key: bytes, purpose: str) -> bytes:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    if len(key) != KEY_BYTES:
-        raise SealError("invalid state key size")
-    nonce = os.urandom(NONCE_BYTES)
-    return MAGIC + nonce + AESGCM(key).encrypt(nonce, bytes(data), _associated(purpose))
+    return state_seal.seal(data, key, purpose, aesgcm=AESGCM)
 
 
 def unseal(raw: bytes, key: bytes, purpose: str) -> bytes:
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    if not is_sealed(raw) or len(raw) < len(MAGIC) + NONCE_BYTES + TAG_BYTES:
-        raise SealError(MISMATCH)
-    if len(key) != KEY_BYTES:
-        raise SealError("invalid state key size")
-    nonce = raw[len(MAGIC):len(MAGIC) + NONCE_BYTES]
-    try:
-        return AESGCM(key).decrypt(nonce, raw[len(MAGIC) + NONCE_BYTES:], _associated(purpose))
-    except InvalidTag:
-        raise SealError(MISMATCH) from None
+    return state_seal.unseal(raw, key, purpose, aesgcm=AESGCM, invalid_tag=InvalidTag)
 
 
 def role_key_path() -> Path:

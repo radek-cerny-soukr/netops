@@ -12,7 +12,7 @@ range it hides, with the chain that hides it:
 
 Where the file name names a read with a platform redaction step (EXOS and Cisco logs, management reads,
 Fabric Engine projections, FortiOS IPsec, Ruckus, FortiADC monitoring), that step is run too and its ranges
-are listed under its own layer. Each range is classified with netops_core.secret_classes: a value of a
+are listed under its own layer. Each range is classified with netops_core.disclosure.classes: a value of a
 secret class, a not-secret exception, a network fact (with the work package that returns it) or a suspect
 (a secret-looking label without a class rule, to be reviewed). The output holds positions and labels only,
 never the hidden text.
@@ -41,6 +41,8 @@ from __future__ import annotations
 import argparse
 import bisect
 import difflib
+from functools import cache
+from importlib import import_module
 import json
 from multiprocessing import Pool
 import os
@@ -197,6 +199,18 @@ def _diff_ranges(original: str, result: str):
     return ranges
 
 
+@cache
+def _parser(name):
+    """Use the moved parser when present. Import errors inside a plugin must reach the report."""
+    source = ROOT / "components/netops-core/src"
+    paths = list((source / "netops_core/plugins").glob(f"*/**/{name}.py"))
+    if len(paths) > 1:
+        raise ValueError(f"multiple plugin parsers for {name}")
+    if paths:
+        return import_module(".".join(paths[0].relative_to(source).with_suffix("").parts))
+    return import_module(f"netops_helper.{name}")
+
+
 def _platform_layers(platform: str, stem: str, relative: str, text: str):
     """(layer, function) of the platform redaction step that a read of this fixture runs, if any."""
     from netops_helper import sanitize
@@ -248,10 +262,12 @@ def _platform_layers(platform: str, stem: str, relative: str, text: str):
                            lambda value, name=name: fabric_engine_reads.project(name, value, "ok")[0]))
     elif platform == "fortios":
         if "ike" in lower or "ipsec" in lower:
-            layers.append(("redact_fortios_ipsec_keys", sanitize.redact_fortios_ipsec_keys))
+            layers.append(("redact_fortios_ipsec_keys", _parser("sanitize_forti").redact_fortios_ipsec_keys))
     elif platform == "fortiadc":
         if "monitor" in lower or "ntp" in lower:
-            from netops_helper.adc_monitoring import safe_text
+            from netops_helper.sanitize_forti import redact_operational_credentials
+            safe_text = _parser("adc_monitoring").build_safe_text(
+                sanitize._LOG_CLI_VALUE, sanitize._mask_log_values, redact_operational_credentials)
             layers.append(("adc_monitoring.safe_text", safe_text))
     elif platform == "ruckus":
         layers.append(("redact_ruckus_secrets", lambda value: sanitize.redact_ruckus_secrets(value, ())))
@@ -278,7 +294,7 @@ def _token_edges(text):
 
 
 def _record(text, sections, start, end, layer, hidden_by, json_document=False, token_edges=None):
-    from netops_core.secret_classes import classify
+    from netops_core.disclosure.classes import classify
     if hidden_by != "withheld":
         # A JSON document is decoded and encoded again: its punctuation and indentation are not hidden text.
         edge = _JSON_EDGE if json_document else " \t\r\n"
@@ -340,7 +356,7 @@ def analyse(job):
         entry["status"] = "empty"
         return entry
     from netops_helper import sanitize
-    from netops.redaction_spans import dumps
+    from netops_core.disclosure.spans import dumps
     signal.signal(signal.SIGALRM, _alarm)
     signal.alarm(FILE_SECONDS)
     json_document = text.lstrip()[:1] in ("{", "[")
@@ -426,7 +442,7 @@ FIELDS = ["line", "column", "length", "layer", "hidden_by", "verdict", "name", "
 
 
 def merge(args):
-    from netops_core import secret_classes
+    from netops_core.disclosure import classes as secret_classes
     entries = []
     for component in FIXTURES:
         part = args.out_dir / f"{component}.json"
@@ -499,7 +515,7 @@ def _json_texts(value, pointer=""):
 def _new_hit(body, line_number, column):
     """Whether the value at ``column`` of the line is newly hidden by the class: the classifier names no other class
     for it (a value that an earlier class masks is no new range)."""
-    from netops_core.secret_classes import classify
+    from netops_core.disclosure.classes import classify
     lines = body.split("\n")
     line = lines[line_number - 1].rstrip("\r")
     section = ""
@@ -526,10 +542,13 @@ def _new_hit(body, line_number, column):
 
 def _response_ranges(text, with_class):
     """The ranges of ``text`` that the current response chain hides, with or without class credential-attribute."""
-    from netops import redaction
+    from netops_core.disclosure import redaction
     from netops_helper import sanitize
-    # the same last step of the gateway redaction: the product module and the Helper's tracked instance of it
-    products = (vars(redaction), sanitize._tracked_product().__globals__)
+    # The Helper still uses the gateway copy during the move, plus its own tracked instance.
+    products = [vars(redaction), sanitize._tracked_product().__globals__]
+    gateway = sys.modules.get("netops.redaction")
+    if gateway is not None and gateway is not redaction:
+        products.append(vars(gateway))
     original = sanitize._credential_attributes, [names["mask_credential_attribute_values"] for names in products]
     if not with_class:
         sanitize._credential_attributes = lambda value: value
@@ -698,9 +717,9 @@ def _forti_firmware(platform, text):
                 return (product + name, version, build.zfill(4))
     # No #config-version line: the capture is read with the policy of the newest tested build.
     if platform == "fortiadc":
-        from netops_helper import config_fortiadc
+        config_fortiadc = _parser("config_fortiadc")
         return config_fortiadc.SUPPORTED
-    from netops_helper import config_fortios
+    config_fortios = _parser("config_fortios")
     version = max(config_fortios._BUILDS, key=config_fortios._version)
     return ("FortiGate-VM64", version, config_fortios._BUILDS[version])
 
@@ -746,10 +765,10 @@ def config_kind(platform, relative, text):
         from netops_helper import configuration
         if platform == "fortios":
             return "config", lambda value: _stream(configuration.StreamRedactor((), "all"), value)
-        from netops_helper import config_fortiadc
+        config_fortiadc = _parser("config_fortiadc")
 
         def adc(value):
-            policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+            policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=configuration)
             capture = configuration.StreamRedactor((), "all", policy=policy)
             return _stream(capture, value, normalizer=config_fortiadc.Normalizer(capture.feed, capture.maximum))
         return "config", adc
@@ -788,11 +807,11 @@ def _record_cases(relative, platform, record):
         return [dict(source="record-1.0.18", platform=platform, kind=kind, meta=meta, standard=text)]
     try:
         if platform == "fortios":
-            from netops_helper import config_fortios
-            policy = config_fortios.policy_for(firmware, backup=origin == "backup")
+            config_fortios = _parser("config_fortios")
+            policy = config_fortios.policy_for(firmware, backup=origin == "backup", configuration=configuration)
         else:
-            from netops_helper import config_fortiadc
-            policy = config_fortiadc.policy_for(firmware)
+            config_fortiadc = _parser("config_fortiadc")
+            policy = config_fortiadc.policy_for(firmware, configuration=configuration)
         if record["profile"] != policy.identifier:
             raise ValueError("unsupported record policy")
         standard = configuration.project_released(text, platform, released=False)[0]
@@ -909,7 +928,10 @@ def _output_cases(label, platform, text):
     try:
         standard = standard_of(text)
         refused = None if isinstance(standard, str) else "no-text"
-    except Exception as error:  # the standard read withholds the output (a refusal, an unsupported format)
+    except ValueError as error:  # the standard read withholds the output (a refusal, an unsupported format)
+        # Every refusal of the standard read is a ValueError (ConfigurationRedactionError, ConfigurationRefusedError,
+        # UnsupportedConfigurationFirmware).  Any other exception is a fault of the check or of the code it calls
+        # (a changed signature): it reaches strict_file and is reported as an error, never counted as a refusal.
         standard, refused = None, type(error).__name__
     if refused is None:
         return [dict(source=source, platform=platform, kind=kind, meta=meta, standard=standard, label=label)]
@@ -925,7 +947,7 @@ def _output_cases(label, platform, text):
 def _output_cases_as_read(label, platform, text):
     try:
         standard = _read_standard(platform, text)
-    except Exception as error:
+    except ValueError as error:  # as in _output_cases: only a refusal is a result, any other exception an error
         return [dict(source="read", platform=platform, kind="opaque", meta={}, standard=None, label=label + "#read",
                      standard_refused=type(error).__name__)]
     return [dict(source="read", platform=platform, kind="opaque", meta={}, standard=standard, label=label + "#read")]
@@ -934,24 +956,26 @@ def _output_cases_as_read(label, platform, text):
 def check_case(case):
     """Project one standard text to strict and check strict ⊆ standard, the idempotence and, for a stored version 1
     record, S(x) == x.  Returns the case result without any text."""
-    from netops_core.disclosure_strict import default_layer, project, subset_violations
-    from netops_core.disclosure_strict.projection import RECORD_VERBS
+    from netops_core.disclosure.strict_projection import RECORD_VERBS
+    from netops_core.disclosure.strict_subset import subset_violations
+    from netops_core.disclosure_strict import default_layer
     standard, platform, kind, meta = case["standard"], case["platform"], case["kind"], case["meta"]
-    grammar = default_layer().grammars.get(platform)
+    layer = default_layer()
+    grammar = layer.grammar(platform, kind)
     verbs = (grammar.tables.get(RECORD_VERBS) or ()) if grammar is not None else ()
     result = {key: case.get(key) for key in ("label", "source", "platform", "kind", "standard_refused")}
     result["meta"] = {key: list(value) if isinstance(value, tuple) else value for key, value in meta.items()}
     if standard is None:
         return result
-    once = project(platform, kind, standard, meta)
-    problems = subset_violations(standard, once.text, once, platform=platform, verbs=verbs,
+    once = layer.project(platform, kind, standard, meta)
+    problems = subset_violations(standard, once.text, once, platform=platform, markers=layer.markers, verbs=verbs,
                                  unparsed_lines=once.unparsed_lines)
-    twice = project(platform, kind, once.text, meta)
+    twice = layer.project(platform, kind, once.text, meta)
     if twice.text != once.text:
         problems.append("not idempotent: S(S(x)) != S(x)")
     else:
         problems += ["second pass: " + item for item in subset_violations(
-            once.text, twice.text, twice, platform=platform, verbs=verbs, unparsed_lines=twice.unparsed_lines)]
+            once.text, twice.text, twice, platform=platform, markers=layer.markers, verbs=verbs, unparsed_lines=twice.unparsed_lines)]
     if case.get("stored_v1") and once.text != standard:
         changed, explained = v1_changes(platform, standard, once)
         if changed:
@@ -976,8 +1000,8 @@ _FORTI_DEVIATION = re.compile(r"^[ \t]*set activation-code ")
 
 def v1_changes(platform, standard, projection):
     """(unexplained changed source lines, counts of explained changes) of S(x) != x for a stored 1.0.17 text."""
-    from netops_core.disclosure_strict import markers
-    from netops_core.disclosure_strict.projection import split_lines
+    from netops_core.disclosure import strict_markers as markers
+    from netops_core.disclosure.strict_projection import split_lines
     sources = split_lines(standard)
     outputs = split_lines(projection.text)
     changed, explained = [], {}
@@ -1134,7 +1158,7 @@ def strict_check(args):
         print("VIOLATION", label, platform, kind, "; ".join(problems), flush=True)
     for label, platform, lines in summary["v1_changed"]:
         print("V1-CHANGED", label, platform, "lines", lines, flush=True)
-    return 1 if summary["violations"] or summary["errors"] else 0
+    return 1 if summary["violations"] or summary["errors"] or summary["v1_changed"] else 0
 
 
 def main():

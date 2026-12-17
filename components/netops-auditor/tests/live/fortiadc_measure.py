@@ -23,8 +23,11 @@ from types import SimpleNamespace
 from netops_core.session import SessionError, fortinet_session
 from netops_helper import config_fortiadc, configuration
 
-from netops_auditor import checks_fortiadc, fortiadc_audit, l1_fortios
+from netops_auditor.plugin_host import capability
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
+checks_fortiadc = capability("checks_fortiadc", "fortiadc")
+fortiadc_audit = capability("fortiadc_audit", "fortiadc")
 STATUS, EXPORT = fortiadc_audit.STATUS, fortiadc_audit.EXPORT
 PAGE_STEPS = (8, 16, 32, 64, 128)
 PATH_ID = r"id-[0-9a-f]{16}"

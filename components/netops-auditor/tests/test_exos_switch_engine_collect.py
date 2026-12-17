@@ -47,6 +47,8 @@ def test_switch_engine_dump_proves_modules_before_its_last_module(switch):
     assert transport.commands == [EXOS_SHOW, EXOS_VERSION, EXOS_SWITCH]
     metadata = snapshot.metadata
     assert metadata.complete and not metadata.integrity_reason
+    assert metadata.identity.model == SWITCHES[switch][1]
+    assert metadata.identity.version == "33.7.1.6-patch1-32"
     assert metadata.tree.modules[0] == "devmgr" and metadata.tree.modules[-1] == last
     assert proven(metadata) == set(metadata.tree.modules) - {last}
     assert metadata.visibility(last).state == "unproven"
@@ -65,7 +67,7 @@ def test_switch_engine_live_collect_evaluates_the_catalog(switch):
     evaluated = [rule for rule, (state, _) in states.items() if state == engine.EVALUATED]
     # Without audit_intent the rules the intent drives (the saved comparison, PoE, LAG, port roles, ...)
     # read nothing and are not evaluated; the live re-test counted them among the 24 evaluated rules.
-    by_intent = {rule.id for rule in rules if engine._AUDITOR.get(rule.check, (None,))[0] is not None}
+    by_intent = {rule.id for rule in rules if engine.rule_engine().checks[rule.check].applies is not None}
     assert "exos.mgmt.unsaved-configuration" in by_intent and len(by_intent) == 14
     assert {states[rule] for rule in by_intent} == {(engine.NOT_EVALUATED, "policy-not-configured")}
     assert len(rules) == 27 and len(evaluated) >= 10, states

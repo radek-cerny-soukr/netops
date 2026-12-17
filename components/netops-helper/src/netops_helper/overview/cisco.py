@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from .. import port_errors, tables, triage_health
+from .. import triage_health
 from ..normalization import IdentityError, parse_identity
 from . import model
 from .model import ReadSpec, missing
@@ -266,6 +266,7 @@ def _ios_interfaces(facts):
     read = _usable(facts.reads, "interfaces_details")
     if read is None:
         return
+    from .. import port_errors
     text = without_deleted(read.text)
     headers = []
     for line in text.splitlines():
@@ -530,6 +531,7 @@ _NXOS_NOT_LINK_DOWN = {"connected", "disabled", "err-disabled", "errdisabled", "
 
 def nxos_status(text):
     """Return ([(port, status)], unknown_lines) of `show interface status`."""
+    from .. import tables
     rows, unknown, starts = [], 0, []
     for raw in text.splitlines():
         value = raw.strip()
@@ -554,6 +556,7 @@ def _nxos_interfaces(facts):
     interfaces = {"scope": "device", "admin_up_down": None, "with_errors": None}
     facts.fields["interfaces"] = interfaces
     if read := _usable(facts.reads, "interfaces"):
+        from .. import port_errors
         rows, unknown = nxos_status(read.text)
         # A logical interface (SVI, loopback, tunnel) reports "down" without a link to classify.
         ambiguous = [status for name, status in rows if status not in _NXOS_LINK_DOWN | _NXOS_NOT_LINK_DOWN
@@ -565,6 +568,7 @@ def _nxos_interfaces(facts):
                 {"name": port_errors.record(name)["port"], "read_ids": ["interfaces"]}
                 for name, status in rows if status in _NXOS_LINK_DOWN]
     if read := _usable(facts.reads, "interfaces_counters_errors"):
+        from .. import port_errors
         rows, unknown = port_errors.tabular("cisco_nxos", read.text)
         if unknown or not rows:
             facts.bad("interfaces_counters_errors")

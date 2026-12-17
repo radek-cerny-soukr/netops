@@ -1,7 +1,7 @@
 import hashlib
 import json
 import pytest
-from netops_auditor import schema_reports
+from netops_core.plugins.ft.audit import schema_reports
 
 def fixture(tmp_path, tenant="tenant-a"):
  report={"tenant":tenant,"device":"device-a","platform":"fortios","snapshot_sha256":"a"*64,"schema_sha256":"b"*64,

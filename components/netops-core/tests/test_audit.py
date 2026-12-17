@@ -54,7 +54,7 @@ def test_the_component_is_one_of_the_three_families(tmp_path):
     with pytest.raises(AuditFieldError) as caught:
         recorder(tmp_path, "collector")
     assert "component must be one of helper, auditor, admin" in str(caught.value)
-    assert "'collector'" in str(caught.value)
+    assert str(caught.value).endswith("got str")
 
 
 def test_an_unknown_field_is_refused_and_never_dropped(tmp_path):

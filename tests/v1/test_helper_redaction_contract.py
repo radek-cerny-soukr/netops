@@ -5,7 +5,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from netops_helper import engine, sanitize
+from netops_core.disclosure import sanitize_rules
+from netops_helper import engine
 from netops_helper.sanitize import redact
 
 from loop_handoff import Windows, answered
@@ -52,7 +53,7 @@ class HelperRedactionContract(unittest.TestCase):
 
     def test_ssh_read_applies_the_existing_size_cap_after_redaction(self):
         # read_inventory: TargetAuth always carries it (auth.py, default {}); 168e2a5 reads it for the VDOM scope.
-        auth=types.SimpleNamespace(alias="synthetic",secrets=(),output_secrets=(),redaction_secrets=(),read_inventory={})
+        auth=types.SimpleNamespace(alias="synthetic",account_role="read-only",secrets=(),output_secrets=(),redaction_secrets=(),read_inventory={})
         pem="-----BEGIN PRIVATE KEY-----\n"+"x"*2_000_001+"\n-----END PRIVATE KEY-----"
         # Identity plus the VDOM lines of a real no-VDOM status (helper fixtures real/fortios/fg60f_7.6.8_ipv6_20261114/
         # 01-version.txt lines 29-32); without them the read is refused as vdom_unverified before the cap.
@@ -77,13 +78,13 @@ class HelperRedactionContract(unittest.TestCase):
         # Nothing is timed: the redaction runs outside the loop, the label search of both assigned
         # rules runs in bounded windows, and the loop answers while the first of them is half done.
         value="\n"*(16*1024*1024)
-        middle=len(value)//sanitize.LABEL_CHUNK//2
+        middle=len(value)//sanitize_rules.LABEL_CHUNK//2
         async def run():
             loop,loop_thread,answers=asyncio.get_running_loop(),threading.get_ident(),[]
             def during(count):
                 if count==middle:answers.append(answered(loop,loop_thread))
-            scans=Windows(sanitize.SECRET_LABEL,during)
-            with patch.object(sanitize,"SECRET_LABEL",scans):
+            scans=Windows(sanitize_rules.SECRET_LABEL,during)
+            with patch.object(sanitize_rules,"SECRET_LABEL",scans):
                 result=await asyncio.to_thread(redact,value)
             return result,scans,answers
         result,scans,answers=asyncio.run(run())

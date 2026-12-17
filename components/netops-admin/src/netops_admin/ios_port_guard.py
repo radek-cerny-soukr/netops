@@ -133,8 +133,8 @@ def fdb_ports(text, mac, vlan):
             continue
         row = FDB_ROW.match(line)
         if row is None or not PORT.fullmatch(row.group(3)):
-            raise Unreadable("show mac address-table address %s vlan %s: the row %r is not recognised"
-                             % (mac, vlan, line.strip()))
+            raise Unreadable("show mac address-table address %s vlan %s: a row is not recognised"
+                             % (mac, vlan))
         if row.group(1) == str(vlan) and row.group(2) == mac:
             ports.append(ios.clear_interface(row.group(3)))
     return ports
@@ -155,7 +155,7 @@ def root_ports(text):
         if len(words) == 8 and PORT.fullmatch(words[7]):
             ports.add(ios.clear_interface(words[7]))
         elif len(words) != 7:
-            raise Unreadable("show spanning-tree root: the row %r is not recognised" % line.strip())
+            raise Unreadable("show spanning-tree root: a row is not recognised")
     return ports
 
 

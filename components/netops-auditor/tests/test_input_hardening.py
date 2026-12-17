@@ -14,7 +14,8 @@ _guard_spec.loader.exec_module(guard)
 
 import pytest
 
-from netops_auditor import checks_fortios, cli, collect, l1_exos, l1_fortios, management, query
+from support.fortinet import checks_fortios
+from netops_auditor import cli, collect, l1_exos, l1_fortios, management, query
 from netops_auditor import mcp_server
 from netops_auditor.collect import CollectError
 from netops_auditor.l1_fortios import Node
@@ -135,10 +136,12 @@ def test_vlan_tag_that_is_not_an_ascii_number_is_outside_the_policy(tmp_path, ca
 
 
 def test_rest_port_that_is_not_an_ascii_number_is_a_collect_error():
+    from netops_core import api, transport_rest
+
     for host in ("https://fw.example.invalid:\u00b2", "fw.example.invalid:\u0664\u0664\u0663", "fw.example.invalid:+443"):
-        with pytest.raises(CollectError, match="host port"):
-            collect._rest_target(host)
-    assert collect._rest_target("https://fw.example.invalid:8443")[:2] == ("fw.example.invalid", 8443)
+        with pytest.raises(api.CollectError, match="host port"):
+            transport_rest.rest_target(host)
+    assert transport_rest.rest_target("https://fw.example.invalid:8443")[:2] == ("fw.example.invalid", 8443)
 
 
 def truncated_dumps():
@@ -281,19 +284,21 @@ def test_address_unused_is_linear(monkeypatch):
         lines += ['    edit "a%d"' % index, "        set subnet 192.0.2.%d 255.255.255.255" % (index % 250 + 1), "    next"]
     lines += ["end", "config firewall addrgrp", '    edit "g"', '        set member "a1" "a2"', "    next", "end", ""]
     tree = l1_fortios.parse("\n".join(lines))
-    nodes = sum(1 for _ in management.walk(tree))
+    from netops_core.plugins.ft.audit import management as fortios_management
+
+    nodes = sum(1 for _ in fortios_management.walk(tree))
     visited = []
-    original = management.walk
+    original = fortios_management.walk
 
     def counted(node):
         for item in original(node):
             visited.append(item)
             yield item
-    monkeypatch.setattr(management, "walk", counted)
+    monkeypatch.setattr(fortios_management, "walk", counted)
     hits = list(management.hits("fortios", "address-unused", tree))
     assert len(hits) == count - 2
     assert {"firewall address/a1", "firewall address/a2"}.isdisjoint(hit["object_key"] for hit in hits)
-    assert len(visited) <= 2 * nodes
+    assert 0 < len(visited) <= 2 * nodes
 
 
 def test_reference_from_the_own_entry_does_not_count():

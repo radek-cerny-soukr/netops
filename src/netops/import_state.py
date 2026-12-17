@@ -1,12 +1,10 @@
 """Install a verified export into a new volume. The gateway config is the commit marker."""
-from contextlib import ExitStack
-from dataclasses import dataclass
+from functools import partial
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import sys
@@ -16,6 +14,9 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+
+from netops_core import transfer_import
+from netops_core.transfer_import import ImportReport
 
 from . import __version__, access_tokens, auditor_delegation, bootstrap, certificates, init, operator, state_key, state_seal
 from .audit import audit_limits
@@ -27,11 +28,6 @@ from .state import OperatorAccessError, validate_syslog_host
 
 class ImportRefused(OperatorAccessError):
     pass
-
-
-@dataclass
-class ImportReport:
-    pending: list[tuple[str, str]]
 
 
 NOT_EMPTY = ("Import refused: the state volume is not empty. Import into a new instance: a new directory "
@@ -91,55 +87,21 @@ def _check_ca(pair, name=None):
         raise _invalid("gateway", "Invalid CA certificate, validity, server name or private key") from None
 
 
-def _check_gateway(payload):
-    gateway = payload["gateway"]
-    settings = gateway["settings"]
-    audit = settings["audit"]
-    name = settings["server_name"]
+def _check_syslog_ca(pem):
     try:
-        init.validate_name(name)
-        if (type(settings["external_port"]) is not int or type(settings["admin_enabled"]) is not bool
-                or settings["admin_enabled"] != ("admin" in payload) or audit["mode"] not in ("local", "syslog")):
+        cert = x509.load_pem_x509_certificate(pem.encode())
+        if not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
             raise ValueError
-        budget, _, _ = audit_limits(audit)
-        init.validate_limits(settings["external_port"], budget, audit.get("port", 6514))
-        if audit["mode"] == "syslog":
-            validate_syslog_host(audit["host"])
-        if "ca_file" in audit and not gateway.get("syslog_ca_pem"):
-            raise ValueError
-        if gateway.get("syslog_ca_pem") is not None:
-            cert = x509.load_pem_x509_certificate(gateway["syslog_ca_pem"].encode())
-            if not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
-                raise ValueError
-    except (ValueError, TypeError, KeyError, AttributeError, x509.ExtensionNotFound, x509.DuplicateExtension):
-        raise _invalid("gateway", "Invalid server name, port, Admin or audit settings") from None
-    _check_ca(gateway["ca"], name)
-    for retired, pair in gateway.get("retired_cas", {}).items():
-        if not re.fullmatch(r"retired-ca-[0-9]+", retired):
-            raise _invalid("gateway", "Invalid retired CA name")
-        _check_ca(pair)
+    except (x509.ExtensionNotFound, x509.DuplicateExtension, x509.UnsupportedGeneralNameType, UnsupportedAlgorithm):
+        raise ValueError from None
 
-    profiles = payload["auditor"]["delegated"]
-    grants = gateway["auditor_delegation"] or {}
-    try:
-        if any(not auditor_delegation.NAME.fullmatch(profile) for profile in profiles):
-            raise ValueError
-        for digest, entry in grants.items():
-            if not auditor_delegation.DIGEST.fullmatch(digest) or auditor_delegation.Grant(**entry).profile not in profiles:
-                raise ValueError
-    except (ValueError, TypeError):
-        raise _invalid("gateway", "Invalid Auditor delegation profiles or grants") from None
-    seen = set(grants)
-    for scope in ("owner", "read"):
-        value = gateway["tokens"][scope]
-        if scope == "read" and value is None:
-            continue
-        if not isinstance(value, str) or not auditor_delegation.TOKEN.fullmatch(value):
-            raise _invalid("gateway", "Invalid " + scope + " token")
-        digest = auditor_delegation.digest(value.encode("ascii"))
-        if digest in seen:
-            raise _invalid("gateway", "Access tokens must be distinct")
-        seen.add(digest)
+
+def _check_gateway(payload):
+    transfer_import.check_gateway(
+        payload, validate_name=init.validate_name, audit_limits=audit_limits, validate_limits=init.validate_limits,
+        validate_syslog_host=validate_syslog_host, check_syslog_ca=_check_syslog_ca, check_ca=_check_ca,
+        delegation=auditor_delegation,
+    )
 
 
 def _gateway(directory, data):
@@ -165,54 +127,38 @@ def _gateway(directory, data):
 
 
 def _auditor(directory, data):
-    from netops_auditor.import_state import restore_profile
-    settings = {name: data[name] for name in ("tenant", "catalog")}
-    if data.get("inventory") is not None or data.get("vault") is not None:
-        settings.update(inventory=data["inventory"], vault=data["vault"])
-    operator.save_auditor(settings, directory)
-    profiles = data["delegated"]
-    delegated = directory / auditor_delegation.PROFILE_DIR
-    if profiles:
-        try:
-            operator._prepare_delegated_profiles(delegated, profiles)
-        except OSError:
-            raise
-        except Exception:
-            raise RoleConfigurationError("Invalid Auditor delegation profile, inventory or vault") from None
-    try:
-        restore_profile(directory, data, settings["tenant"], write_private)
-        for name, profile in profiles.items():
-            restore_profile(delegated / name, profile, settings["tenant"], write_private)
-    except ValueError as error:
-        raise RoleConfigurationError(str(error)) from None
+    from netops_auditor import store, suppressions
+
+    def restore(path, rows):
+        with store.Store(path) as database:
+            transfer_import.restore_baseline(database, rows, check_text=store._checked_text,
+                                             check_moment=store._checked_moment, store_error=store.StoreError)
+
+    profile = partial(transfer_import.restore_profile, restore=restore, write_private=write_private,
+                      suppressions=suppressions)
+    transfer_import.restore_auditor(directory, data, save_auditor=operator.save_auditor,
+                                    profile_dir=auditor_delegation.PROFILE_DIR,
+                                    prepare_profiles=operator._prepare_delegated_profiles, restore_profile=profile)
 
 
 def _admin(directory, data):
-    from netops_admin.import_state import pending
     target = STATE / "admin"
-    config = data["config"]
-    # init creates an unconfigured Admin. configure deliberately requires at least one device.
-    if (config == {"version": 1, "devices": {}} and data["vault"] == {"version": 2, "credentials": {}}
-            and data["notification"] is None):
+
+    def save_empty(vault):
         write_private(directory / "config.json", json.dumps(init.empty_admin(target)).encode())
-        write_private(directory / "vault.json", operator._sealed_vault(data["vault"], "admin"))
-        return []
-    document = {"config": config, "vault": data["vault"]}
-    notification = data["notification"]
-    if notification is not None:
-        if not isinstance(notification, str) or not notification.startswith("NTFY_TOPIC="):
-            raise RoleConfigurationError("Invalid Admin notification")
-        document["notification_topic"] = notification.removeprefix("NTFY_TOPIC=").removesuffix("\n")
-    elif isinstance(config, dict) and config.get("notify") is not None:
-        raise RoleConfigurationError("Missing Admin notification")
-    return pending(operator.save_role("admin", document, directory, target=target))
+        write_private(directory / "vault.json", operator._sealed_vault(vault, "admin"))
+
+    return transfer_import.restore_admin(
+        data, save_empty=save_empty,
+        save_role=lambda document: operator.save_role("admin", document, directory, target=target),
+    )
 
 
 def _helper(directory, data):
-    if data.get("files"):
-        raise RoleConfigurationError("Unexpected Helper files")
-    operator.save_role("helper", {k: data[k] for k in ("inventory", "vault")}, directory, target=STATE / "helper")
-    init.write_pseudonym_root(directory)
+    transfer_import.restore_helper(
+        data, save_role=lambda document: operator.save_role("helper", document, directory, target=STATE / "helper"),
+        write_pseudonym_root=lambda: init.write_pseudonym_root(directory),
+    )
 
 
 def _stage(role, directory, data):
@@ -231,10 +177,10 @@ def _stage(role, directory, data):
             os.close(reader)
             bootstrap.demote(uid)
             bootstrap.role_environment(role)
-            save = {"gateway": _gateway, "helper": _helper, "auditor": _auditor, "admin": _admin}[role]
+            restore = {"gateway": _gateway, "helper": _helper, "auditor": _auditor, "admin": _admin}[role]
             try:
-                result = save(directory, data)
-            except RoleConfigurationError as error:
+                result = restore(directory, data)
+            except (RoleConfigurationError, transfer_import.RoleRefused) as error:
                 result = str(error)
             except (ValueError, KeyError, TypeError, AttributeError):
                 result = "Invalid role configuration"
@@ -271,53 +217,48 @@ def _remove_empty_role(path):
         pass
 
 
-def _install(payload):
-    gateway = payload["gateway"]
-    settings = dict(gateway["settings"], version=1, product_version=__version__)
-    if gateway.get("syslog_ca_pem") is not None:
-        settings["audit"] = dict(settings["audit"], ca_file=str(STATE / "gateway/syslog-ca.pem"))
-    with ExitStack() as rollback:
+class _Target:
+    """Host operations for the Core transaction, under the initialization lock."""
+
+    def __init__(self):
+        self.state = STATE
+
+    def prepare(self, rollback):
         for role in UIDS:
-            path = STATE / role
+            path = self.state / role
             if not path.exists():
                 rollback.callback(_remove_empty_role, path)
         bootstrap.prepare()
         if not os.path.lexists(state_key.key_path()):
             rollback.callback(state_key.key_path().unlink, missing_ok=True)
-        rollback.callback((STATE / "gateway" / state_key.RECORD).unlink, missing_ok=True)
-        state_key.ensure(STATE)
-        report = ImportReport([])
-        stages = {}
-        for role in UIDS:
-            if role == "admin" and role not in payload:
-                continue
-            stage = Path(tempfile.mkdtemp(prefix=".import-", dir=STATE / role))
-            rollback.callback(_remove, stage)
-            stages[role] = stage
-            runtime_key = state_key.RUNTIME / state_key.RUNTIME_KEYS / str(UIDS[role])
-            if not os.path.lexists(runtime_key):
-                rollback.callback(runtime_key.unlink, missing_ok=True)
-            result = _stage(role, stage, payload[role])
-            if role == "admin":
-                report.pending = [tuple(entry) for entry in result]
+        rollback.callback((self.state / "gateway" / state_key.RECORD).unlink, missing_ok=True)
+        state_key.ensure(self.state)
 
-        for role, stage in stages.items():
-            for source in stage.iterdir():
-                destination = stage.parent / source.name
-                source.rename(destination)
-                rollback.callback(_remove, destination)
-            stage.rmdir()
-            sync_directory(stage.parent)
-        grants = gateway["auditor_delegation"]
-        if grants:
-            rollback.callback((STATE / auditor_delegation.CONFIG_NAME).unlink, missing_ok=True)
-            auditor_delegation.publish(STATE, json.dumps(grants).encode(), replace=False)
-        sync_directory(STATE)
-        config = STATE / "gateway/config.json"
+    def stage(self, role, data, rollback):
+        stage = Path(tempfile.mkdtemp(prefix=".import-", dir=self.state / role))
+        rollback.callback(_remove, stage)
+        runtime_key = state_key.RUNTIME / state_key.RUNTIME_KEYS / str(UIDS[role])
+        if not os.path.lexists(runtime_key):
+            rollback.callback(runtime_key.unlink, missing_ok=True)
+        return stage, _stage(role, stage, data)
+
+    def publish(self, stage, rollback):
+        for source in stage.iterdir():
+            destination = stage.parent / source.name
+            source.rename(destination)
+            rollback.callback(_remove, destination)
+        stage.rmdir()
+        sync_directory(stage.parent)
+
+    def publish_grants(self, data, rollback):
+        rollback.callback((self.state / auditor_delegation.CONFIG_NAME).unlink, missing_ok=True)
+        auditor_delegation.publish(self.state, data, replace=False)
+
+    def commit(self, settings, rollback):
+        sync_directory(self.state)
+        config = self.state / "gateway/config.json"
         rollback.callback(config.unlink, missing_ok=True)
         write_private(config, json.dumps(settings).encode(), UIDS["gateway"], replace=False)
-        rollback.pop_all()
-        return report
 
 
 def apply_payload(payload: dict, *, check=False) -> ImportReport:
@@ -328,16 +269,10 @@ def apply_payload(payload: dict, *, check=False) -> ImportReport:
         with init.initialization_lock():
             if init.initialized() or init.partial_state(strict=True):
                 raise ImportRefused(NOT_EMPTY)
-            try:
-                check_payload(payload)
-                _check_gateway(payload)
-            except ExportFormatError as error:
-                raise ImportRefused(f"Import refused: {error} Nothing was written.") from None
-            except (KeyError, TypeError, AttributeError):
-                raise _invalid("gateway", "Invalid export settings") from None
-            if check:
-                return ImportReport([])
-            return _install(payload)
+            return transfer_import.apply_payload(payload, check_payload=check_payload, validate_gateway=_check_gateway,
+                                                 target=_Target(), check=check)
+    except transfer_import.ImportRefused as error:
+        raise ImportRefused(str(error)) from None
     except ImportRefused:
         raise
     except (OSError, ValueError) as error:
@@ -354,38 +289,8 @@ def apply_payload(payload: dict, *, check=False) -> ImportReport:
 def summary(header, payload, report, digest, *, check):
     from netops_admin.import_state import enrollment_option
 
-    gateway, helper, auditor = (payload[role] for role in ("gateway", "helper", "auditor"))
-    settings = gateway["settings"]
-    action = "Checked" if check else "Imported"
-    print(f"{action} NetOps export: schema {header['schema']}, NetOps {header['product_version']}, "
-          f"created {header['created']}, SHA-256 {digest}")
-    print(f"Gateway: server name {settings['server_name']}, port {settings['external_port']}", end="")
-    if check:
-        print()
-    else:
-        tokens = "owner token and read token" if gateway["tokens"]["read"] is not None else "owner token"
-        print(f"; CA, {tokens} imported (MCP clients keep their settings); server certificate issued again.")
-    print(f"Helper: {len(helper['inventory']['devices'])} devices, {len(helper['vault']['credentials'])} credentials."
-          + ("" if check else " Verify Helper reads after start."))
-    count = len((auditor.get("inventory") or {}).get("devices", []))
-    print(f"Auditor: {count} devices, {len(auditor['suppressions'])} suppressed findings, "
-          f"{len(auditor['delegated'])} delegated profiles."
-          + ("" if check else " Findings history was not imported; collect again."))
-    if check:
-        if "admin" in payload:
-            print(f"Admin: {len(payload['admin']['config']['devices'])} devices will need enrollment.")
-        print("Preflight only. Role configuration will be validated during import. Nothing was written.")
-        return
-    if report.pending:
-        print(f"Admin: {len(report.pending)} devices wait for enrollment; changes are refused until a device is enrolled:")
-        for name, platform in report.pending:
-            print(f"  {name} ({platform}): netops admin enroll --device {name} {enrollment_option(platform)}")
-    elif "admin" in payload:
-        print("Admin: no devices configured.")
-    print(f"State key: {state_key.key_path()} (netops-key/state.key beside compose.yaml). "
-          "Back up the key directory separately.")
-    print("Not imported: gateway audit, Admin journal (operations.jsonl, changes), configuration snapshots, "
-          "findings history. Keep the old state volume for as long as you keep these records.")
+    transfer_import.summary(header, payload, report, digest, check=check, enrollment_option=enrollment_option,
+                            key_path=state_key.key_path)
 
 
 def main(args) -> int:

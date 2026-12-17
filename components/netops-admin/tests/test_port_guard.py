@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import exec_fortios, exos_poe, gate, port_guard
+from netops_admin import exos_poe, gate, port_guard
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.port_guard import (CODES, ELSEWHERE, THIS_PORT, UNREADABLE, Facts, ManagementPath, Neighbor,
                                      PortState, capabilities, cdp_capabilities, decide)

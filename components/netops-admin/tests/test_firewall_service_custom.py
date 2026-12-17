@@ -257,7 +257,7 @@ def test_firing_reverts_a_create_on_the_cli_script_firmware(tmp_path):
 
 
 def _service_profile_data():
-    path = resources.files("netops_admin") / "profiles" / "fortios-firewall-service-custom.json"
+    path = next(p for name, _, _, p in profiles.profile_sources() if name == "fortios-firewall-service-custom.json")
     return json.loads(path.read_text(encoding="utf-8"))
 
 

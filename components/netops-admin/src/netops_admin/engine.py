@@ -1,39 +1,53 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 
 import netops_admin
-from netops_admin import fortiadc_counter_actions as adc_counters
-from netops_admin import fortiadc_ha_action as adc_ha, fortiadc_maintenance as adc_maintenance
+from netops_admin import plugin_host
 from netops_admin import (
     cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_edge_gateway, cisco_identity,
     cisco_maintenance, cisco_management_auth, cisco_port_auth, cisco_port_settings, cisco_restore, cisco_routing, cisco_snmp_profile,
     cisco_snmp_vacm, cisco_tracking_profiles,
     endpoint_neighbors, eos, eos_maintenance, eos_save, eos_snmp_user, exos, exos_acl, exos_g44, exos_save, exos_services,
-    fortiadc, fortiadc_plan, fortios,
     ios, ios_save, junos, junos_aaa, junos_clear, junos_g140, junos_maintenance, membership, nxos, ruckus,
 )
-from netops_admin import eos_clear, exec_fortios, fortios_ap, fortios_lease, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin, fortios_tab_snmp, fortios_tab_wifi, fortios_tables, gate, nxos_clear, oneshot
+from netops_admin import (eos_clear, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin,
+                          fortios_tab_wifi, fortios_tables, gate, nxos_clear, oneshot)
 from netops_admin.config import PIN
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
-from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed, require_current_plan
+from netops_admin.errors import SNAPSHOT_INCOMPLETE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed, require_current_plan
+from netops_admin.profiles import ProfileOperation, profile_operation
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, PLATFORM_NAMES, RUNTIME_TABLES, find_profile, firmware_support
-from netops_core import firmware_warnings, tested
-from netops_admin import fortios_write_scope, public_output
-from netops_admin.request import (BATCH, FORTIOS_POLICY_LIST_FIELDS, MAX_BATCH_STEPS, ProfileBatch, canonical_value,
-                                  endpoint_impact_scope, inverse_profile_changes, list_items, profile_undo_request)
+from netops_core import api, firmware_warnings, plan_state, tested
+from netops_core.config.policy import policy_digest as _digest
+from netops_core.plan_state import (MAX_SNAPSHOT_BYTES, PLAN_FORMAT, SECURITY_MODES, _without_defaults,
+                                    is_isolated_plan, tracks_policy_uuid)
+from netops_admin import fortios_write_scope
+from netops_admin.request import (BATCH, MAX_BATCH_STEPS, ProfileBatch, canonical_value,
+                                  endpoint_impact_scope, list_items, profile_undo_request)
 
-PLAN_FORMAT = "netops-admin-plan/1"
-ADAPTERS = {"fortios": fortios, "exos": exos, "eos": eos, "ios": ios, "iosxe": ios, "fortiadc": fortiadc_plan, "nxos": nxos,
-            "junos": junos, "ruckus": ruckus}
-MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+
+FORTINET = ("fortios", "fortiadc")
+
+
+class _Planner:
+    """Resolve the planning adapter after the Admin host (which itself imports engine) is available."""
+
+    def __init__(self, platform):
+        self.platform = platform
+
+    def __getattr__(self, name):
+        return getattr(plugin_host.capability("planning", self.platform), name)
+
+
+fortios = _Planner("fortios")
+ADAPTERS = {"fortios": fortios, "exos": exos, "eos": eos, "ios": ios, "iosxe": ios,
+            "fortiadc": _Planner("fortiadc"), "nxos": nxos, "junos": junos, "ruckus": ruckus}
 PORT_TABLES = exos.PORT_TABLES
 # (platform, table): fields whose change has no live measurement (unmeasured_fields)
 UNMEASURED_FIELDS = {
     ("eos", "interface"): frozenset({"poe"}),
-    ("fortios", fortios.SWITCH_PORT): frozenset({"poe-status", "allowed-vlans-all"}),
     ("junos", "interface"): frozenset({"speed", "auto-negotiation"}),
 }
 # (platform, table): (name, key test) of the keys whose change has no live measurement (unmeasured_key): a Junos IPv6
@@ -46,8 +60,7 @@ IMPACT_PLATFORMS = ios.PLATFORMS + ("eos", "junos", "nxos")
 # the Junos tables that accept endpoint_impact (a port in use: bounce, PoE, speed and MTU)
 JUNOS_IMPACT_TABLES = ("interface", junos.POE_TABLE, junos.POE_CYCLE_TABLE, junos.BOUNCE_TABLE, *junos_g140.TABLES, *junos.routing.BGP_TABLES,
                        *junos.fltr.TABLES, *junos.srx.TABLES, *junos.dhcp.TABLES, *junos.ADMIN_PROFILES)
-REFERENCE_TEXT_ATTRIBUTES = {"vlan-membership": ("untagged",), "firewall policy": ("schedule",),
-                             fortios.ADDRESS_TABLE: ("interface",)}
+REFERENCE_TEXT_ATTRIBUTES = {"vlan-membership": ("untagged",)}
 
 
 def fabric_engine_plan(device, request, enrolled, configs, writer, checker, *, original=None):
@@ -60,20 +73,19 @@ def fabric_engine_plan(device, request, enrolled, configs, writer, checker, *, o
     return plan
 
 
+@plugin_host.converting()
 def adapter_for(platform: str):
-    adapter = ADAPTERS.get(platform)
-    if adapter is None:
-        raise Rejected(["unknown platform %r" % platform])
-    return adapter
+    return plan_state.adapter_for(platform, adapters=ADAPTERS)
 
 
-def decode_snapshot(raw: bytes) -> str:
-    if len(raw) > MAX_SNAPSHOT_BYTES:
-        raise SnapshotRejected(["snapshot is larger than %d bytes" % MAX_SNAPSHOT_BYTES], SNAPSHOT_UNREADABLE)
-    try:
-        return raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise SnapshotRejected(["snapshot is not UTF-8"], SNAPSHOT_UNREADABLE) from None
+decode_snapshot = plugin_host.converting()(plan_state.decode_snapshot)
+_find_entry = plugin_host.converting()(plan_state._find_entry)
+_check_value_requirements = plugin_host.converting()(plan_state._check_value_requirements)
+_check_create_values = plugin_host.converting()(plan_state._check_create_values)
+
+
+def _normalizer(platform="fortios"):
+    return plugin_host.capability("plan.normalize", platform)
 
 
 def _preserve_configured_default(profile, name):
@@ -81,19 +93,15 @@ def _preserve_configured_default(profile, name):
 
 
 def normalize(profile, attributes: dict):
+    if profile.platform in FORTINET:
+        return _normalizer(profile.platform).normalize(profile, attributes)
     state, unsupported = {}, []
     for name, value in attributes.items():
         if name in profile.volatile:
             continue
         if name in profile.fixed:
             if value != profile.fixed[name]:
-                if (profile.table == fortios_redact.SNMP_COMMUNITY and name in fortios_tab_snmp.V1_FLAGS
-                        and value == "enable"):
-                    # FortiOS creates communities with v1 enabled by default. Admin disables it on create
-                    # and compares, but never changes, the flags on a community it updates.
-                    state[name] = value
-                else:
-                    unsupported.append("%s %s" % (name, value))
+                unsupported.append("%s %s" % (name, value))
             continue
         attribute = profile.attributes.get(name)
         if attribute is None:
@@ -108,12 +116,7 @@ def normalize(profile, attributes: dict):
             continue
         if attribute.default is not None and value == attribute.default and not _preserve_configured_default(profile, name):
             continue
-        quoted_fortios_list = profile.platform == "fortios" and (
-            (profile.table in fortios.QUOTED_MEMBER_TABLES and name == "member") or
-            (profile.table == fortios.POLICY_TABLE and name in FORTIOS_POLICY_LIST_FIELDS)
-            or (profile.table == fortios.SWITCH_PORT and name in fortios.FORTIOS_PORT_VLAN_LISTS)
-        )
-        if attribute.type == "name-list" and not quoted_fortios_list:
+        if attribute.type == "name-list":
             value = " ".join(sorted(value.split()))
         if attribute.type in ("mac-address", "mac-address-list"):
             value = value.lower()
@@ -122,30 +125,7 @@ def normalize(profile, attributes: dict):
 
 
 def full_state(profile, attributes: dict, *, opaque=False) -> dict:
-    """The whole existing state of an object of an isolated update: profile attributes normalized, a fixed attribute
-    with its fixed value dropped, any other value (outside the profile, or a fixed attribute with another value such
-    as role lan of a VLAN) kept as it is, so the readback compares it unchanged."""
-    state = {}
-    for name, value in attributes.items():
-        if name in profile.volatile:
-            continue
-        if name in profile.fixed and value != profile.fixed[name]:
-            state[name] = _digest(value) if opaque else value
-        elif name in profile.attributes or name in profile.fixed:
-            known, _unknown = normalize(profile, {name: value})
-            state.update(known)
-        else:
-            state[name] = _digest(value) if opaque else value
-    return state
-
-
-def is_isolated_plan(profile, plan) -> bool:
-    if not profile.isolated_update or plan["op"] != "update":
-        return False
-    before = plan["predicted"]["before"] or {}
-    return any(name not in profile.attributes and name not in profile.volatile
-               and (name not in profile.fixed or before[name] != profile.fixed[name])
-               for name in before)
+    return plan_state.full_state(profile, attributes, normalize=normalize, opaque=opaque)
 
 
 def check_view(plan, state):
@@ -166,7 +146,7 @@ def check_view(plan, state):
     if plan.get("platform") == "fortios" and (plan["table"] == fortios.SWITCH_BOUNCE or (
             plan["table"] == fortios.SWITCH_PORT and "state_schema" not in plan)):
         return {name: value for name, value in state.items() if name in fortios.SWITCH_BASE_FIELDS}
-    if (plan.get("platform"), plan["table"]) == ("fortios", fortios.SWITCH_POE_CYCLE):
+    if plan.get("platform") == "fortios" and plan["table"] == fortios.SWITCH_POE_CYCLE:
         return {name: value for name, value in state.items() if name in fortios.SWITCH_CYCLE_FIELDS}
     if (plan.get("platform"), plan["table"]) == ("exos", exos_g44.ELRP):
         return {"action": "L", **state}
@@ -179,6 +159,7 @@ def check_view(plan, state):
     return state
 
 
+@plugin_host.converting()
 def observed_state(plan, attributes):
     from netops_admin import schema_runtime
     if schema_runtime.is_plan(plan):
@@ -213,92 +194,48 @@ def observed_state(plan, attributes):
     return state
 
 
-def tracks_policy_uuid(plan):
-    return "policy_order" in plan and (
-        "policy_uuid_generated" in plan or any("uuid" in (state or {}) for state in plan["predicted"].values()))
-
-
 def tracks_registered_fortios_uuid(plan):
-    """A FortiOS create whose object UUID both accounts read back and the journal keeps (fortios_object_uuid): the
-    objects of a registered table with a volatile uuid and a firewall policy. Its undo deletes only the object that
-    still holds this UUID."""
-    if plan["platform"] != "fortios" or plan["op"] != "create":
+    if plan["platform"] != "fortios":
         return False
-    if plan["table"] == fortios.POLICY_TABLE:
-        # every policy create, also one journaled before the plan kept the policy order (Admin 1.0.11): without a
-        # journaled UUID its undo is refused, never planned against the policy that now holds the ID
-        return True
-    return (fortios_tables.hooks(plan["table"]) is not None
-            and "uuid" in find_profile("fortios", plan["table"], plan["firmware"]).volatile)
+    return _normalizer().tracks_registered_fortios_uuid(plan, profiles=plugin_host.host().profiles)
 
 
+@plugin_host.converting()
 def observed_side(plan, snapshot_raw: bytes):
-    """The side of the plan ("after" or "before") the snapshot matches exactly, or None.
-
-    a block after an unknown result is lifted over MCP only when the device was read on one side; the
-    side is reported, it never confirms or reverts the operation."""
-    for side in ("after", "before"):
-        if verify(plan, snapshot_raw, expect=side)["result"] == "match":
-            return side
-    return None
+    return plan_state.observed_side(plan, snapshot_raw, engine=plugin_host.host().engine)
 
 
 def _difference(name, wanted, actual) -> str:
-    """Report differences using only the public form of both values."""
-    return "%s: expected %s, found %s" % (name, public_output.public_value(wanted.get(name)),
-                                          public_output.public_value(actual.get(name)))
-
-
-def _find_entry(entries: dict, key: str):
-    if key in entries:
-        return entries[key]
-    if any(name.casefold() == key.casefold() for name in entries):
-        raise Rejected(["key %r differs only in letter case from an existing object" % key])
-    return None
+    # Only public state reaches this comparison. FortiOS drops secret attributes from both
+    # sides and FortiADC projects SNMP users to manager alone. Never forward unrelated fields.
+    return plan_state._difference(name, {name: wanted.get(name)}, {name: actual.get(name)}, mask=fortios_redact.SECRET)
 
 
 def without_secret_attrs(profile, attributes):
-    """The state of an object of a table with secret attributes never holds them; the device
-    form of a secret is judged only by its mark and tag (fortios_redact), never by a value of a plan state."""
-    names = fortios_tables.secret_attrs(profile.table) if profile.platform == "fortios" else ()
-    if not names or attributes is None:
-        return attributes
-    return {name: value for name, value in attributes.items() if name not in names}
+    if profile.platform == "fortios":
+        return _normalizer().without_secret_attrs(profile, attributes)
+    return attributes
 
 
 def _entry_state(snapshot, profile, entry):
+    if profile.platform in FORTINET:
+        return _normalizer(profile.platform)._entry_state(snapshot, profile, entry)
     lists = [name for name, attribute in profile.attributes.items() if attribute.type in LIST_TYPES]
     attributes, unsupported = snapshot.entry_state(entry, lists)
-    attributes = without_secret_attrs(profile, attributes)
-    if (profile.platform, profile.table) == ("fortios", fortios_tab_admin.TABLE):
-        for family in (4, 6):
-            fortios_tab_admin.networks(attributes, family)
-        attributes = fortios_tab_admin.clean(attributes)
-    if profile.platform == "fortios" and profile.table in (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE):
-        attributes = {name: value for name, value in attributes.items() if name in profile.attributes}
     state, unknown = normalize(profile, attributes)
     return state, unsupported + unknown
 
 
 def default_restorations(profile, changes, *, op, undo):
-    """Return the attributes that an internal undo update restores to an explicit measured default."""
-    if not (undo and op == "update" and profile.platform == "fortios"
-            and fortios_tables.hooks(profile.table) is not None):
+    if profile.platform != "fortios":
         return frozenset()
-    return frozenset(name for name, value in changes.items()
-                     if value is None and fortios_tables.explicit_default(profile.attributes.get(name)))
+    return _normalizer().default_restorations(profile, changes, op=op, undo=undo)
 
 
 def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
-    if profile.platform == "fortios":
-        # A vault placeholder (or a part of one) is resolved only in the line of a secret-ref attribute;
-        # in the value of any other attribute the transport would write the vault value in clear text
-        placed = sorted(name for name, value in changes.items() if isinstance(name, str)
-                        and getattr(profile.attributes.get(name), "type", None) != "secret-ref"
-                        and fortios_secrets.names_placeholder(value))
-        if placed:
-            raise Rejected(["attribute %s holds a vault placeholder; only a secret-ref attribute names a vault entry"
-                            % name for name in placed], reason_codes=[fortios_secrets.REF_UNUSABLE])
+    if profile.platform in FORTINET:
+        return _normalizer(profile.platform).canonical_changes(
+            profile, changes, defaults, requests=plugin_host.host().request, undo=undo)
     canonical, reasons, reason_codes = {}, [], []
     for name, value in sorted(changes.items()):
         attribute = profile.attributes.get(name)
@@ -346,46 +283,17 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
     return canonical
 
 
-def _check_value_requirements(profile, changes):
-    for name, values in sorted((profile.value_requires or {}).items()):
-        needed = values.get(changes.get(name)) if isinstance(changes.get(name), str) else None
-        if needed and any(other not in changes for other in needed):
-            raise Rejected(["%s %s needs %s in the same request" % (name, changes[name], ", ".join(needed))])
-
-
-def _check_create_values(profile, changes):
-    missing = [name for name, attribute in sorted(profile.attributes.items())
-               if attribute.required_on_create and changes.get(name) is None]
-    if missing:
-        raise Rejected(["create needs %s" % ", ".join(missing)])
-    wrong = sorted(name for name, wanted in (profile.create_values or {}).items() if changes.get(name) != wanted)
-    if wrong:
-        raise Rejected(["create needs %s" % ", ".join("%s %s" % (name, profile.create_values[name]) for name in wrong)])
-
-
-def _without_defaults(profile, values: dict) -> dict:
-    return {
-        name: value for name, value in values.items()
-        if value is not None and value != profile.attributes[name].default
-    }
-
-
 def _referenced(profile, state) -> set:
     names = set()
     for name, value in (state or {}).items():
         attribute = profile.attributes.get(name)
         if attribute is not None and (attribute.type == "name-list"
                                       or name in REFERENCE_TEXT_ATTRIBUTES.get(profile.table, ())):
-            if (profile.platform, profile.table, name) == ("fortios", fortios.POLICY_TABLE, "schedule"):
-                names.add(str(value))
-            else:
-                names.update(list_items(attribute, str(value), profile.platform))
+            names.update(list_items(attribute, str(value), profile.platform))
     return names
 
 
 def _linked(snapshot, profile, key, before, after, guarded) -> set:
-    if profile.platform == "fortios" and profile.table == "firewall addrgrp":
-        return fortios.containing_groups(snapshot.entries("firewall addrgrp"), key)
     if profile.platform == "junos" and profile.table == "vlan" and before and after and before["name"] != after["name"]:
         return snapshot.rename_ports(before["name"], guarded)
     if profile.platform != "exos" or profile.table not in ("ports", "vlan", "vrrp"):
@@ -401,23 +309,19 @@ def _linked(snapshot, profile, key, before, after, guarded) -> set:
 
 
 def _protected_references(snapshot, profile, protected, key, before, after) -> list:
+    if profile.platform in FORTINET:
+        return _normalizer(profile.platform)._protected_references(
+            snapshot, profile, protected, key, before, after, requests=plugin_host.host().request)
     guarded = {name.casefold() for names in (protected or {}).values() for name in names}
     if not guarded and (profile.platform, profile.table) != ("junos", "vlan"):
         return []
     try:
         names = _referenced(profile, before) | _referenced(profile, after) | _linked(
             snapshot, profile, key, before, after, guarded)
-        if profile.platform == "fortios" and profile.table in ("firewall addrgrp", "firewall policy"):
-            names |= fortios.member_closure(snapshot.entries("firewall addrgrp"), names)
     except Rejected as exc:
         raise Rejected(["the references of the object to protected names cannot be evaluated: %s"
                         % "; ".join(exc.reasons)]) from None
     return sorted(name for name in names if name.casefold() in guarded)
-
-
-def _digest(value) -> str:
-    text = json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
 # the save mode of an ExtremeXOS change, bound when the plan has it (execute.EXOS_SAVE_MODE)
@@ -427,22 +331,34 @@ EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
 # the scope of the rest digest of a FortiSwitch one-shot action (fortios.ONESHOT_REST_SCOPE, since 1.0.20), bound in
 # plan_sha256; a plan without it (1.0.19 and earlier) hashes the whole configuration outside the port
 REST_SCOPE = "rest_scope"
-FORTIOS_ONESHOT_TABLES = (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)
 
-# the security modes of a gated plan (gate.plan_field), bound in plan_sha256
-SECURITY_MODES = "security_modes"
+
+def __getattr__(name):
+    # The execution role also reads these tables. Its import must not construct the host.
+    if name == "FORTIOS_ONESHOT_TABLES":
+        return _normalizer().FORTIOS_ONESHOT_TABLES
+    if name == "ADC_EXECUTE_TABLES":
+        return (plugin_host.capability("plan.ha", "fortiadc").TABLES
+                | plugin_host.capability("plan.maintenance", "fortiadc").TABLES)
+    if name == "CLEAR_TABLES":
+        return _clear_tables()
+    if name == "FORTIOS_BATCH_TABLES":
+        return plugin_host.capability("plan.batch", "fortios").FORTIOS_BATCH_TABLES
+    raise AttributeError(name)
 
 
 # For firmware outside the tested versions, the digest binds the firmware_support status (without a message).
 # Plans for tested firmware retain the digest format used in 1.0.10 and 1.0.11.
 def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     """Bind the plan to the device alias, platform and firmware as well as the change and predicted states."""
+    if plan["platform"] in FORTINET:
+        return plugin_host.plugin_call("digest.plan_digest", plan["platform"],
+                                       dict(plan=plan, legacy_adc_tls=legacy_adc_tls))
     if "batch_steps" in plan:
         return _digest({
             "device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
             "request": plan["request_sha256"],
             **({"snapshots": plan["batch_snapshots"]} if "batch_snapshots" in plan else {}),
-            # a FortiOS batch binds the input form and the tags of the secrets as its steps do
             **({"snapshot_input": plan["snapshot_input"], "secret_digest": plan.get("secret_digest")}
                if "snapshot_input" in plan else {}),
             "steps": [(step["table"], step["op"], step["key"], step["plan_sha256"], step["rest_sha256"])
@@ -453,17 +369,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     bound = {"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
              "commands": plan["commands"], "inverse": plan["inverse"],
              "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]}
-    if "vdom" in plan:
-        bound.update(vdom=plan["vdom"], table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
-    if plan["platform"] == "fortios" and plan["table"] == fortios_tab_admin.TABLE:
-        bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
-        bound.update({name: plan[name] for name in ("accounts_fp", "trust_before", "trust_after", "host_key_fingerprint")
-                      if name in plan})
-    if "api_checksum" in plan:
-        bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"],
-                     api_checksum=plan["api_checksum"])
-        if "api_return_checksum" in plan:
-            bound["api_return_checksum"] = plan["api_return_checksum"]
     if plan["platform"] == "junos" and plan["table"] in junos_g140.TABLES:
         bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
         for metadata in ("junos_lag_capacity", "junos_rstp_root"):
@@ -481,10 +386,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
         bound["member_rest_before"] = plan["rest_sha256"]
     if cisco_edge_gateway.NAT_VFR_FIELD in plan:
         bound[cisco_edge_gateway.NAT_VFR_FIELD] = plan[cisco_edge_gateway.NAT_VFR_FIELD]
-    if plan.get("state_schema") == fortios.SWITCH_PORT_STATE_SCHEMA:
-        bound["state_schema"] = plan["state_schema"]
-    if "batch_volatile" in plan:
-        bound["batch_volatile"] = plan["batch_volatile"]
     if plan.get("ruckus_rest_bound"):
         bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
     if "ruckus_community_tag" in plan:
@@ -499,10 +400,8 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                 *exos_g44.TABLES, *exos.DHCP_TABLES, *exos.SCOPED_TABLES, *exos.exos_g46.TABLES, *exos_acl.TABLES))
             or (plan["platform"] == "nxos" and plan["table"] in (*nxos.LINK_TABLES, *nxos.ACL_TABLES,
                                                                *nxos.SERVICE_TABLES))
-            or (plan["platform"] == "fortios" and plan["table"] in fortios.SWITCH_PORT_TABLES)
             or (plan["platform"] == "eos" and plan["table"] in eos.eos_l2.TABLES | eos.eos_services.TABLES
-                | eos.E21_TABLES | {eos.eos_bgp.TABLE})
-            or (plan["platform"] == "fortios" and plan["table"] == fortios.PHASE2_TABLE)):
+                | eos.E21_TABLES | {eos.eos_bgp.TABLE})):
         bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
     if plan["platform"] in cisco_port_settings.PLATFORMS and plan["table"] in cisco_port_settings.TABLES:
         bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
@@ -521,9 +420,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                      snapshot_sha256=plan["snapshot_sha256"], endpoint_impact=plan.get("endpoint_impact"))
         if eos_snmp_user.VAULT in plan:
             bound.update(rest_sha256=plan["rest_sha256"], eos_snmp_vault=plan[eos_snmp_user.VAULT])
-    if (plan["platform"], plan["table"]) == ("fortios", fortios_scoped_actions.QUARANTINE):
-        bound.update(table=plan["table"], op=plan["op"], key=plan["key"], snapshot_sha256=plan["snapshot_sha256"],
-                     request_sha256=plan["request_sha256"])
     if plan["op"] in ("clear", "save", "failover", "reboot", "execute"):
         bound.update(table=plan["table"], op=plan["op"], snapshot_sha256=plan["snapshot_sha256"])
         if plan["op"] == "reboot":
@@ -553,13 +449,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
             # counters, time stamps, TTE and message counters change by themselves; the object binds
             bound["before"] = junos_clear.stable(plan["table"], bound["before"])
             bound["after"] = junos_clear.stable(plan["table"], bound["after"])
-        elif plan["op"] == "clear" and plan["platform"] == "fortios":
-            bound.update(key=plan["key"], request_sha256=plan["request_sha256"])
-    if plan["platform"] == "fortiadc" and plan["table"] in adc_counters.TABLES | ADC_EXECUTE_TABLES:
-        bound.update(key=plan["key"], request_sha256=plan["request_sha256"])
-        if plan["table"] in adc_counters.TLS and not legacy_adc_tls:
-            # The approved virtual server, reset command and configuration bind. Live counts do not.
-            bound.update(before={}, after={}, endpoint_impact=plan["endpoint_impact"])
     if plan["op"] == "save":
         bound["request_sha256"] = plan["request_sha256"]
         if plan["platform"] == "exos":
@@ -576,19 +465,10 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
         bound[EXOS_AAA_REST] = plan[EXOS_AAA_REST]
     if "oneshot" in plan:
         bound.update(oneshot=plan["oneshot"], table=plan["table"], key=plan["key"], op=plan["op"])
-    if REST_SCOPE in plan:
-        bound[REST_SCOPE] = plan[REST_SCOPE]
     if "acl_attachment_links" in plan:
         bound["acl_attachment_links"] = plan["acl_attachment_links"]
     if "exos_acl_file_sha256" in plan:
         bound["exos_acl_file_sha256"] = plan["exos_acl_file_sha256"]
-    if "fortiadc_audit_rest_sha256" in plan:
-        bound["fortiadc_audit_rest_sha256"] = plan["fortiadc_audit_rest_sha256"]
-    if "fortiadc_snmp" in plan:
-        bound.update(table=plan["table"], op=plan["op"], key=plan["key"], rest_sha256=plan["rest_sha256"],
-                     endpoint_impact=plan["endpoint_impact"], fortiadc_snmp=plan["fortiadc_snmp"])
-    if "fortiadc_ha_role" in plan:
-        bound["fortiadc_ha_role"] = plan["fortiadc_ha_role"]
     if "link_before" in plan:
         bound["link_before"] = plan["link_before"]
     if "lag_members" in plan:
@@ -597,19 +477,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
         bound["state_schema"] = plan["state_schema"]
     if "endpoint_impact" in plan:
         bound["endpoint_impact"] = plan["endpoint_impact"]
-    if plan["platform"] == "fortios" and plan["table"] in (fortios_tab_wifi.WTP, fortios_tab_wifi.WTP_PROFILE):
-        bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
-    if "wireless_impact" in plan:
-        bound["wireless_impact"] = {name: value for name, value in plan["wireless_impact"].items()
-                                    if name != "client_count"}
-    if "policy_order" in plan:
-        bound.update(table=plan["table"], key=plan["key"], op=plan["op"],
-                     policy_order=plan["policy_order"], rest_sha256=plan["rest_sha256"],
-                     inverse_identity_changes=plan["inverse_identity_changes"])
-        if "policy_move_sha256" in plan:
-            bound["policy_move_sha256"] = plan["policy_move_sha256"]
-        if "policy_uuid_generated" in plan:
-            bound["policy_uuid_generated"] = plan["policy_uuid_generated"]
     if "port_impact" in plan:
         bound["port_impact"] = plan["port_impact"]
     if "cycle_action" in plan:
@@ -617,8 +484,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     if EXOS_SAVE_MODE in plan:
         # whether the confirmed ExtremeXOS change is saved or stays in the running configuration (execute._persist)
         bound[EXOS_SAVE_MODE] = plan[EXOS_SAVE_MODE]
-    if "lab_measurement_pin" in plan:
-        bound["lab_measurement_pin"] = plan["lab_measurement_pin"]
     if "secret_operation" in plan:
         # the kind, the vault references and the tags of their values (a vault entry changed between
         # the preview and the apply changes the plan_sha256), the identity of a removal and its attempt (request_id)
@@ -633,11 +498,8 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                 bound["snapshot_sha256"] = plan["snapshot_sha256"]
     if "snapshot_input" in plan:
         bound["snapshot_input"] = plan["snapshot_input"]
+        # The Ruckus listing has no secret tags. Other marked plans bind even a missing digest as None.
         if plan["platform"] != "ruckus":
-            # the hashes are over the public text; the plan binds that form and the hash of the secret tags,
-            # so a secret that changes between preview and apply changes the plan_sha256. A missing
-            # secret_digest reads as None here, as before 1.0.18; _read_plan then refuses an incomplete form.
-            # A Ruckus plan carries no secret tags (its marker is the redacted-v2 Unleashed listing).
             bound["secret_digest"] = plan.get("secret_digest")
     status = (plan.get("firmware_support") or {}).get("status", tested.TESTED)
     if status != tested.TESTED:
@@ -666,29 +528,39 @@ def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
 
 
 def _fortios_plan_input(raw, vdom):
-    if vdom is not None and not isinstance(raw, fortios_redact.PublicBytes):
-        text = fortios_redact.decode_config(raw)
-        raw = fortios_write_scope.project(text, vdom)
-    return fortios_redact.public_bytes(raw)
+    redaction = plugin_host.capability("plan.redaction", "fortios")
+    # Reads from the execution shim already carry live tags. Preserve them across
+    # the transition to the plugin's PublicBytes type without redacting twice.
+    if isinstance(raw, fortios_redact.PublicBytes) and not isinstance(raw, redaction.PublicBytes):
+        converted = redaction.PublicBytes(raw)
+        converted.__dict__.update(vars(raw))
+        raw = converted
+    return _normalizer()._fortios_plan_input(raw, vdom, configuration=plugin_host.host().configuration)
 
 
 def unmeasured_fields(platform, table) -> frozenset:
     """The fields of a profile table with a firmware support of their own: a change of one of them was not measured
     live (untested with no tested versions), whatever the measured table (the doctor reports them one by one)."""
-    return UNMEASURED_FIELDS.get((platform, table), frozenset())
+    fields = _normalizer().UNMEASURED_FIELDS if platform == "fortios" else UNMEASURED_FIELDS
+    return plan_state.unmeasured_fields(platform, table, fields=fields)
 
 
 def unmeasured_key(platform, table, key) -> bool:
     """A change of this key has a firmware support of its own (UNMEASURED_KEYS; the doctor reports it apart)."""
-    family = UNMEASURED_KEYS.get((platform, table))
-    return family is not None and isinstance(key, str) and family[1](key)
+    return plan_state.unmeasured_key(platform, table, key, keys=UNMEASURED_KEYS)
 
 
-def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None = None,
+def build_plan(platform: str, snapshot_raw: bytes, request, *args, **kwargs) -> dict:
+    plan, _ = build_plan_with_operation(platform, snapshot_raw, request, *args, **kwargs)
+    return plan
+
+
+@plugin_host.converting()
+def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmware: str | None = None,
                protected: dict | None = None, enrollment_probe=False, ports=None, undo=False,
                device: str | None = None, undo_plan=None, batch_step=False, manual_policy_uuid=False,
                batch_volatile=(), trusthost_key=None, live_fortiadc_snmp=False, vdom=None, snmp_notify=None,
-               exos_sysname=None, exos_model=None, defer_fortios_tagged_check=False) -> dict:
+               exos_sysname=None, exos_model=None, defer_fortios_tagged_check=False) -> tuple[dict, ProfileOperation | None]:
     from netops_admin.schema_request import Transaction
     if isinstance(request, Transaction):
         raise Rejected(["schema transaction planning requires schema-plan with a pinned library and calibration"])
@@ -698,7 +570,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         fortios_write_scope.require_request(vdom, request)
     if isinstance(request, ProfileBatch):
         plan, _ = build_batch(platform, snapshot_raw, request, firmware, protected, device=device)
-        return plan
+        return plan, None
     if not isinstance(request.key, str):
         raise Rejected(["key must be a string"])
     if request.op in ("clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS):
@@ -727,12 +599,16 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             snapshot.vr_type = exos.exos_vlan_vr.vr_type(exos_model)
     # the System Type of show switch that this operation read (the identity read of every live preview and apply):
     # it selects the builds of universal hardware (5320, 4220) with live Admin evidence; the plan names no model
-    support_model = (exos_model or firmware_warnings.observed_model(device)) if platform == "exos" else None
-    profile = find_profile(platform, request.table, snapshot.firmware)
+    model = (exos_model or firmware_warnings.observed_model(device)) if platform == "exos" else getattr(snapshot, "model", None)
+    selected = profile_operation(platform, request.table, snapshot.firmware, request.op, model=model)
+    if platform == "fortios" and undo_plan and "target_model" in undo_plan:
+        if undo_plan["target_model"] != selected.identity.model:
+            raise Rejected(["the FortiGate model differs from the original change"], reason_codes=["plan_changed"])
+    profile = selected.profile
     junos_target = platform == "junos" and profile.table in junos_aaa.TARGETS
     if batch_step and platform == "junos" and profile.table in junos_aaa.TABLES:
         raise Rejected(["Junos AAA changes require an individual operation"], reason_codes=["action_unsupported"])
-    adc_snmp = platform == "fortiadc" and profile.table == fortiadc_plan.fortiadc_snmp.TABLE
+    adc_snmp = platform == "fortiadc" and profile.table == adapter.fortiadc_snmp.TABLE
     if adc_snmp and (not live_fortiadc_snmp or batch_step):
         raise Rejected(["FortiADC SNMPv3 lifecycle requires a live individual preview"],
                        reason_codes=["secret_readback_unverified"])
@@ -780,10 +656,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     # an IPsec update counts as tested only on the builds of its own live Admin evidence (live_admin_builds)
     ipsec_update = (platform == "fortios" and request.op == "update"
                     and profile.table in fortios.IPSEC_UPDATE_TABLES)
-    unmeasured_operation = unmeasured_change or ipsec_update
-    support = firmware_support(profile, snapshot.firmware, unmeasured_operation=unmeasured_operation,
-                               model=support_model,
-                               operation="update" if ipsec_update and not unmeasured_change else None)
+    support = selected.support(unmeasured_operation=ipsec_update, unmeasured_change=unmeasured_change)
     key, op = request.key, request.op
     policy = platform == "fortios" and profile.table == fortios.POLICY_TABLE
     if key.casefold().startswith("netops-enroll-") and not enrollment_probe:
@@ -821,14 +694,16 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if op not in profile.ops and not (undo and op in profile.undo_ops):
         raise Rejected(["operation %s is not enabled in the profile" % op])
     if not profile.key_pattern.fullmatch(key):
-        raise Rejected(["key %r does not match %s" % (key, profile.key_pattern.pattern)])
+        if platform == "fortiadc":
+            raise Rejected(["key %r does not match %s" % (key, profile.key_pattern.pattern)])
+        raise Rejected(["key does not match %s" % profile.key_pattern.pattern])
     if (platform, profile.table) == ("exos", exos_g44.STP_BINDING):
         exos_g44.binding_scope(snapshot, key)
     requested_changes = request.changes
-    if platform == "fortiadc" and profile.table == fortiadc_plan.management.INTERFACE:
+    if platform == "fortiadc" and profile.table == adapter.management.INTERFACE:
         if isinstance(requested_changes.get("allowaccess"), str):
             requested_changes = {**requested_changes, "allowaccess":
-                                 fortiadc_plan.management.canonical_access(requested_changes["allowaccess"])}
+                                 adapter.management.canonical_access(requested_changes["allowaccess"])}
     admin_slots = platform == "fortios" and profile.table == fortios_tab_admin.TABLE
     admin_rest = {"tag_key": trusthost_key} if admin_slots else {}
     if admin_slots:
@@ -842,7 +717,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     guarded = {name.casefold() for name in profile.protected_keys}
     guarded |= {name.casefold() for name in (protected or {}).get(profile.table, ())}
     if adc_snmp:
-        guarded |= {name.casefold() for name in (protected or {}).get(fortiadc_plan.fortiadc_snmp.SECTION, ())}
+        guarded |= {name.casefold() for name in (protected or {}).get(adapter.fortiadc_snmp.SECTION, ())}
     if platform == "junos" and profile.table in ("interface", "vlan-membership"):
         protected_interfaces = {name.casefold() for name in (protected or {}).get("interface", ())}
         if {key.casefold(), key.casefold() + ".0"} & protected_interfaces:
@@ -929,16 +804,16 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     restore_defaults = default_restorations(profile, supplied, op=op, undo=undo)
     changes = canonical_changes(profile, supplied, restore_defaults, undo=undo)
     if adc_snmp:
-        adc_refs = fortiadc_plan.fortiadc_snmp.references(changes)
+        adc_refs = adapter.fortiadc_snmp.references(changes)
         adc_slots = {field + "-ref": ref for field, ref in adc_refs.items()}
-        fortiadc_plan.rollout.require_impact({"key": key, "endpoint_impact": request.endpoint_impact})
-        if op == "create" and not fortiadc_plan.fortiadc_snmp.valid_manager(changes.get("manager")):
+        adapter.rollout.require_impact({"key": key, "endpoint_impact": request.endpoint_impact})
+        if op == "create" and not adapter.fortiadc_snmp.valid_manager(changes.get("manager")):
             raise Rejected(["a routable IPv4 SNMP manager is required"])
     if cisco_port_change:
         changes = cisco_port_settings.canonical_changes(platform, profile.table, changes)
     if cisco_identity_change and not undo:
         changes = cisco_management_auth.canonical_changes(platform, profile.table, changes)
-    if (platform, profile.table) == ("fortios", fortios.SWITCH_POE_CYCLE) and changes != {"poe-status": "disable"}:
+    if platform == "fortios" and profile.table == fortios.SWITCH_POE_CYCLE and changes != {"poe-status": "disable"}:
         raise Rejected(["a FortiSwitch PoE cycle requires update with poe-status=disable"],
                        reason_codes=["action_unsupported"])
     if (platform == "ruckus" and profile.table == ruckus.TABLE and not undo
@@ -1016,7 +891,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     elif op == "create":
         if entry is not None or (not profile.table_scoped_key and (
                 snapshot.in_use(key, profile.table) if platform == "fortios" else snapshot.in_use(key))):
-            vlan = profile.table == "vlan" or ((platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE)
+            vlan = profile.table == "vlan" or (platform == "fortios" and profile.table == fortios.INTERFACE_TABLE
                                                and fortios.vlan_name_in_use(snapshot, entries, key))
             raise Rejected(["name %r is already used in the configuration" % key],
                            reason_codes=["vlan_in_use"] if vlan else None)
@@ -1034,7 +909,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             checks.append("new object is placed after all existing objects")
         before = None
         after = _without_defaults(profile, changes)
-        if (platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE):
+        if platform == "fortios" and profile.table == fortios.INTERFACE_TABLE:
             fortios.interface_create_after(changes, after)
         assign = {name: value for name, value in changes.items() if value is not None}
         if junos_target:
@@ -1044,7 +919,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             after = {name: value for name, value in after.items() if name not in _secret_references(profile)}
         if platform == "ruckus" and profile.table in ruckus.management.CREATED_WITH_REFERENCE:
             after.pop(ruckus.management.CREATED_WITH_REFERENCE[profile.table], None)
-        if (platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE):
+        if platform == "fortios" and profile.table == fortios.INTERFACE_TABLE:
             parent, vid = assign.get("interface"), assign.get("vlanid")
             if parent and vid is not None and any(
                     node.value("interface") == parent and node.value("vlanid") == vid for node in entries.values()):
@@ -1078,7 +953,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         isolated = (op == "update" and profile.isolated_update and changes
                     and set(changes) <= set(profile.isolated_update))
         if policy and op == "move":
-            attributes = fortios._shown_attributes(entry)
+            attributes = plugin_host.plugin_call("planning.shown_attributes", "fortios", {"entry": entry})
             before, unsupported = normalize(profile, {name: value for name, value in attributes.items()
                                                       if name in profile.attributes})
         elif isolated and entry is not None:
@@ -1133,7 +1008,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                     after.pop(name, None)
                 else:
                     after[name] = value
-            if (platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE):
+            if platform == "fortios" and profile.table == fortios.INTERFACE_TABLE:
                 fortios.interface_role_after(key, before, after, changes, undo)
             if phase2:
                 after = fortios.phase2_update_after(after)
@@ -1177,13 +1052,13 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                         *fortios.ADDRESS_TABLES, *fortios.NAT_TABLES, fortios_tab_wifi.WTP, fortios_tab_wifi.WTP_PROFILE
                 ) or switch_port):
                     rendered = {name: value for name, value in changes.items() if before.get(name) != after.get(name)}
-                if (platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE) and (
+                if platform == "fortios" and profile.table == fortios.INTERFACE_TABLE and (
                         before.get(fortios.IDENTIFICATION) != after.get(fortios.IDENTIFICATION)):
                     # the role change drops device-identification; its inverse restores it (FOS-15)
                     rendered = {**changes, fortios.IDENTIFICATION: after.get(fortios.IDENTIFICATION)}
                 if platform == "fortios" and profile.table == fortios.SWITCH_PORT:
                     # firmware status follows only the fields that really change the port (switch vlans/switch ports)
-                    support = firmware_support(profile, snapshot.firmware, unmeasured_operation=bool(
+                    support = selected.support(unmeasured_change=bool(
                         unmeasured_fields(platform, profile.table) & rendered.keys()))
                 if policy:
                     required = {
@@ -1239,7 +1114,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                     raise Rejected(["a delete that names ports must name exactly the current ports of the VLAN"])
             elif changes:
                 raise Rejected(["delete takes no attribute changes"])
-            if (platform, profile.table) == ("fortios", fortios.INTERFACE_TABLE):
+            if platform == "fortios" and profile.table == fortios.INTERFACE_TABLE:
                 fortios.interface_delete_prechecks(key, before)
             if references:
                 raise Rejected(["object %r is referenced in the configuration" % key],
@@ -1452,7 +1327,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         commands = exos.render_state(profile.table, key, before, after)
         inverse = exos.render_state(profile.table, key, after, before)
         if exos.l3_changed(profile.table, before, after):
-            support = exos.l3_support(snapshot.firmware, support_model)
+            support = exos.l3_support(snapshot.firmware, selected.identity.model)
     if exos_dhcp:
         exos.validate_dhcp(snapshot, profile.table, key, before, after, protected or {},
                            impact=request.endpoint_impact is not None, undo=undo)
@@ -1567,7 +1442,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if (platform == "exos" and not action and profile.table in PORT_TABLES
             and exos.touches_admin_state(snapshot, profile.table, key, after)):
         # the admin state and the inline-power cycle have their own tested versions
-        support = exos.port_action_support(snapshot.firmware, profile.table, support_model)
+        support = exos.port_action_support(snapshot.firmware, profile.table, selected.identity.model)
     if platform == "junos" and profile.table in junos.ADMIN_MODULES:
         reasons.extend(junos.ADMIN_MODULES[profile.table].prechecks(
             snapshot, profile.table, key, before, after, protected, request.endpoint_impact, undo))
@@ -1666,12 +1541,12 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         fortios.check_cli_inverse(inverse)
     elif policy:
         fortios.rest_inverse(profile, op, key, inverse, "")
-    elif registered is not None or (profile.table == fortios.PHASE2_TABLE and op == "update"):
+    elif registered is not None or (phase2 and op == "update"):
         # the safeguard of this plan and of its opposite operation must render on 8.0.1+
         fortios.registered_rest_check(profile, op, key, commands, inverse)
     # a FortiSwitch one-shot action binds only the sections it decides on (fortios.ONESHOT_SECTIONS, 1.0.20): a
     # quarantine entry an automation stitch writes between the preview and the apply changes nothing it decides on
-    fortios_oneshot = platform == "fortios" and bool(action) and profile.table in FORTIOS_ONESHOT_TABLES
+    fortios_oneshot = platform == "fortios" and bool(action) and profile.table in _normalizer().FORTIOS_ONESHOT_TABLES
     document = {
         "format": PLAN_FORMAT,
         "safeguard_id": None,
@@ -1778,7 +1653,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                          and op == "update")
         fortios_dhcp = platform == "fortios" and profile.table == fortios.DHCP_TABLE
         registered_impact = registered is not None and registered.impact
-        adc_impact = platform == "fortiadc" and profile.table in fortiadc_plan.PROJECTED_FIELDS
+        adc_impact = platform == "fortiadc" and profile.table in adapter.PROJECTED_FIELDS
         snmp_impact = ((platform, profile.table) == ("iosxe", cisco_snmp_vacm.VIEW)
                        or snmp_group and op == "update")
         if snmp_impact and request.endpoint_impact != key:
@@ -1873,33 +1748,30 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if platform == "fortios":
         document["snapshot_input"] = fortios_redact.SNAPSHOT_INPUT
         document["secret_digest"] = getattr(snapshot_raw, "secret_digest", None)
+        # Live undo and batch steps bypass the profile gate. Offline plans have no target device.
+        if device is not None and (undo or batch_step) and selected.identity.model is not None:
+            document["target_model"] = selected.identity.model
     if platform == "ruckus":
         document["ruckus_rest_bound"] = True
         document["snapshot_input"] = ruckus.SNAPSHOT_INPUT
     document["plan_sha256"] = plan_digest(document)
     if ports is not None:
         document["ports"] = sorted(snapshot.inventory, key=exos.port_order)
-    return document
+    return document, selected
 
 
 def _validate_fortios_undo(profile, plan, snapshot_raw, protected, *, trusthost_key=None):
-    from netops_admin import prediction
-
-    before, after = plan["predicted"]["before"], plan["predicted"]["after"]
-    op, changes = inverse_profile_changes(plan["op"], before, after)
+    batch = plugin_host.capability("plan.batch", "fortios")
+    arguments = batch.undo_arguments(plan)
     try:
-        request = profile_undo_request(profile, op, plan["key"], changes, device=plan["device"], before=before,
-                                       impact=plan.get("endpoint_impact"), change_id="0" * 32,
-                                       reason="Validate inverse request")
-        predicted = prediction.snapshot_after(decode_snapshot(snapshot_raw), plan)
+        request = profile_undo_request(profile, **arguments)
+        predicted = _snapshot_after("fortios", None, decode_snapshot(snapshot_raw), plan)
         inverse = build_plan("fortios", predicted.encode("utf-8"), request, firmware=plan["firmware"],
                              protected=protected, undo=True, undo_plan=plan, trusthost_key=trusthost_key,
                              vdom=plan.get("vdom"))
     except Rejected as exc:
-        raise Rejected(["undo cannot be planned: " + reason for reason in exc.reasons],
-                       reason_codes=exc.reason_codes, reason_details=exc.reason_details) from None
-    if inverse["predicted"]["after"] != before:
-        raise Rejected(["undo would not restore the original object state"])
+        raise plugin_host.to_role(batch.undo_refusal(plugin_host.to_api(exc))) from None
+    batch.validate_fortios_undo(plan, inverse)
 
 
 BATCH_PLATFORMS = ("nxos", "eos", "junos", "fortios", *ios.PLATFORMS)
@@ -1908,14 +1780,11 @@ BATCH_ROLLBACK = {
     "nxos": "timed NX-OS configuration return",
     "eos": "timed EOS configuration session commit timer",
     "junos": "Junos commit confirmed and complete configuration readback",
-    "fortios": "FortiOS automation stitch with the inverse of every step in reverse order",
     **{platform: "IOS archive and timed configuration return" for platform in ios.PLATFORMS},
 }
-# the related FortiOS objects of one change (address -> group -> policy) are one batch. Only the tables
-# whose plan, readback and return are measured on their own may be steps; a move or a NAT object is not one.
-FORTIOS_BATCH_TABLES = (*fortios.ADDRESS_TABLES, fortios.POLICY_TABLE)
 
 
+@plugin_host.converting()
 def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, *, device=None, check=None,
                 undo_plan=None, manual_policy_uuid=False):
     """Plan ordered profile changes against each preceding predicted configuration."""
@@ -1923,10 +1792,11 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
         raise Rejected([BATCH_UNSUPPORTED], reason_codes=["action_unsupported"])
     adapter = adapter_for(platform)
     if platform == "fortios":
-        snapshot_raw = fortios_redact.public_bytes(snapshot_raw)
+        batch = plugin_host.capability("plan.batch", platform)
+        snapshot_raw = _fortios_plan_input(snapshot_raw, None)
     text = decode_snapshot(snapshot_raw)
     if platform == "fortios":
-        _fortios_batch_allowed(request, _batch_firmware(platform, adapter, text, firmware))
+        batch.fortios_batch_allowed(request, _batch_firmware(platform, adapter, text, firmware))
     elif platform in ios.PLATFORMS:
         text = ios.batch_snapshot(text, firmware, platform=platform)
     start = text
@@ -1954,20 +1824,12 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
         if platform in ios.PLATFORMS:
             ios.batch_scope(change, protected)
         original = originals[index] if originals else None
-        volatile = []
-        if platform == "fortios":
-            # the device names an object its step creates (uuid) and Admin cannot give an object it recreates its old
-            # one: the rest of every other step ignores the identity of the objects the batch creates before it and
-            # deletes after it, in the plan and in every readback
-            volatile = ([[earlier.table, earlier.key] for earlier in request.changes[:index] if earlier.op == "create"]
-                        + [[later.table, later.key] for later in request.changes[index + 1:] if later.op == "delete"])
+        volatile = batch.batch_volatile(request, index) if platform == "fortios" else []
         step = build_plan(platform, text.encode("utf-8"), change, firmware, protected,
                           undo=original is not None, undo_plan=original, device=device, batch_step=True,
                           batch_volatile=volatile, manual_policy_uuid=manual_policy_uuid)
         if platform == "fortios":
-            step["batch_volatile"] = volatile
-            # every step binds the secrets of the read the batch starts from (a step changes no secret, rule 7)
-            step["secret_digest"] = getattr(snapshot_raw, "secret_digest", None)
+            step.update(batch.batch_step_fields(snapshot_raw, volatile))
         if not step["commands"] or not step["inverse"]:
             raise Rejected(["batch step %d does not change the configuration" % (index + 1)],
                            reason_codes=["action_unsupported"])
@@ -1991,7 +1853,8 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
                    first["firmware_support"])
     plan = dict(first, table=BATCH, key=BATCH, op="update", firmware_support=support,
                 request_sha256=request.fingerprint(), batch_steps=steps, ignored_attributes=[],
-                inverse_identity_changes=[], rollback_evidence=BATCH_ROLLBACK[platform],
+                inverse_identity_changes=[],
+                rollback_evidence=batch.BATCH_ROLLBACK if platform == "fortios" else BATCH_ROLLBACK[platform],
                 prechecks=(["One exclusive candidate and one commit confirmed"] if platform == "junos"
                            else ["Each step is checked again on the device before it writes"]),
                 predicted={side: {str(i): step["predicted"][side] for i, step in enumerate(steps, 1)}
@@ -1999,7 +1862,7 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
                 commands=_batch_commands(platform, steps, "commands"),
                 inverse=_batch_commands(platform, reversed(steps), "inverse"))
     # the batch holds no field of its first step that is specific to one object (EOS interface state schema, ...)
-    for field in ("endpoint_impact", "port_impact", "state_schema", "ports", "cycle_action", "member_digests",
+    for field in ("target_model", "endpoint_impact", "port_impact", "state_schema", "ports", "cycle_action", "member_digests",
                   "service_outage", "cycle_state", "acl_attachment_links", "link_before", "junos_lag_capacity",
                   "lag_members", "junos_rstp_root", "policy_order", "policy_move_sha256", "policy_uuid_generated", "ios_batch_step",
                   cisco_edge_gateway.NAT_VFR_FIELD, EXOS_SAVE_MODE):
@@ -2020,29 +1883,15 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
 
 
 def _batch_firmware(platform, adapter, text, firmware):
-    if firmware:
-        return firmware
-    return fortios.load(text, None).firmware if platform == "fortios" else adapter.firmware_of(text)
-
-
-def _fortios_batch_allowed(request, firmware):
-    if fortios.webhook_firmware(firmware):
-        # the safeguard of FortiOS 8.0.1 and later is one REST request for one object; it cannot return a batch
-        raise Rejected(["a FortiOS profile batch needs the cli-script safeguard; firmware %s keeps the webhook"
-                        " safeguard of one object" % firmware], reason_codes=["action_unsupported"])
-    if sum(change.table == fortios.POLICY_TABLE for change in request.changes) > 1:
-        # the check account cannot see the first policy before it is written, so the second one has no verifiable order
-        raise Rejected(["a FortiOS batch holds at most one firewall policy"], reason_codes=["action_unsupported"])
-    for index, change in enumerate(request.changes, 1):
-        if change.table not in FORTIOS_BATCH_TABLES or change.op not in ("create", "update", "delete"):
-            raise Rejected(["batch step %d: a FortiOS batch holds %s changes" % (index, ", ".join(FORTIOS_BATCH_TABLES))],
-                           reason_codes=["action_unsupported"])
+    if platform == "fortios":
+        return plugin_host.capability("plan.batch", platform).batch_firmware(
+            text, firmware, requests=plugin_host.host().request)
+    return firmware or adapter.firmware_of(text)
 
 
 def _snapshot_after(platform, adapter, text, step):
     if platform == "fortios":
-        from netops_admin import prediction
-        return prediction.snapshot_after(text, step)
+        return plugin_host.plugin_call("prediction.snapshot_after", platform, dict(text=text, plan=step))
     return adapter.snapshot_after(text, step)
 
 
@@ -2055,11 +1904,8 @@ def _batch_commands(platform, steps, field):
 def _batch_step_restored(platform, step, text, side):
     # Batch predictions preserve the secrets from the initial read, so this check compares the public state.
     result = _verify(step, text.encode("utf-8"), side)
-    if platform == "fortios" and "policy_uuid_generated" in step and result["result"] != "match":
-        # the device gives a recreated firewall policy a new UUID that the predicted configuration cannot hold
-        result["differences"] = [item for item in result["differences"]
-                                 if not item.startswith(("a FortiOS-assigned firewall policy UUID", "uuid: expected"))]
-        return not result["differences"]
+    if platform == "fortios":
+        return plugin_host.capability("plan.batch", platform).batch_step_restored(step, result)
     return result["object_matches"] if platform == "junos" else result["result"] == "match"
 
 
@@ -2118,40 +1964,34 @@ def build_cisco_action_plan(device, firmware, request, before, after, checks, co
 
 
 def build_fortios_runtime_plan(device, request, prepared, *, firmware, model, checksum):
-    target, before, after, inverse = prepared
-    actions = fortios_scoped_actions
-    versions = actions.FIRMWARE.get(request.table)
-    support = (tested.support("fortios", firmware, versions, model=model) if versions else
-               {"status": tested.UNTESTED, "platform": "fortios", "device_version": firmware,
-                "model": model, "tested_versions": [], "message": None})
-    rollback = "This FortiOS runtime action has no undo."
-    if request.table == actions.QUARANTINE:
-        if request.op == "delete":
-            rollback = ("Admin undo restores the ban while its original expiry is valid and refuses to restore "
-                        "a ban on a protected management address.")
-        else:
-            rollback = "Admin undo removes the exact ban created by this operation."
-    plan = {
-        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": "fortios", "firmware": firmware,
-        "firmware_support": support,
-        "table": request.table, "op": request.op, "key": request.key, "device": device.name,
-        "request_id": request.request_id, "request_sha256": request.fingerprint(),
-        "reason_characters": len(request.reason), "user_request_characters": len(request.user_request),
-        "snapshot_sha256": checksum, "rest_sha256": checksum,
-        "prechecks": ["The write and check accounts verified the FortiOS runtime scope and configuration checksum"],
-        "commands": [target.write], "inverse": inverse, "predicted": {"before": before, "after": after},
-        "ignored_attributes": [], "inverse_identity_changes": [], "safeguard_id": None,
-        "rollback_evidence": rollback,
-    }
-    if request.endpoint_impact is not None:
-        plan["endpoint_impact"] = request.endpoint_impact
+    plan = plugin_host.capability("plan.batch", "fortios").build_fortios_runtime_plan(
+        device, request, prepared, plan_format=PLAN_FORMAT, admin_version=netops_admin.__version__,
+        firmware=firmware, model=model, checksum=checksum)
     plan["plan_sha256"] = plan_digest(plan)
     return plan
 
 
+@plugin_host.converting()
 def build_clear_plan(device, snapshot_text, request, target, before, *, firmware=None, model=None,
                      checksum=None) -> dict:
-    if device.platform == "iosxe" and isinstance(target, cisco_capture_profiles.CaptureTarget):
+    if device.platform in FORTINET:
+        maintenance_after = None
+        if device.platform == "fortiadc":
+            # execute may still supply a role target. Resolve it with the same validated request
+            # so the plugin's HA and counter dispatch always sees its own action classes.
+            maintenance = plugin_host.capability("plan.maintenance", device.platform)
+            if request.table in maintenance.TABLES:
+                target = maintenance.target(request, device)
+                maintenance_after = maintenance.prediction(target, before)
+            elif request.table in plugin_host.capability("plan.ha", device.platform).TABLES:
+                target = plugin_host.plugin_call("fortiadc_ha_action.target", device.platform,
+                                                dict(request=request, device=device))
+            elif request.table in plugin_host.capability("plan.counters", device.platform).TABLES:
+                target = plugin_host.plugin_call("fortiadc_counter_actions.target", device.platform, dict(request=request))
+        fields = plugin_host.capability("plan.batch", device.platform).build_clear_plan(
+            device, snapshot_text, request, target, before, requests=plugin_host.host().request,
+            firmware=firmware, model=model, checksum=checksum, maintenance_after=maintenance_after)
+    elif device.platform == "iosxe" and isinstance(target, cisco_capture_profiles.CaptureTarget):
         after = dict(before)
         commands = target.commands
         firmware = device.firmware
@@ -2171,32 +2011,6 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
         checks = ["The check account identified the configured peer, session and route refresh capability"]
         scope = ["Send an inbound route refresh on the established IPv4 unicast session to " + target.key]
         rollback = "A BGP soft refresh has no Admin undo."
-    elif device.platform == "fortios" and request.table == fortios.SESSION_TABLE:
-        if request.endpoint_impact != target.key:
-            raise Rejected(["session clear requires endpoint_impact naming the request key"],
-                           reason_codes=["endpoint_impact_required"])
-        if not before["entries"]:
-            raise Rejected(["the FortiOS filter matches no active forwarded session"], reason_codes=["clear_no_entry"])
-        after = dict(before, entries=[])
-        commands = [*target.commands(firmware), fortios.SESSION_CLEAR, fortios.SESSION_FILTER + " clear"]
-        snapshot_hash = checksum
-        support = tested.support("fortios", firmware, fortios.SESSION_FIRMWARE, model=model,
-                                 function="this session clear")
-        checks = ["The check account verified the positive filter, forwarded sessions and an empty expectation table",
-                  "The write session must verify the same filter and session identifiers immediately before clear"]
-        scope = [f"{len(before['entries'])} forwarded session(s) matched by {target.key} will be interrupted"]
-        rollback = "Cleared FortiOS sessions cannot be restored by Admin. Clients can open new sessions."
-    elif device.platform == "fortios" and request.table == fortios.IPSEC_TUNNEL:
-        snapshot = fortios.load(snapshot_text, device.firmware)
-        firmware = snapshot.firmware
-        after = dict(before, up=True)
-        commands = fortios.ipsec_recovery_commands(before)
-        snapshot_hash = snapshot.rest_digest(fortios.PHASE2_TABLE, "")
-        support = tested.support("fortios", firmware, fortios.IPSEC_FIRMWARE, function="IPsec selector recovery")
-        checks = ["the protected management interface and targeted static Phase 2 were checked"]
-        scope = ["Phase 2 %s on %s: %s" % (target[0], target[1],
-                 "interrupt and restore this selector" if before["up"] else "bring up this selector")]
-        rollback = "IPsec selector recovery changes runtime state and has no Admin undo."
     elif device.platform == "junos":
         if request.op == "reboot":
             after = {name: before[name] for name in ("hostname", "model", "version")}
@@ -2224,55 +2038,6 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
                     "the independent management path after reviewing the node state."
                     if request.op == "failover" else
                     "Cleared counters, learned entries and BGP refreshes cannot be restored by Admin.")
-    elif isinstance(target, (adc_ha.HAAction, adc_maintenance.MaintenanceAction)):
-        ha = isinstance(target, adc_ha.HAAction)
-        module = adc_ha if ha else adc_maintenance
-        firmware = before["local"]["firmware"] if ha else before["firmware"]
-        after = module.prediction(target, before)
-        commands = target.commands
-        snapshot_hash = fortiadc.clear_snapshot_digest(snapshot_text)
-        measured = fortiadc.CLEAR_FIRMWARE if target.table == adc_maintenance.REBOOT else ()
-        support = (tested.support("fortiadc", firmware, measured, function="this maintenance operation") if measured else
-                   {"status": tested.UNTESTED, "platform": "fortiadc", "device_version": firmware,
-                    "model": None, "tested_versions": [], "message": None})
-        checks = (["Both pinned FortiADC members report synchronized configuration and agree on roles"] if ha else
-                  ["FortiADC reported valid licensing, firmware and free system disk space",
-                   "Admin read a nonempty backup file and computed its SHA-256",
-                   "The operator attested to independent console access and backup recoverability",
-                   "Admin checked the receipt's device, backup SHA-256 and timestamp"])
-        scope = ([f"Change the forced standby state on {target.key}; enrolled peer {target.peer}"] if ha else
-                 [f"Restart device {target.key}"] if target.table == adc_maintenance.REBOOT else
-                 [f"Manual upgrade on {target.key} to {target.image['target-version']}"])
-        if target.table == adc_ha.RETURN:
-            scope = [f"Remove forced standby on {target.key}; enrolled peer {target.peer}",
-                     "FortiADC elects the roles; Admin reports the observed role of each node separately"]
-        rollback = ("Run a separately approved ha-return to remove forced standby on that node." if target.table == adc_ha.FAILOVER
-                    else "Recovery uses the console and backup identified in the operator receipt." if not ha
-                    else "A new HA role operation requires a separate approved preview.")
-    elif isinstance(target, adc_counters.CounterAction):
-        after = adc_counters.prediction(target, before)
-        commands = target.commands(before, firmware)
-        if target.table in adc_counters.TLS:
-            scope = [f"Reset TLS statistics for virtual server {target.key}"]
-        elif firmware in adc_counters.ARP_DELETE_FIRMWARE:
-            scope = [f"Delete {len(commands)} approved IPv4 neighbor entries on {target.key}"]
-        else:
-            scope = [f"Flush IPv4 neighbor entries on {target.key}"]
-        snapshot_hash = fortiadc.clear_snapshot_digest(snapshot_text)
-        support = tested.support("fortiadc", firmware, fortiadc.CLEAR_FIRMWARE, function="this clear operation")
-        checks = ["FortiADC reported an effect that can be checked against the pre-action read"]
-        rollback = "Cleared FortiADC counters and ARP entries cannot be restored by Admin."
-    elif device.platform == "fortiadc":
-        if not before["entries"]:
-            raise Rejected(["the selected FortiADC scope has no active entry to clear"], reason_codes=["clear_no_entry"])
-        after = dict(before, entries=[])
-        scope = ["virtual server %s%s: %d active entries will be cleared" %
-                 (target.key, " from " + target.source_ip if target.source_ip else "", len(before["entries"]))]
-        commands = target.commands
-        snapshot_hash = fortiadc.clear_snapshot_digest(snapshot_text)
-        support = tested.support("fortiadc", firmware, fortiadc.CLEAR_FIRMWARE, function="this clear operation")
-        checks = ["operational scope verified from an unfiltered FortiADC listing"]
-        rollback = "Released WAF blocks and cleared SLB entries cannot be restored by Admin."
     elif device.platform == "eos":
         after, scope, command = eos_clear.prediction(request.table, target, before)
         commands = [command]
@@ -2280,33 +2045,6 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
         support = tested.support("eos", firmware, eos_clear.FIRMWARE, function="this clear operation")
         checks = ["target read with the check account"]
         rollback = "Cleared counters, cache entries and the earlier BGP exchange cannot be restored by Admin."
-    elif (device.platform, request.table) == ("fortios", fortios_ap.CLIENT):
-        if not before["entries"]:
-            raise Rejected(["the selected wireless client is absent"], reason_codes=["clear_no_entry"])
-        snapshot = fortios.load(snapshot_text, device.firmware)
-        firmware = snapshot.firmware
-        after = {"entries": []}
-        commands = [target.write]
-        snapshot_hash = fortios_lease.config_digest(snapshot)
-        support = tested.support("fortios", firmware, (("FortiGate-80F", "8.0.2 build0251"),),
-                                 model=snapshot.model, function="wireless client deauthentication")
-        checks = ["The check account identified one active wireless association"]
-        scope = [f"Disconnect only wireless client {target.key}"]
-        rollback = "A client can reconnect. Admin cannot restore its previous association."
-    elif device.platform == "fortios":
-        if request.endpoint_impact != target.key:
-            raise Rejected(["lease release requires endpoint_impact naming the request key"],
-                           reason_codes=["endpoint_impact_required"])
-        snapshot = fortios.Snapshot(snapshot_text)
-        guarded = fortios.protected_interfaces(snapshot, device.protected)
-        before = fortios_lease.state(before, target)
-        after, scope = fortios_lease.prediction(target, before, guarded)
-        commands = [target.write]
-        firmware = snapshot.firmware
-        snapshot_hash = fortios_lease.config_digest(snapshot)
-        support = tested.support("fortios", firmware, fortios_lease.FIRMWARE, function="this clear operation")
-        checks = ["lease read with the check account from the unfiltered lease list of every interface"]
-        rollback = "A released DHCP lease cannot be restored by Admin; the client asks for a new lease."
     elif device.platform == "nxos":
         after, scope = nxos_clear.prediction(request.table, target, before)
         commands = [target.write]
@@ -2345,19 +2083,19 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
         support = tested.support("exos", firmware, exos.CLEAR_FIRMWARE, function="this clear operation")
         checks = ["target read with the check account"]
         rollback = "Cleared counters and cache entries cannot be restored by Admin."
+    if device.platform not in FORTINET:
+        fields = dict(firmware=firmware, firmware_support=support, key=target.key,
+                      snapshot_sha256=snapshot_hash, rest_sha256=snapshot_hash,
+                      prechecks=[*checks, *scope], commands=commands,
+                      predicted={"before": before, "after": after}, rollback_evidence=rollback)
     plan = {
-        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": device.platform, "firmware": firmware,
-        "firmware_support": support, "table": request.table, "op": request.op, "key": request.key if device.platform == "fortios" else target.key,
-        "device": device.name,
+        "format": PLAN_FORMAT, "admin_version": netops_admin.__version__, "platform": device.platform,
+        "table": request.table, "op": request.op, "device": device.name,
         "request_id": request.request_id, "request_sha256": request.fingerprint(),
         "reason_characters": len(request.reason), "user_request_characters": len(request.user_request),
-        "snapshot_sha256": snapshot_hash, "rest_sha256": snapshot_hash,
-        "prechecks": [*checks, *scope], "commands": commands, "inverse": [],
-        "predicted": {"before": before, "after": after}, "ignored_attributes": [], "inverse_identity_changes": [],
-        "rollback_evidence": rollback, "safeguard_id": None,
+        "inverse": [], "ignored_attributes": [], "inverse_identity_changes": [], "safeguard_id": None, **fields,
     }
-    if isinstance(target, (adc_counters.CounterAction, adc_ha.HAAction, adc_maintenance.MaintenanceAction)) or device.platform == "fortios" or (
-            device.platform in cisco_routing.PLATFORMS and request.table == cisco_bgp_profiles.REFRESH):
+    if device.platform in cisco_routing.PLATFORMS and request.table == cisco_bgp_profiles.REFRESH:
         plan["endpoint_impact"] = request.endpoint_impact
     if request.op in ("failover", "reboot"):
         plan["endpoint_impact"] = target.key
@@ -2426,12 +2164,17 @@ PLAN_FIELDS = frozenset((
     "rollback_evidence", "plan_sha256", "safeguard_id",
 ))
 PLAN_OPS = ("create", "update", "delete", "move", "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
-ADC_EXECUTE_TABLES = adc_ha.TABLES | adc_maintenance.TABLES
-CLEAR_TABLES = {"exos": exos.CLEAR_TABLES, "fortiadc": fortiadc.CLEAR_TABLES | adc_counters.TABLES,
-                "junos": junos_clear.TABLES, "nxos": (*nxos_clear.TABLES, cisco_bgp_profiles.REFRESH), "eos": eos_clear.TABLES,
-                "fortios": (fortios.SESSION_TABLE, fortios.IPSEC_TUNNEL, fortios_lease.TABLE, fortios_ap.CLIENT, *fortios_scoped_actions.CLEAR_TABLES),
-                "ios": (*ios.CLEAR_TABLES, cisco_bgp_profiles.REFRESH),
-                "iosxe": (*ios.CLEAR_TABLES, ios.WIRELESS_CLIENT, cisco_bgp_profiles.REFRESH, cisco_capture_profiles.EPC)}
+
+
+def _clear_tables(platform=None):
+    # The execution export requests all tables. A reader needs only the current family.
+    ft = plugin_host.capability("plan.batch", "fortios").CLEAR_TABLES if platform is None or platform in FORTINET else {}
+    return {"exos": exos.CLEAR_TABLES, **ft,
+            "junos": junos_clear.TABLES, "nxos": (*nxos_clear.TABLES, cisco_bgp_profiles.REFRESH), "eos": eos_clear.TABLES,
+            "ios": (*ios.CLEAR_TABLES, cisco_bgp_profiles.REFRESH),
+            "iosxe": (*ios.CLEAR_TABLES, ios.WIRELESS_CLIENT, cisco_bgp_profiles.REFRESH, cisco_capture_profiles.EPC)}
+
+
 PLAN_TEXTS = ("format", "admin_version", "table", "key", "request_sha256", "snapshot_sha256", "rest_sha256",
               "plan_sha256", "rollback_evidence")
 PLAN_OPTIONAL_TEXTS = ("firmware", "device", "request_id", "safeguard_id")
@@ -2453,58 +2196,26 @@ def _typed(plan) -> bool:
             and all(side is None or isinstance(side, dict) for side in plan["predicted"].values()))
 
 
-def _secret_references(profile) -> tuple:
-    """The vault references a FortiOS profile declares: the only *-ref names rule 7
-    lets through."""
-    return tuple(name for name, attribute in profile.attributes.items() if attribute.type == "secret-ref")
+def _checks(platform="fortios"):
+    return plugin_host.capability("plan.secrets", "fortiadc" if platform == "fortiadc" else "fortios")
+
+
+def _secret_references(profile):
+    return _checks()._secret_references(profile)
 
 
 def _fortios_change_secrets(profile, changes, before=None, after=None):
-    section, *levels = profile.table.split("/")
-    return fortios_redact.plan_refusal(before, after, changes, section, _secret_references(profile),
-                                      fortios_redact.secret_section(section, levels), levels=levels)
+    return _checks()._fortios_change_secrets(profile, changes, before, after,
+                                            configuration=plugin_host.host().configuration)
 
 
 def _fortios_target_secrets(profile, target, *, existing):
-    section, *levels = profile.table.split("/")
-    names = fortios_redact.node_redacted(target, section, fortios_redact.secret_section(section, levels), levels)
-    if existing and profile.table == fortios_tab_admin.TABLE:
-        # Trusthost plans manage only the declared slots. The other attributes remain in the rest and secret digests.
-        names = fortios_tables.managed_names(fortios_tables.hooks(profile.table), names)
-    if existing:
-        names = set(names) - set(fortios_tables.secret_attrs(profile.table))
-    return sorted(names)
+    return _checks()._fortios_target_secrets(profile, target, existing=existing,
+                                            configuration=plugin_host.host().configuration)
 
 
-def _fortios_rule_7(profile, snapshot, request) -> None:
-    """Rule 7 before the profile validates or renders anything: a secret attribute of the requested changes (rules
-    2-4 in the section of the profile table, an ENC value, an undeclared *-ref) and the target named by the request
-    key with everything nested in it are refused with fortios_redacted_in_plan, before any other refusal.
-    A nested key names its objects through fortios.nested_targets, which validates no change; build_plan
-    resolves the key and checks the planned states once more. A secret of the
-    target that a registered table excludes from its scope is refused here, still before any validation or render,
-    with the more specific fortios_service_scope (names only)."""
-    changes = request.changes if isinstance(request.changes, dict) else {}
-    found = _fortios_change_secrets(profile, changes)
-    entries = snapshot.entries(profile.table) or {}
-    keys = [request.key]
-    if profile.table in fortios.NESTED and "@" in request.key:
-        # A DHCP create also collides on the reservation identified by interface and MAC. A DNS create by host name
-        # allocates a new entry ID. The nested lookup is independent of the requested changes.
-        if request.op != "create" or profile.table == fortios.DHCP_TABLE:
-            keys = fortios.nested_targets(snapshot, profile.table, request.key)
-    elif request.op == "create":
-        keys = [key for key in entries if key.casefold() == request.key.casefold()]
-    target_found = [name for key in keys
-                    for name in _fortios_target_secrets(profile, entries.get(key), existing=request.op != "create")]
-    if request.op != "create" and not found and target_found:
-        registered = fortios_tables.hooks(profile.table)
-        excluded = fortios_tables.excluded_names(registered, target_found) if registered is not None else []
-        if excluded:
-            raise fortios_tables.scope_refusal(registered, excluded)
-    found = sorted(set(found + target_found))
-    if found:
-        fortios_redact.refuse_in_plan(found)
+def _fortios_rule_7(profile, snapshot, request):
+    _checks()._fortios_rule_7(profile, snapshot, request, configuration=plugin_host.host().configuration)
 
 
 def _read_snapshot_input(plan) -> None:
@@ -2516,48 +2227,72 @@ def _read_snapshot_input(plan) -> None:
         if plan.get("snapshot_input") != ruckus.SNAPSHOT_INPUT or "secret_digest" in plan:
             raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
         return
-    has_snapshot = (plan.get("platform") == "fortios" and plan.get("op") not in ("clear", "save")
-                    and plan.get("table") not in RUNTIME_TABLES["fortios"])
-    # Any FortiOS plan that names redaction version 1 (1.0.14-1.0.17) needs a new preview, whatever its operation.
-    if (plan.get("platform") == "fortios" and plan.get("snapshot_input") == "redacted-v1") or (
-            has_snapshot and not marked):
-        raise redaction_changed()
-    if marked:
-        digest = plan.get("secret_digest")
-        if (plan.get("platform") != "fortios" or "snapshot_input" not in plan or "secret_digest" not in plan
-                or plan["snapshot_input"] != fortios_redact.SNAPSHOT_INPUT
-                or not (digest is None or (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)))):
-            raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
+    if plan["platform"] in FORTINET:
+        _checks(plan["platform"])._read_snapshot_input(plan, errors=plugin_host.host().errors)
+    elif marked:
+        raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
 
 
-def _predicted_subnet_change(plan) -> bool:
-    """The prediction of a FortiOS address update covers subnet changes requiring ``endpoint_impact``."""
-    predicted = plan.get("predicted")
-    if not isinstance(predicted, dict):
-        return False
-    before, after = predicted.get("before"), predicted.get("after")
-    return isinstance(before, dict) and isinstance(after, dict) and before.get("subnet") != after.get("subnet")
+def _reject_foreign_fortinet_fields(plan):
+    """Reject Fortinet-only operations and fields even when the plugin is absent."""
+    if "vdom" in plan:
+        raise fortios_write_scope.refuse("the plan has an invalid FortiOS VDOM scope")
+    if {"accounts_fp", "trust_before", "trust_after"} & plan.keys():
+        raise Rejected(["plan holds unexpected administrator and trusthost fingerprints"])
+    if {"api_checksum", "api_return_checksum"} & plan.keys():
+        raise Rejected(["plan holds invalid API administrator checksums"])
+    if "lab_measurement_pin" in plan:
+        raise Rejected(["plan holds an invalid lab measurement SSH host key fingerprint"])
+    if "batch_volatile" in plan:
+        raise Rejected(["plan holds invalid objects of a FortiOS batch whose identity the rest ignores"])
+    if "service_outage" in plan:
+        raise Rejected(["plan holds an invalid service outage"])
+    if "fortiadc_audit_rest_sha256" in plan:
+        raise Rejected(["plan holds an invalid FortiADC configuration scope digest"])
+    if "fortiadc_ha_role" in plan:
+        raise Rejected(["plan holds an invalid FortiADC HA role"])
+    if "policy_order" in plan:
+        raise Rejected(["plan holds an invalid firewall policy order"])
+    if plan["op"] == "move" or "policy_move_sha256" in plan:
+        raise Rejected(["plan holds an invalid move operation"])
+    if "policy_uuid_generated" in plan:
+        raise Rejected(["plan holds an invalid original UUID for firewall policy recreation"])
+    if "wireless_impact" in plan:
+        raise Rejected(["plan holds invalid FortiAP profile impact"])
+    if plan["op"] == "execute":
+        raise Rejected(["plan holds an invalid FortiADC execute operation"])
+    if REST_SCOPE in plan:
+        raise Rejected(["plan holds an invalid rest scope"])
+    if "fortiadc_snmp" in plan:
+        raise Rejected(["plan holds invalid FortiADC SNMPv3 credential references"])
 
 
+def _optional_plan_fields():
+    return {
+        "ports", "firmware_support", "target_model", "endpoint_impact", "port_impact", "cycle_action", "member_digests",
+        "service_outage", "cycle_state", "state_schema", "acl_attachment_links", "link_before",
+        "lag_members", "junos_lag_capacity", "junos_rstp_root", "exos_acl_file_sha256", "batch_steps",
+        "batch_snapshots", "fortiadc_ha_role", "fortiadc_audit_rest_sha256", "fortiadc_snmp", "policy_order", "policy_move_sha256",
+        "policy_uuid_generated", "batch_volatile", "ios_batch_step", "oneshot", "snapshot_input",
+        "secret_digest", "accounts_fp", "trust_before", "trust_after", "host_key_fingerprint",
+        "lab_measurement_pin", "cisco_link_was_up", cisco_accounts.FIELD, "ruckus_community_tag",
+        "ruckus_rest_bound", cisco_edge_gateway.NAT_VFR_FIELD, cisco_snmp_vacm.OPERATIONAL_NOTIFY,
+        "exos_secret", EXOS_AAA_REST, exos_services.FACTORY_FIELD, junos_aaa.STATE, junos_aaa.AUTHORIZATION,
+        junos_maintenance.WINDOW, "wireless_impact", "vdom", "api_checksum", "api_return_checksum",
+        eos_snmp_user.VAULT,
+        "ruckus_smart_roam_bound", "ruckus_user_login", "ruckus_user_password_tag",
+        EXOS_SAVE_MODE, SECURITY_MODES, REST_SCOPE, *SECRET_PLAN_FIELDS,
+    }
+
+
+@plugin_host.converting()
 def _read_plan(plan) -> dict:
     from netops_admin import schema_runtime
     if schema_runtime.is_plan(plan):
         return schema_runtime.read_plan(plan)
     require_current_plan(plan)
     if (not isinstance(plan, dict)
-            or set(plan) - {"ports", "firmware_support", "endpoint_impact", "port_impact", "cycle_action", "member_digests",
-                            "service_outage", "cycle_state", "state_schema", "acl_attachment_links", "link_before",
-                            "lag_members", "junos_lag_capacity", "junos_rstp_root", "exos_acl_file_sha256", "batch_steps",
-                            "batch_snapshots", "fortiadc_ha_role", "fortiadc_audit_rest_sha256", "fortiadc_snmp", "policy_order", "policy_move_sha256",
-                            "policy_uuid_generated", "batch_volatile", "ios_batch_step", "oneshot", "snapshot_input",
-                            "secret_digest", "accounts_fp", "trust_before", "trust_after", "host_key_fingerprint",
-                            "lab_measurement_pin", "cisco_link_was_up", cisco_accounts.FIELD, "ruckus_community_tag",
-                            "ruckus_rest_bound", cisco_edge_gateway.NAT_VFR_FIELD, cisco_snmp_vacm.OPERATIONAL_NOTIFY,
-                            "exos_secret", EXOS_AAA_REST, exos_services.FACTORY_FIELD, junos_aaa.STATE, junos_aaa.AUTHORIZATION,
-                            junos_maintenance.WINDOW, "wireless_impact", "vdom", "api_checksum", "api_return_checksum",
-                            eos_snmp_user.VAULT,
-                            "ruckus_smart_roam_bound", "ruckus_user_login", "ruckus_user_password_tag",
-                            EXOS_SAVE_MODE, SECURITY_MODES, REST_SCOPE, *SECRET_PLAN_FIELDS} != PLAN_FIELDS
+            or set(plan) - _optional_plan_fields() != PLAN_FIELDS
             or plan.get(EXOS_SAVE_MODE, EXOS_SAVE_MODES[0]) not in EXOS_SAVE_MODES
             or plan.get("format") != PLAN_FORMAT):
         raise Rejected(["plan is not a %s document" % PLAN_FORMAT])
@@ -2566,6 +2301,10 @@ def _read_plan(plan) -> dict:
         raise Rejected(["plan has no prediction"])
     if not _typed(plan) or ("firmware_support" in plan and not tested.valid(plan["firmware_support"])):
         raise Rejected(["plan holds a value of the wrong type"])
+    if "target_model" in plan and (
+            plan["platform"] != "fortios" or "batch_steps" in plan
+            or not isinstance(plan["target_model"], str) or not plan["target_model"]):
+        raise Rejected(["plan holds an invalid target model"])
     if SECURITY_MODES in plan and not gate.valid_plan_field(plan[SECURITY_MODES]):
         raise Rejected(["plan holds invalid security modes"])
     if cisco_snmp_vacm.OPERATIONAL_NOTIFY in plan and (
@@ -2604,37 +2343,19 @@ def _read_plan(plan) -> dict:
             or plan["table"] not in cisco_port_settings.link.TABLES
             or type(plan["cisco_link_was_up"]) is not bool):
         raise Rejected(["plan holds an invalid Cisco link state"])
-    if "vdom" in plan and (
-        plan["platform"] != "fortios" or not isinstance(plan["table"], str)
-        or not fortios_write_scope.allows(plan["table"])
-        or not fortios_write_scope.valid_name(plan["vdom"])
-    ):
-        raise fortios_write_scope.refuse("the plan has an invalid FortiOS VDOM scope")
-    trust_fields = {"accounts_fp", "trust_before", "trust_after"}
-    if plan["platform"] == "fortios" and plan["table"] == fortios_tab_admin.TABLE:
-        if not trust_fields <= plan.keys() or any(
-            not isinstance(plan[name], str) or not re.fullmatch(r"[0-9a-f]{64}", plan[name])
-            for name in trust_fields
-        ):
-            raise Rejected(["plan holds no live administrator and trusthost fingerprints"])
-    elif trust_fields & plan.keys():
-        raise Rejected(["plan holds unexpected administrator and trusthost fingerprints"])
-    api_checksums = {"api_checksum", "api_return_checksum"} & plan.keys()
-    if api_checksums and (
-        (plan["platform"], plan["table"]) != ("fortios", fortios_tab_admin.API_TABLE)
-        or "api_checksum" not in api_checksums
-        or any(not isinstance(plan[name], str) or not re.fullmatch(r"[0-9a-f]{64}", plan[name])
-               for name in api_checksums)
-    ):
-        raise Rejected(["plan holds invalid API administrator checksums"])
+    checks = _checks(plan["platform"]) if plan["platform"] in FORTINET else None
+    if checks is None:
+        _reject_foreign_fortinet_fields(plan)
+    else:
+        maintenance = plugin_host.capability("plan.maintenance", "fortiadc")
+        checks.check_admin_scope(plan)
     if "host_key_fingerprint" in plan and (
-            (plan["platform"], plan["table"]) not in (("fortios", fortios_tab_admin.TABLE), ("junos", junos_maintenance.TABLE))
+            ((checks is None or not checks.is_admin_plan(plan))
+             and (plan["platform"], plan["table"]) != ("junos", junos_maintenance.TABLE))
             or not isinstance(plan["host_key_fingerprint"], str) or not PIN.fullmatch(plan["host_key_fingerprint"])):
         raise Rejected(["plan holds an invalid SSH host key fingerprint"])
-    if "lab_measurement_pin" in plan and (
-            plan["platform"] != "fortios" or not isinstance(plan["lab_measurement_pin"], str)
-            or not PIN.fullmatch(plan["lab_measurement_pin"])):
-        raise Rejected(["plan holds an invalid lab measurement SSH host key fingerprint"])
+    if checks is not None:
+        checks.check_measurement_pin(plan)
     if "exos_acl_file_sha256" in plan and (
             (plan.get("platform"), plan.get("table")) != ("exos", exos_acl.BINDING)
             or not isinstance(plan["exos_acl_file_sha256"], str)
@@ -2645,22 +2366,13 @@ def _read_plan(plan) -> dict:
     if EXOS_AAA_REST in plan and ("exos_secret" not in plan or not isinstance(plan[EXOS_AAA_REST], str)
                                   or not re.fullmatch(r"[0-9a-f]{64}", plan[EXOS_AAA_REST])):
         raise Rejected(["plan holds an invalid Switch Engine secret object module digest"])
-    if "batch_volatile" in plan and (
-            plan.get("platform") != "fortios" or not isinstance(plan["batch_volatile"], list)
-            or any(not isinstance(item, list) or len(item) != 2 or not _texts(item) for item in plan["batch_volatile"])):
-        raise Rejected(["plan holds invalid objects of a FortiOS batch whose identity the rest ignores"])
+    if checks is not None:
+        checks.check_batch_volatile(plan, texts=_texts)
     if "ios_batch_step" in plan and (plan["platform"] not in ios.PLATFORMS or plan["ios_batch_step"] is not True
                                     or plan["table"] not in ios.BATCH_TABLES):
         raise Rejected(["plan holds an invalid IOS batch step"])
-    if "service_outage" in plan and (plan.get("platform") != "fortiadc" or not _texts(plan["service_outage"])):
-        raise Rejected(["plan holds an invalid service outage"])
-    audit_rest = plan.get("fortiadc_audit_rest_sha256")
-    if "fortiadc_audit_rest_sha256" in plan and (
-            plan["platform"] != "fortiadc" or plan["op"] not in ("create", "update", "delete")
-            or not isinstance(audit_rest, str) or not re.fullmatch(r"[0-9a-f]{64}", audit_rest)):
-        raise Rejected(["plan holds an invalid FortiADC configuration scope digest"])
-    if "fortiadc_ha_role" in plan and (plan["platform"], plan["fortiadc_ha_role"]) != ("fortiadc", "primary"):
-        raise Rejected(["plan holds an invalid FortiADC HA role"])
+    if checks is not None:
+        checks.check_adc_scope(plan, texts=_texts)
     exos_impact = plan["platform"] == "exos" and plan["table"] in (
         "ports", exos.BOUNCE_TABLE, exos.POE_CYCLE_TABLE, *exos.DHCP_TABLES, *exos.SCOPED_TABLES)
     exos_endpoint_impact = exos_impact or (plan["platform"] == "exos"
@@ -2670,43 +2382,12 @@ def _read_plan(plan) -> dict:
             plan["table"] == "vlan" and exos.plan_kind(plan["predicted"]["before"], plan["predicted"]["after"]) == "ports")))
     ruckus_impact = (plan["platform"] == "ruckus" and plan["table"] in (ruckus.TABLE, *ruckus.radio.TABLES)
                      and plan["op"] == "update")
-    policy = (plan["platform"], plan["table"]) == ("fortios", fortios.POLICY_TABLE)
-    if "policy_order" in plan:
-        order = plan["policy_order"]
-        if (not policy or not isinstance(order, dict) or set(order) != {"before", "after"}
-                or any(not _texts(ids) or not all(fortios.valid_policy_id(item) for item in ids)
-                       or len(set(ids)) != len(ids) for ids in order.values())):
-            raise Rejected(["plan holds an invalid firewall policy order"])
-    move_hash = plan.get("policy_move_sha256")
-    if (plan["op"] == "move") != ("policy_move_sha256" in plan) or (
-            plan["op"] == "move" and (not policy or "policy_order" not in plan
-                                    or not isinstance(move_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", move_hash))):
-        raise Rejected(["plan holds an invalid move operation"])
-    if "policy_uuid_generated" in plan and (
-            "policy_order" not in plan or plan["op"] not in ("create", "delete")
-            or not fortios.valid_policy_uuid(plan["policy_uuid_generated"])):
-        raise Rejected(["plan holds an invalid original UUID for firewall policy recreation"])
-    fortios_clear = (plan["platform"], plan["table"], plan["op"]) == ("fortios", fortios.SESSION_TABLE, "clear")
-    if (plan["platform"], plan["table"]) == ("fortios", fortios_ap.CLIENT) and (
-            plan["op"] != "clear" or plan.get("endpoint_impact") != plan["key"]):
-        raise Rejected(["plan holds no approved FortiOS wireless station scope"])
-    scoped_clear = plan["platform"] == "fortios" and plan["table"] in fortios_scoped_actions.CLEAR_TABLES
-    if (fortios_clear or scoped_clear) and "endpoint_impact" not in plan:
-        raise Rejected(["plan holds no endpoint impact confirmation for the FortiOS clear"])
-    fortios_impact = plan["platform"] == "fortios" and plan["table"] in (
-        fortios.DHCP_TABLE, fortios.PHASE2_TABLE, fortios.GROUP_TABLE, fortios.IPSEC_TUNNEL, fortios_lease.TABLE,
-        *fortios.NAT_TABLES, *fortios.SWITCH_PORT_TABLES, fortios_ap.CLIENT, *fortios_tables.impact_tables(), *RUNTIME_TABLES["fortios"]) or (
-        # The subnet change of an address that policies use (build_plan accepts the impact only for a subnet
-        # change of a referenced address; the plan shows the subnet change in its prediction)
-        plan["platform"] == "fortios" and plan["table"] == fortios.ADDRESS_TABLE and plan["op"] == "update"
-        and _predicted_subnet_change(plan))
-    adc_impact = plan["platform"] == "fortiadc" and plan["table"] in (
-        fortiadc_plan.PROJECTED_FIELDS.keys() | adc_counters.TABLES | ADC_EXECUTE_TABLES)
+    fortinet_impact = checks is not None and checks.check_endpoint_impact(
+        plan, texts=_texts, maintenance_tables=maintenance.TABLES)
     # Accept legacy DHCP group receipts so they can be inspected and undone.
     impact_scopes = (plan["key"], endpoint_impact_scope(plan["table"], plan["key"]))
     if "endpoint_impact" in plan and (
-            (plan["platform"] not in IMPACT_PLATFORMS and not (exos_endpoint_impact or policy or fortios_clear
-                                                             or fortios_impact or ruckus_impact or adc_impact))
+            (plan["platform"] not in IMPACT_PLATFORMS and not (exos_endpoint_impact or fortinet_impact or ruckus_impact))
             or (plan["platform"] == "nxos" and not nxos.impact_table(plan["table"])
                 and plan["table"] not in cisco_port_settings.TABLES
                 and not cisco_routing.registered("nxos", plan["table"])
@@ -2739,11 +2420,8 @@ def _read_plan(plan) -> dict:
     if "cycle_action" in plan and (plan["platform"] != "exos" or plan["op"] != "update" or
             {"inline-power": "poe-cycle", exos.BOUNCE_TABLE: "port-bounce"}.get(plan["table"]) != plan["cycle_action"]):
         raise Rejected(["plan holds an invalid Switch Engine cycle action"])
-    if "vdom" in plan:
-        table = fortios_write_scope.NESTED_TABLES.get(plan["table"], plan["table"])
-        if any(plan[field] and not fortios_write_scope.is_scoped_block(plan[field], plan["vdom"], {table})
-               for field in ("commands", "inverse")):
-            raise fortios_write_scope.refuse("the FortiOS plan commands differ from the approved VDOM or table")
+    if checks is not None:
+        checks.check_vdom_commands(plan)
     if plan["table"] == eos_maintenance.BOOT_TABLE:
         eos_maintenance.validate_boot_plan(plan)
     if plan["table"] == eos_maintenance.RESTORE_TABLE:
@@ -2751,35 +2429,8 @@ def _read_plan(plan) -> dict:
     if (plan["platform"], plan["table"]) == ("eos", eos_snmp_user.TABLE) or eos_snmp_user.VAULT in plan:
         eos_snmp_user.validate_plan(plan)
     cisco_accounts.check_plan(plan)
-    wtp_radio = (plan["platform"], plan["table"], plan["op"]) == ("fortios", fortios_tab_wifi.WTP_PROFILE, "update")
-    if wtp_radio:
-        if "wireless_impact" not in plan:
-            raise Rejected(["plan lacks FortiAP radio impact"])
-        impact = plan["wireless_impact"]
-        fields = {"radio", "vap", "enabled", "access_points", "online"}
-        if (not all(isinstance(value, dict) for value in predicted.values())
-                or not isinstance(impact, dict)
-                or set(impact) not in (fields | {"client_count"}, fields | {"clients"})
-                or type(impact["radio"]) is not int or type(impact["enabled"]) is not bool
-                or not isinstance(impact["vap"], str)
-                or any(not isinstance(impact[name], list) or not all(isinstance(item, str) for item in impact[name])
-                       for name in ("access_points", "online"))
-                or ("client_count" in impact and impact["client_count"] is not None
-                    and (type(impact["client_count"]) is not int or impact["client_count"] < 0))
-                or ("clients" in impact and (not isinstance(impact["clients"], list)
-                    or not all(isinstance(mac, str) for mac in impact["clients"])))
-                or not set(impact["online"]) <= set(impact["access_points"])):
-            raise Rejected(["plan holds invalid FortiAP impact"])
-        if (impact["radio"], impact["vap"], impact["enabled"]) != fortios_tab_wifi.radio_change(
-                plan["predicted"]["before"], plan["predicted"]["after"]):
-            raise Rejected(["plan holds inconsistent FortiAP impact"])
-    elif "wireless_impact" in plan:
-        impact = plan["wireless_impact"]
-        if ((plan["platform"], plan["table"], plan["op"]) != ("fortios", fortios_tab_wifi.WTP, "update")
-                or not isinstance(impact, dict) or set(impact) != {"before", "after"}
-                or not all(isinstance(vaps, dict) and all(isinstance(vap, str) and isinstance(ssid, str)
-                                                         for vap, ssid in vaps.items()) for vaps in impact.values())):
-            raise Rejected(["plan holds invalid FortiAP profile impact"])
+    if checks is not None:
+        checks.check_wireless_impact(plan)
     atomic_batch = plan["platform"] == "junos" and "batch_steps" in plan
     if atomic_batch or "batch_snapshots" in plan:
         digests = plan.get("batch_snapshots")
@@ -2795,9 +2446,8 @@ def _read_plan(plan) -> dict:
             raise Rejected(["plan holds an invalid profile batch"])
         for step in steps:
             _read_plan(step)
-            if plan["platform"] == "fortios" and (("snapshot_input" in step) != ("snapshot_input" in plan)):
-                # one form for the batch and all its steps
-                raise StateUnreadable(["the steps of the batch name another snapshot input form than the batch"])
+            if checks is not None:
+                checks.check_batch_snapshot(plan, step)
             if (step["format"] != PLAN_FORMAT or step["op"] not in ("create", "update", "delete")
                     or not step["commands"] or not step["inverse"] or step["safeguard_id"] is not None
                     or (plan["platform"] in ios.PLATFORMS and not step.get("ios_batch_step"))
@@ -2810,7 +2460,7 @@ def _read_plan(plan) -> dict:
             raise Rejected(["plan holds inconsistent profile batch steps"])
     if plan["table"] in RUNTIME_TABLES.get(plan["platform"], ()):
         fortios_scoped_actions.check_plan(plan)
-    if plan["op"] == "clear" and (plan["table"] not in CLEAR_TABLES.get(plan["platform"], ())
+    if plan["op"] == "clear" and (plan["table"] not in _clear_tables(plan["platform"]).get(plan["platform"], ())
                                   or plan["inverse"] or plan["safeguard_id"] is not None
                                   or any(side is None for side in predicted.values())):
         raise Rejected(["plan holds an invalid clear operation"])
@@ -2854,20 +2504,9 @@ def _read_plan(plan) -> dict:
         target = junos.srx.failover_target(plan["key"], {"node": int(primary[-1])})
         if plan["commands"] != [target.write] or predicted["after"] != junos.srx.predict_failover(target, predicted["before"]):
             raise Rejected(["plan holds an inconsistent Junos failover operation"])
-    adc_execute = plan["platform"] == "fortiadc" and plan["table"] in ADC_EXECUTE_TABLES
-    if adc_execute or plan["op"] == "execute":
-        commands = {adc_ha.FAILOVER: [adc_ha.SET], adc_ha.RETURN: [adc_ha.UNSET],
-                    adc_maintenance.REBOOT: [adc_maintenance.REBOOT_COMMAND], adc_maintenance.FIRMWARE: []}
-        if (not adc_execute or plan["op"] != "execute" or plan["commands"] != commands[plan["table"]]
-                or plan["inverse"] or plan["safeguard_id"] is not None or plan.get("endpoint_impact") != plan["key"]
-                or plan["key"] != plan["device"] or any(side is None for side in predicted.values())):
-            raise Rejected(["plan holds an invalid FortiADC execute operation"])
-    if plan["platform"] == "fortiadc" and plan["table"] in adc_counters.TABLES:
-        target = adc_counters.CounterAction(plan["table"], plan["key"])
-        if (plan["op"] != "clear" or plan["table"] == adc_counters.DOS or not adc_counters.NAME.fullmatch(plan["key"])
-                or not adc_counters.valid_commands(target, predicted["before"], plan["firmware"], plan["commands"])
-                or plan.get("endpoint_impact") != plan["key"]):
-            raise Rejected(["plan holds an invalid FortiADC counter clear"])
+    if checks is not None:
+        checks.check_adc_actions(plan, maintenance_commands={
+            maintenance.REBOOT: [maintenance.REBOOT_COMMAND], maintenance.FIRMWARE: []})
     if plan["table"] == cisco_bgp_profiles.REFRESH and plan["platform"] in cisco_routing.PLATFORMS and (
             plan["op"] != "clear" or plan.get("endpoint_impact") != plan["key"]
             or plan["commands"] != [cisco_bgp_profiles.refresh_target(
@@ -2875,9 +2514,8 @@ def _read_plan(plan) -> dict:
         raise Rejected(["plan holds an invalid Cisco BGP soft refresh"])
     if plan["table"] == cisco_capture_profiles.EPC:
         cisco_capture_profiles.capture_from_plan(plan)
-    if (plan["platform"], plan["table"]) == ("fortios", fortios_ap.CLIENT):
-        if plan["commands"] != [fortios_ap.station_target(plan["key"], {}).write]:
-            raise Rejected(["plan holds an invalid FortiOS station command"])
+    if checks is not None:
+        checks.check_station_command(plan)
     if plan["table"] == ios.WIRELESS_CLIENT and (
             plan["platform"] != "iosxe" or plan["op"] != "clear"
             or plan.get("endpoint_impact") != plan["key"]
@@ -2905,8 +2543,9 @@ def _read_plan(plan) -> dict:
                for side in predicted.values() for field in ("entries", "other_entries")):
             raise Rejected(["plan holds invalid IOS clear entries"])
     state_schemas = {("eos", "interface"): eos.INTERFACE_STATE_SCHEMA, ("exos", "ports"): exos.PORT_STATE_SCHEMA,
-                     ("junos", "interface"): junos.INTERFACE_STATE_SCHEMA,
-                     ("fortios", fortios.SWITCH_PORT): fortios.SWITCH_PORT_STATE_SCHEMA}
+                     ("junos", "interface"): junos.INTERFACE_STATE_SCHEMA}
+    if checks is not None:
+        state_schemas.update(checks.SWITCH_SCHEMA)
     if "state_schema" in plan and (type(plan["state_schema"]) not in (int, str)
                                    or state_schemas.get((plan["platform"], plan["table"])) != plan["state_schema"]):
         raise Rejected(["plan holds an unsupported interface state schema"])
@@ -2938,26 +2577,19 @@ def _read_plan(plan) -> dict:
                 or action_plan != expected_action
                 or plan["commands"] != action_plan["steps"][0]["commands"]):
             raise Rejected(["plan holds an invalid one-shot port action"])
-    if REST_SCOPE in plan and (plan[REST_SCOPE] != fortios.ONESHOT_REST_SCOPE or plan["platform"] != "fortios"
-                               or "oneshot" not in plan or plan["table"] not in FORTIOS_ONESHOT_TABLES):
-        raise Rejected(["plan holds an invalid rest scope"])
+    if checks is not None:
+        checks.check_rest_scope(plan)
     if "cycle_state" in plan:
         state = plan["cycle_state"]
-        switch_cycle = plan["platform"] == "fortios" and plan["table"] in fortios.SWITCH_PORT_TABLES
-        fields = {"link", "admin"} if switch_cycle else {"link", "lldp", "learned_macs"}
+        fields = checks.switch_cycle_fields(plan) if checks is not None else None
+        switch_cycle = fields is not None
+        if not switch_cycle:
+            fields = {"link", "lldp", "learned_macs"}
         xe_inline_power = plan["platform"] == "iosxe" and plan["table"] == ios.POE_TABLE
         exos_poe_cycle = (plan["platform"], plan["table"]) == ("exos", exos.POE_CYCLE_TABLE)
         if xe_inline_power or exos_poe_cycle or (plan["platform"] != "exos" and
                 plan["table"] in (eos.POE_TABLE, junos.POE_CYCLE_TABLE, ios.POE_CYCLE_TABLE)):
             fields.add("poe")
-        if (plan["platform"], plan["table"]) == ("fortios", fortios.SWITCH_POE_CYCLE):
-            fields.add("poe")
-            if isinstance(state, dict) and isinstance(state.get("managed_ap"), str) \
-                    and fortios.WTP_SERIAL.fullmatch(state["managed_ap"]):
-                fields.add("managed_ap")
-        if (switch_cycle and plan.get("oneshot") and isinstance(state, dict) and "managed_ap" not in state
-                and isinstance(state.get("downstream_switch"), str) and state["downstream_switch"].strip()):
-            fields.add("downstream_switch")
         if (not ((plan["platform"] == "eos" and plan["table"] in (eos.BOUNCE_TABLE, eos.POE_TABLE))
                  or (plan["platform"] == "junos" and plan["table"] in junos.CYCLE_TABLES)
                  or (plan["platform"] == "exos" and plan.get("oneshot")
@@ -3002,9 +2634,7 @@ def _read_plan(plan) -> dict:
                 or any(type(value) is not bool for value in state.values())):
             raise Rejected(["plan holds invalid IOS NAT virtual reassembly state"])
     _read_secret_fields(plan)
-    if not fortiadc_plan.fortiadc_snmp.valid_plan(plan):
-        raise Rejected(["plan holds invalid FortiADC SNMPv3 credential references"])
-    legacy_adc_tls = (plan["platform"] == "fortiadc" and plan["table"] in adc_counters.TLS
+    legacy_adc_tls = (checks is not None and checks.check_adc_credentials(plan)
                       and plan["plan_sha256"] == plan_digest(plan, legacy_adc_tls=True))
     if plan["plan_sha256"] != plan_digest(plan) and not legacy_adc_tls:
         raise Rejected(["plan content does not match its plan_sha256"])
@@ -3022,13 +2652,12 @@ def _read_secret_fields(plan) -> None:
     if not present:
         return
     kind = plan.get("secret_operation")
-    names = fortios_tables.secret_attrs(plan.get("table")) if plan.get("platform") == "fortios" else ()
+    if plan.get("platform") == "fortios":
+        return _checks()._read_secret_fields(plan, present=present, hex64=_HEX64)
+    if plan.get("platform") not in cisco_port_settings.PLATFORMS or plan.get("table") != cisco_snmp_profile.USER:
+        raise Rejected(["plan holds an invalid operation of an object with a secret"])
     refs, tags = plan.get("secret_refs"), plan.get("secret_tags")
-    cisco_snmp = plan.get("platform") in cisco_port_settings.PLATFORMS and plan.get("table") == cisco_snmp_profile.USER
-    if cisco_snmp:
-        names = cisco_snmp_profile.USER_SLOTS
-    if kind == SECRET_CREATE and plan.get("table") == fortios_tab_wifi.VAP and names:
-        names = fortios_tab_wifi.secret_names(plan["predicted"]["after"])
+    names = cisco_snmp_profile.USER_SLOTS
     valid = names and plan["inverse"] == [] and plan["safeguard_id"] is None
     if kind == SECRET_CREATE:
         valid = valid and plan["op"] == "create" and set(present) <= {"secret_operation", "secret_refs", "secret_tags"}
@@ -3036,7 +2665,7 @@ def _read_secret_fields(plan) -> None:
             isinstance(value, str) and fortios_secrets.REFERENCE.fullmatch(value) for value in refs.values())
         valid = valid and (tags is None or (isinstance(tags, dict) and set(tags) == set(names) and all(
             isinstance(value, str) and _HEX64.fullmatch(value) for value in tags.values())))
-        if cisco_snmp and valid:
+        if valid:
             after = plan["predicted"]["after"] or {}
             key = plan["key"]
             group = after.get("group")
@@ -3048,19 +2677,14 @@ def _read_secret_fields(plan) -> None:
                                               "end"])
     elif kind == SECRET_REMOVE:
         valid = valid and plan["op"] == "delete"
-        if cisco_snmp:
-            before = plan["predicted"]["before"] or {}
-            key, group = plan["key"], before.get("group")
-            valid = (valid and set(present) == {"secret_operation"} and plan["predicted"]["after"] is None
-                     and set(before) == {"group"} and isinstance(group, str)
-                     and cisco_snmp_profile.NAME.fullmatch(group) and cisco_snmp_profile.NAME.fullmatch(key)
-                     and plan["commands"] == ["configure terminal",
-                                              cisco_snmp_profile.user_remove_command(plan["platform"], key, group),
-                                              "end"])
-        else:
-            valid = valid and set(present) == {"secret_operation", "secret_identity", "undo_of"}
-            valid = valid and isinstance(plan["secret_identity"], str) and _HEX64.fullmatch(plan["secret_identity"])
-            valid = valid and isinstance(plan["undo_of"], str) and re.fullmatch(r"[0-9a-f]{32}", plan["undo_of"])
+        before = plan["predicted"]["before"] or {}
+        key, group = plan["key"], before.get("group")
+        valid = (valid and set(present) == {"secret_operation"} and plan["predicted"]["after"] is None
+                 and set(before) == {"group"} and isinstance(group, str)
+                 and cisco_snmp_profile.NAME.fullmatch(group) and cisco_snmp_profile.NAME.fullmatch(key)
+                 and plan["commands"] == ["configure terminal",
+                                          cisco_snmp_profile.user_remove_command(plan["platform"], key, group),
+                                          "end"])
     else:
         valid = False
     if not valid:
@@ -3068,38 +2692,7 @@ def _read_secret_fields(plan) -> None:
 
 
 def secret_plan_check(profile, plan) -> None:
-    """A plan of a table with secret attributes never names one in its expectation (predicted states), its
-    inverse or, outside the create that writes it from the vault, its commands; nor any <redacted-*> text. Otherwise
-    fortios_redacted_in_plan before any write."""
-    names = fortios_tables.secret_attrs(profile.table)
-    found = set()
-    for side in plan["predicted"].values():
-        for name, value in (side or {}).items():
-            if name in names or fortios_redact._redacted(value):
-                found.add(name)
-    lines = list(plan["inverse"]) + ([] if plan["op"] == "create" else list(plan["commands"]))
-    for line in lines + (list(plan["commands"]) if plan["op"] == "create" else []):
-        if "<redacted-" in line:
-            found.add("<redacted>")
-    for line in lines:
-        tokens = line.split()
-        if len(tokens) >= 2 and tokens[0] in ("set", "unset") and tokens[1] in names:
-            found.add(tokens[1])
-    if found:
-        fortios_redact.refuse_in_plan(sorted(found))
-    # A placeholder stands only in the create line of a secret-ref attribute of the table
-    writes = {attribute.writes for attribute in profile.attributes.values() if attribute.type == "secret-ref"}
-    misplaced = []
-    for line in list(plan["inverse"]) + list(plan["commands"]):
-        if not fortios_secrets.names_placeholder(line):
-            continue
-        match = fortios_secrets.SECRET_LINE.fullmatch(line)
-        if plan["op"] != "create" or match is None or match["name"] not in writes or line in plan["inverse"]:
-            tokens = line.split()
-            misplaced.append(tokens[1] if tokens[0] in ("set", "unset") and len(tokens) > 1 else tokens[0])
-    if misplaced:
-        raise Rejected(["a vault placeholder stands outside the line of a secret-ref attribute: %s"
-                        % ", ".join(sorted(set(misplaced)))], reason_codes=[fortios_secrets.REF_UNUSABLE])
+    _checks().secret_plan_check(profile, plan)
 
 
 def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = False, trusthost_key=None) -> dict:
@@ -3128,7 +2721,7 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
     public = _fortios_plan_input(snapshot_raw, plan.get("vdom"))
     verdict = _verify(plan, public, expect, trusthost_key=trusthost_key)
     # the safeguard of this operation may be on the device after its write: only its exact objects stay out
-    observed = fortios_redact.observed_digest(public, plan.get("safeguard_id"))
+    observed = plugin_host.capability("plan.redaction", "fortios").observed_digest(public, plan.get("safeguard_id"))
     if offline and getattr(public, "secret_digest", None) is None:
         return dict(verdict, secrets="not-compared")
     if observed != plan["secret_digest"]:
@@ -3139,6 +2732,7 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
     return dict(verdict, secrets="unchanged")
 
 
+@plugin_host.converting()
 def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=None) -> dict:
     plan = _read_plan(plan)
     admin_slots = plan["platform"] == "fortios" and plan["table"] == fortios_tab_admin.TABLE
@@ -3173,6 +2767,9 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     if "ports" in plan:
         snapshot.inventory = frozenset(plan["ports"])
     profile = find_profile(plan["platform"], plan["table"], snapshot.firmware)
+    if plan["platform"] == "fortios" and _checks().has_secret_attrs(profile.table):
+        # Stored plans can come from outside build_plan. Check both predictions before comparison.
+        secret_plan_check(profile, plan)
     if plan["platform"] == "exos" and profile.table in exos.exos_g46.TABLES:
         exos.exos_g46.require_module(snapshot, profile.table, plan["key"])
     platform, table, key = plan["platform"], profile.table, plan["key"]
@@ -3193,18 +2790,19 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     vlan_change = exos.plan_kind(plan["predicted"]["before"], plan["predicted"]["after"]) if plan["platform"] == "exos" else None
     if vlan_change is not None:
         return _g43_verify(plan, snapshot, profile, entries, expect, snapshot_raw, vlan_change)
-    if fortios.rename_plan(plan):
-        return _rename_verify(plan, snapshot, profile, entries, expect, snapshot_raw)
+    if platform == "fortios" and fortios.rename_plan(plan):
+        return plugin_host.capability("plan.verify", "fortios")._rename_verify(
+            plan, snapshot, profile, entries, expect, snapshot_raw)
     entry = _find_entry(entries, plan["key"])
     actual = {} if profile.implicit_keys else None
     if entry is not None and "policy_move_sha256" in plan:
-        actual = observed_state(plan, fortios._shown_attributes(entry))
+        actual = observed_state(plan, plugin_host.plugin_call("planning.shown_attributes", "fortios", {"entry": entry}))
         if fortios.policy_move_digest(entry) != plan["policy_move_sha256"]:
             differences.append("the moved firewall policy configuration changed")
     elif entry is not None and is_isolated_plan(profile, plan):
         lists = [name for name, attribute in profile.attributes.items() if attribute.type in LIST_TYPES]
         attributes, unsupported = snapshot.entry_state(entry, lists)
-        actual = full_state(profile, attributes, opaque="policy_order" in plan)
+        actual = full_state(profile, without_secret_attrs(profile, attributes), opaque="policy_order" in plan)
         differences.extend("object holds configuration outside the profile: %s" % item for item in unsupported)
     elif entry is not None:
         actual, unsupported = _entry_state(snapshot, profile, entry)
@@ -3271,7 +2869,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         if found != plan["policy_order"][expect]:
             differences.append("the firewall policy order differs from the planned order")
     elif (plan["op"] == "create" and (profile.create_position == "last" or
-          (plan["platform"], profile.table) == ("fortios", fortios.POLICY_TABLE)) and expect == "after"
+          (platform == "fortios" and profile.table == fortios.POLICY_TABLE)) and expect == "after"
             and entry is not None and list(entries)[-1] != plan["key"]):
         differences.append("new object is not placed after all existing objects")
     if "junos_lag_capacity" in plan and junos_g140.capacity(snapshot) != plan["junos_lag_capacity"][expect]:
@@ -3292,9 +2890,9 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         differences.append("the IOS NAT virtual reassembly state differs from the planned state")
     object_matches = not differences
     rest_options = {"port_description": False} if legacy_exos_port else {}
-    if plan.get("state_schema") == fortios.SWITCH_PORT_STATE_SCHEMA:
+    if platform == "fortios" and plan.get("state_schema") == fortios.SWITCH_PORT_STATE_SCHEMA:
         rest_options["switch_port_g18"] = True
-    if plan.get(REST_SCOPE) == fortios.ONESHOT_REST_SCOPE:
+    if platform == "fortios" and plan.get(REST_SCOPE) == fortios.ONESHOT_REST_SCOPE:
         rest_options["oneshot_scope"] = True
     rest_options.update(_lag_scope(profile, plan["predicted"]["before"], plan["predicted"]["after"], wanted))
     edge_markers = _exos_edge_markers(plan["platform"], profile.table, snapshot, plan["key"],
@@ -3318,7 +2916,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
                 for marker in edge_markers))
         else:
             rest_digest = snapshot.rest_digest(profile.table, plan["key"], plan.get("safeguard_id"), **rest_options)
-    except Rejected:
+    except (Rejected, api.Rejected):
         if not rest_options.get("scope"):
             raise
         rest_digest = None
@@ -3353,12 +2951,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
 
 
 def _fortios_rest_scope(profile, before, after) -> dict:
-    """Keep the unmanaged parts of registered singletons and community host entries in the rest digest."""
-    if profile.table == fortios_redact.SNMP_COMMUNITY:
-        return {"community_scope": True}
-    if fortios_tables.hooks(profile.table).kind == "singleton":
-        return {"singleton_names": fortios_tables.state_names(profile, before, after)}
-    return {}
+    return plugin_host.capability("plan.verify", "fortios")._fortios_rest_scope(profile, before, after)
 
 
 def _lag_scope(profile, before, after, expected):
@@ -3463,44 +3056,6 @@ def _g43_verify(plan, snapshot, profile, entries, expect, snapshot_raw, kind) ->
     object_matches = not differences
     rest_matches = _g43_rest(snapshot, key, before, after, expect, plan.get("safeguard_id"),
                              plan["rest_sha256"]) == plan["rest_sha256"]
-    if not rest_matches:
-        differences.append("configuration outside the planned object changed")
-    return {
-        "result": "match" if not differences else "mismatch",
-        "object_matches": object_matches,
-        "rest_matches": rest_matches,
-        "expect": expect,
-        "key": plan["key"],
-        "plan_sha256": plan["plan_sha256"],
-        "snapshot_sha256": hashlib.sha256(snapshot_raw).hexdigest(),
-        "differences": differences,
-    }
-
-
-def _rename_verify(plan, snapshot, profile, entries, expect, snapshot_raw) -> dict:
-    """verify of a firewall address rename: the address is looked up by its name on the expected side, the
-    name of the other side must be absent, the uuid must be the one the plan recorded, and the rest compares every
-    reference the rename carries over through a placeholder for the name (fortios.Snapshot.rest_digest renamed)."""
-    wanted = plan["predicted"][expect]
-    other = plan["predicted"]["after" if expect == "before" else "before"][fortios.RENAME]
-    name = wanted[fortios.RENAME]
-    differences = []
-    if _find_entry(entries, other) is not None:
-        differences.append("firewall address %s still exists" % other)
-    entry = _find_entry(entries, name)
-    actual = None
-    if entry is not None:
-        actual, unsupported = _entry_state(snapshot, profile, entry)
-        differences.extend("object holds configuration outside the profile: %s" % item for item in unsupported)
-        actual = {**actual, fortios.RENAME: name, "uuid": fortios.object_uuid(entry.value("uuid"))}
-    if actual is None:
-        differences.append("object absent, expected present")
-    else:
-        for attribute in sorted(set(actual) | set(wanted)):
-            if actual.get(attribute) != wanted.get(attribute):
-                differences.append(_difference(attribute, wanted, actual))
-    object_matches = not differences
-    rest_matches = snapshot.rest_digest(profile.table, name, plan.get("safeguard_id"), renamed=True) == plan["rest_sha256"]
     if not rest_matches:
         differences.append("configuration outside the planned object changed")
     return {

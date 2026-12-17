@@ -7,7 +7,7 @@ no stored record. The checks decide on the configuration itself; the evidence is
 """
 from __future__ import annotations
 
-from netops_auditor import engine
+from netops_core import rules
 from netops_auditor.store import Store
 from test_gates import CANARY, text_of, written
 from test_secret_value_probes import _forms, _run
@@ -34,11 +34,11 @@ def test_a_credential_attribute_value_reaches_no_report_or_store(tmp_path, capsy
 
 
 def test_the_evidence_masks_the_value_last_and_keeps_settings():
-    masked = engine._credential_evidence({"attribute": "service-account-key", "value": SECRET, "object": "k8s-prb"})
-    assert masked == {"attribute": "service-account-key", "value": engine.EVIDENCE_REDACTED, "object": "k8s-prb"}
+    masked = rules._credential_evidence({"attribute": "service-account-key", "value": SECRET, "object": "k8s-prb"})
+    assert masked == {"attribute": "service-account-key", "value": rules.EVIDENCE_REDACTED, "object": "k8s-prb"}
     kept = {"attribute": "admin-ssh-password", "value": "enable", "setting": "set server-port 6443"}
-    assert engine._credential_evidence(kept) == kept
-    line = engine._credential_evidence({"entry": '    set service-account-key "%s"' % SECRET})["entry"]
-    assert SECRET not in line and engine.EVIDENCE_REDACTED in line
+    assert rules._credential_evidence(kept) == kept
+    line = rules._credential_evidence({"entry": '    set service-account-key "%s"' % SECRET})["entry"]
+    assert SECRET not in line and rules.EVIDENCE_REDACTED in line
     # idempotent
-    assert engine._credential_evidence(masked) == masked
+    assert rules._credential_evidence(masked) == masked

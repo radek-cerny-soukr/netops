@@ -5,6 +5,7 @@ import fcntl
 import io
 import stat
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from contextlib import ExitStack
 import json
@@ -18,6 +19,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from starlette.applications import Starlette
 
 from netops import access_tokens, audit, certificates, cli, files, gateway, init, operator, state, state_seal
+from netops_core import files as core_files
 from netops.files import MAX_MESSAGE, UIDS, write_private
 from start_support import StartFixture
 import state_key_support
@@ -138,7 +140,7 @@ class SemanticAdmission(StartFixture):
         self.assertNotEqual(caller_uid, gateway_owner)
         self.assertEqual(json.loads(self.rejections.read_bytes()), snapshot)
         identity = self.rejections.stat()
-        original = files.check_regular
+        original = core_files.check_regular
         for mode in ("local", "syslog"):
             with self.subTest(mode=mode):
                 observed = []
@@ -150,7 +152,7 @@ class SemanticAdmission(StartFixture):
                                          "rejection snapshot fd check did not use explicit gateway owner")
                     return original(descriptor, owner, reader_group=reader_group)
                 with patch.object(audit.os, "geteuid", return_value=caller_uid), \
-                     patch.object(files, "check_regular", side_effect=checking):
+                     patch.object(core_files, "check_regular", side_effect=checking):
                     self.readonly(lambda: self.admits("Valid snapshot read with explicit gateway owner",
                                                       lambda: init.check_start(self.settings_for(mode), self.root)))
                 self.assertTrue(observed, "rejection snapshot was not read by admission")
@@ -653,7 +655,7 @@ class CurrentStart(StartFixture):
 
     def interrupt_write(self, point, updated):
         # Terminate the writer before its finally block can remove the temporary file.
-        create, write, sync = files.tempfile.mkstemp, os.write, os.fsync
+        create, write, sync = tempfile.mkstemp, os.write, os.fsync
 
         def created(*args, **kwargs):
             create(*args, **kwargs)
@@ -667,7 +669,7 @@ class CurrentStart(StartFixture):
             sync(fd)
             os._exit(73)
 
-        hook = {"created": (files.tempfile, "mkstemp", created),
+        hook = {"created": (tempfile, "mkstemp", created),
                 "partial": (os, "write", partial), "synced": (os, "fsync", synced)}
         with patch.object(*hook[point]):
             files.write_private(self.path, updated, replace=True)

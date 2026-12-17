@@ -430,11 +430,6 @@ def nxos_dai(text, vlan_id):
 # per lease. The IP and MAC are separated by tabs. FortiOS 7.6.8 uses 20-character cells. The 8.0.2 capture
 # uses 30-character Hostname and VCI cells, with the same 20-character cells for SSID, AP and SERVER-ID.
 FORTIOS_LEASES_QUERY = "dhcp_leases_all"
-_LEASE_SECTION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@ /:-]{0,34}")
-_LEASE_HEADER = re.compile(
-    r"[ \t]+IP[ \t]+MAC-Address[ \t]+(Hostname {12}VCI {17}|Hostname {22}VCI {27})"
-    r"SSID {16}AP {18}SERVER-ID {11}Expiry[ \t]*")
-_LEASE_ROW = re.compile(r"[ \t]+(" + _IPV4 + r")[ \t]+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\t(.*)")
 _LEASE_COLUMNS = ("hostname", "vci", "ssid", "ap", "server_id")
 _LEASE_WIDTH = 20
 _LEASE_EXPIRY = re.compile(r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}")
@@ -444,43 +439,12 @@ def fortios_leases(text: str, start: int, end: int) -> dict[str, Any]:
     """Normalize the all-interface FortiOS lease list; a line of another shape makes the state incomplete.
 
     Only leases whose row starts inside [start, end) of the UTF-8 output (the ssh_read page) are returned; the
-    counts cover the whole output. An empty output is a legitimate empty lease table, not an error.
+    counts cover the whole output. An empty output is a legitimate empty lease table, not an error. The lease list
+    is the plugin's (its sections, header and row shapes); the role decodes one row (`_lease`).
     """
-    section = None
-    leading_widths: dict[str, int] = {}
-    per_interface: dict[str, int] = {}
-    leases: list[dict[str, Any]] = []
-    unreadable = total = position = 0
-    for raw in text.splitlines(keepends=True):
-        line_start, position = position, position + len(raw.encode("utf-8"))
-        line = raw.rstrip("\r\n")
-        if not line.strip():
-            continue
-        if not line[0].isspace():
-            if _LEASE_SECTION.fullmatch(line.rstrip()):
-                section = line.rstrip()
-                per_interface.setdefault(section, 0)
-            else:
-                section = None
-                unreadable += 1
-            continue
-        if section is not None and (header := _LEASE_HEADER.fullmatch(line)):
-            leading_widths[section] = header[1].index("VCI")
-            continue
-        row = _LEASE_ROW.fullmatch(line)
-        lease = _lease(section, row, leading_widths[section]) if row is not None and section in leading_widths else None
-        if lease is None:
-            unreadable += 1
-            continue
-        total += 1
-        per_interface[section] += 1
-        if start <= line_start < end:
-            leases.append(lease)
-    complete = not unreadable and per_interface.keys() <= leading_widths.keys()
-    return {"state": "incomplete" if not complete else "ok" if total else "empty",
-            "total_leases": total, "unreadable_lines": unreadable,
-            "interfaces": [{"interface": name, "leases": count} for name, count in per_interface.items()],
-            "leases": leases}
+    from . import plugin_host
+    return plugin_host.plugin_call("clients.fortios_leases", "fortinet",
+                                   dict(text=text, start=start, end=end, decode_lease=_lease))
 
 
 def _lease(interface, row, leading_width) -> dict[str, Any] | None:

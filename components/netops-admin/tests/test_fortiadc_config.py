@@ -33,9 +33,13 @@ def test_config_still_refuses_unknown_platforms(tmp_path):
 
 
 def test_plan_apply_adapters_serve_fortiadc():
-    from netops_admin import engine, exec_fortiadc, fortiadc_plan
+    from netops_admin import engine, plugin_host
+    from netops_admin.fortinet_execution import exec_fortiadc
+    from test_fortiadc_admin_runtime import Stub
+
     assert execute._adapter("fortiadc") is exec_fortiadc and readiness.execute._adapter("fortiadc") is exec_fortiadc
-    assert engine.adapter_for("fortiadc") is fortiadc_plan
+    snapshot = engine.adapter_for("fortiadc").load(exec_fortiadc.snapshot(Stub()), None)
+    assert type(snapshot) is plugin_host.capability("planning", "fortiadc").Snapshot
     assert exec_fortiadc.COMPENSATING is True
 
 

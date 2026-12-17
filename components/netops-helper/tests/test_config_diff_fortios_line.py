@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from conftest import FORTIOS_STATUS
+from netops import worker
 from netops_helper import configuration
 import netops_helper.engine as engine
 from test_error_branches_helper_config_read import _device, _fortios
@@ -129,7 +130,7 @@ def test_the_same_pair_is_identical(wire):
     assert diff['identical'] is True and diff['untrusted_device_output'] == ''
 
 
-def test_another_firmware_stays_a_plain_incomparable_refusal(wire):
+def test_another_firmware_is_incomparable_without_a_pagination_restart(wire):
     auth = _auth()
     first = _read(wire, auth, CONFIG)
     second = _read(wire, auth, _after(CONFIG, VOICE, '                set status down\n'), FORTIOS_STATUS)
@@ -137,6 +138,13 @@ def test_another_firmware_stays_a_plain_incomparable_refusal(wire):
     with pytest.raises(ValueError, match='^configuration snapshot section, firmware or profile mismatch$') as raised:
         engine.config_diff(auth, 'fortios', first['snapshot_id'], second['snapshot_id'])
     assert not isinstance(raised.value, engine.PaginationRefused)
+    refusal = worker._pagination_refusal(raised.value)
+    assert isinstance(refusal, engine.SnapshotIncomparable)
+    result = worker._pagination_refusal_result(refusal)
+    assert result['structuredContent'] == {
+        'ok': False, 'error_code': 'config_snapshot_incomparable', 'error': configuration.INCOMPARABLE,
+    }
+    assert json.loads(result['content'][0]['text']) == result['structuredContent']
     assert not configuration._DIFFS
 
 

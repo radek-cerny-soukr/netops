@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_core.plugins.ft.audit import collect_ssh as fortios_ssh
+
 from netops_auditor import cli, collect, engine
 from netops_core import session, ssh
 from test_channel_events_on_failure import (
@@ -49,13 +51,13 @@ def test_default_ssh_limits_keep_a_margin_over_the_measured_fortios_dump():
 def test_fortios_session_is_opened_with_the_ssh_limits(tmp_path, monkeypatch):
     _fake_client(tmp_path, monkeypatch, CONSOLE, DUMP.encode())
     opened = []
-    real = collect.fortinet_session
+    real = fortios_ssh.fortinet_session
 
     def recorded(target, credential, **limits):
         opened.append(limits)
         return real(target, credential, **limits)
 
-    monkeypatch.setattr(collect, "fortinet_session", recorded)
+    monkeypatch.setattr(fortios_ssh, "fortinet_session", recorded)
     snapshot, _ = collect.collect_ssh(DEVICE, "fortios", HOST, 22, Credential(), KEY_PIN, host_key=PUBLIC_KEY)
     assert snapshot.text == DUMP
     assert [(item["idle_timeout_seconds"], item["capture_max_bytes"], item["timeout_seconds"]) for item in opened] == [
@@ -178,8 +180,8 @@ def test_exos_transport_applies_remaining_bytes_to_the_version_read(tmp_path, mo
 def test_cli_without_a_budget_keeps_the_ssh_default(tmp_path, monkeypatch, capsys):
     _fake_client(tmp_path, monkeypatch, CONSOLE, _snapshot())
     opened = []
-    real = collect.fortinet_session
-    monkeypatch.setattr(collect, "fortinet_session",
+    real = fortios_ssh.fortinet_session
+    monkeypatch.setattr(fortios_ssh, "fortinet_session",
                         lambda target, credential, **limits: opened.append(limits) or real(target, credential, **limits))
     code, _ = _collect_cli(tmp_path)
     assert code == cli.EXIT_OK, capsys.readouterr().err

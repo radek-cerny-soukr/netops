@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import test_import as harness
 from test_export_format import FIXTURES, GOLDEN, GOLDEN_VERSION, KEY, example
-from netops import __version__, access_tokens, export_format, files, init, state_key, state_seal
+from netops import __version__, access_tokens, export_format, files, import_state, init, state_key, state_seal
 from netops_admin.config import load_config
 from netops_auditor.findings import Finding
 from netops_auditor.store import Store
@@ -27,6 +27,65 @@ def gateway_tokens(env):
 
 
 class EnvelopeTests(harness.ImportHarness):
+    def test_import_1_0_23(self):
+        data = (FIXTURES / "netops-1.0.23.netops-export").read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        self.assertEqual(digest, "e9de67ec5feaa842cbeccf15748d2fb06ba0281cab7281f36c6d32d04703732b")
+        self.original = KEY
+        header, self.payload = export_format.open_export(data, self.original)
+        self.assertEqual(header["product_version"], "1.0.23")
+        arguments = ("import", "--source-key", str(FIXTURES / "test-source-state.key"))
+        harness.command(self.env, *arguments, "--check", data=data)
+        for directory in (self.state, self.keys, self.runtime):
+            self.assertFalse(list(directory.iterdir()))
+
+        output = harness.command(self.env, *arguments, data=data)
+        self.assertIn(digest.encode(), output)
+        self.assertIn(b"edge (fortios): netops admin enroll --device edge --probe", output)
+        settings = json.loads((self.state / "gateway/config.json").read_bytes())
+        self.assertEqual(settings["product_version"], __version__)
+        self.assertEqual(settings["audit"]["mode"], "local")
+        self.assertEqual(settings["audit"], self.payload["gateway"]["settings"]["audit"])
+        self.assertTrue(state_key.master() != self.original)
+        self.verify_import()
+
+    def test_import_1_0_23_inventory_aliases(self):
+        from netops_core import inventory
+
+        data = (FIXTURES / "aliases-1.0.23.netops-export").read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         "5a5111683298031b1e36052c385b55c1505f8a90061efb92cb8c0e19d68ca4b7")
+        self.original = KEY
+        header, self.payload = export_format.open_export(data, KEY)
+        self.assertEqual(header["product_version"], "1.0.23")
+        aliases = {"fortinet": "fortios", "extreme_exos": "exos", "extreme_switch_engine": "exos",
+                   "extreme_fabric_engine": "fabric_engine", "fabric engine": "fabric_engine",
+                   "voss": "fabric_engine", "vsp": "fabric_engine"}
+        devices = self.payload["helper"]["inventory"]["devices"]
+        self.assertEqual([d["platform"] for d in devices[1:]], list(aliases))
+
+        # Force failure after all roles were staged, then retry on the same volume.
+        def fail_commit(path, *args, **kwargs):
+            if path == self.state / "gateway/config.json":
+                raise OSError("commit failed")
+            return files.write_private(path, *args, **kwargs)
+
+        with patch.object(import_state, "write_private", fail_commit):
+            with self.assertRaisesRegex(import_state.ImportRefused, "commit failed"):
+                import_state.apply_payload(self.payload)
+        for directory in (self.keys, self.state):
+            self.assertFalse(list(directory.iterdir()))
+        self.assertFalse(any(p.is_file() for p in self.runtime.rglob("*")))
+
+        output = harness.command(self.env, "import", "--source-key", str(FIXTURES / "test-source-state.key"), data=data)
+        self.assertIn(b"edge (fortios): netops admin enroll --device edge --probe", output)
+        path = self.state / "helper/inventory.json"
+        self.assertEqual([d["platform"] for d in json.loads(path.read_bytes())["devices"][1:]], list(aliases))
+        self.assertEqual([(d.name, d.platform) for d in inventory.load(path)[1:]],
+                         [(d["name"], aliases[d["platform"]]) for d in devices[1:]])
+        self.assertTrue(state_key.master() != KEY)
+        self.verify_import()
+
     def test_golden(self):
         header, payload = export_format.open_export(GOLDEN, KEY)
         self.assertEqual(header["product_version"], GOLDEN_VERSION)

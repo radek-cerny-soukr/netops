@@ -19,6 +19,9 @@ from netops_helper import audit as helper_audit, engine
 from netops_helper.auth import EgressPolicy
 
 OTHER_KEY_BLOB = "b3RoZXItaG9zdC1rZXktbWF0ZXJpYWwtb2ZmZXJlZC1CQkI="
+# Login advice recorded from the 1.0.23 engine.
+VDOM_AUTH_ADVICE = ("; a per-VDOM administrator of a multi-VDOM FortiGate must log in through an interface "
+                    "that belongs to its own VDOM, so check that the enrolled address is in that VDOM")
 DEVICE_TEXT = "device-banner-text-never-returned"
 FAKE_SSH = '''#!/usr/bin/env python3
 import json, os, sys, time
@@ -465,8 +468,7 @@ def test_a_refused_login_of_a_multi_vdom_fortios_target_names_the_vdom_interface
     use, _, events = fake_openssh
     use("auth")
     plain = engine._TRANSPORT_ADVICE["auth"]
-    advice = plain + engine._FORTIOS_VDOM_AUTH_ADVICE
-    assert "interface that belongs to its own VDOM" in advice
+    advice = plain + VDOM_AUTH_ADVICE
     inventory = {"diagnostic_recipes": ("ping",), "addresses": ("192.0.2.11",), "interfaces": ("port1",)}
     vdom_auth = replace(fortios_auth(), read_inventory={**inventory, "diagnostic_vdoms": ("vdom1",)})
     read = engine.ssh_read(vdom_auth, "fortinet", "system_status", None, 0, 16000)
@@ -492,7 +494,7 @@ def test_a_refused_login_of_a_multi_vdom_fortios_table_read_names_the_vdom_inter
     use, clients, events = fake_openssh
     use("auth")
     plain = engine._TRANSPORT_ADVICE["auth"]
-    advice = plain + engine._FORTIOS_VDOM_AUTH_ADVICE
+    advice = plain + VDOM_AUTH_ADVICE
     table_auth = replace(_target("fortinet", "arp_table"), device_types=("firewall",), egress=_egress())
     vdom_auth = replace(table_auth, read_inventory={"diagnostic_vdoms": ("vdom1",)})
     result = engine.switch_read(vdom_auth, "neighbor_l3")

@@ -1,0 +1,29 @@
+{
+ "from": "1.0.23",
+ "to": "1.0.24",
+ "changes": [
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "The FortiGate catalogue adds extender_list without parameters. The total and catalogue digest change.",
+   "added_keys": {
+    "/queries/fortinet/extender_list": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/fortinet/extender_list": {
+     "sha256": "7241ca9309959ae96a42b4a9e06fc3090bb3d96b8c4fcef021aa829a15c0d0cb"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "7cfa43580c2e9a0e553a9dadb8fde13a5b235cb0d4c5ec02c5b8c9f85dd16147",
+     "value": "1747782a79b376de1b91780973962012da6fa6ec420b49b70902df9fd7a687d6"
+    },
+    "/total": {
+     "sha256": "ee47968ec53bbe68eaf52703d6cab88d710f59de77edf4826b4ccaad0aed36ab",
+     "value": 1302
+    }
+   }
+  }
+ ]
+}

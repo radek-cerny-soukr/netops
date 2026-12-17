@@ -385,7 +385,7 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str) -> str:
     if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value %r cannot be written safely" % value])
+        raise Rejected(["the value cannot be written safely"])
     return value
 
 
@@ -1306,12 +1306,12 @@ def route_key(key: str) -> tuple:
     if key.startswith("vrf:"):
         parts = key.split(":", 2)
         if len(parts) != 3 or not VRF_NAME.fullmatch(parts[1]):
-            raise Rejected(["route key %r must be [vrf:<name>:]<network>/<length>" % key])
+            raise Rejected(["route key must be [vrf:<name>:]<network>/<length>"])
         vrf, text = parts[1], parts[2]
     try:
         network = ipaddress.ip_network(text, strict=True)
     except ValueError:
-        raise Rejected(["route key %r must be [vrf:<name>:]<network>/<length> without host bits" % key]) from None
+        raise Rejected(["route key must be [vrf:<name>:]<network>/<length> without host bits"]) from None
     if route_name(vrf, network) != key:
         raise Rejected(["route key must be written as %s" % route_name(vrf, network)])
     return vrf, network
@@ -1347,8 +1347,8 @@ def canonical_address(name: str, value) -> str:
                 raise ValueError(text)
             return str(interface)
     except (ValueError, TypeError):
-        raise Rejected(["attribute %s: %r is not a usable %s" % (
-            name, value[:64], {"next-hop": "unicast next-hop address", "ipv4-address": "IPv4 host address with its "
+        raise Rejected(["attribute %s: expected a usable %s" % (
+            name, {"next-hop": "unicast next-hop address", "ipv4-address": "IPv4 host address with its "
                                "mask (/8 to /32)", "ipv6-address": "global IPv6 address with its prefix length"}[name])
                         ]) from None
     raise Rejected(["attribute %s is not an address attribute" % name])

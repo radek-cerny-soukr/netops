@@ -1,0 +1,571 @@
+"""Registry startup and dispatch with synthetic package declarations."""
+
+from contextlib import contextmanager, nullcontext
+from dataclasses import FrozenInstanceError, replace
+from pathlib import Path
+
+import pytest
+
+from netops_core import registry
+from netops_core.api import (
+    AmbiguousOperation, Capability, CapabilityKind, Family, MissingOperation,
+    OperatingSystem, PluginResources, PluginV1,
+)
+from netops_core.domain import Operation, Role, RoleKeys, Variant
+from netops_core.registry import Registry
+
+
+def echo(resources, request):
+    return resources.target, resources.session, request
+
+
+READ = Operation(Role.HELPER, "primary", "status")
+BASE = Capability(READ.role, CapabilityKind.QUERY, READ.name, slots=("port", "vlan"), handler=echo)
+OS = OperatingSystem(READ.os, RoleKeys(helper="catalog"), (BASE,), aliases=("main", "first"))
+PLUGIN = PluginV1(Family.FORTINET, "1", "Example", (OS,))
+
+
+@pytest.fixture
+def package(monkeypatch):
+    """Supply only static input data. Every test uses the production constructor."""
+    def install(*plugins):
+        monkeypatch.setattr(registry, "PLUGINS", plugins)
+    return install
+
+
+def capabilities(*items):
+    return replace(PLUGIN, systems=(replace(OS, capabilities=items),))
+
+
+def test_startup_uses_packaged_list():
+    source = Path(__file__).resolve().parents[1] / "src" / "netops_core"
+    assert Path(registry.__file__).resolve() == source / "registry.py"
+    assert Registry(Role.HELPER).plugins == registry.PLUGINS
+
+
+@pytest.mark.parametrize("api", [2, True, 1.0])
+def test_foreign_api_is_rejected_at_startup(package, api):
+    foreign = replace(PLUGIN)
+    object.__setattr__(foreign, "api", api)
+    package(foreign)
+    with pytest.raises(ValueError, match="API"):
+        Registry(Role.HELPER)
+
+
+@pytest.mark.parametrize(("family", "other"), [
+    (Family.FORTINET, replace(OS, name="second", aliases=())),
+    (Family.LINUX, replace(OS, aliases=())),
+    (Family.LINUX, replace(OS, name="main", aliases=())),
+    (Family.LINUX, replace(OS, name="second", aliases=("primary",))),
+    (Family.LINUX, replace(OS, name="second", aliases=("MAIN",))),
+    (Family.LINUX, replace(OS, name="second", aliases=("two", "two"))),
+])
+def test_family_name_and_alias_collisions_are_atomic(package, family, other):
+    package(PLUGIN, PluginV1(family, "1", "Other", (other,)))
+    with pytest.raises(ValueError):
+        Registry(Role.HELPER)
+    package(PLUGIN)
+    assert Registry(Role.HELPER).select(READ) is BASE
+
+
+@pytest.mark.parametrize("items", [
+    (BASE, BASE),
+    (BASE, replace(BASE, kind=CapabilityKind.PARSER, variant=Variant("default", model="M"))),
+    (replace(BASE, slots=("port", "port")),),
+])
+def test_duplicate_variant_name_or_slot_is_invalid_even_for_inactive_role(package, items):
+    package(capabilities(*items))
+    with pytest.raises(ValueError):
+        Registry(Role.AUDITOR)
+
+
+@pytest.mark.parametrize("variant", [Variant(), Variant("special", model="M", version="2", build="01")])
+def test_different_names_cannot_share_the_same_restrictions(package, variant):
+    package(capabilities(replace(BASE, variant=variant),
+                         replace(BASE, variant=replace(variant, name="other"))))
+    with pytest.raises(ValueError, match="duplicate variant"):
+        Registry(READ.role)
+
+
+@pytest.mark.parametrize("field", ["model", "version", "build"])
+def test_each_restriction_distinguishes_variants(package, field):
+    first = Variant("special", model="M", version="2", build="01")
+    other = replace(first, name="other", **{field: "different"})
+    package(capabilities(replace(BASE, variant=first), replace(BASE, variant=other)))
+    view = Registry(READ.role)
+    assert view.select(READ, model=other.model, version=other.version, build=other.build).variant == other
+
+
+def test_preserves_order_and_freezes_views(package):
+    special = replace(BASE, variant=Variant("special", version="2"))
+    other = replace(BASE, operation="before")
+    second = replace(OS, name="another", aliases=("alt",), capabilities=(other, BASE, special))
+    last = replace(OS, name="last", aliases=())
+    plugins = (replace(PLUGIN, systems=(OS, second)), PluginV1(Family.CISCO, "1", "Other", (last,)))
+    package(*plugins)
+    view = Registry(Role.HELPER)
+    assert view.plugins == plugins
+    assert tuple(view.systems) == ("primary", "another", "last")
+    assert tuple(view.aliases.items()) == (("main", "primary"), ("first", "primary"), ("alt", "another"))
+    key = replace(READ, os="another")
+    assert tuple(view.operations) == (READ, replace(key, name="before"), key, replace(READ, os="last"))
+    assert view.operations[key] == (BASE, special)
+    assert view.operations[key][0].slots == ("port", "vlan")
+    with pytest.raises(FrozenInstanceError):
+        view.plugins = ()
+    for mapping in (view.systems, view.aliases, view.operations):
+        with pytest.raises(TypeError):
+            mapping["new"] = ()
+    package()
+    assert view.select(READ) is BASE
+
+
+def test_bindings_are_exact_complete_and_copied_at_startup(package):
+    unbound = replace(BASE, handler=None)
+    other = replace(unbound, variant=Variant("special", model="M"))
+    system = replace(OS, capabilities=(unbound, other))
+    package(PluginV1(Family.LINUX, "1", "Example", (system,)))
+    bindings = {(READ, "default"): echo}
+    with pytest.raises(ValueError):
+        Registry(READ.role, bindings)
+    with pytest.raises((TypeError, ValueError)):
+        Registry(READ.role, {**bindings, (READ, "special"): None})
+    bindings[READ, "special"] = echo
+    with pytest.raises(ValueError):
+        Registry(READ.role, {**bindings, (replace(READ, os="main"), "default"): echo})
+    view = Registry(READ.role, bindings)
+    bindings.clear()
+    assert view.select(READ, model="M").handler is echo
+    assert unbound.handler is None
+
+
+def test_role_key_requires_a_declared_capability(package):
+    incomplete = replace(OS, role_keys=RoleKeys(helper="catalog", admin="profile"))
+    package(replace(PLUGIN, systems=(incomplete,)))
+    with pytest.raises(ValueError):
+        Registry(Role.ADMIN)
+
+
+def test_fixed_handler_cannot_be_replaced(package):
+    package(PLUGIN)
+    with pytest.raises(ValueError):
+        Registry(READ.role, {(READ, "default"): echo})
+
+
+def test_shared_auditor_catalog_does_not_grant_admin_profile(package):
+    rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "inspect")
+    profile = Capability(Role.ADMIN, CapabilityKind.PROFILE, "inspect")
+    junos = OperatingSystem("juniper_junos", RoleKeys(auditor="shared", admin="junos"), (rule, profile))
+    els = OperatingSystem("juniper_junos_els", RoleKeys(auditor="shared"), (rule,))
+    package(PluginV1(Family.JUNIPER, "1", "Example", (junos, els)))
+    admin = Operation(Role.ADMIN, junos.name, "inspect")
+    auditor = replace(admin, role=Role.AUDITOR)
+    check_els = replace(auditor, os=els.name)
+    audit = Registry(Role.AUDITOR, {(auditor, "default"): echo, (check_els, "default"): echo})
+    assert audit.select(check_els).kind is CapabilityKind.RULE
+    write = Registry(Role.ADMIN, {(admin, "default"): echo})
+    assert write.select(admin).kind is CapabilityKind.PROFILE
+    for op in (replace(admin, os=els.name), replace(admin, os="shared"), auditor):
+        with pytest.raises(MissingOperation) as error:
+            write.select(op)
+        assert error.value.operation == op
+    with pytest.raises(ValueError):
+        Registry(Role.ADMIN, {(admin, "default"): echo, (replace(admin, os=els.name), "default"): echo})
+
+
+def test_restrictions_are_exact_and_take_precedence_over_general_case(package):
+    special = replace(BASE, variant=Variant("special", model="M", version="2.1", build="0012"))
+    package(capabilities(BASE, special))
+    view = Registry(READ.role)
+    assert view.select(READ, model="M", version="2.1", build="0012") is special
+    for model, version, build in (("m", "2.1", "0012"), ("M", "2", "0012"), ("M", "2.1", "12"),
+                                  ("M", "2.1", None)):
+        assert view.select(READ, model=model, version=version, build=build) is BASE
+
+
+def test_no_implicit_alias_or_first_match(package):
+    model = replace(BASE, variant=Variant("model", model="M"))
+    version = replace(BASE, variant=Variant("version", version="2"))
+    package(capabilities(model, version))
+    view = Registry(READ.role)
+    for op in (READ, replace(READ, name="unknown"), replace(READ, os="main")):
+        with pytest.raises(MissingOperation) as error:
+            view.select(op, model="M" if op != READ else None)
+        assert error.value.operation == op
+    with pytest.raises(AmbiguousOperation) as error:
+        view.select(READ, model="M", version="2")
+    assert error.value.operation == READ
+
+
+def test_pin_keeps_variant_target_and_session_until_exit(package):
+    special = replace(BASE, variant=Variant("model", model="M"), handler=lambda r, q: ("M", echo(r, q)))
+    package(capabilities(BASE, special))
+    view = Registry(READ.role)
+    left, right = PluginResources("left", session=object()), PluginResources("right", session=object())
+    with view.pin(READ, nullcontext(left), model="M") as first:
+        with view.pin(READ, nullcontext(right)) as second:
+            assert first(1) == ("M", ("left", left.session, 1))
+            assert second(2) == ("right", right.session, 2)
+        assert first(3) == ("M", ("left", left.session, 3))
+    with pytest.raises(RuntimeError):
+        first(4)
+
+
+@pytest.mark.parametrize("failure", ["selection", "handler", "caller", None])
+def test_host_cleanup_once_even_after_error(package, failure):
+    events = []
+
+    @contextmanager
+    def acquire():
+        events.append("open")
+        try:
+            yield PluginResources("target", session=object())
+        finally:
+            events.append("close")
+
+    def handle(resources, request):
+        events.append(request)
+        if failure == "handler":
+            raise ArithmeticError
+        return request
+
+    package(capabilities(replace(BASE, handler=handle)))
+    view = Registry(READ.role)
+    op = replace(READ, name="missing") if failure == "selection" else READ
+    errors = {"selection": MissingOperation, "handler": ArithmeticError, "caller": OSError}
+    with pytest.raises(errors[failure]) if failure else nullcontext():
+        with view.pin(op, acquire()) as invoke:
+            assert invoke("call") == "call"
+            if failure == "caller":
+                raise OSError
+    assert events == (["open", "close"] if failure == "selection" else ["open", "call", "close"])
+
+
+def test_diff_platforms_keep_only_canonical_names():
+    from netops_core.plugins.ft.disclosure import config_store
+    from netops_core.plugins.ft.read import config_read
+
+    assert config_store.LINE_DIFF_PLATFORMS == {"fortios", "fortiadc"}
+    assert config_store.LINE_DIFF_PLATFORMS == frozenset(config_read.DIFF_PLATFORMS.values())
+    assert config_read.baseline_platform("fortinet") == "fortios"
+    assert "fortinet" not in config_store.LINE_DIFF_PLATFORMS
+
+
+def test_native_fortinet_is_registered_once():
+    for role in Role:
+        view = Registry(role)
+        assert [p.id for p in view.plugins].count(Family.FORTINET) == 1
+        assert view.systems["fortios"].role_keys == RoleKeys("fortinet", "fortios", "fortios")
+        assert view.operations
+
+
+def test_core_definitions_have_one_owner():
+    """Compare complete top-level class/function ASTs, including private helpers."""
+    import ast
+
+    root = Path(registry.__file__).parent
+    owners = {}
+    duplicates = []
+    for path in sorted(root.rglob("*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                key = ast.dump(node)
+                if key in owners:
+                    first = owners[key]
+                    duplicates.append((node.name, str(first.relative_to(root)), str(path.relative_to(root))))
+                else:
+                    owners[key] = path
+    assert not duplicates, duplicates
+
+
+def native(role, os, name, request=None, *, services=None, session=None):
+    operation = Operation(role, os, name)
+    resources = PluginResources("edge", session=session, services=services)
+    with Registry(role).pin(operation, nullcontext(resources)) as invoke:
+        return invoke(request)
+
+
+def test_native_catalogues_and_explicit_handlers_are_exhaustive():
+    import importlib
+    from collections import Counter
+    from netops_core.plugins import ft
+    from netops_core.plugins.ft.read.query_catalog import fortiadc, fortinet
+
+    plugin, = [plugin for plugin in registry.PLUGINS if plugin.id == Family.FORTINET]
+    systems = {system.name: system for system in plugin.systems}
+    assert list(systems) == ["fortios", "fortiadc", "fortiswitch"]
+    assert systems["fortiswitch"].controller_os == "fortios"
+    assert systems["fortiswitch"].role_keys == RoleKeys(auditor="fortiswitch")
+    assert systems["fortios"].aliases == ("fortinet",)
+    caps = [cap for system in plugin.systems for cap in system.capabilities]
+    assert {cap.kind for cap in caps} == set(CapabilityKind)
+    for system in plugin.systems:
+        assert len({(c.role, c.operation) for c in system.capabilities}) == len(system.capabilities)
+    declared = []
+    root = Path(ft.__file__).parent
+    for path in sorted(root.rglob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        module = importlib.import_module(ft.__name__ + "." + ".".join(path.relative_to(root).with_suffix("").parts))
+        if hasattr(module, "CAPABILITY"):
+            declared.append(module.CAPABILITY)
+        declared.extend(getattr(module, "CAPABILITIES", ()))
+    assert declared and len(set(map(id, declared))) == len(declared)
+    counts = Counter(map(id, caps))
+    assert all(counts[id(item)] == 1 for item in declared)
+    for os, catalogue in (("fortios", fortinet.QUERIES), ("fortiadc", fortiadc.QUERIES)):
+        view = Registry(Role.HELPER)
+        for name, query in catalogue.items():
+            cap = view.select(Operation(Role.HELPER, os, name))
+            assert cap.kind is CapabilityKind.QUERY and cap.slots == tuple(query.slots)
+            assert cap.handler(PluginResources("edge"), None) is query
+
+
+def test_native_rule_catalogues_and_disclosure():
+    from netops_core.disclosure_strict import markers, projection
+    from netops_core.disclosure_strict.grammars.forti import FortiGrammar
+    from netops_core.plugins.ft.audit import checks_fortios
+    from netops_core.plugins.ft.disclosure import forti, log_fortios
+
+    for os, size in (("fortios", len(checks_fortios.checks())), ("fortiadc", 9), ("fortiswitch", 27)):
+        engine = native(Role.AUDITOR, os, "rule_engine")
+        assert len(engine.checks) == size
+        if os == "fortios":
+            assert engine.catalogs[os].scope_markers == checks_fortios.SCOPE_MARKERS
+        rules = engine.load_catalog(os)
+        view = Registry(Role.AUDITOR)
+        assert [op.name for op, (cap,) in view.operations.items()
+                if op.os == os and cap.kind is CapabilityKind.RULE and op.name != "rule_engine"] == [
+                    rule.id for rule in rules]
+        assert all(rule.check in engine.checks for rule in rules)
+    for grammar in forti.GRAMMARS:
+        assert isinstance(grammar, FortiGrammar)
+        assert native(Role.HELPER, grammar.platform, "grammar") is grammar
+        assert grammar in projection.GRAMMARS
+    assert native(Role.HELPER, "fortios", "log_grammar") is log_fortios.GRAMMAR
+    assert log_fortios.GRAMMAR in projection.GRAMMARS
+    assert native(Role.ADMIN, "fortios", "markers") is markers.REGISTRY
+
+
+def test_native_profiles_and_hooks_match_the_shipped_resources():
+    import json
+    from importlib.resources import files
+    from netops_admin.profiles import parse_profile
+    from netops_core.plugins.ft.plan import fortios_tables
+
+    view = Registry(Role.ADMIN)
+    profiles = {}
+    for path in (files("netops_core.plugins.ft.plan") / "profiles").iterdir():
+        if not path.name.endswith(".json"):
+            continue
+        expected = json.loads(path.read_bytes())
+        key = expected["platform"], expected["table"]
+        assert key not in profiles
+        cap = view.select(Operation(Role.ADMIN, key[0], "profile:" + key[1]))
+        assert cap.kind is CapabilityKind.PROFILE
+        document = cap.handler(PluginResources("edge"), None)
+        assert document == expected
+        profiles[key] = parse_profile(document)
+        fortios_tables.check_profile(profiles[key])
+    assert len(profiles) == sum(cap.kind is CapabilityKind.PROFILE for (cap,) in view.operations.values())
+    assert len(set(fortios_tables.MODULES)) == len(fortios_tables.MODULES) == 11
+    hooks = native(Role.ADMIN, "fortios", "tables.registry", {})
+    assert set(hooks) == fortios_tables.PLANNED_TABLES | {"system admin"}
+    assert hooks.keys() - {name for platform, name in profiles if platform == "fortios"} == {
+        "system ntp", "system ntp/ntpserver", "system sdwan"}
+    native(Role.ADMIN, "fortios", "tables.check_secret_profiles", {"profiles": profiles})
+
+
+def test_extender_history_contains_only_closed_serials():
+    def read(output, refused=False):
+        return native(Role.HELPER, "fortios", "extender_list", dict(output=output, refused=refused))
+
+    serial = "FXE11FTQ00000001"
+    text = ('config extension-controller extender\nedit "example"\nset id ' + serial +
+            '\nset login-password ENC synthetic\nnext\nend\n')
+    assert read("") == dict(serials=[], status="ok", complete=True)
+    assert read(text) == dict(serials=[serial], status="ok", complete=True)
+    assert read(text.split("next")[0]) == dict(serials=[], status="incomplete", complete=False)
+    assert read(text.replace(serial, "invalid")) == read(text, refused=True) == dict(
+        serials=[], status="incomplete", complete=False)
+    for name in ("extender_modem_status", "extender_firmware"):
+        result = native(Role.HELPER, "fortios", name,
+                        dict(serial=serial, output="no session created", refused=True))
+        assert not result["complete"] and result["refusal_hint"]
+        with pytest.raises(ValueError):
+            native(Role.HELPER, "fortios", name, dict(serial="invalid", output=""))
+
+
+def test_native_identity_and_managed_targets():
+    from netops_core.plugins.ft.identity import fortios, fortiadc_https
+
+    for role in Role:
+        assert native(role, "fortios", "fortios.parse", "config system global\nend\n").section("system global")
+        assert native(role, "fortios", "CONFIG_HEADER") is fortios.CONFIG_HEADER
+        assert native(role, "fortios", "SWITCH_PORT_HEADER") is fortios.SWITCH_PORT_HEADER
+        with pytest.raises(fortiadc_https.RequestError):
+            native(role, "fortiadc", "https.management", dict(address="example.invalid", port=443, pin=None))
+    with pytest.raises(MissingOperation):
+        native(Role.ADMIN, "fortiswitch", "execution")
+    with pytest.raises(MissingOperation):
+        native(Role.HELPER, "fortiextender", "extender_list")
+
+
+def test_all_public_handler_modules_contribute_to_the_registry():
+    """An additional module needs an operation, a table, a rule or an explicit composite binding."""
+    import ast
+    from functools import partial
+    from netops_core.plugins import ft
+    from netops_core.plugins.ft.plan import fortios_tables
+
+    root = Path(ft.__file__).parent
+    public = set()
+    for path in root.rglob("*.py"):
+        if path.name.startswith("_"):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+               for n in tree.body):
+            public.add(".".join(path.relative_to(root).with_suffix("").parts))
+
+    registered = set()
+    for plugin in registry.PLUGINS:
+        if plugin.id is not Family.FORTINET:
+            continue
+        for system in plugin.systems:
+            for cap in system.capabilities:
+                fn = cap.handler
+                if isinstance(fn, partial):
+                    fn = fn.args[0]
+                registered.add(getattr(fn, "__module__", "").removeprefix(ft.__name__ + "."))
+    registered.update("plan." + name for name in fortios_tables.MODULES)
+    for os in ("fortios", "fortiadc", "fortiswitch"):
+        engine = native(Role.AUDITOR, os, "rule_engine")
+        for check in engine.checks.values():
+            registered.add(check.function.__module__.removeprefix(ft.__name__ + "."))
+    # Endpoints implemented by a composite handler instead of a standalone function.
+    indirect = {
+        "audit.fortios_rules": (Role.AUDITOR, "fortios", "rule_engine"),
+        "adapter.exec_schema_fortios": (Role.ADMIN, "fortios", "execution"),
+        "identity.fortinet_cli": (Role.ADMIN, "fortios", "dialog"),
+        "plan.fortiadc": (Role.ADMIN, "fortiadc", "snmp.require_polling_path"),
+        "plan.fortiadc_plan": (Role.ADMIN, "fortiadc", "planning"),
+        "plan.fortios": (Role.ADMIN, "fortios", "planning"),
+        "read.fortiextender": (Role.HELPER, "fortios", "extender_list"),
+        "read.fortios_monitoring": (Role.HELPER, "fortios", "monitoring.project"),
+        "read.switch_mclag": (Role.HELPER, "fortios", "switch_mclag_icl"),
+    }
+    for module, (role, os, operation) in indirect.items():
+        assert Registry(role).select(Operation(role, os, operation)).handler
+        registered.add(module)
+    assert public - registered == set(), sorted(public - registered)
+
+
+def test_native_extender_firmware_and_requested_modem():
+    from types import SimpleNamespace
+    from netops_helper import sanitize
+
+    fixtures = (Path(__file__).resolve().parents[2] / "netops-helper/tests/fixtures/real/fortios"
+                / "fortiextender_101f_8.0.1_fortios_8.0.3")
+    services = SimpleNamespace(host=SimpleNamespace(sanitize=SimpleNamespace(
+        LOG_QUOTED=sanitize._LOG_QUOTED, LOG_VALUE=sanitize._LOG_VALUE, LOG_CLI_VALUE=sanitize._LOG_CLI_VALUE,
+        mask_log_values=sanitize._mask_log_values)))
+    serial = "FXE11FTQ00000001"
+    result = native(Role.HELPER, "fortios", "extender_firmware", dict(
+        serial=serial, output=(fixtures / "sys-info-unit1.out").read_text()), services=services)
+    assert result["complete"] and result["firmware"]["serial"] == serial
+    text = (fixtures / "modem-status-unit1-modem1.out").read_text()
+    for requested in ("1", "2"):
+        result = native(Role.HELPER, "fortios", "extender_modem_status",
+                        dict(serial=serial, output=text, requested=requested), services=services)
+        assert result["complete"] == (requested == "1")
+
+
+def test_controller_identity_and_maintenance_type():
+    from types import SimpleNamespace
+    from netops_core.plugins.ft.adapter import fortiadc_maintenance
+
+    shell = SimpleNamespace(_platform="fortinet", _last_prompt=b"controller (root) # ")
+    assert native(Role.AUDITOR, "fortiswitch", "has_hostname", b"controller", session=shell)
+    assert not native(Role.AUDITOR, "fortiswitch", "has_hostname", b"switch", session=shell)
+    device = SimpleNamespace(name="edge", protected_device=False, fortiadc_maintenance={"enabled": True})
+    request = SimpleNamespace(table="reboot", key="edge", endpoint_impact="edge", changes={})
+    target = native(Role.ADMIN, "fortiadc", "fortiadc_maintenance.target", dict(request=request, device=device))
+    assert type(target) is fortiadc_maintenance.MaintenanceAction
+
+
+def test_snapshot_validation_cannot_be_replaced_by_a_request():
+    request = dict(profile="fortios", hidden=[], include_defaults=False, metadata=None)
+    assert native(Role.HELPER, "fortios", "config_store.check_store", request) == ()
+    with pytest.raises(TypeError):
+        native(Role.HELPER, "fortios", "config_store.check_store", dict(request, capture_metadata=lambda _: ()))
+
+
+def test_fortinet_grammar_scope_and_certificate_client():
+    from netops_core import fortiadc_https
+    from netops_core.plugins.ft.disclosure import forti
+    from netops_core.plugins.ft.identity import fortiadc_https as adc
+
+    assert forti.REGISTRY.families == {"fortios": "forti", "fortiadc": "forti"}
+    assert adc.Management is fortiadc_https.Management
+    assert callable(adc.Management.upload_certificate)
+
+
+def test_health_check_exports():
+    from netops_core.plugins.ft.read import health_checks, triage_health
+
+    assert health_checks.CRASH_LOG_QUERY == triage_health.CRASH_LOG_QUERY == "crash_log"
+    assert health_checks._NEXT is triage_health._NEXT
+
+
+def test_transport_classifier_exports():
+    from netops_core import transport, transport_errors
+
+    for name in ("_exception_chain", "_typed_cause", "_TRANSPORT_MARKERS", "_status"):
+        assert getattr(transport_errors, name) is getattr(transport, name)
+
+
+@pytest.mark.parametrize("first,second", [
+    ("disclosure.strict_projection", "disclosure_strict.grammars.fabric_engine"),
+    ("disclosure_strict.grammars.fabric_engine", "disclosure.strict_projection"),
+])
+def test_strict_projection_and_fabric_grammar_import_independently(first, second):
+    import subprocess
+    import sys
+
+    code = (f"import netops_core.{first} as a, netops_core.{second} as b\n"
+            "assert a._no_duplicate_keys is b._no_duplicate_keys")
+    subprocess.run([sys.executable, "-B", "-S", "-c", code], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "src",  # netops.__version__
+                   env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+
+
+@pytest.mark.parametrize(("platform", "names"), [
+    ("fortios", ("checks_fortios", "fortios_delegated_target_allowed", "schema_checks.SECRET_ATTRIBUTE",
+                 "schema_checks.upgrade", "schema_reports.read", "schema_reports.MAX_CATALOG_COVERAGE",
+                 "scoped_fortios.views")),
+    ("fortiadc", ("checks_fortiadc", "fortiadc_audit", "fortiadc_failure")),
+    ("fortiswitch", ("serial",)),
+])
+def test_native_auditor_operations(platform, names):
+    view = Registry(Role.AUDITOR)
+    if platform != "fortiswitch":
+        names += ("section_header", "fortios_missing_sections", "fortios_unterminated_line")
+    for name in (*names, "sarif.merged_device"):
+        operation = Operation(Role.AUDITOR, platform, name)
+        assert callable(view.select(operation).handler)
+    with view.pin(Operation(Role.AUDITOR, platform, "sarif.merged_device"),
+                  nullcontext(PluginResources("audit"))) as merge:
+        device = {"platform": platform, "snapshot_sha256": "0" * 64}
+        assert ("snapshot_sha256" in merge(dict(device=device))) == (platform != "fortiadc")
+
+
+@pytest.mark.parametrize("os,extra", [
+    ("fortios", ("plan.verify", "plan.redaction", "planning.shown_attributes")),
+    ("fortiadc", ("plan.maintenance", "plan.ha", "plan.counters", "fortiadc_audit", "fortiadc_failure")),
+])
+def test_admin_plan_services(os, extra):
+    view = Registry(Role.ADMIN)
+    for name in ("plan.normalize", "plan.batch", "plan.digest", "plan.secrets", *extra):
+        capability = view.select(Operation(Role.ADMIN, os, name))
+        assert capability.kind == CapabilityKind.STEP_ADAPTER

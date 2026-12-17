@@ -257,7 +257,7 @@ def test_every_rule_carries_a_status_in_json_sarif_and_store(tmp_path, capsys):
     assert set(report["rule_status"]) == FORTIOS_RULES
     # A rule that applies only with audit intent is optional when no intent is given.
     checks = {rule.id: rule.check for rule in engine.load_catalog("fortios")}
-    by_intent = {rule for rule, check in checks.items() if engine._AUDITOR.get(check, (None,))[0] is not None}
+    by_intent = {rule for rule, check in checks.items() if engine.rule_engine().checks[check].applies is not None}
     assert by_intent and not any(".management." in rule for rule in by_intent)
     for rule, item in report["rule_status"].items():
         assert set(item) == {"status", "reason", "required"}

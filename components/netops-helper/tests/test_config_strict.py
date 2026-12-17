@@ -19,6 +19,7 @@ import pytest
 from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_core.platforms import normalize as core_platform
+from support.history_patch import patch_clock, patch_history_count, patch_utc_now  # noqa: F401
 from netops_helper import config_cisco_projection, config_visibility, configuration, disclosure
 import test_config_diff_ios_family as family
 from test_config_backup import CAPTURES, archive_paths, backup, call, capture_specs, restart, small_store  # noqa: F401
@@ -306,7 +307,7 @@ def test_cisco_section_is_selected_from_the_strict_view_of_the_whole_capture(env
 @pytest.mark.parametrize("env", ["cisco_ios"], indirect=True)
 def test_strict_baseline_approval_names_the_strict_view_and_keeps_the_standard_text(
         env, tmp_path, monkeypatch, authorized):
-    monkeypatch.setattr(configuration, "utc_now", lambda: "2026-01-01T00:00:00Z")
+    patch_utc_now(monkeypatch, lambda: "2026-01-01T00:00:00Z")
     monkeypatch.setenv("NETOPS_CONFIG_BASELINE_DIR", str(tmp_path / "baselines"))
     standard, standard_text = _pages(env, STANDARD)
     identity = standard["snapshot_id"]

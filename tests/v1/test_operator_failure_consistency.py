@@ -74,7 +74,7 @@ class OperatorFailureConsistency(unittest.TestCase):
                                  "netops: Mandatory MCP audit unavailable; operator workflow refused" + SUFFIX)
 
     def test_policy_import_read_fault_is_operational_and_has_shared_suffix(self):
-        from netops_auditor import management
+        from netops_core.config import policy
         uid = os.geteuid()
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary)
@@ -88,7 +88,7 @@ class OperatorFailureConsistency(unittest.TestCase):
                     patch.object(operator, "_operator_audit_preflight"), \
                     patch.object(operator.os, "geteuid", side_effect=itertools.chain([0], itertools.repeat(uid))), \
                     patch.object(operator.os, "getegid", return_value=uid), \
-                    patch.object(management, "read_regular", side_effect=PermissionError(CANARY)) as read, \
+                    patch.object(policy, "read_regular", side_effect=PermissionError(CANARY)) as read, \
                     patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"{}"))), \
                     patch.object(sys, "argv", ["netops", "auditor", "import-policy", "--name", "example", "--platform", "fortios"]), \
                     contextlib.redirect_stderr(errors), contextlib.redirect_stdout(output):

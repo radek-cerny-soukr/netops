@@ -18,7 +18,8 @@ from contextlib import closing
 
 import pytest
 
-from netops_auditor import collect, fortiswitch_audit as audit, fortiswitch_collect, inventory, l1_fortiswitch as l1
+from netops_auditor import collect, inventory, plugin_host
+from netops_core.plugins.ft.audit import fortiswitch_audit as audit, l1_fortiswitch as l1
 from netops_auditor import mcp_server, platforms
 from netops_auditor.findings import Finding
 from netops_auditor.store import Store
@@ -177,6 +178,11 @@ def test_two_switches_under_one_controller_are_two_identities(tmp_path, monkeypa
         fake_ssh(tmp_path, monkeypatch, answers, serial)
         results[serial] = run(serial, (other,))
     first, second = results[SN224][0], results[SN224B][0]
+    for snapshot in (first, second):
+        switch, controller = snapshot.metadata.identity, snapshot.metadata.controller
+        assert (switch.os, switch.model, switch.build) == ("fortiswitch", "FortiSwitch-224E-POE", "0107")
+        assert (controller.os, controller.model, controller.build) == ("fortios", "FortiGate-80F", "0253")
+    assert first.metadata.identity is not second.metadata.identity
     assert first.device != second.device and first.sha256 != second.sha256
     assert first.metadata.tree.fact("switch.serial") == SN224 and second.metadata.tree.fact("switch.serial") == SN224B
     # The inter-switch links are LLDP evidence only because the other serial is a known switch.
@@ -216,7 +222,7 @@ def test_relay_split_across_reads_is_not_answered_and_completes(tmp_path, monkey
 
 
 def test_a_real_pager_is_proven_by_the_idle_limit_and_ends_the_collection(tmp_path, monkeypatch):
-    monkeypatch.setattr(fortiswitch_collect, "SSH_IDLE_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(plugin_host.host().collect, "SSH_IDLE_TIMEOUT_SECONDS", 1.0)
     answers = captured(F60 / "good" / "ro", SN108)
     record = answers[audit.MANAGED_SWITCH]
     paged = record[:record.index(b'            edit "port3"')] + b"--More-- "
@@ -253,7 +259,7 @@ def test_session_ending_in_the_identity_step_records_no_audit(tmp_path, monkeypa
     # Regression (fsw-integ review, finding 5): an exception in `get system status` skipped the identity
     # check, so the collection went on to a run without a verified controller.
     from netops_auditor import cli
-    monkeypatch.setattr(fortiswitch_collect, "SSH_IDLE_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(plugin_host.host().collect, "SSH_IDLE_TIMEOUT_SECONDS", 1.0)
     answers = captured(F60 / "good" / "ro", SN108)
     status = answers[audit.STATUS]
     # The captured answer cut before its version line: the transport stalls there, or the connection drops.

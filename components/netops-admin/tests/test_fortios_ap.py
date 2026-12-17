@@ -7,7 +7,8 @@ import pytest
 
 from conftest import WARN_MODES
 from fake_webhook import FakeFortiOSWebhook
-from netops_admin import engine, execute, exec_fortios, fortios, fortios_ap, fortios_lease, fortios_tab_wifi, prediction
+from netops_admin import engine, execute, fortios, fortios_ap, fortios_lease, fortios_tab_wifi, prediction
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.audit_projection import _project_event
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile

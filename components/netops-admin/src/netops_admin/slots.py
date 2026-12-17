@@ -11,7 +11,7 @@ SECRET_REMOVE = "secret-remove"
 SECRET_KINDS = (SECRET_CREATE, SECRET_REMOVE)
 
 # the results of a secret-remove; removed is the success of the gateway, not_removed a failure
-# (src/netops/results.py); the next attempt after not_removed or rejected is undo-<change_id>-<n>
+# (netops_core/tools.py); the next attempt after not_removed or rejected is undo-<change_id>-<n>
 RESULT_REMOVED = "removed"
 RESULT_NOT_REMOVED = "not_removed"
 SECRET_REMOVE_RESULTS = (RESULT_REMOVED, RESULT_NOT_REMOVED)

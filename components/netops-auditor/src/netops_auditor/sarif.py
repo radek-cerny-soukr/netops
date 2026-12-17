@@ -4,7 +4,9 @@ import json
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
+
 from . import __version__
+from .plugin_host import native_registry, plugin_call
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 VERSION = "2.1.0"
@@ -14,10 +16,6 @@ INFORMATION_URI = "https://github.com/radek-cerny-soukr/netops"
 FINGERPRINT_KEY = "netopsFingerprint/v2"
 LEVELS = {"high": "error", "medium": "warning", "low": "note", "info": "note"}
 SECURITY_SEVERITY = {"high": "8.0", "medium": "5.0", "low": "3.0"}
-DEVICE_KEYS = (
-    "tenant", "device", "platform", "snapshot_sha256", "rules_version", "rule_coverage", "evaluation",
-    "evaluation_complete", "rule_status", "coverage",
-)
 
 
 class SarifError(Exception):
@@ -95,9 +93,26 @@ def _document(rules: list, results: list, devices: list) -> dict:
     }
 
 
-def _device_properties(report):
-    return {key: report[key] for key in DEVICE_KEYS if key in report
-            and (key != "snapshot_sha256" or report["platform"] != "fortiadc")}
+DEVICE_KEYS = (
+    "tenant", "device", "platform", "snapshot_sha256", "rules_version", "rule_coverage", "evaluation",
+    "evaluation_complete", "rule_status", "coverage",
+)
+
+
+def _project_device(device, *, merged):
+    platform = device.get("platform") if merged else device["platform"]
+    view = native_registry()
+    canonical = view.aliases.get(platform, platform) if isinstance(platform, str) else None
+    if canonical not in view.systems:
+        return device if merged else {key: device[key] for key in DEVICE_KEYS if key in device}
+
+    # The plugin applies platform-specific omissions by canonical name. Keep the report's label.
+    source = device if canonical == platform else dict(device, platform=canonical)
+    if merged:
+        result = plugin_call("sarif.merged_device", platform, dict(device=source))
+    else:
+        result = plugin_call("sarif.device_properties", platform, dict(report=source))
+    return result if canonical == platform else dict(result, platform=platform)
 
 
 def document(report: dict, rules, config_path: str) -> dict:
@@ -109,7 +124,7 @@ def document(report: dict, rules, config_path: str) -> dict:
         _result(item, index[item["rule_id"]], titles[item["rule_id"]], uri, report)
         for item in report["findings"]
     ]
-    return _document(described, results, [_device_properties(report)])
+    return _document(described, results, [_project_device(report, merged=False)])
 
 
 def _mapping(value, source: str, what: str) -> dict:
@@ -169,7 +184,7 @@ def merge(documents) -> dict:
             merged = dict(result)
             merged["ruleIndex"] = positions[result["ruleId"]]
             results.append(merged)
-        devices.extend(_device_properties(device) if device.get("platform") == "fortiadc" else device
+        devices.extend(_project_device(device, merged=True)
                        for device in run.get("properties", {}).get("devices", []))
     return _document(rules, results, devices)
 

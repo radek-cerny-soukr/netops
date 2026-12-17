@@ -1,17 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import copy
 import hashlib
 import ipaddress
 import json
-import math
 import re
 import uuid
 
-from .inputs import InputError, read_regular
+from .domain_schema import MAX_BYTES, ConfigInstance, SchemaError, load_schema
 
-MAX_BYTES = 16 * 1024 * 1024
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -31,19 +28,6 @@ MAX_CONDITION_TERMS = 16
 MAX_CONDITION_DEPTH = 8
 MAX_CONDITION_CLAUSES = 256
 MAX_REFERENCE_CONTEXTS = 64
-
-
-class SchemaError(ValueError):
-    pass
-
-
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise SchemaError("schema contains duplicate fields")
-        result[key] = value
-    return result
 
 
 def _text(value, limit=4096):
@@ -244,18 +228,6 @@ def _reaches(dependencies, start, goal):
     return False
 
 
-@dataclass(frozen=True)
-class ConfigInstance:
-    path: str
-    scope: str | None
-    owners: tuple
-    node: object
-
-    @property
-    def key(self):
-        return self.owners[-1][1] if self.owners and self.owners[-1][0] == self.path else ""
-
-
 def config_instances(library, tree, include_unknown=False):
     known = set(library.paths)
     def walk(current, prefix, owners, scope):
@@ -445,23 +417,5 @@ class Library:
         return result
 
 
-def _finite(text):
-    value = float(text)
-    if not math.isfinite(value):
-        raise SchemaError("nonfinite schema value")
-    return value
-
-
 def load(path, expected_sha256=None):
-    try:
-        raw = read_regular(path, MAX_BYTES)
-        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique, parse_float=_finite,
-                              parse_constant=lambda _: (_ for _ in ()).throw(SchemaError("nonfinite schema value")))
-        digest = hashlib.sha256(raw).hexdigest()
-        if expected_sha256 is not None and digest != expected_sha256:
-            raise SchemaError("schema content does not match the configured digest")
-        return Library(document, digest)
-    except SchemaError:
-        raise
-    except (OSError, InputError, UnicodeError, ValueError, TypeError, RecursionError):
-        raise SchemaError("schema cannot be read as a bounded UTF-8 JSON document") from None
+    return load_schema(path, Library, expected_sha256)

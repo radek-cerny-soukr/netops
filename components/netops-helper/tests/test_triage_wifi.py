@@ -316,3 +316,10 @@ def test_one_undated_event_is_counted_and_does_not_drop_the_step():
     assert result["chain"]["events"]["window"]["client_records"] == 4
     assert "wifi_events" in result["checked"]
     assert {"step": "wifi_events", "reason": "unparsed"} not in result["missing"]
+
+
+def test_last_failure_hypothesis_omits_free_form_device_text():
+    status = fixture("wtp_status").replace("0 -- N/A", "WIFI_INPUT_CANARY")
+    result, _ = run(outputs(wifi_ap_status=status))
+    failure = next(h for h in result["hypotheses"] if h["id"] == "H-WIFI-AP-LAST-FAILURE")
+    assert "WIFI_INPUT_CANARY" not in failure["text"]

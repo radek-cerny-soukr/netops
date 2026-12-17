@@ -6,13 +6,15 @@ import datetime as dt
 import json
 from dataclasses import replace
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from enrollment_helpers import certify
 from fake_fortios import FakeFortiOS, quoted
 from test_fortios_tables_registry import approved, ask, runtime_for, undone  # noqa: F401
 
-from netops_admin import exec_fortios, execute, fortios_ntp, profiles
+from netops_admin import execute, fortios_ntp, plugin_host, profiles
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin import fortios_tab_ntp as ntp
 from netops_admin.errors import Rejected
 from netops_auditor import l1_fortios
@@ -114,7 +116,7 @@ class LabNtp(FakeFortiOS):
         fired = self.fired.copy()
         super()._fire()
         for name in self.fired - fired:
-            self.event_times[name] = self.clock.replace(tzinfo=fortios_ntp.ZoneInfo("Europe/Prague"))
+            self.event_times[name] = self.clock.replace(tzinfo=ZoneInfo("Europe/Prague"))
 
     def query(self, command):
         if command == fortios_ntp.STATUS:
@@ -178,13 +180,13 @@ def run_ntp(simulated_profiles, monkeypatch, runtime_for, tmp_path):
 
         runtime.sleep = sleep
         runtime.monotonic = lambda: ticks
-        monkeypatch.setattr(fortios_ntp, "utc_now", lambda: HOST_UTC + dt.timedelta(seconds=ticks))
+        monkeypatch.setattr(plugin_host.native("admin.fortios_ntp"), "utc_now", lambda: HOST_UTC + dt.timedelta(seconds=ticks))
         if prove_pending:
             def pending_observed(_access, names, _fire_at):
                 device = runtime.lab.device
                 return names["stitch"] in device.stitches and names["stitch"] not in device.fired
 
-            monkeypatch.setattr(exec_fortios, "ntp_pending_observed", pending_observed)
+            monkeypatch.setattr(plugin_host.native("admin.exec_fortios"), "ntp_pending_observed", pending_observed)
         return runtime
     return make
 
@@ -266,7 +268,7 @@ def test_clock_refuses_unknown_timezone(run_ntp, timezone):
 @pytest.mark.parametrize("when", [dt.datetime(2026, 3, 29, 2, 30), dt.datetime(2026, 10, 25, 2, 30)])
 def test_clock_refuses_unmapped_local_times(when):
     with pytest.raises(ValueError):
-        fortios_ntp.local_to_utc(when, fortios_ntp.ZoneInfo("Europe/Prague"))
+        fortios_ntp.local_to_utc(when, ZoneInfo("Europe/Prague"))
 
 
 @pytest.mark.parametrize("jump", [-120, 120])
@@ -319,7 +321,7 @@ def test_recover_requires_firing_completion_and_performs_no_writes(run_ntp, monk
         monkeypatch.setattr(exec_fortios, "remove_safeguard", kill_after_removal)
     record = interrupted_apply(runtime, monkeypatch, phase)
     if proof == "completed":
-        monkeypatch.setattr(exec_fortios, "ntp_completion_observed", lambda *_: True)
+        monkeypatch.setattr(plugin_host.native("admin.exec_fortios"), "ntp_completion_observed", lambda *_: True)
     if proof == "rotated":
         device = runtime.lab.device
         device.rotate_log = True
@@ -368,7 +370,7 @@ def test_recover_detects_a_late_clock_step(run_ntp, monkeypatch, jump):
 def test_recover_needs_the_independent_read_and_unchanged_rest(run_ntp, monkeypatch, drift):
     runtime = run_ntp()
     interrupted_apply(runtime, monkeypatch, "change_applied")
-    monkeypatch.setattr(exec_fortios, "ntp_completion_observed", lambda *_: True)
+    monkeypatch.setattr(plugin_host.native("admin.exec_fortios"), "ntp_completion_observed", lambda *_: True)
     device = runtime.lab.device
     if drift == "check-account":
         device.check_text = device.ntp_text()
@@ -610,7 +612,7 @@ def test_the_time_zone_is_read_from_the_whole_global_block_through_the_redaction
 def test_no_fire_time_is_planned_in_the_repeated_hour_of_a_dst_change(utc):
     """Autod_fired and autod_pending compare local times; a planned time in the repeated hour (Europe/Prague
     2026-10-25 02:00-03:00, both offsets) is refused by the schedule, so the local order equals the order in UTC."""
-    zone = fortios_ntp.ZoneInfo("Europe/Prague")
+    zone = ZoneInfo("Europe/Prague")
     sample = fortios_ntp.Clock(utc, zone, utc, 0.0)
     with pytest.raises(Rejected) as caught:
         sample.schedule(60)

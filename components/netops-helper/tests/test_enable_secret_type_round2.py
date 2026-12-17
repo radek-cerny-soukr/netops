@@ -23,6 +23,7 @@ import pathlib
 import pytest
 
 from netops.redaction import redact as product_redact
+from netops_core.disclosure import response_floor
 from netops_helper import sanitize as S
 from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
@@ -393,7 +394,7 @@ def test_json_value_floor_iterates_without_copies(monkeypatch):
         volumes.clear()
         case = build(count)
         with monkeypatch.context() as patch, hard_stop(f"JSON content ranges n={count}"):
-            patch.setattr(S, "_content_ranges", tracked)
+            patch.setattr(response_floor, "_content_ranges", tracked)
             run(case)
         assert volumes, "the floor was not reduced through _content_ranges"
         handed.append(sum(volume.elements for volume in volumes))

@@ -172,12 +172,14 @@ def test_ios_whole_interfaces_two_times(monkeypatch):
 ])
 def test_ios_last_clearing_tracks_counter_epoch(monkeypatch, profile, before, after, reset):
     captured = datetime(2026, 11, 19, tzinfo=timezone.utc)
-    envelope = tables.response_envelope
+    envelope = tables.services().response_envelope
 
     def timestamped(*args, **kwargs):
         return {**envelope(*args, **kwargs), 'captured_at': captured.isoformat()}
 
-    monkeypatch.setattr(tables, 'response_envelope', timestamped)
+    # IOS and XE interface_errors both use Core parse via tables.services().
+    # Only diagnostics such as tables.ios_security_diagnostic read tables.response_envelope directly.
+    monkeypatch.setattr(tables.services(), 'response_envelope', timestamped)
     port = 'TenGigabitEthernet1/0/1'
     fixture = ROOT / 'docs/cisco_xe/xe-ports/negotiated_speed.out'
     original = fixture.read_text().replace('TenGigabitEthernet1/1', port)

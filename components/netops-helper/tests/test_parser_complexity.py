@@ -153,6 +153,7 @@ def test_refusal_classification_of_400kb_blank_lines_is_linear():
 
 
 def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():
+    from netops_core.plugins.ft.read import triage_health
     from netops_helper import normalization
     from support.classification_fixtures import real_captures
     root = Path(__file__).parent / 'fixtures'
@@ -180,7 +181,7 @@ def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():
             r'|%\s*Switch is not in mst mode\b'
             r'|warning: [a-z0-9-]+ subsystem not running - not needed by configuration\b)')),
     ]
-    health = Path(normalization.__file__).with_name('triage_health.py')
+    health = Path(triage_health.__file__)
     literals = [node.value for node in ast.walk(ast.parse(health.read_text()))
                 if isinstance(node, ast.Constant) and isinstance(node.value, str)]
     current = next(value for value in literals if value.startswith(r'(?m)^[^\S\n]*'))

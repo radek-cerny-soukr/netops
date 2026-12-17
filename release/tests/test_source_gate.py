@@ -555,6 +555,16 @@ class VendoredSchemas(unittest.TestCase):
 
 class BuildInputs(unittest.TestCase):
 
+    def test_only_the_test_stage_checks_the_installation_against_the_build_context(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        stage = dockerfile.split("FROM runtime AS test\n")[1].split("FROM runtime AS production")[0]
+        command = "python -B /repo/release/check_installed.py"
+        self.assertIn("RUN --network=none --mount=type=bind,target=/repo " + command, stage)
+        self.assertEqual(dockerfile.count(command), 1)
+        context = (ROOT / ".dockerignore").read_text().splitlines()
+        for script in ("check_installed", "engine_regression", "unit_shards"):
+            self.assertIn(f"!release/{script}.py", context)
+
     def test_runtime_bootstrap_source_is_in_the_narrow_build_context(self):
         source = ROOT / "release/start.c"
         self.assertTrue(source.is_file())
@@ -841,6 +851,22 @@ class SharedProductBoundaries(unittest.TestCase):
         p.write_text(p.read_text()+"\nimport requests\n")
         self.assertTrue(any("unexpected Core dependency" in e for e in gate.check(self.root)))
 
+    def test_roles_and_plugins_are_checked_by_the_source_gate(self):
+        role = self.root / "components/netops-helper/src/netops_helper/adapter.py"
+        role.write_text("from netops_core import plugins")
+        plugin = self.root / "components/netops-core/src/netops_core/plugins/example/parser.py"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text("def load():\n    from .. import other")
+        errors = gate.check(self.root)
+        for path in (role, plugin):
+            self.assertTrue(any(path.name in error for error in errors), errors)
+
+    def test_source_gate_runs_plugin_startup(self):
+        plugin = self.root / "components/netops-core/src/netops_core/plugins/example.py"
+        plugin.parent.mkdir()
+        plugin.write_text("import builtins\ngetattr(builtins, '__import__')('netops_admin')")
+        self.assertTrue(any("netops_admin" in error for error in gate.check(self.root)))
+
     def test_nested_core_modules_cannot_import_third_party_packages(self):
         p=self.root/"components/netops-core/src/netops_core/nested/added.py"
         p.parent.mkdir()
@@ -989,6 +1015,38 @@ class ReleaseSupportText(unittest.TestCase):
         self.assertTrue(self.live_lines, "No dated live verification for the release or its predecessor")
         self.assertEqual(blocking(gate.support_errors(self.readme, self.verified, self.version, self.notes_exist)), [])
         self.assertEqual(gate.support_errors(self.readme, self.verified, self.version), [])
+
+    def test_reference_to_the_newest_dated_verification_needs_no_row_for_the_release_in_between(self):
+        measurement = "Live verification of NetOps 1.0.14 on 2026-01-02: FortiOS 8.0.2 build0251."
+        reference = ("The NetOps 1.0.14 device verification results apply to that release and to the documented "
+                     "firmware builds and operations. Live device verification of NetOps 1.0.16 is unconfirmed.")
+        readme = ("## Supported devices and firmware\n\n| Platform | Documented scope |\n|---|---|\n"
+                  "| FortiOS | 8.0.2 build0251 |\n\n" + reference + "\n\n" + measurement + "\n\n"
+                  "## Next\n\n#### Tested MCP clients\n\n" + SIGNED % ("1.0.16", "1.0.16"))
+        verified = "Live verification of NetOps 1.0.14."
+        self.assertEqual(gate.support_errors(readme, verified, "1.0.16"), [])
+        # The claim needs the dated line of the release it names, an older release is not named by a newer line.
+        self.assertTrue(gate.support_errors(readme.replace(measurement, ""), verified, "1.0.16"))
+        self.assertTrue(gate.support_errors(readme.replace("NetOps 1.0.14 device", "NetOps 1.0.13 device"), verified, "1.0.16"))
+        newer = measurement.replace("1.0.14", "1.0.15")
+        self.assertTrue(gate.support_errors(readme.replace(measurement, measurement + "\n\n" + newer), verified, "1.0.16"))
+
+    def test_carrying_forward_does_not_reach_over_a_release_without_a_measurement(self):
+        measurement = "Live verification of NetOps 1.0.14 on 2026-01-02: FortiOS 8.0.2 build0251."
+        series, patch = self.version.rsplit(".", 1)
+        for version, earlier in (("1.0.16", "1.0.14"), (self.version, f"{series}.{int(patch) - 2}")):
+            with self.subTest(version=version):
+                reference = f"NetOps {version} carries forward the device verification of NetOps {earlier}."
+                readme = ("## Supported devices and firmware\n\n| Platform | Documented scope |\n|---|---|\n"
+                          "| FortiOS | 8.0.2 build0251 |\n\n" + reference + "\n\n" + measurement.replace("1.0.14", earlier) + "\n\n"
+                          "## Next\n\n#### Tested MCP clients\n\n" + SIGNED % (version, version))
+                verified = f"Live verification of NetOps {earlier}."
+                self.assertIn("README has no live verification of NetOps " + version, gate.support_errors(readme, verified, version))
+                history = (f"The NetOps {earlier} device verification results apply to that release and to the documented "
+                           f"firmware builds and operations. Live device verification of NetOps {version} is unconfirmed.")
+                mixed = readme.replace(reference, history + "\n\n" + reference)
+                self.assertIn("README has no live verification of NetOps " + version,
+                              gate.support_errors(mixed, verified, version))
 
     def test_reference_to_predecessor_requires_its_evidence(self):
         references = (
@@ -1141,15 +1199,65 @@ class ReleaseSupportText(unittest.TestCase):
         released = gate.check(root, release=True)
         self.assertTrue(section_errors(released))
         # This tree lacks the role registries of the code: the gate reports that, next to the summary finding.
-        self.assertTrue(any("support overview roles cannot be checked" in e for e in released))
+        self.assertTrue(any(e.startswith("role registry unreadable: Helper registry unreadable:") for e in released),
+                        released)
+
+class GeneratedOutputs(unittest.TestCase):
+    def test_generator_cannot_leave_untracked_files_in_checkout(self):
+        import shutil, subprocess, sys
+
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            shutil.copytree(ROOT / "release", root / "release")
+            for name in ("README.md", "docs", "components", "src", "pyproject.toml"):
+                (root / name).symlink_to(ROOT / name)
+            with (root / "release/support_records.py").open("a") as script:
+                script.write('\nPath("release/unexpected.json").touch()\n')
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            result = subprocess.run([sys.executable, "-B", "release/check_generated.py"],
+                                    cwd=root, capture_output=True, text=True)
+            self.assertTrue((root / "release/unexpected.json").is_file(), result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("untracked", result.stderr)
+
+    def test_each_output_must_match_both_the_other_run_and_the_checkout_byte_for_byte(self):
+        spec = importlib.util.spec_from_file_location("generated", ROOT / "release/check_generated.py")
+        generated = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generated)
+        with TemporaryDirectory() as work:
+            first, second = Path(work) / "first", Path(work) / "second"
+            files = ("release/support-evidence.json", "release/support-details.md", "README.md",
+                     "docs/verified-support.md", "components/netops-helper/docs/query-catalog.md")
+            for name in files:
+                for directory in (first, second):
+                    path = directory / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes((ROOT / name).read_bytes())
+            generated.compare(first, second)
+            for name in files:
+                with self.subTest(name=name):
+                    original = (ROOT / name).read_bytes()
+                    changed = original.replace(b"\n", b"\r\n")
+                    try:
+                        (second / name).write_bytes(changed)
+                        with self.assertRaisesRegex(ValueError, "runs differ"):
+                            generated.compare(first, second)
+                        (first / name).write_bytes(changed)
+                        with self.assertRaisesRegex(ValueError, "checkout differs"):
+                            generated.compare(first, second)
+                    finally:
+                        for directory in (first, second):
+                            (directory / name).write_bytes(original)
+
 
 class GeneratedSupportRoles(unittest.TestCase):
     """The source gate checks the README roles against the evidence and the role registries of the code."""
-    REGISTRY_FILES = ("components/netops-helper/src/netops_helper/proxy.py",
-                      "components/netops-auditor/src/netops_auditor/mcp_server.py",
-                      "components/netops-auditor/src/netops_auditor/platforms.py",
-                      "components/netops-admin/src/netops_admin/mcp_server.py",
+    REGISTRY_FILES = ("components/netops-admin/src/netops_admin/mcp_server.py",
                       "components/netops-admin/src/netops_admin/profiles.py")
+    # The Helper probe also reads shared redaction rules from the product.
+    LINKED_SOURCES = ("src", "components/netops-core/src", "components/netops-helper/src",
+                      "components/netops-auditor/src")
 
     def tree(self, change):
         """A tree whose README and support guide are regenerated from changed evidence, so only the roles differ."""
@@ -1160,9 +1268,13 @@ class GeneratedSupportRoles(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        for name in ("README.md", "docs/verified-support.md", "src/netops/__init__.py") + self.REGISTRY_FILES:
+        for name in ("README.md", "docs/verified-support.md") + self.REGISTRY_FILES:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, root / name)
+        for source in self.LINKED_SOURCES:
+            link = root / source
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(ROOT / source, target_is_directory=True)
         data = json.loads((ROOT / "release/support-evidence.json").read_text(encoding="utf-8"))
         change({row["platform"]: row for row in data["devices"]["rows"]}, data)
         (root / "release").mkdir()

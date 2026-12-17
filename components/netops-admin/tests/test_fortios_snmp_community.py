@@ -7,7 +7,10 @@ from fake_fortios_e15 import COMMUNITY, FakeFortiOSE15
 from test_af34_secrets import ask, keyed_enrollment, lab, no_canary, steps  # noqa: F401
 from test_fortios_tables_registry import runtime_for  # noqa: F401
 
-from netops_admin import access, exec_fortios, execute, fortios_redact, fortios_secrets, mcp_server, profiles
+from netops_admin import fortios_tables, fortios_tab_snmp as snmp
+from netops_admin.errors import Rejected
+from netops_admin import access, execute, fortios_redact, fortios_secrets, mcp_server, profiles
+from netops_admin.fortinet_execution import exec_fortios
 
 ID = "927"
 VALUE = "v2c-CANARY-2D8Qph65jz"
@@ -324,3 +327,15 @@ def test_community_create_requires_a_proven_sysgrp_write_profile(lab, profile):
     runtime = lab(device, entries={SLOT: VALUE})
     approval = execute.preview(runtime, "lab", ask(COMMUNITY, ID, "create", CREATE))
     assert approval["reason_codes"] == ["fortios_write_permission_required"], approval
+
+
+def test_community_delete_prechecks():
+    check = fortios_tables.hooks(snmp.COMMUNITY).prechecks
+    before = {"hosts": "1=query"}
+    with pytest.raises(Rejected) as refused:
+        check(None, None, "delete", "7", before, None, {}, None, False)
+    assert refused.value.reason_codes == ["endpoint_impact_required"]
+    assert check(None, None, "delete", "7", before, None, {}, "7", False) == []
+    assert check(None, None, "delete", "7", before, None, {}, None, True) == []
+    before["status"] = "disable"
+    assert check(None, None, "delete", "7", before, None, {}, None, False) == []

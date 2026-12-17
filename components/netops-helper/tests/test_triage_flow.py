@@ -13,12 +13,13 @@ from types import SimpleNamespace
 from netops_core.audit import Recorder
 import pytest
 
+from support.shells import patch_shell
 from conftest import _target
 import netops_helper.audit as audit
 import netops_helper.engine as engine
-from netops_helper import fortios_diagnostics as diagnostics
+from support.shells import patch_recipe, recipes as diagnostics
 from netops_helper import proxy as proxy_module
-from netops_helper import triage_flow as t
+from netops_helper import triage_flow as t, triage_health
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SRC = "192.0.2.11"
@@ -534,13 +535,13 @@ def test_vdom_modes_and_unreadable_identities_are_refused_after_the_identity_rea
         calls.append(query)
         return answer(status)
 
-    with pytest.raises(t.UnsupportedPlatform, match="config_platform_not_supported"):
+    with pytest.raises(triage_health.UnsupportedPlatform, match="config_platform_not_supported"):
         t.run(read, lambda: NOW, FLOW, "fw-1")
     assert calls == ["system_status"]
 
 
 def test_failed_identity_read_is_not_supported():
-    with pytest.raises(t.UnsupportedPlatform):
+    with pytest.raises(triage_health.UnsupportedPlatform):
         t.run(lambda q, p: {"ok": False, "reason": "timeout"}, lambda: NOW, FLOW, "fw-1")
 
 
@@ -810,41 +811,41 @@ def test_session_read_of_an_unknown_source_port_sets_a_filter_without_it(monkeyp
         seen.update(recipe=recipe, address=address, interface=interface, **kwargs)
         return SESSION_BLOCK + "total session: 1\n", False, ("FortiGate-80F", "8.0.2", "0251"), "root"
 
-    monkeypatch.setattr(diagnostics, "run", fake_run)
+    patch_recipe(monkeypatch, "run", fake_run)
     monkeypatch.setattr(netops_core.target_lock, "target_lock", lambda fingerprint: nullcontext())
     monkeypatch.setattr(engine, "_resolve_target_ipv4", lambda auth: ["192.0.2.10"])
     monkeypatch.setattr(engine, "host_key_line", lambda *a: "pinned")
     monkeypatch.setattr(engine, "_paced_connection", lambda *a: nullcontext())
     monkeypatch.setattr(engine, "DeviceCredential", lambda auth: None)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: session)
+    patch_shell(monkeypatch, engine, lambda session: session)
     monkeypatch.setattr(engine.core_session, "fortinet_session", lambda *a, **k: nullcontext(SimpleNamespace(close=lambda: None)))
     out = engine._flow_session_text(_session_auth(), UNKNOWN_PORT_FLOW, "LAN-test")
     assert out["ok"] is True and out["text"].endswith("total session: 1\n")
     assert seen["recipe"] == "sessions" and seen["address"] == DST and seen["interface"] == "LAN-test"
     assert seen["source_address"] == SRC and "source_port" not in seen and seen["any_source_port"] is True
     assert seen["destination_port"] == 443 and seen["protocol"] == 6
-    monkeypatch.setattr(diagnostics, "run", lambda *a, **k: ("", True, None, "root"))
+    patch_recipe(monkeypatch, "run", lambda *a, **k: ("", True, None, "root"))
     assert engine._flow_session_text(_session_auth(), FLOW, "LAN-test") == {"ok": False, "reason": "timeout"}
 
     def refuse(*a, **k):
         raise diagnostics.UnsupportedPlatform("x")
 
-    monkeypatch.setattr(diagnostics, "run", refuse)
+    patch_recipe(monkeypatch, "run", refuse)
     assert engine._flow_session_text(_session_auth(), FLOW, "LAN-test") == {"ok": False, "reason": "unsupported"}
-    monkeypatch.setattr(diagnostics, "run", lambda *a, **k: 1 / 0)
+    patch_recipe(monkeypatch, "run", lambda *a, **k: 1 / 0)
     assert engine._flow_session_text(_session_auth(), FLOW, "LAN-test") == {"ok": False, "reason": "device_cli_error"}
 
 
 def _patched_session_read(monkeypatch, raw):
     from contextlib import nullcontext
     import netops_core.target_lock
-    monkeypatch.setattr(diagnostics, "run", lambda *a, **k: (raw, False, ("FortiGate-80F", "8.0.2", "0251"), "root"))
+    patch_recipe(monkeypatch, "run", lambda *a, **k: (raw, False, ("FortiGate-80F", "8.0.2", "0251"), "root"))
     monkeypatch.setattr(netops_core.target_lock, "target_lock", lambda fingerprint: nullcontext())
     monkeypatch.setattr(engine, "_resolve_target_ipv4", lambda auth: ["192.0.2.10"])
     monkeypatch.setattr(engine, "host_key_line", lambda *a: "pinned")
     monkeypatch.setattr(engine, "_paced_connection", lambda *a: nullcontext())
     monkeypatch.setattr(engine, "DeviceCredential", lambda auth: None)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda session: session)
+    patch_shell(monkeypatch, engine, lambda session: session)
     monkeypatch.setattr(engine.core_session, "fortinet_session", lambda *a, **k: nullcontext(SimpleNamespace(close=lambda: None)))
 
 
@@ -904,7 +905,7 @@ class FakeShell:
 
 def test_the_recipe_run_sends_no_sport_selector_without_a_source_port(monkeypatch):
     shell = FakeShell()
-    monkeypatch.setattr(diagnostics, "_bounded", lambda s, command, timeout, grace=3: ("total session: 0\n", False))
+    patch_recipe(monkeypatch, "_bounded", lambda s, command, timeout, grace=3: ("total session: 0\n", False))
     diagnostics.run(shell, "sessions", DST, "LAN-test", 8, 5, None, source_address=SRC, destination_port=443,
                     protocol=6, any_source_port=True)
     selectors = [c for c in shell.commands if c.startswith("diagnose sys session filter ") and "clear" not in c]
@@ -1013,14 +1014,15 @@ def test_engine_identity_transport_failure_is_incomplete(monkeypatch, error, cod
 
 @pytest.mark.parametrize("exception,reason", [(diagnostics.RestoreUnverified, "restore_unverified"),
                                                (diagnostics.ScopeRefused, "scope_refused")])
-def test_session_cleanup_and_scope_failures_reach_the_final_tool_result(monkeypatch, exception, reason):
+def test_session_cleanup_and_scope_failures_reach_the_final_tool_result(audit_log, monkeypatch, exception, reason):
     _patched_session_read(monkeypatch, "")
     def fail(*a, **k):
         raise exception("untrusted exception text")
-    monkeypatch.setattr(diagnostics, "run", fail)
-    answer_from_engine = engine._flow_session_text(_session_auth(), FLOW, "LAN-test")
-    assert answer_from_engine["reason"] == reason and answer_from_engine["failed_step"] == "session"
-    result, _, _ = run(outputs(), sessions=answer_from_engine)
+    patch_recipe(monkeypatch, "run", fail)
+    values = outputs()
+    monkeypatch.setattr(engine, "read_from_device",
+                        lambda a, p, command, **_: (0, values[COMMANDS[command]]))
+    result = engine.triage_flow(_session_auth(), SRC, DST, 443, "tcp", 40000)
     assert result["ok"] is False and result["error_code"] == reason and result["failed_step"] == "session"
     assert {"step": "session", "reason": reason} in result["missing"]
     assert result["chain"]["session"]["state"] == reason

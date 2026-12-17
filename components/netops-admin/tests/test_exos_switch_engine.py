@@ -161,12 +161,12 @@ def test_virtual_router_list_reads_the_flags_of_switch_engine_and_of_older_build
 
 
 @pytest.mark.parametrize("flags", ["bopri-ORS4", "bopri-ORX46", "bopri-ORS4612"])
-def test_an_unrecognised_virtual_router_row_names_the_row(flags):
+def test_an_unrecognised_virtual_router_row_is_refused_without_echo(flags):
     listing = VR_5320.replace("bopri-ORS46", flags)
     with pytest.raises(Rejected) as refused:
         exos.listed_virtual_routers(listing)
     assert refused.value.reasons == [
-        "the virtual-router inventory contains an unrecognised row: 'VR-Default 1 56 %s'" % flags]
+        "the virtual-router inventory contains an unrecognised row"]
 
 
 def bounce(device, monkeypatch, tmp_path):
@@ -201,7 +201,8 @@ def test_an_unrecognised_vr_row_refuses_the_bounce_naming_the_cause(monkeypatch,
     assert result["result"] == "rejected" and result["reason_codes"] == ["port_management_interface"]
     [reason] = result["reasons"]
     assert reason.startswith("the SSH management path may use an affected port or could not be determined: ")
-    assert "the virtual-router inventory contains an unrecognised row: 'VR-Default 6 16 bopr--ORS4'" in reason
+    assert reason.endswith("the virtual-router inventory contains an unrecognised row")
+    assert "bopr--ORS4" not in reason
     assert not device.applied_blocks
 
 

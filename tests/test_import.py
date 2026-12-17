@@ -308,6 +308,46 @@ class ImportTests(ImportHarness):
         self.assertFalse(list(self.state.iterdir()))
         self.assertFalse(list(self.keys.iterdir()))
 
+    def test_vault_validation_value_error_is_private(self):
+        from netops_core import vault
+
+        marker = "SYNTHETIC_VALIDATION_MARKER"
+        validate = vault._credential
+
+        def reject_marker(path, name, entry):
+            if entry["value"] == marker:
+                raise ValueError("invalid input: " + entry["value"])
+            return validate(path, name, entry)
+
+        with patch.object(vault, "_credential", reject_marker):
+            for role in ("helper", "auditor", "admin"):
+                with self.subTest(role=role):
+                    self.payload = copy.deepcopy(self.template)
+                    self.payload[role]["vault"]["credentials"]["ro"]["value"] = marker
+                    with self.assertRaises(import_state.ImportRefused) as refused:
+                        import_state.apply_payload(self.payload)
+                    self.assertFalse(list(self.state.iterdir()))
+                    self.assertFalse(list(self.keys.iterdir()))
+                    self.assertFalse(any(path.is_file() for path in self.runtime.rglob("*")))
+                    self.assertNotIn(marker, str(refused.exception))
+                    self.assertEqual(str(refused.exception),
+                                     f"Import refused: {role}: Invalid role configuration. Nothing was written.")
+
+    def test_public_staging_diagnostics(self):
+        auditor = self.payload["auditor"]
+        auditor["baseline"] = [dict(ACCEPTANCE, fingerprint="invalid")]
+        self.refused(r"auditor: Invalid baseline\[0\]")
+        auditor["baseline"] = []
+
+        profile = copy.deepcopy({name: auditor[name] for name in ("inventory", "vault", "suppressions")})
+        profile["inventory"]["devices"] = []
+        auditor["delegated"]["profile"] = profile
+        self.refused("auditor: Invalid Auditor delegation profile, inventory or vault")
+        auditor["delegated"].clear()
+
+        self.payload["admin"]["notification"] = "invalid"
+        self.refused("admin: Invalid Admin notification")
+
     def test_rollback_last_role(self):
         self.payload["admin"]["vault"]["credentials"]["rw"]["kind"] = "invalid"
         self.refused("admin: .*vault")
@@ -332,6 +372,14 @@ class ImportTests(ImportHarness):
         self.payload["auditor"]["delegated"]["profile"] = {key: self.payload["auditor"][key]
                                                               for key in ("inventory", "vault", "suppressions")}
         self.refused("gateway: .*token")
+
+    def test_invalid_syslog_ca_is_refused_before_staging(self):
+        gateway = self.payload["gateway"]
+        gateway["settings"]["audit"].update(mode="syslog", host="logs.example.invalid", port=6514,
+                                             ca_file="/old/syslog-ca.pem")
+        gateway["syslog_ca_pem"] = "invalid certificate"
+        self.refused("gateway: Invalid server name, port, Admin or audit settings")
+        self.assertFalse(list(self.runtime.iterdir()))
 
     def test_existing_key_and_syslog(self):
         files.write_private(state_key.key_path(), base64.b64encode(secrets.token_bytes(32)))

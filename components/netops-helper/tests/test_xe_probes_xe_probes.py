@@ -9,6 +9,7 @@ from pathlib import Path
 from fastmcp import Client
 import pytest
 
+from netops_core import transport_session
 from netops_helper import engine, server
 from netops_helper.auth import AuthenticationContextError, TargetAuth
 from netops_helper.read_policy import _validate_query_command, render_read_query
@@ -130,7 +131,7 @@ with Path(log).open('w', buffering=1) as commands:
             sys.stdout.write(output.rstrip('\\n') + '\\n' + prompt)
         sys.stdout.flush()
 """
-    spawn_pty = engine.core_session._spawn
+    spawn_pty = transport_session._spawn
 
     def spawn(call, env):
         del call
@@ -140,7 +141,7 @@ with Path(log).open('w', buffering=1) as commands:
 
     monkeypatch.setattr(engine, "_exec_read", exec_read)
     monkeypatch.setattr(engine, "host_key_line", lambda auth, address, platform: "192.0.2.10 ssh-ed25519 dGVzdA==")
-    monkeypatch.setattr(engine.core_session, "_spawn", spawn)
+    monkeypatch.setattr(transport_session, "_spawn", spawn)
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     return relay, calls, commands
 

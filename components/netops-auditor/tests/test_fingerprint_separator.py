@@ -6,10 +6,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from support.rule_engine import substitute
 from netops_core import schema
 
-from netops_auditor import cli, engine, inventory, scoped_fortios, suppressions
-from netops_auditor.engine import CATALOG_DIR, CatalogError, load_catalog
+from netops_auditor import cli, engine, inventory, suppressions
+from netops_core.plugins.ft.audit import scoped_fortios
+from netops_auditor.engine import catalog_path, CatalogError, load_catalog
 from netops_auditor.findings import Finding, fingerprint_of
 
 COMPONENT = Path(__file__).resolve().parents[1]
@@ -288,13 +291,13 @@ def test_a_device_the_auditor_does_not_read_may_hold_the_separator(world, capsys
 
 
 def test_a_catalog_rule_id_with_the_separator_is_refused(world, capsys, monkeypatch):
-    document = json.loads((CATALOG_DIR / "fortios.json").read_text(encoding="utf-8"))
+    document = json.loads(catalog_path("fortios").read_text(encoding="utf-8"))
     odd = document["rules"][0]["id"] + SEPARATOR
     document["rules"][0]["id"] = odd
     directory = world.directory / "catalog"
     directory.mkdir()
     _written(directory / "fortios.json", document)
-    monkeypatch.setattr(engine, "CATALOG_DIR", directory)
+    substitute(monkeypatch, directory)
     with pytest.raises(CatalogError, match="^%s$" % re.escape("%r: id %s" % (odd, REFUSAL))):
         load_catalog("fortios")
     expected = (2, "", "error: catalog fortios: %r: id %s\n" % (odd, REFUSAL))

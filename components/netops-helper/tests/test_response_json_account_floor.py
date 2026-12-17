@@ -257,7 +257,9 @@ def test_same_result_as_previous_algorithm_except_structure_only_withholding():
 class _Counter:
     def __init__(self, monkeypatch):
         self.started = self.completed = self.current = 0
-        chain, current = S._response_chain, S._redact_current
+        from netops_core.disclosure import response_chain as core_chain
+
+        chain, current = core_chain._response_chain, S._redact_current
 
         def counted_chain(*args):
             self.started += 1
@@ -269,7 +271,8 @@ class _Counter:
             self.current += 1
             return current(*args)
 
-        monkeypatch.setattr(S, "_response_chain", counted_chain)
+        # The chain is the Core's: its internal calls go through the module of the Core.
+        monkeypatch.setattr(core_chain, "_response_chain", counted_chain)
         monkeypatch.setattr(S, "_redact_current", counted_current)
 
 

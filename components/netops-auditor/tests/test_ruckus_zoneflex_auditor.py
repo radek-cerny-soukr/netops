@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from netops_auditor import cli, collect, l1_ruckus, l1_ruckus_zoneflex, mcp_server
-from netops_core import hostkey, ruckus_zoneflex_ssh, session
+from netops_core import hostkey, ruckus_zoneflex_ssh, session, transport_session
 
 from test_ruckus_auditor import CREDENTIAL, _collect_args, _inputs
 
@@ -51,7 +51,7 @@ def _frames():
 def _fake_transport(monkeypatch, tmp_path, frames):
     fixture = tmp_path / "fake-fixture.json"
     fixture.write_text(json.dumps(frames))
-    original = session._spawn
+    original = transport_session._spawn
     calls = []
 
     def spawn(argv, env):
@@ -59,7 +59,7 @@ def _fake_transport(monkeypatch, tmp_path, frames):
         calls.append(argv)
         return original([sys.executable, "-c", FAKE_AP, str(fixture)], env)
 
-    monkeypatch.setattr(session, "_spawn", spawn)
+    monkeypatch.setattr(transport_session, "_spawn", spawn)
     return calls
 
 
@@ -132,6 +132,9 @@ def test_zoneflex_replay_to_store_and_mcp(tmp_path, monkeypatch, capsys, caplog)
     assert {"wlan/0", "wlan/8"} == {f["object_key"] for f in report["findings"]
                                    if f["rule_id"] == "ruckus.l2.weak-wlan-encryption"}
     snapshot, events = recorded[0]
+    identity = snapshot.metadata.identity
+    assert identity.os == "ruckus_zoneflex"
+    assert identity.model == snapshot.metadata.tree.section("identity")["model"]
     assert l1_ruckus.parse(snapshot.text) == snapshot.metadata.tree
     stored = json.loads(snapshot.text)
     assert stored["format"] == "ruckus-audit-v2"

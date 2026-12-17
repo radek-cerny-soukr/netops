@@ -23,3 +23,11 @@ Anonymisation: `tests/support/anonymize_fixture.py` mapped the MAC addresses to 
 the IPv4 addresses to RFC 5737 documentation networks. The IMSI, IMEI and ICCID values were replaced with synthetic
 digits of the same length and the data plan name with `dataplan-01`. The serial numbers appear only in the commands
 and are not part of the output; the tests use synthetic serial numbers of the same model code.
+
+## Derived extender list
+
+`extender-list.out` reconstructs the two 101F units identified with `show extension-controller extender`
+during the FortiOS 8.0.3 read. Only masked serial numbers were recorded for this command.
+The structure follows the [FortiOS 8.0.0 CLI reference](https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/278860181/config-extension-controller-extender).
+The entry names, interface, password markers and serial suffixes are synthetic. The serial numbers
+match those used for the firmware captures. Empty, malformed and cut replies are derived in the tests.

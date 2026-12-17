@@ -8,6 +8,7 @@ import stat
 
 import pytest
 
+from support.history_patch import patch_clock, patch_history_count, patch_utc_now  # noqa: F401
 from netops_helper import configuration
 from netops_helper import config_fortios
 from netops_helper.history import store
@@ -363,7 +364,10 @@ def test_failed_publication_keeps_previous_archives(env, archive_paths, monkeypa
             raise OSError("injected disk failure")
         return real_write(name, *args, **kwargs)
 
+    from netops_core.disclosure import config_history
+
     monkeypatch.setattr(files, "write_private", fail_archive)
+    monkeypatch.setattr(config_history, "write_private", fail_archive)   # the history writes through this name
     failed = backup(env)
     assert failed["error_code"] == "history_not_retained"
     assert list(archive_paths[0].glob("*/*.json")) == [path]
@@ -491,7 +495,7 @@ def test_admin_change_during_the_base_read_is_inside_the_correlation_window(env,
 
     t0 = 1_790_000_000
     clock = _Clock(t0)
-    monkeypatch.setattr(configuration, "time", clock)
+    patch_clock(monkeypatch, clock)
     admin = _admin_ledger(tmp_path, "router-b", [family.ADDRESS["router-b"], 22, HOST_KEY_PIN])
     assert admin.publish(t0 - 100)["status"] == "enabled"
     device_call = family.Wire.__call__
@@ -531,7 +535,7 @@ def test_backup_without_start_time_cannot_claim_a_change_outside_admin(env, arch
 
     t0 = 1_790_000_000
     clock = _Clock(t0)
-    monkeypatch.setattr(configuration, "time", clock)
+    patch_clock(monkeypatch, clock)
     admin = _admin_ledger(tmp_path, "router-b", [family.ADDRESS["router-b"], 22, HOST_KEY_PIN])
     assert admin.publish(t0 - 100)["status"] == "enabled"
     base = backup(env)
@@ -641,7 +645,7 @@ def test_daily_backups_have_their_own_limit_beside_ordinary_reads(env, archive_p
     """20 daily backups stay; ordinary reads cannot push them out."""
     t0 = 1_790_000_000
     clock = _Clock(t0)
-    monkeypatch.setattr(configuration, "time", clock)
+    patch_clock(monkeypatch, clock)
     daily = []
     for day in range(20):
         clock.now = t0 + day * 86400
@@ -659,7 +663,7 @@ def test_daily_backups_have_their_own_limit_beside_ordinary_reads(env, archive_p
     assert daily[-1]["retention"] == {"daily_days": 30, "minimum_backups": 3, "max_backups": 33, "max_reads": 16,
                                       "max_bytes": configuration._HISTORY_BYTES, "pruned": 0, "ok": True}
     # A small read limit shows that ordinary reads are pruned among themselves.
-    monkeypatch.setattr(configuration, "_HISTORY_COUNT", 2)
+    patch_history_count(monkeypatch, 2)
     reads = [read(env)["structuredContent"] for _ in range(3)]
     assert all(item["history_retained"] for item in reads)
     assert kept("read") == {item["snapshot_id"] for item in reads[-2:]}
@@ -677,7 +681,7 @@ def test_backup_recovers_retention_after_process_interruption(env, archive_paths
     start = 1_790_000_000
     day = 86400
     clock = _Clock(start)
-    monkeypatch.setattr(configuration, "time", clock)
+    patch_clock(monkeypatch, clock)
     root = archive_paths[0]
     previous = set()
     for offset in (0, 27, 28):

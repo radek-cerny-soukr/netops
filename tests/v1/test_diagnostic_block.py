@@ -5,6 +5,7 @@ import os
 import threading
 from unittest import TestCase, mock
 
+from netops_core.plugins.ft.read import diagnostic_reads
 from netops_helper import disclosure, engine
 from netops_helper.auth import TargetAuth, EgressPolicy
 from test_config_block import HOST_KEY, HOST_KEY_PIN
@@ -53,7 +54,7 @@ class Shell:
             raise AssertionError("H3_DEADLINE_DID_NOT_INTERRUPT")
         return "bounded flow data"
     def command(self, command, timeout=10):
-        from netops_helper.fortios_diagnostics import FLOW_FIELDS
+        from netops_core.plugins.ft.read.fortios_diagnostics import FLOW_FIELDS
         self.commands.append(command)
         if command == "get system status":
             return self.status
@@ -90,6 +91,7 @@ class DiagnosticBlock(TestCase):
             stack.enter_context(mock.patch.object(engine, "_paced_connection"))
             session=stack.enter_context(mock.patch.object(engine.core_session, "fortinet_session"))
             stack.enter_context(mock.patch.object(engine, "_FortiosDiagnosticShell", return_value=shell))
+            stack.enter_context(mock.patch.object(diagnostic_reads, "_FortiosDiagnosticShell", return_value=shell))
             result=(runner() if runner else engine.fortios_diagnostics(
                 auth or enrolled(), recipe, ADDRESS, "port2",
                 count=2, timeout=1, max_bytes=1000, **kwargs))

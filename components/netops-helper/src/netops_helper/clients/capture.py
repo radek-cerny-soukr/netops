@@ -1,24 +1,37 @@
 """Adapt authorized Helper reads to the normalized client snapshot kinds."""
 
-from .. import fortigate_tables, normalization, switch_dhcp, wifi_parse
+from functools import cache
 
-LEASE_SCOPES = {"fortinet": ("interfaces", "interface"), "extreme_exos": ("vlans", "vlan")}
+from .. import normalization, plugin_host, wifi_parse
+
+
+_EXOS_SCOPE = ("vlans", "vlan")
+
+
+@cache
+def lease_scopes():
+    """The inventory category and the slot of the lease reads of each profile: the FortiOS one is the plugin's."""
+    return {"fortinet": plugin_host.capability("clients.LEASE_SCOPE", "fortinet"), "extreme_exos": _EXOS_SCOPE}
+
+
+def __getattr__(name):
+    # The plugin is asked when the table is first used, not while a module of the role is being imported.
+    if name == "LEASE_SCOPES":
+        return lease_scopes()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def lease_selectors(profile, inventory, interface=None):
     """A selector narrows the enrolled list. Every concrete read is authorized by the plan."""
-    category, slot = LEASE_SCOPES[profile]
+    category, slot = _EXOS_SCOPE if profile == "extreme_exos" else lease_scopes()[profile]
     return tuple({slot: name} for name in inventory.get(category, ()) if interface is None or name == interface)
 
 
 def parse_leases(text, command):
-    interface = (command or "").removeprefix("execute dhcp lease-list ")
-    parsed = switch_dhcp.fortios_leases(text, 0, len(text.encode()))
-    if any(entry["interface"] != interface for entry in parsed["interfaces"]):
-        return [], [{"line": 1, "text": "DHCP response contains an interface outside the read selector"}]
-    missing = [{"line": 1, "text": "Unrecognized DHCP lease output"}] if parsed["state"] == "incomplete" else []
-    rows = [{key: row[key] for key in ("interface", "ip", "mac", "hostname", "expiry")} for row in parsed["leases"]]
-    return rows, missing
+    """The rows and the unparsed lines of a FortiOS lease list (the plugin's rules, with the lease decoder of the role)."""
+    from ..switch_dhcp import _lease
+    return plugin_host.plugin_call("clients.parse_leases", "fortinet",
+                                   dict(text=text, command=command, decode_lease=_lease))
 
 
 def read_leases(auth, interface, read):
@@ -40,11 +53,7 @@ def cli_rows(kind, result):
         return {**result, "status": result.get("error_code") or result.get("reason") or result.get("status") or "failed"}
     text = result["text"]
     if kind == "user_devices":
-        # The diagnostic's output scope in multi-VDOM has not been qualified.
-        if result.get("vdom_mode") != "disable":
-            return {"ok": False, "status": "vdom_unverified", "records": []}
-        parsed = fortigate_tables.user_devices(text, 0, len(text.encode()))
-        return {"ok": parsed["state"] in ("ok", "empty"), "status": parsed["state"], "records": parsed["devices"]}
+        return plugin_host.plugin_call("clients.cli_rows", "fortinet", dict(text=text, vdom_mode=result.get("vdom_mode")))
     parsed = wifi_parse.parse_ruckus_clients(text)
     rows = [{**row, "ap": row["ap_mac"], "ssid": row["wlan"]} for row in parsed["records"]]
     complete = not parsed["incomplete"] and not parsed["unparsed_count"]

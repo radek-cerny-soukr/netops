@@ -1,11 +1,16 @@
 """FortiADC overview from captured output through the held-terminal read path."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 import re
+from types import SimpleNamespace
 
 import pytest
 
 from netops_helper import engine
+from netops_helper.auth import EgressPolicy
+
+from conftest import _target
 
 from test_network_overview_linux import CAPTURES, FIXTURES, h5, overview_device
 
@@ -70,6 +75,26 @@ def adc(monkeypatch):
 
     monkeypatch.setattr(engine.core_session, "fortinet_session", connect)
     return answers, calls
+
+
+@pytest.mark.parametrize("reply", [
+    "Command fail. Return code -37",
+    "header\r\nCommand fail. Return code 12\r\n",
+    (OBJECTS / "exec-ro-refused.out").read_text().splitlines()[0].split("$ ", 1)[1],
+])
+def test_overview_ssh_fortiadc_sequence_stops_on_cli_error(monkeypatch, reply):
+    spec = SimpleNamespace(query="interface_summary", parameters={})
+    target = _target("fortiadc", spec.query)
+    auth = replace(target, egress=EgressPolicy(addresses=target.egress.addresses, tcp_ports=(target.port,)))
+    calls = []
+
+    def read(auth, platform, command):
+        calls.append(command)
+        return 0, reply
+
+    monkeypatch.setattr(engine, "read_from_device", read)
+    assert engine._overview_ssh(auth, spec, None) == {"ok": False, "reason": "device_cli_error", "rc": 0}
+    assert calls == ["get system interface"]
 
 
 def test_fortiadc_summary_pair_and_cumulative_counters(h5, monkeypatch):
@@ -214,6 +239,17 @@ CONTRACT = (FIXTURES / "real/fortiadc/fortiadc-kvm_7.6.7_overview_20261123/autou
 
 def test_fortiadc_contracts_give_licence_and_fortiguard_expiry(h5, monkeypatch):
     """FortiADC-KVM 7.6.7 `execute autoupdate contract` as measured: every service with its expiry date."""
+    from datetime import date
+    from netops_core import domain_schema
+
+    classify = domain_schema.expiry_state
+    dates = []
+
+    def at_release(value):
+        dates.append(value)
+        return classify(value, today=date(2026, 12, 15))
+
+    monkeypatch.setattr(domain_schema, "expiry_state", at_release)
     answers, _ = adc(monkeypatch)
     answers["execute autoupdate contract"] = CONTRACT
     row, = h5(overview_device("fortiadc", QUERIES))
@@ -221,6 +257,8 @@ def test_fortiadc_contracts_give_licence_and_fortiguard_expiry(h5, monkeypatch):
     assert not [item for item in row["missing"] if item.get("read_id") == "autoupdate_contract"]
     names = {item["name"]: item for item in row["fortiguard"]}
     assert len(names) == 15
+    assert dates == ["2027-01-03"] * 16
+    assert {item["state"] for item in row["fortiguard"]} == {"expiring"}
     assert names["NIDS FortiGuard IPS Service"]["expires_on"] == "2027-01-03"
     assert names["SPRT"]["read_ids"] == ["autoupdate_contract"]
     assert {item["expires_on"] for item in row["fortiguard"]} == {"2027-01-03"}
@@ -330,3 +368,32 @@ def test_fortiadc_counter_scope_requires_configuration_evidence(h5, monkeypatch,
     assert [item["subject"] for item in row["findings"] if item["code"] == "interface_errors_present"] == (
         ["port2"] if config == "partial" else []
     )
+
+
+def test_overview_plugin_refusal_keeps_other_device(h5, monkeypatch):
+    from netops_helper import plugin_host
+    from test_network_overview_linux import BASE_QUERIES, capture as linux_capture
+    from netops_helper import query_catalog
+
+    adc(monkeypatch)
+    answers = {query_catalog.READ_QUERIES["linux"][q].command: linux_capture(q) for q in BASE_QUERIES}
+
+    def send(host, port, login, credential, pin, command, **options):
+        return engine.core_ssh.Result(0, answers[command].encode(), "", "", "")
+
+    monkeypatch.setattr(engine.core_ssh, "run_command", send)
+    call = plugin_host.plugin_call
+    failed = []
+
+    def refuse(name, *args, **kwargs):
+        if name == "overview.assemble":
+            failed.append(name)
+            raise ValueError("unavailable adapter")
+        return call(name, *args, **kwargs)
+
+    monkeypatch.setattr(plugin_host, "plugin_call", refuse)
+    first, peer = h5(overview_device("fortiadc", QUERIES), overview_device("linux", BASE_QUERIES, name="unit-b", number=11))
+    assert failed == ["overview.assemble"]
+    assert {"field": "device", "reason": "internal_error"} in first["missing"]
+    assert "Traceback" not in str(first) and "unavailable adapter" not in str(first)
+    assert peer["version"] == linux_capture("kernel").split()[2] and peer["uptime_seconds"] == 180

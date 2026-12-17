@@ -9,6 +9,7 @@ import pytest
 
 from conftest import _target
 from netops_helper import engine, fortigate_tables, wifi_rest as r
+from support.wifi_plugin import clear_rates
 from netops_helper.auth import EgressPolicy
 
 FIXTURE = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0251/policy_counters_20261117/policy.json'
@@ -38,7 +39,7 @@ def http(monkeypatch):
     monkeypatch.setattr(r.ssl, 'SSLContext', lambda *a: context)
     monkeypatch.setattr(r.socket, 'create_connection', lambda *a, **k: MagicMock())
     monkeypatch.setattr(engine, 'record', lambda *a, **k: None)
-    r._rates.clear()
+    clear_rates()
 
     def connection(*args, **kwargs):
         conn = MagicMock()

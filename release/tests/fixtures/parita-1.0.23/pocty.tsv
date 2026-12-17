@@ -1,0 +1,10 @@
+suite	files	definitions	out
+Core	73	1119	51
+Helper	346	5152	1687
+Auditor	83	1559	4
+Admin	327	5988	463
+tests přímo	11	100	0
+tests/v1	141	1254	0
+release/tests	39	807	0
+release/acceptance/tests	32	650	0
+release/sign/tests	2	130	0

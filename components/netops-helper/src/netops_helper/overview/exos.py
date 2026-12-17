@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .. import normalization, tables, triage_health
+from .. import normalization, triage_health
 from .. import exos_ports, optics
 from ..switch_mlag_exos import summarize_peer, summarize_ports
 from . import model
@@ -157,6 +157,7 @@ _LINK_DOWN = frozenset({"R", "D", "d", "B"})
 
 
 def _ports(text):
+    from .. import tables
     states = {}
 
     def row(value):

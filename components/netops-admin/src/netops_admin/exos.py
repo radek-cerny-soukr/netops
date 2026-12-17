@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from netops_auditor import l1_exos
 
-from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, shown
+from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 from netops_admin import (endpoint_neighbors, exos_aaa, exos_access_profiles, exos_acl, exos_g44, exos_g46,
                           exos_netlogin, exos_port_controls, exos_secrets, exos_services, exos_vlan_vr, live_admin_builds,
                           membership)
@@ -378,8 +378,8 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str, spaces=True) -> str:
     if '"' in value or "\\" in value or CONTROL.search(value) or (not spaces and any(c.isspace() for c in value)):
-        raise Rejected(["the value %r cannot be written safely: quotes, backslashes and control characters"
-                        " are not supported" % value])
+        raise Rejected(["the value cannot be written safely: quotes, backslashes and control characters"
+                        " are not supported"])
     return value
 
 
@@ -1273,7 +1273,7 @@ def rename_prechecks(snapshot, profile, key: str, new: str, protected) -> list:
     validate_vlan_name(new)
     reasons = []
     if not profile.key_pattern.fullmatch(new):
-        reasons.append("the new name %r does not match %s" % (new, profile.key_pattern.pattern))
+        reasons.append("the new name does not match %s" % profile.key_pattern.pattern)
     if new.casefold() == key.casefold():
         reasons.append("the new name differs from the old one only in letter case; rename it in two steps")
     guarded = {name.casefold() for name in profile.protected_keys}
@@ -1894,12 +1894,12 @@ def route_key(key: str) -> tuple:
     if key.startswith("vr:"):
         parts = key.split(":", 2)
         if len(parts) != 3 or not VR_NAME.fullmatch(parts[1]):
-            raise Rejected(["route key %r must be [vr:<name>:]<network>/<length>" % key])
+            raise Rejected(["route key must be [vr:<name>:]<network>/<length>"])
         vr, text = parts[1], parts[2]
     try:
         network = ipaddress.ip_network(text, strict=True)
     except ValueError:
-        raise Rejected(["route key %r must be [vr:<name>:]<network>/<length> without host bits" % key]) from None
+        raise Rejected(["route key must be [vr:<name>:]<network>/<length> without host bits"]) from None
     if route_name(vr, network) != key:
         raise Rejected(["route key must be written as %s" % route_name(vr, network)])
     return vr, network
@@ -1945,7 +1945,7 @@ def canonical_address(name: str, value) -> str:
             raise ValueError(text)
         return plain_address(str(interface))
     except (ValueError, Rejected):
-        raise Rejected(["attribute %s: %r is not a usable %s" % (name, text[:64], {
+        raise Rejected(["attribute %s: expected a usable %s" % (name, {
             "gateway": "unicast gateway address", "virtual-ip": "IPv4 unicast address",
             "ipv6-address": "global IPv6 address with its prefix length"}[name])]) from None
 
@@ -1954,7 +1954,7 @@ def plain_address(text: str) -> str:
     """An address (or address/length) as it may stand in a CLI line: lower-case hex digits, dots, colons and one
     prefix length, nothing else (no zone identifier, no white space)."""
     if not isinstance(text, str) or not PLAIN_ADDRESS.fullmatch(text):
-        raise Rejected(["address %r is not a plain address; it is not put into a CLI line" % str(text)[:64]])
+        raise Rejected(["address is not a plain address; it is not put into a CLI line"])
     return text
 
 
@@ -2060,7 +2060,7 @@ VRRP_KEY = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,31}):([1-9][0-9]{0,2})")
 def vrrp_key(key: str) -> tuple:
     match = VRRP_KEY.fullmatch(key)
     if match is None or not 1 <= int(match.group(2)) <= 255:
-        raise Rejected(["VRRP key %r must be <vlan>:<vrid> with a VRID of 1-255" % key])
+        raise Rejected(["VRRP key must be <vlan>:<vrid> with a VRID of 1-255"])
     return match.group(1), match.group(2)
 
 
@@ -2419,10 +2419,8 @@ def listed_virtual_routers(text: str) -> set[str]:
         totals[total[1]] = int(total[2])
     lines = table["rows"].splitlines()
     rows = [VR_LIST_ROW.fullmatch(line.strip()) for line in lines]
-    for line, row in zip(lines, rows):
-        if row is None:
-            raise Rejected(["the virtual-router inventory contains an unrecognised row: %s"
-                            % shown(" ".join(line.split()))])
+    if None in rows:
+        raise Rejected(["the virtual-router inventory contains an unrecognised row"])
     names = [row[1] for row in rows]
     user_count = sum(row[2] in ("U", "D") for row in rows)
     system_count = sum(row[2] == "S" for row in rows)
@@ -2530,8 +2528,7 @@ def shown_l3(text: str, strict=False) -> dict:
             continue
         elif strict:
             raise Rejected(["the check account answer shows %s of the VLAN %s" % (
-                label, "without its forwarding state" if value is None else "with the unknown forwarding state %r"
-                % value[:32])])
+                label, "without its forwarding state" if value is None else "with an unknown forwarding state")])
     primary = fields.get("Primary IP")
     if primary:
         interface = ipaddress.IPv4Interface(primary.split()[0])
@@ -2608,7 +2605,7 @@ def route_rows(text: str, version: int) -> list[RouteRow]:
         try:
             network = _shown_network(match.group(3), version)
         except ValueError:
-            raise Rejected(["the check account answer lists the unknown destination %r" % match.group(3)[:64]]) from None
+            raise Rejected(["the check account answer lists an unknown destination"]) from None
         rows.append(RouteRow(match.group(2), network, gateway, match.group(1), match.group(5 if version == 4 else 4), vlan))
     if len(rows) != int(total[0]):
         raise Rejected(["the check account answer lists %d routes, not %s" % (len(rows), total[0])])

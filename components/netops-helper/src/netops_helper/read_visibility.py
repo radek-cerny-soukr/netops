@@ -35,7 +35,7 @@ from netops_core.platforms import normalize as core_platform
 from . import disclosure
 from .query_catalog import READ_QUERIES
 from .query_catalog.model import VISIBILITY_CLASSES
-from .read_policy import normalize_platform
+from netops_core.read.policy import normalize_platform
 
 FACTS, CONFIG, LOG, OPAQUE = VISIBILITY_CLASSES
 UNCLASSIFIED = "unclassified"

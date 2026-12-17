@@ -32,11 +32,11 @@ reserved markers hid a line that the grammar kept.  The standard text already ca
 
 from __future__ import annotations
 
-import ipaddress
 import re
 from typing import Any, Mapping, Sequence
 
 from .. import markers
+from .indented import _Refused, _ipv6, _netmask, _vlan_id, _vlan_list
 from ..projection import Decision, Refusal, hide, keep
 from ..tables.cisco_ios import TABLES as _GENERATED
 
@@ -116,38 +116,6 @@ REFUSED_AFTER_END = "data-after-end"
 REFUSED_INCOMPLETE = "stream-incomplete"
 REFUSED_PAGER = "pager-prompt"
 REFUSED_LINE_ENDING = "line-ending"
-
-
-class _Refused(Exception):
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
-
-def _vlan_id(text: str) -> bool:
-    return 1 <= int(text) <= 4094
-
-
-def _netmask(text: str) -> bool:
-    value = int.from_bytes(bytes(int(part) for part in text.split('.')), 'big')
-    inverted = ~value & 0xffffffff
-    return inverted & (inverted + 1) == 0
-
-
-def _ipv6(text: str) -> bool:
-    try:
-        ipaddress.IPv6Address(text)
-    except ValueError:
-        return False
-    return True
-
-
-def _vlan_list(text: str) -> bool:
-    for item in text.split(','):
-        low, _, high = item.partition('-')
-        if not _vlan_id(low) or (high and (not _vlan_id(high) or int(high) < int(low))):
-            return False
-    return True
 
 
 def interface_line(line: str) -> bool:

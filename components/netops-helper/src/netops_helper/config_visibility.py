@@ -35,38 +35,27 @@ import hmac
 from typing import Any, Callable
 
 from netops_core import disclosure_strict
-from netops_core.disclosure_strict.projection import split_lines
-from netops_core.platforms import PlatformError, normalize as core_platform
+from netops_core.disclosure import config_strict as strict
+from netops_core.disclosure.config_strict import (  # noqa: F401  (the public names of this module)
+    BACKUP_FIELDS, CAPTURE_FIELDS, KIND, SECRET_FIELDS, STRICT_VIEW_EXPIRED, TEXT_FIELDS,
+)
+from netops_core.platforms import normalize as core_platform
 
 from . import config_cisco_nxos_adapter, configuration, disclosure
 
-KIND = "config"
-# Fields of a standard result that carry or derive from the standard text; the strict result has its own.
-TEXT_FIELDS = frozenset({
-    "untrusted_device_output", "content_sha256", "total_bytes", "returned_bytes", "offset", "next_offset",
-    "snapshot_sha256", "total_lines", "matched_lines", "filter_sha256", "unverified_fields", "section_matches",
-})
-BACKUP_FIELDS = frozenset({"ok", "target", "platform", "status", "snapshot_id", "error_code", "reason",
-                           "retry_after_seconds"})
+# The constants and the pure parts of the strict view are the Core's (``netops_core.disclosure.config_strict``); what is
+# left here is the part of the other families (the NX-OS frame, the Cisco sections, the Junos comparison).
 SECTION_PLATFORMS = frozenset(("cisco_ios", "cisco_xe", "cisco_nxos"))
-STRICT_VIEW_EXPIRED = "configuration strict view expired; take a new capture at offset 0"
 # The frame of the NX-OS running configuration (the command of the adapter) that the grammar requires as its first
 # line.
 NXOS_FRAME = "!Command: " + config_cisco_nxos_adapter.COMMAND + "\n"
 JUNOS_PLATFORMS = frozenset(("juniper_junos", "juniper_junos_els"))
-CAPTURE_FIELDS = ("base_capture", "other_capture")
-# The changed hidden records of a comparison (their identifiers, pages and count).
-SECRET_FIELDS = frozenset({"secrets_changed", "secret_offset", "next_secret_offset", "secrets_changed_count"})
 # The line counts of a Junos comparison read from the device.
 DEVICE_COUNTS = ("added_lines", "removed_lines", "hidden_added_lines", "hidden_removed_lines", "unparsed_lines")
-
-
-def _coverage(platform: str) -> str:
-    try:
-        grammar = disclosure_strict.default_layer().grammar(core_platform(platform), KIND)
-    except PlatformError:
-        return "none"
-    return getattr(grammar, "coverage", "allowlist") if grammar is not None else "none"
+_coverage = strict.coverage
+_project = strict.project
+_whole_text = strict.whole_text
+_device_counts = strict.device_counts
 
 
 def _strict_fields(projection) -> dict[str, Any]:
@@ -74,15 +63,6 @@ def _strict_fields(projection) -> dict[str, Any]:
     if projection.refused is not None:
         fields["strict_refused"] = projection.refused
     return fields
-
-
-def _project(platform: str, text: str, firmware, origin: str):
-    return disclosure_strict.project(core_platform(platform), KIND, text,
-                                     {"firmware": list(firmware), "origin": origin})
-
-
-def _whole_text(content) -> str:
-    return content.page(0, content.total)[0]
 
 
 def _snapshot_projection(platform: str, snapshot):
@@ -192,10 +172,7 @@ def config_backup(target: str, result: Any) -> Any:
     """The ``config_backup`` reply in the effective disclosure mode of the target."""
     if disclosure.mode(target) != disclosure.STRICT or not isinstance(result, dict):
         return result
-    platform = result.get("platform")
-    return {**{key: value for key, value in result.items() if key in BACKUP_FIELDS},
-            "strict_layer": disclosure_strict.strict_layer(),
-            "strict_coverage": _coverage(platform if isinstance(platform, str) else "")}
+    return strict.backup_view(result)
 
 
 def _comparison_view(auth, refusals: list):
@@ -215,20 +192,6 @@ def _comparison_view(auth, refusals: list):
         return found.text
 
     return view
-
-
-def _device_counts(projection) -> dict[str, int]:
-    """The line counts of a projected comparison: its signed lines, those of them that the view hides, and the lines
-    the grammar left out."""
-    counts = {"added_lines": 0, "removed_lines": 0, "hidden_added_lines": 0, "hidden_removed_lines": 0,
-              "unparsed_lines": projection.unparsed_lines}
-    for (body, _), origin in zip(split_lines(projection.text), projection.provenance):
-        if body[:1] in ("+", "-"):
-            key = "added_lines" if body[:1] == "+" else "removed_lines"
-            counts[key] += 1
-            if origin.kind != "same":
-                counts["hidden_" + key] += 1
-    return counts
 
 
 def _device_comparison(result: dict[str, Any], limit: int) -> dict[str, Any]:

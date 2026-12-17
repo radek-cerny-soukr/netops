@@ -1,0 +1,257 @@
+{
+  "model": {
+    "ok": {
+      "changeset_id": "batch-01",
+      "reason": "Příprava",
+      "user_request": "Set names",
+      "steps": [
+        {
+          "device": "a"
+        },
+        {
+          "device": "b"
+        }
+      ]
+    },
+    "id": [
+      [
+        "Use a changeset ID of 5 to 60 letters, digits, dots, underscores or hyphens"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "reason": [
+      [
+        "A nonempty reason of at most 500 characters is required"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "request": [
+      [
+        "A nonempty user_request of at most 4000 characters is required"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "count": [
+      [
+        "Supply 2 to 8 steps"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "bytes": [
+      [
+        "Supply the four changeset fields in at most 64 KiB of JSON"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "nan": [
+      [
+        "Supply the four changeset fields in at most 64 KiB of JSON"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "fields": [
+      [
+        "Supply the four changeset fields in at most 64 KiB of JSON"
+      ],
+      [
+        "changeset_input_invalid"
+      ],
+      []
+    ],
+    "metadata": {
+      "order": [
+        [
+          1,
+          "a",
+          "6ae0119a39f7a86dc26c4ed3af4b2130985506e8faeea17d9dd636cfb788ec3f"
+        ],
+        [
+          2,
+          "b",
+          "66d1cc1fd802f3d8b7f7cce3df2ee1e0eb17136d8f904ed47c213304ebecd406"
+        ]
+      ]
+    },
+    "legacy": {
+      "order": [
+        [
+          1,
+          "a",
+          "6ae0119a39f7a86dc26c4ed3af4b2130985506e8faeea17d9dd636cfb788ec3f"
+        ],
+        [
+          2,
+          "b",
+          "66d1cc1fd802f3d8b7f7cce3df2ee1e0eb17136d8f904ed47c213304ebecd406"
+        ]
+      ],
+      "reason_sha256": "55e0b94d9aed6aea6fe71c16b0c2a606e381a203cf8dcbbbf57aab681bd366cc",
+      "user_request_sha256": "aaa783ef348de6f60393c26a07fbaa0b569d47677fac2bbe3bc483181f9e8883",
+      "reason_characters": 8,
+      "user_request_characters": 9
+    },
+    "preview": "f6cf437f4ce78b6c28267ffd0611f3eb4edbff2fb74e44709a6b00004f0ad291",
+    "legacy_preview": "ef54cc5a4b5c0604f02bf4248723d7125bbc594290e96938bb615592a8f7dc0c",
+    "undo": "098e220033a6e4371dfbe712a6c046038bdadacf05f4b6494f7f91ff8d245161",
+    "legacy_undo": "6b5be50ce307415b3dc775dc29c82aa0752d2c7b9ca2bec519d52427cf489bcd",
+    "same": "undetermined",
+    "plan": 2,
+    "short": 2,
+    "changed": 1,
+    "reordered": "order"
+  },
+  "states": {
+    "tickets": [
+      true,
+      false,
+      false
+    ],
+    "previews": [
+      true,
+      false,
+      false
+    ],
+    "undo-previews": [
+      true,
+      false,
+      false,
+      true
+    ],
+    "records": [
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "eligibility": [
+    null,
+    [
+      [
+        "This operation cannot be a changeset step"
+      ],
+      [
+        "changeset_step_unsupported"
+      ],
+      [
+        {
+          "code": "changeset_step_unsupported",
+          "index": "2.1"
+        }
+      ]
+    ],
+    [
+      [
+        "This operation cannot be a changeset step"
+      ],
+      [
+        "changeset_step_unsupported"
+      ],
+      [
+        {
+          "code": "changeset_step_unsupported",
+          "index": 3
+        }
+      ]
+    ],
+    [
+      [
+        "This table has no supported persistent return"
+      ],
+      [
+        "changeset_step_not_returnable"
+      ],
+      [
+        {
+          "code": "changeset_step_not_returnable",
+          "index": 4
+        }
+      ]
+    ],
+    [
+      [
+        "This operation cannot be a changeset step"
+      ],
+      [
+        "changeset_step_unsupported"
+      ],
+      [
+        {
+          "code": "changeset_step_unsupported",
+          "index": 5
+        }
+      ]
+    ],
+    [
+      [
+        "This operation cannot be a changeset step"
+      ],
+      [
+        "changeset_step_unsupported"
+      ],
+      [
+        {
+          "code": "changeset_step_unsupported",
+          "index": 6
+        }
+      ]
+    ]
+  ],
+  "inverse": [
+    true,
+    false,
+    true,
+    false
+  ],
+  "snapshots": {
+    "update": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig firewall address\n    edit \"west\"\n        set comment \"a \\\"site\\\" \\\\ b\"\n    next\nend\n",
+    "rename": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig firewall address\n    edit \"east\"\n        set comment \"old\"\n        set subnet \"192.0.2.0\" \"255.255.255.0\"\n    next\nend\nconfig firewall addrgrp\n    edit \"sites\"\n        set member \"east\"\n    next\nend\n",
+    "create": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig firewall address\n    edit \"west\"\n        set comment \"old\"\n        set subnet \"192.0.2.0\" \"255.255.255.0\"\n    next\nend\nconfig firewall addrgrp\n    edit \"sites\"\n        set member \"west\"\n    next\nend\n",
+    "delete": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\n\n",
+    "hook": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig system ntp\n    set ntpsync \"enable\"\n    config ntpserver\n        edit \"1\"\n            set server \"192.0.2.1\"\n        next\n    end\nend\n",
+    "move": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig firewall policy\n    edit \"2\"\n    next\n    edit \"1\"\n    next\nend\n",
+    "scope": [
+      [
+        "the FortiOS snapshot does not have VDOMs enabled"
+      ],
+      [
+        "fortios_vdom_scope"
+      ],
+      []
+    ],
+    "invalid": [
+      [
+        "snapshot does not identify its firmware: the #config-version header is missing"
+      ],
+      [
+        "unspecified_refusal"
+      ],
+      []
+    ],
+    "nested": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig system dhcp server\n    edit \"1\"\n    next\nend\n",
+    "switch": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig switch-controller managed-switch\n    edit \"S12345678901\"\n        config ports\n            edit \"port1\"\n                set status \"up\"\n            next\n        end\n    next\nend\n",
+    "policy": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig firewall policy\n    edit \"1\"\n        set uuid \"12345678-abcd-1234-abcd-123456789012\"\n    next\nend\n",
+    "scoped": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=1\n#netops-vdom=blue\nconfig system global\n    set vdom-mode \"multi-vdom\"\nend\n",
+    "singleton": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\nconfig log syslogd setting\n    set status \"enable\"\nend\n",
+    "defaults": "#config-version=FGT60F-7.6.8-FW-build3744-1:opmode=0:vdom=0\n\n"
+  }
+}

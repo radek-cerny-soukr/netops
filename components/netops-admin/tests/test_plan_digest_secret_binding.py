@@ -71,3 +71,11 @@ def test_ruckus_plan_binds_its_form_but_carries_no_secret_tags():
     digest = engine.plan_digest(plan)
     assert engine.plan_digest({key: value for key, value in plan.items() if key != "snapshot_input"}) != digest
     assert engine.plan_digest(dict(plan, secret_digest="b" * 64)) == digest
+
+
+def test_batch_digest_binds_the_input_form_and_tags():
+    step = dict(_ios_like("ios"), plan_sha256="1" * 64)
+    plan = dict(step, batch_steps=[step], snapshot_input="redacted-v2", secret_digest="a" * 64)
+    digest = engine.plan_digest(plan)
+    assert engine.plan_digest(dict(plan, snapshot_input="other")) != digest
+    assert engine.plan_digest(dict(plan, secret_digest="b" * 64)) != digest

@@ -7,8 +7,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 
-from .engine import RULE_STATES
-from .state import evaluation_complete
+from netops_core.rules import RULE_STATES
 
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 SCHEMA_VERSION = 2
@@ -319,7 +318,7 @@ def _checked_moment(value, name: str = "started_at") -> str:
 
 def _checked_text(name: str, value) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise StoreError("%s must be a non-empty string, got %r" % (name, value))
+        raise StoreError("%s must be a non-empty string, got %s" % (name, type(value).__name__))
     return value
 
 
@@ -619,6 +618,8 @@ class Store:
         if run["device"] != device:
             raise StoreError("run %r covers device %r, not %r" % (run_id, run["device"], device))
         identities = connection.execute(_SELECT_RUN_IDENTITIES, (run_id,)).fetchall()
+        from .state import evaluation_complete
+
         if not evaluation_complete(identities, self.rule_status_for_run(tenant, run_id)):
             raise StoreError("cannot accept a baseline from an unevaluated audit")
         before = connection.total_changes

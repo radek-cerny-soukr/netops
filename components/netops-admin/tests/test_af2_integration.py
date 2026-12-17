@@ -9,7 +9,8 @@ import pytest
 
 from conftest import request_bytes
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, TEST_QUIET_SECONDS
-from netops_admin import engine, exec_fortios, fortios, fortios_redact, schema_policy, schema_runtime
+from netops_admin import engine, fortios, fortios_redact, schema_policy, schema_runtime
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import DeviceAccess, SchemaAccess
 from netops_admin.errors import SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 from netops_admin.request import parse_request

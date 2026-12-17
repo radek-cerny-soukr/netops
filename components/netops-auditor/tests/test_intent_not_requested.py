@@ -98,14 +98,13 @@ def test_rule_without_intent_is_not_evaluated_and_with_intent_is_evaluated(platf
 
 def test_every_intent_rule_is_not_requested_and_not_required_without_intent():
     for platform in platforms.PLATFORMS:
-        try:
-            rules = engine.load_catalog(platform)
-        except engine.CatalogError:
-            continue
+        rules = engine.load_catalog(platform)
         context = platforms.AuditContext()
         for rule in rules:
-            if engine._AUDITOR.get(rule.check, (None,))[0] is not None:
-                assert engine._UNCONFIGURED.get(rule.check) == "policy-not-configured", rule.id
+            if engine.rule_engine().checks[rule.check].applies is not None:
+                findings, states = engine.evaluate(None, "tenant", "device", (rule,), context=context)
+                # NOT_REQUESTED pins both the evaluation state and the policy-not-configured reason.
+                assert not findings and states[rule.id] == NOT_REQUESTED, rule.id
                 assert engine.is_required(rule, context) is False, rule.id
 
 

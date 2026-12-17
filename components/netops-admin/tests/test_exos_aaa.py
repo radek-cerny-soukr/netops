@@ -1414,10 +1414,8 @@ def frozen_binding(accounts, firmware, config):
     """The binding value as the version before managed_accounts computed it, over the frozen device fields (the
     profile hashes are the current ones: they are part of every binding)."""
     import hashlib
-    from importlib import resources
-    from netops_admin import admin_accounts
-    profiles = resources.files("netops_admin") / "profiles"
-    hashes = {item.name: hashlib.sha256(item.read_bytes()).hexdigest() for item in profiles.iterdir()
+    from netops_admin import admin_accounts, profiles
+    hashes = {item.name: hashlib.sha256(item.read_bytes()).hexdigest() for _, _, _, item in profiles.profile_sources()
               if item.name.endswith(".json") and not item.name.startswith(("fabric-engine-", "ruckus-zoneflex-"))
               and item.name != "fortios-admin-trusthost.json"}
     value = {"protocol": "netops-enrollment/1", "device": FROZEN_BINDING_FIELDS,

@@ -12,10 +12,7 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Arches = @("amd64", "arm64")
-$TransferVersion = "1.0.23"
-$FromVersion = "1.0.22"
-$FromCommit = "2256bfc364efd32a8e99df1ed6422cb18dcf36a0"
-$FromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:9f683c23ca110a2d6627c8682498d8e1920ac9ce21e5b59ce56bf53cb91188c9"
+$ArchiveVersion = "1.0.22"
 $TransferRow = "transfer-amd64"
 $TransferSteps = @("source", "export", "import", "start1", "enroll", "roles", "restore", "start2", "artifacts", "cleanup")
 $TransferProtocols = @("source-instance", "target-instance", "start1", "start2", "steps", "results")
@@ -43,11 +40,11 @@ foreach ($arch in $Arches) {
     }
 }
 $BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate", "unauthenticated-401", "mcp-tools-list", "audit-without-token")
-$InstallRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64")
-foreach ($row in $InstallRows) { $RequiredChecks[$row] = $BlindInstallChecks }
+$OptionalInstalls = @("blind-install-fedora-amd64", "blind-install-debian-arm64")
+$ReceiptSteps = @("freeze-tests", "text-review", "blind-install-rehearsal", "task-review", "collection-rehearsal", "live-scenario")
+$ProbeChecks = @("openssl-library", "site-packages-scan", "openssl-padlock-engine")
 $RequiredChecks["code-review"] = @("independent-review-of-diff", "no-critical-or-high-finding")
 $ClientRows = @("codex-cli-e2e", "claude-code-e2e")
-$RequiredRows += $InstallRows + @("code-review") + $ClientRows
 $KnownSeverities = @("Critical", "High", "Medium", "Low", "Negligible", "Unknown")
 $BlockingSeverities = @("High", "Critical")
 $ReportStatuses = @("PASS", "FAIL", "NOT RUN")
@@ -262,7 +259,49 @@ function Read-Sums([string]$Dir, [string]$SumsPath) {
 }
 
 function Test-SupportedVersion($Version) {
-    return $Version -is [string] -and @($FromVersion, $TransferVersion) -ccontains $Version
+    if ($Version -isnot [string]) { return $false }
+    if ($Version -ceq $ArchiveVersion) { return $true }
+    try {
+        $init = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $SourceDir "src/netops/__init__.py")
+        return $init -cmatch '\A__version__ = "(1\.0\.(?:0|[1-9][0-9]*))"\s*\z' -and $Version -ceq $Matches[1]
+    }
+    catch { return $false }
+}
+
+# The verified source checkout supplies the release order and manifest hashes.
+# A missing entry must never silently select an older available manifest.
+function Get-TransferSource([string]$Version) {
+    $fixtures = Join-Path $SourceDir "release/tests/fixtures"
+    $order = @(Read-Json (Join-Path $fixtures "transfer-order.json"))
+    $previous = $null
+    $entry = $null
+    foreach ($item in $order) {
+        if ($item.version -isnot [string] -or $item.version -cnotmatch '\A1\.0\.(?:0|[1-9][0-9]*)\z' -or
+            ($null -ne $previous -and [version]$item.version -le [version]$previous.version)) {
+            throw "invalid transfer order"
+        }
+        if ($item.version -ceq $Version) {
+            $entry = if ($Version -ceq $ArchiveVersion) { $item } else { $previous }
+        }
+        $previous = $item
+    }
+    if ($null -eq $entry) { throw "missing transfer source" }
+    $v = $entry.version
+    $path = Join-Path $fixtures "release-$v/netops-$v-manifest.json"
+    if ($entry.manifest_sha256 -isnot [string] -or (Get-FileSha256 $path) -cne $entry.manifest_sha256) {
+        throw "unverified transfer source"
+    }
+    $release = Read-Json $path
+    $image = $release.image
+    $amd64 = $image.platforms.amd64
+    if ($release.schema -cne "netops-release-candidate/1" -or $release.product -cne "netops" -or
+        $release.version -cne $v -or $release.source.repository -cne $Repository -or
+        $release.source.commit -cnotmatch '\A[0-9a-f]{40}\z' -or $image.name -cne "ghcr.io/$Repository" -or
+        $image.index_digest -cnotmatch '\Asha256:[0-9a-f]{64}\z' -or $amd64.platform -cne "linux/amd64" -or
+        $amd64.digest -cnotmatch '\Asha256:[0-9a-f]{64}\z' -or $amd64.digest -ceq $image.index_digest) {
+        throw "invalid transfer source manifest"
+    }
+    return $release
 }
 
 function Get-UnsupportedVersionReason($Version) {
@@ -291,6 +330,7 @@ function Test-Manifest($Manifest, $Listed, [string]$ManifestName) {
         Add-Row "manifest" "FAIL" "unknown schema, product or version"; return $false
     }
     if (-not (Test-SupportedVersion $version)) { Add-Row "manifest" "FAIL" (Get-UnsupportedVersionReason $version); return $false }
+    if ($ManifestName -cne "netops-$version-manifest.json") { Add-Row "manifest" "FAIL" "release manifest filename differs from version"; return $false }
     $sourceRepository = Get-ManifestValue $Manifest @("source", "repository")
     $commit = Get-ManifestValue $Manifest @("source", "commit")
     if ($sourceRepository -isnot [string] -or $commit -isnot [string] -or $sourceRepository -cne $Repository -or $commit -cnotmatch '^[0-9a-f]{40}\z') {
@@ -486,6 +526,127 @@ function Get-AssessmentScopeProblem($Assessment, [string]$ImagePlatform, [string
     return $null
 }
 
+# id, package, version and type of a finding or gate entry; a missing field is $null.
+function Get-EntryIdentity($Entry) {
+    $values = @()
+    foreach ($name in @("id", "package", "version", "type")) {
+        if (Has-Property $Entry $name) { $values += , $Entry.PSObject.Properties[$name].Value } else { $values += , $null }
+    }
+    return , $values
+}
+
+function Test-SameFixVersions($Recorded, $Scanned) {
+    # scan_gate.same_fix_versions: nonempty lists of nonempty strings with the same members, in any order.
+    foreach ($versions in @($Recorded, $Scanned)) {
+        if ($versions -isnot [System.Array] -or $versions.Count -eq 0) { return $false }
+        foreach ($version in $versions) { if ($version -isnot [string] -or $version.Length -eq 0) { return $false } }
+    }
+    return $Recorded.Count -eq $Scanned.Count -and
+        (@($Recorded | Sort-Object -CaseSensitive) -join "`n") -ceq (@($Scanned | Sort-Object -CaseSensitive) -join "`n")
+}
+
+# apk_index.version_key (apk_index.py:64-73): numeric Alpine versions only; $null for anything else.
+function Get-ApkVersionKey($Version) {
+    if ($Version -isnot [string] -or $Version -cnotmatch '^[0-9]+(\.[0-9]+)*-r[0-9]+\z') { return $null }
+    $upstream, $revision = $Version -split '-r'
+    $parts = $upstream -split '\.'
+    foreach ($part in $parts) { if ($part.Length -gt 1 -and $part.StartsWith("0")) { return $null } }
+    $key = New-Object System.Collections.ArrayList
+    foreach ($part in $parts) { [void]$key.Add([System.Numerics.BigInteger]::Parse($part)) }
+    return [pscustomobject]@{ Upstream = $key.ToArray(); Revision = [System.Numerics.BigInteger]::Parse($revision) }
+}
+
+# Python tuple order: -1, 0 or 1; a shorter upstream tuple that is a prefix of the longer one is the lesser.
+function Compare-ApkVersionKey($Left, $Right) {
+    $shared = [Math]::Min($Left.Upstream.Count, $Right.Upstream.Count)
+    for ($i = 0; $i -lt $shared; $i++) {
+        $c = $Left.Upstream[$i].CompareTo($Right.Upstream[$i])
+        if ($c -ne 0) { return [Math]::Sign($c) }
+    }
+    if ($Left.Upstream.Count -ne $Right.Upstream.Count) { return [Math]::Sign($Left.Upstream.Count - $Right.Upstream.Count) }
+    return [Math]::Sign($Left.Revision.CompareTo($Right.Revision))
+}
+
+# apk_index.missing_fix (apk_index.py:83), the part that needs no index: the installed version is older than the lowest fix.
+# Anything the numeric comparison does not support is not an exception.
+function Test-InstalledOlderThanFix($Installed, $Fixes) {
+    if ($Fixes -isnot [System.Array] -or $Fixes.Count -eq 0) { return $false }
+    $installedKey = Get-ApkVersionKey $Installed
+    if ($null -eq $installedKey) { return $false }
+    $lowest = $null
+    foreach ($fix in $Fixes) {
+        $key = Get-ApkVersionKey $fix
+        if ($null -eq $key) { return $false }
+        if ($null -eq $lowest -or (Compare-ApkVersionKey $key $lowest) -lt 0) { $lowest = $key }
+    }
+    return (Compare-ApkVersionKey $installedKey $lowest) -lt 0
+}
+
+# apk_index.repository (apk_index.py:15-25): the APKINDEX repository for the image architecture on the Alpine branch that the
+# Dockerfile pins and that the scan confirms. Returns the string, or a problem text in .Problem.
+function Get-ExpectedApkRepository([string]$SourceDir, [string]$Arch, $Distro) {
+    $architectures = @{ "amd64" = "x86_64"; "arm64" = "aarch64" }
+    $dockerfile = Join-Path $SourceDir "Dockerfile"
+    if (-not $architectures.ContainsKey($Arch) -or -not (Test-Path -LiteralPath $dockerfile -PathType Leaf)) {
+        return [pscustomobject]@{ Repository = $null; Problem = "unrecognized Alpine base or platform" }
+    }
+    $first = [string](Get-Content -TotalCount 1 -Encoding UTF8 -LiteralPath $dockerfile)
+    if ($first -cnotmatch '^FROM python:[0-9.]+-alpine(\d+\.\d+)@sha256:[0-9a-f]{64} AS base\z') {
+        return [pscustomobject]@{ Repository = $null; Problem = "unrecognized Alpine base or platform" }
+    }
+    $branch = $Matches[1]
+    $name = Get-ManifestValue $Distro @("name")
+    $version = Get-ManifestValue $Distro @("version")
+    if ($version -isnot [string] -or $name -isnot [string] -or -not [string]::Equals($name, "alpine", [StringComparison]::Ordinal) -or
+        $version -cnotmatch ("^" + [regex]::Escape($branch) + '(\.[0-9]+)?\z')) {
+        return [pscustomobject]@{ Repository = $null; Problem = "the raw scan does not confirm the pinned Alpine branch" }
+    }
+    return [pscustomobject]@{ Repository = ("v" + $branch + "/main/" + $architectures[$Arch]); Problem = $null }
+}
+
+# $null when the gate result of one architecture carries valid evidence for its APK exceptions (assessment_check.check):
+# an HTTPS APKINDEX with a SHA-256 digest, only High findings, each with an approved architecture decision.
+# $Approved maps the identity keys of the approved decisions (assessment_check.assessed_apks).
+function Get-GateExceptionProblem($Gate, [string]$Arch, [string]$Digest, $Approved, $Expected) {
+    if (-not (Has-Property $Gate "fix_unavailable_assessed")) { return $null }
+    $listed = $Gate.fix_unavailable_assessed
+    if ($null -eq $listed) { return $null }
+    if ($listed -isnot [System.Array]) { return "fix_unavailable_assessed is not a list" }
+    if ($listed.Count -eq 0) { return $null }
+    $index = Get-ManifestValue $Gate @("apk_index")
+    if ($index -isnot [System.Management.Automation.PSCustomObject] -or
+        -not (Has-Property $index "source") -or $index.source -isnot [string] -or -not [string]::Equals($index.source, "https", [StringComparison]::Ordinal) -or
+        -not (Has-Property $index "sha256") -or $index.sha256 -isnot [string] -or $index.sha256 -cnotmatch '^[0-9a-f]{64}\z') {
+        return "APK exceptions require an HTTPS APKINDEX with a SHA-256 digest"
+    }
+    # The index must be the one of the pinned branch and of the image architecture (apk_index.read_index reads exactly that
+    # repository); a missing or different repository is evidence of another index.
+    if ($null -ne $Expected.Problem) { return ("APK exceptions need the pinned Alpine branch: " + $Expected.Problem) }
+    if (-not (Has-Property $index "repository") -or $index.repository -isnot [string] -or -not [string]::Equals($index.repository, $Expected.Repository, [StringComparison]::Ordinal)) {
+        return ("the APKINDEX of the gate result is not " + $Expected.Repository)
+    }
+    foreach ($entry in $listed) {
+        if ($entry -isnot [System.Management.Automation.PSCustomObject] -or -not (Has-Property $entry "severity") -or
+            $entry.severity -isnot [string] -or -not [string]::Equals($entry.severity, "High", [StringComparison]::Ordinal)) { return "only High findings qualify for an APK exception" }
+    }
+    # assessment_check.gate_image: the gate names the scanned image; another architecture or digest is not this image.
+    $image = Get-ManifestValue $Gate @("image")
+    $architecture = Get-ManifestValue $image @("architecture")
+    $imageDigest = Get-ManifestValue $image @("digest")
+    if ($architecture -isnot [string] -or -not [string]::Equals($architecture, $Arch, [StringComparison]::Ordinal) -or ($null -ne $imageDigest -and ($imageDigest -isnot [string] -or -not [string]::Equals($imageDigest, $Digest, [StringComparison]::Ordinal)))) {
+        return ("the gate result does not name the scanned linux/" + $Arch + " image")
+    }
+    $uncovered = New-Object System.Collections.ArrayList
+    foreach ($entry in $listed) {
+        $identity = Get-EntryIdentity $entry
+        if ($identity.Where({ $_ -isnot [string] -or -not $_ }).Count -gt 0 -or -not $Approved.ContainsKey((Get-AssessmentIdentityKey $identity))) {
+            [void]$uncovered.Add(($identity | ForEach-Object { [string]$_ }) -join "|")
+        }
+    }
+    if ($uncovered.Count -gt 0) { return ("not covered by the merged assessments: " + (@($uncovered | Sort-Object) -join ", ")) }
+    return $null
+}
+
 function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
     $imageName = Get-ManifestValue $Manifest @("image", "name")
     $assessmentName = "netops-" + (Get-ManifestValue $Manifest @("version")) + "-vulnerability-assessments.json"
@@ -543,8 +704,26 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
                 $scanArch -is [string] -and $scanArch -ceq $arch -and $target.repoDigests -is [System.Array]
             $assessed = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
             $scopeProblems = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            # assessment_check.assessed_apks: decisions "no fix for this architecture" (approved or refused) and the
+            # identities that the general decision in force judges exploitable (refused).
+            $archApproved = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            $archRefused = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            $revoked = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
             foreach ($item in $assessments) {
                 $key = Get-AssessmentIdentityKey @($item["id"], $item["package"], $item["version"], $item["type"])
+                if ($item.Contains("fix_unavailable_for")) {
+                    # Not a general assessment (assessment_check.load_assessments); it only serves the exception below.
+                    $scope = $item["fix_unavailable_for"]
+                    if ($null -ne (Get-AssessmentScopeProblem $item $imagePlatform $platform.digest $verifiedImage)) { continue }
+                    if ($item["type"] -cne "apk" -or $scope -isnot [System.Array] -or $scope -cnotcontains $imagePlatform) { continue }
+                    $validScope = $true
+                    foreach ($value in $scope) { if ($value -isnot [string] -or @("linux/amd64", "linux/arm64") -cnotcontains $value) { $validScope = $false } }
+                    if ($validScope -and $item["exploitable"] -is [bool] -and -not $item["exploitable"] -and
+                        (Test-NonblankAssessmentString $item["reasoning"]) -and (Test-NonblankAssessmentString $item["evidence"])) { $archApproved[$key] = $item }
+                    else { $archRefused[$key] = $true }
+                    continue
+                }
+                $revoked.Remove($key)
                 # The latest record supersedes earlier records even when it cannot cover this finding.
                 $assessed.Remove($key)
                 $scopeProblems.Remove($key)
@@ -554,7 +733,31 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
                     (Test-NonblankAssessmentString $item["reasoning"]) -and (Test-NonblankAssessmentString $item["evidence"])) {
                     $assessed[$key] = $item
                 }
+                if ($item["type"] -ceq "apk" -and $item["exploitable"] -is [bool] -and $item["exploitable"]) { $revoked[$key] = $true }
             }
+            foreach ($key in @($archApproved.Keys)) { if ($archRefused.ContainsKey($key) -or $revoked.ContainsKey($key)) { $archApproved.Remove($key) } }
+            # Python honors these decisions only from the repository file; the release asset is a byte copy of it.
+            $archReasons = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            if ($archApproved.Count -gt 0) {
+                $repoFile = Join-Path (Join-Path $SourceDir "release") "vulnerability-assessments.json"
+                $repoSha = $null
+                if (Test-Path -LiteralPath $repoFile -PathType Leaf) { $repoSha = Get-Sha256Hex ([IO.File]::ReadAllBytes($repoFile)) }
+                if ($repoSha -cne $Listed[$assessmentName]) {
+                    foreach ($key in @($archApproved.Keys)) { $archReasons[$key] = "the release asset differs from release/vulnerability-assessments.json of the source tree" }
+                    $archApproved.Clear()
+                }
+            }
+            $expectedRepository = Get-ExpectedApkRepository $SourceDir $arch (Get-ManifestValue $scan @("distro"))
+            $gateProblem = Get-GateExceptionProblem $gate $arch $platform.digest $archApproved $expectedRepository
+            if ($null -ne $gateProblem) {
+                if ($archReasons.Count -gt 0) { $gateProblem += " (" + (@($archReasons.Values) | Select-Object -First 1) + ")" }
+                Add-Row ("vulnerabilities " + $arch) "FAIL" ("gate result: " + $gateProblem); continue
+            }
+            $gateEntries = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            if ((Has-Property $gate "fix_unavailable_assessed") -and $gate.fix_unavailable_assessed -is [System.Array]) {
+                foreach ($entry in $gate.fix_unavailable_assessed) { $gateEntries[(Get-AssessmentIdentityKey (Get-EntryIdentity $entry))] = $entry }
+            }
+            $archExceptions = New-Object System.Collections.ArrayList
             $fixable = New-Object System.Collections.ArrayList
             $missing = New-Object System.Collections.ArrayList
             $exceptions = New-Object System.Collections.ArrayList
@@ -570,30 +773,54 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
                 if ($scopeProblems.ContainsKey($key)) { $detail += " (" + $scopeProblems[$key] + ")" }
                 if ($BlockingSeverities -ccontains $severity -and $match.vulnerability.fix.state -ceq "fixed") {
                     $exception = $assessed[$key]
-                    if ($null -eq $exception -or -not (Test-UnavailableFix $exception $match.vulnerability.fix)) {
+                    # scan_gate.evaluate: the dated form covers only High and never an apk finding; Critical always blocks.
+                    if ($severity -ceq "High" -and $identity[3] -cne "apk" -and $null -ne $exception -and (Test-UnavailableFix $exception $match.vulnerability.fix)) {
+                        [void]$exceptions.Add(($exception["id"] + " " + $exception["package"] + "@" + $exception["version"] +
+                            " fix_unavailable_checked=" + $exception["fix_unavailable_checked"] + " " + $exception["fix_unavailable_evidence"]))
+                    }
+                    else {
+                        # The architecture form: High, verified image, approved decision, and the gate result confirms
+                        # that the APKINDEX of the pinned Alpine branch carries no fix for this architecture.
+                        $accepted = $false
+                        if ($severity -ceq "High" -and $archApproved.ContainsKey($key)) {
+                            $entry = $gateEntries[$key]
+                            if (-not $verifiedImage) { $detail += " (raw scan does not identify a verified " + $imagePlatform + " image)" }
+                            elseif (-not (Test-InstalledOlderThanFix $identity[2] $match.vulnerability.fix.versions)) {
+                                $detail += " (installed version " + $identity[2] + " is not older than the lowest fix " + (@($match.vulnerability.fix.versions) -join ",") + ")"
+                            }
+                            elseif ($null -eq $entry -or -not (Has-Property $entry "fix_versions") -or -not (Test-SameFixVersions $entry.fix_versions $match.vulnerability.fix.versions)) {
+                                $detail += " (the gate result does not confirm that the APKINDEX has no fix for " + $imagePlatform + ")"
+                            }
+                            else {
+                                $accepted = $true
+                                [void]$archExceptions.Add(($identity[0] + " " + $identity[1] + "@" + $identity[2] + " " + $imagePlatform +
+                                    " fix " + (@($match.vulnerability.fix.versions) -join ",") + " is not in APKINDEX " + [string](Get-ManifestValue $gate @("apk_index", "repository")) + " sha256 " + [string](Get-ManifestValue $gate @("apk_index", "sha256"))))
+                            }
+                        }
+                        elseif ($archReasons.ContainsKey($key)) { $detail += " (" + $archReasons[$key] + ")" }
+                        if ($accepted) { continue }
                         if (-not $fixable.Contains($detail)) { [void]$fixable.Add($detail) }; continue
                     }
-                    [void]$exceptions.Add(($exception["id"] + " " + $exception["package"] + "@" + $exception["version"] +
-                        " fix_unavailable_checked=" + $exception["fix_unavailable_checked"] + " " + $exception["fix_unavailable_evidence"]))
                 }
                 if (-not $assessed.ContainsKey($key) -and -not $missing.Contains($detail)) { [void]$missing.Add($detail) }
             }
             if ($malformed) { Add-Row ("vulnerabilities " + $arch) "FAIL" "raw scan has a finding with unknown severity or missing id, package, version or type" }
             elseif ($fixable.Count -gt 0) { Add-Row ("vulnerabilities " + $arch) "FAIL" ("fixable High/Critical: " + ($fixable -join ", ")) }
             elseif ($missing.Count -gt 0) { Add-Row ("vulnerabilities " + $arch) "FAIL" ("not assessed for this exact package version: " + ($missing -join ", ")) }
-            else { Add-Row ("vulnerabilities " + $arch) "PASS" ([string]$count + " findings in the raw scan of " + $platform.digest + " (database " + $built + "), each with a non-exploitability assessment for its exact version; fix not yet released exceptions: " + $exceptions.Count + $(if ($exceptions.Count -gt 0) { "; " + ($exceptions -join "; ") })) }
+            else { Add-Row ("vulnerabilities " + $arch) "PASS" ([string]$count + " findings in the raw scan of " + $platform.digest + " (database " + $built + "), each with a non-exploitability assessment for its exact version; fix not yet released exceptions: " + $exceptions.Count + $(if ($exceptions.Count -gt 0) { "; " + ($exceptions -join "; ") }) + $(if ($archExceptions.Count -gt 0) { "; architecture exceptions: " + $archExceptions.Count + "; " + ($archExceptions -join "; ") })) }
         }
         catch { Add-Row ("vulnerabilities " + $arch) "FAIL" ("check stopped: " + $_.Exception.Message) }
     }
 }
 
-function Get-TransferProblem($Report, $Acceptance) {
+function Get-TransferProblem($Report, $Acceptance, $Source, $Version) {
+    $fromImage = $Source.image.name + "@" + $Source.image.index_digest
     $expected = @{
         schema = "netops-acceptance-transfer/1"
-        from_version = $FromVersion
-        from_commit = $FromCommit
-        from_image = $FromImage
-        version = $TransferVersion
+        from_version = $Source.version
+        from_commit = $Source.source.commit
+        from_image = $fromImage
+        version = $Version
         overall = "PASS"
     }
     foreach ($key in $expected.Keys) {
@@ -610,7 +837,7 @@ function Get-TransferProblem($Report, $Acceptance) {
     }
     # The collector closes this digest after cleanup. Bind each redacted
     # transcript to its kind, step, run and target set before hashing it.
-    $fields = @($FromVersion, $FromCommit, $FromImage, $TransferVersion, $Report.candidate_commit,
+    $fields = @($Source.version, $Source.source.commit, $fromImage, $Version, $Report.candidate_commit,
                 $Report.candidate_image, $Report.run_id, $Report.targets_sha256)
     foreach ($kind in @("step", "protocol")) {
         if ($kind -ceq "step") { $ids = $TransferSteps; $items = $Report.checks }
@@ -724,6 +951,54 @@ function Get-AdminShardsProblem($Report, $Passed) {
     return $null
 }
 
+function Test-Scope($Scope, $Commit) {
+    $steps = Get-ManifestValue $Scope @("steps")
+    $sha = Get-ManifestValue $Scope @("candidate_commit")
+    $mode = Get-ManifestValue $Scope @("mode")
+    if ($steps -isnot [array] -or $sha -isnot [string] -or $sha -cne $Commit -or $mode -isnot [string] -or
+        @($Scope.PSObject.Properties.Name).Count -ne 3) { return $false }
+    $expected = if ($steps.Count) { "extended" } else { "standard" }
+    $allowed = $ReceiptSteps + $OptionalInstalls + @("clients-full", "probe")
+    $seen = @()
+    foreach ($step in $steps) {
+        if ($step -isnot [string] -or $allowed -cnotcontains $step -or $seen -ccontains $step) { return $false }
+        $seen += $step
+    }
+    return $mode -ceq $expected
+}
+
+function Get-ClientSetProblem($Report, $Row, $Name, $Approved) {
+    $set = Get-ManifestValue $Report @("check_set")
+    $client = if ($Row -ceq "codex-cli-e2e") { "codex" } else { "claude" }
+    if ($null -eq $set -or $set.name -isnot [string] -or $set.name -cne $Name -or
+        $set.sha256 -isnot [string] -or $set.sha256 -cne $Approved.sha256 -or
+        -not (Test-Count $set.count) -or $set.count -ne $Approved.checks.Count -or
+        $Report.checks.Count -ne $set.count) { return "client check set differs from declared scope" }
+    if ($Report.schema -cne "netops-acceptance-client/3" -or $Report.client_id -cne $client -or
+        $Report.client_stub -isnot [bool] -or $Report.client_stub -or $Report.fault_injected -cne "none" -or
+        $Report.candidate_image_ref -isnot [string] -or -not $Report.candidate_image_ref.EndsWith("@" + $Report.candidate_image)) {
+        return "invalid client or image identity"
+    }
+    for ($i = 0; $i -lt $set.count; $i++) {
+        if ($Report.checks[$i].check -cne $Approved.checks[$i]) { return "unexpected client check" }
+    }
+    return $null
+}
+
+function Get-InstallDigestProblem($Report, $Row, $Manifest) {
+    $os, $arch = $Row.Split('-')[2,3]
+    $check = Get-ManifestValue $Report @("digest_check")
+    if ($Report.host.os -isnot [string] -or $Report.host.os.Split(' ')[0] -ne $os -or
+        $Report.host.architecture -cne $arch -or $null -eq $check -or $check.method -isnot [string] -or
+        @("manifest-descriptor", "repo-digests") -cnotcontains $check.method) { return "invalid installation platform or digest method" }
+    $digest = if ($check.method -ceq "repo-digests") { $Manifest.image.index_digest } else { $Manifest.image.platforms.$arch.digest }
+    if ($check.expected -isnot [string] -or $check.running -isnot [string] -or
+        $check.expected -cne $digest -or $check.running -cne $digest -or $check.result -cne "MATCH") {
+        return "installation does not match signed digest"
+    }
+    return $null
+}
+
 function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     $version = Get-ManifestValue $Manifest @("version")
     $commit = Get-ManifestValue $Manifest @("source", "commit")
@@ -746,8 +1021,10 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         $declared.Add($entry.row, $entry)
     }
     $migration = $TransferRow
-    if ($version -ceq $FromVersion) {
-        if ($commit -cne $FromCommit -or ("ghcr.io/radek-cerny-soukr/netops@" + $index) -cne $FromImage) {
+    $origin = Get-TransferSource $version
+    if ($version -ceq $ArchiveVersion) {
+        if ($commit -cne $origin.source.commit -or $index -cne $origin.image.index_digest -or
+            $Manifest.image.name -cne $origin.image.name) {
             Add-Row "acceptance" "FAIL" "not the published 1.0.22 commit and image"; return
         }
         $migration = "blind-upgrade-amd64"
@@ -756,23 +1033,54 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     elseif ($declared.ContainsKey("blind-upgrade-amd64")) {
         Add-Row "acceptance" "FAIL" "old upgrade is not valid for transfer-amd64"
     }
-    # A supplementary Debian installation has the same success conditions.
-    # Probes and client check sets have their own validator in report_gate.py.
+    $scoped = [version]$version -ge [version]"1.0.24"
     $additional = @()
-    if ($declared.ContainsKey("blind-install-debian-arm64")) {
-        $additional += "blind-install-debian-arm64"
-        $InstallRows += $additional
-        $RequiredChecks["blind-install-debian-arm64"] = $BlindInstallChecks
+    $receipts = @()
+    if ($scoped) {
+        $scope = Get-ManifestValue $acceptance @("scope")
+        if (-not (Test-Scope $scope $commit)) { Add-Row "acceptance" "FAIL" "invalid scope for this commit"; return }
+        $InstallRows = @("blind-install-debian-amd64") + @($OptionalInstalls | Where-Object { $scope.steps -ccontains $_ })
+        $receipts = @($ReceiptSteps | Where-Object { $scope.steps -ccontains $_ })
+        foreach ($row in $receipts) { $RequiredChecks[$row] = @($row) }
+        if ($scope.steps -ccontains "probe") {
+            foreach ($arch in $Arches) {
+                $additional += "probe-$arch"
+                $RequiredChecks["probe-$arch"] = $ProbeChecks
+            }
+        }
+        $setName = if ($scope.steps -ccontains "clients-full") { "netops-client-acceptance/1" } else { "netops-client-short/1" }
+        $table = Read-Json (Join-Path $SourceDir "release/client-check-sets.json")
+        $approved = Get-ManifestValue $table @("sets", $setName)
+        if ($table.schema -cne "netops-client-check-sets/1" -or $null -eq $approved -or $approved.versions -cnotcontains $version) {
+            Add-Row "acceptance" "FAIL" "client check set not approved for candidate"; return
+        }
     }
+    else {
+        $InstallRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64")
+        if ($declared.ContainsKey("blind-install-debian-arm64")) { $InstallRows += "blind-install-debian-arm64" }
+    }
+    foreach ($row in $InstallRows) { $RequiredChecks[$row] = $BlindInstallChecks }
     $BlindRows = $InstallRows + @($migration)
-    $ProtocolRows = @("code-review") + $BlindRows
+    $ProtocolRows = @("code-review") + $BlindRows + $receipts
     $engines = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
     foreach ($role in $EngineRoles) { $engines["engine-amd64-$role"] = $role }
     foreach ($row in @($declared.Keys | Where-Object { $_ -is [string] -and $_ -cmatch '\A(actions-[a-z0-9]+-engine|engine-[a-z0-9]+)-(core|helper|auditor|admin)\z' -and -not $engines.ContainsKey($_) } | Sort-Object)) {
         Add-Row ("acceptance " + $row) "FAIL" ("engine row of another release scheme than netops " + $version)
     }
-    foreach ($row in ($RequiredRows + $additional + @($migration) + @($engines.Keys | Sort-Object))) {
+    $expected = $RequiredRows + $InstallRows + @("code-review") + $ClientRows + $additional + $receipts + @($migration) + @($engines.Keys | Sort-Object)
+    if ($scoped) {
+        foreach ($row in $declared.Keys) {
+            if ($expected -cnotcontains $row) { Add-Row "acceptance" "FAIL" "report outside declared scope"; return }
+        }
+        foreach ($name in $Listed.Keys) {
+            if ($name -cmatch '^acceptance-(.+)\.json\z' -and -not $declared.ContainsKey($Matches[1])) {
+                Add-Row "acceptance" "FAIL" "unlisted acceptance report"; return
+            }
+        }
+    }
+    foreach ($row in $expected) {
         $label = "acceptance " + $row
+        if ($scoped -and -not $declared.ContainsKey($row)) { Add-Row $label "FAIL" "missing scope report"; continue }
         if (-not $declared.ContainsKey($row)) { Add-Row $label "NOT RUN" "no report"; continue }
         $entry = $declared[$row]
         if ($entry.file -cne ("acceptance-" + $row + ".json") -or -not $Listed.ContainsKey($entry.file) -or $Listed[$entry.file] -cne $entry.sha256) {
@@ -794,6 +1102,16 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         $unknown = @($checks | Where-Object { $_.status -isnot [string] -or $ReportStatuses -cnotcontains $_.status })
         $failed = @($checks | Where-Object { $_.status -ceq "FAIL" })
         $notRun = @($checks | Where-Object { $_.status -ceq "NOT RUN" })
+        if ($scoped -and $row -cmatch '^probe-(amd64|arm64)$') {
+            $arch = $Matches[1]
+            if ($report.schema -cne "netops-acceptance-probe/1" -or $report.architecture -cne $arch -or
+                $report.platform_digest -isnot [string] -or $report.platform_digest -cne $Manifest.image.platforms.$arch.digest -or
+                $report.overall -cne "PASS") { Add-Row $label "FAIL" "invalid probe or platform digest"; continue }
+            if ($arch -ceq "arm64") {
+                $notRun = @($notRun | Where-Object { $_.check -cne "openssl-padlock-engine" -or
+                    [string]::IsNullOrWhiteSpace((Get-ManifestValue $_ @("detail"))) })
+            }
+        }
         $required = @()
         if ($RequiredChecks.ContainsKey($row)) { $required = @($RequiredChecks[$row]) }
         $names = @($checks | Where-Object { (Has-Property $_ "check") -and $_.check -is [string] } | ForEach-Object { $_.check })
@@ -805,6 +1123,7 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         if ($unknown.Count -gt 0) { Add-Row $label "FAIL" ("unknown status " + $unknown[0].status) }
         elseif ($failed.Count -gt 0) { Add-Row $label "FAIL" ([string]$failed.Count + " of " + $checks.Count + " checks failed: " + $failed[0].check) }
         elseif ($absent.Count -gt 0) { Add-Row $label "FAIL" ("required check missing or repeated: " + $absent[0]) }
+        elseif ($receipts -ccontains $row -and $checks.Count -ne 1) { Add-Row $label "FAIL" "invalid scope receipt" }
         elseif ($row -cne $TransferRow -and $BlindRows -ccontains $row -and $checks.Count -ne $required.Count) { Add-Row $label "FAIL" ("blind report must have exactly " + $required.Count + " checks") }
         elseif ($names.Count -ne $checks.Count -or @($names | Sort-Object -CaseSensitive -Unique).Count -ne $checks.Count) { Add-Row $label "FAIL" "invalid or repeated check name" }
         elseif ($ClientRows -ccontains $row -and $notRun.Count -gt 0) { Add-Row $label "FAIL" "required client checks not run" }
@@ -819,8 +1138,12 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         }
         else {
             $problem = $null
-            if ($row -ceq $TransferRow) { $problem = Get-TransferProblem $report $acceptance }
+            if ($row -ceq $TransferRow) { $problem = Get-TransferProblem $report $acceptance $origin $version }
             if ($InstallRows -ccontains $row) { $problem = Get-InstallProblem $report }
+            if ($scoped -and $null -eq $problem -and $InstallRows -ccontains $row) {
+                $problem = Get-InstallDigestProblem $report $row $Manifest
+            }
+            if ($scoped -and $ClientRows -ccontains $row) { $problem = Get-ClientSetProblem $report $row $setName $approved }
             if ($null -ne $problem) { Add-Row $label "FAIL" $problem }
             else { Add-Row $label "PASS" ([string]$checks.Count + " checks") }
         }

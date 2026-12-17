@@ -16,8 +16,9 @@ import pathlib
 
 import pytest
 
+from support.shells import patch_shell
 from netops_helper import engine
-from netops_helper import fortios_diagnostics as d
+from support.shells import recipes as d
 from test_error_branches_helper_engine import _OpenSession, _assert_audit, _diagnostic_target, audit_log  # noqa: F401
 
 RECORDED = json.loads(pathlib.Path(__file__).with_name("fixtures").joinpath("fortios_80f_ha_ping.json").read_text())
@@ -117,7 +118,7 @@ def test_another_refused_option_is_not_reported_as_an_interface_refusal() -> Non
 def test_the_engine_passes_the_reason_to_the_caller(wire, audit_log, monkeypatch) -> None:
     shell = engine._FortiosDiagnosticShell(_Replay("secondary"))
     monkeypatch.setattr(engine.core_session, "fortinet_session", _OpenSession)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened: shell)
+    patch_shell(monkeypatch, engine, lambda opened: shell)
     target = _diagnostic_target()
     target = replace(target, read_inventory={**target.read_inventory, "addresses": (ADDRESS,), "interfaces": (INTERFACE,)})
     with pytest.raises(d.OptionRefused, match="^FortiOS refused 'execute ping-options interface' on this HA secondary"):

@@ -26,6 +26,7 @@ The compared API is the tools (`tools/list`), the prompts (`prompts/list`, objec
 Review each change and its reason against fresh MCP captures. The offline transfer check (`upgrade-check.sh`) does not validate API declarations.
 
 - From the repository root, run `python3 -B release/api_compare.py --enforce` to compare the previous release tag with the working tree against the committed declaration.
+  By default, comparing source trees (Git refs or the working tree) runs catalogue code from both; use `--no-check-catalog` if either is untrusted.
 - For served definitions with a single `tools/list` page in each capture, run `python3 -B release/api_compare.py --captures BEFORE AFTER --declaration FILE --enforce`. Use the two capture files for `BEFORE` and `AFTER` and the reviewed declaration for `FILE`.
 
 `api_compare.py --enforce` fails on `FAIL` rows. A declared change absent from the comparison is informational. For capabilities, the capture comparison checks changed paths without checking value hashes.

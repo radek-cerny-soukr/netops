@@ -27,6 +27,7 @@ from fake_exos import FakeExos  # noqa: E402
 from test_exos_oneshot_endpoints import AP, AP_NEIGHBOR, Port3Switch, X435PoweredSwitch  # noqa: E402
 from test_exos_switch_engine import SavedSwitchEngine  # noqa: E402
 from test_exos_switch_vlan_admin import args, setup  # noqa: E402
+from test_fabric_engine_mcp_workflows import admin, applied_vlan  # noqa: E402,F401  (fixture)
 
 from netops_admin import exos, live_admin_builds, mcp_server  # noqa: E402
 from netops_admin.profiles import firmware_support, load_profiles  # noqa: E402
@@ -274,3 +275,221 @@ def test_port_admin_state_and_ip_routing_take_the_builds_of_their_evidence():
     assert exos.l3_support(X4XX)["status"] == tested.TESTED
     assert exos.l3_support("33.6.1.14")["status"] == tested.TESTED
     assert exos.l3_support(SWITCH_ENGINE, MODELS["5320"])["status"] == tested.UNTESTED
+
+
+def test_gate_receives_each_live_profile_operation(monkeypatch, tmp_path):
+    from netops_admin import gate
+    from netops_core import platforms
+
+    seen = []
+    evaluate = gate.evaluate
+
+    def capture(kind, support, **kwargs):
+        seen.append(kwargs.get("operation"))
+        return evaluate(kind, support, **kwargs)
+
+    monkeypatch.setattr(gate, "evaluate", capture)
+    device = X435WithAccessPoint().identify("x435")
+    gated(monkeypatch, tmp_path, device, bounce())
+    assert len(seen) == 2 and seen[0] is not seen[1]
+    for selected in seen:
+        assert selected.profile.table == "port-bounce"
+        assert selected.operation == bounce()["op"]
+        assert selected.identity == platforms.device_identity("exos", X4XX, MODELS["x435"])
+
+
+def test_measured_table_does_not_verify_an_unmeasured_operation():
+    from netops_admin import gate, profiles
+
+    table = "vpn ipsec phase2-interface"
+    selected = profiles.profile_operation("fortios", table, "7.6.8 build3744", "update", model="FortiGate-60F")
+    assert selected.profile.measured
+    assert firmware_support(selected.profile, selected.firmware)["status"] == tested.TESTED
+    support = selected.support(unmeasured_operation=True)
+    assert support["status"] == tested.UNTESTED and support["tested_versions"] == []
+    with gate.use(gate.parse(DEFAULT_ENFORCE)):
+        decision = gate.evaluate(gate.CHANGE, support, platform="fortios", device="edge", operation=selected)
+    assert decision["gate"] == gate.REFUSED
+
+
+@pytest.mark.parametrize("platform,table,key", [
+    ("fortios", "firewall address", "example"),
+    ("exos", "vlan", "guest"),
+    ("eos", "vlan", "310"),
+    ("ios", "vlan", "310"),
+    ("iosxe", "vlan", "310"),
+    ("fortiadc", "system time ntp", "ntp"),
+    ("nxos", "vlan", "310"),
+    ("junos", "vlan", "310"),
+    ("ruckus", "wlan", "guest"),
+    ("fabric_engine", "vlan", "310"),
+    ("ruckus_zoneflex", "device-name", "device-name"),
+    ("linux", "vlan", "eth0.310"),
+])
+def test_gate_accepts_matching_profile_and_inverse(platform, table, key):
+    from types import SimpleNamespace
+    from netops_admin import engine, execute, gate, profiles
+    from netops_admin.errors import Rejected
+
+    # Exercise the gate contract on the catalog profile, including platforms
+    # whose live adapter has a dedicated approval pipeline.
+    device = SimpleNamespace(platform=platform, name="edge")
+    profile = load_profiles()[platform, table]
+    firmware = profile.versions[0]
+    if platform == "fortiadc":
+        before, after = {"ntpserver": "first.example"}, {"ntpserver": "second.example"}
+    elif platform == "ruckus_zoneflex":
+        before, after = {"device-name": "first"}, {"device-name": "second"}
+    else:
+        before, after = None, {}
+    op = "create" if before is None else "update"
+    selected = profiles.profile_operation(platform, table, firmware, op)
+    assert op in profile.ops and profile.key_pattern.fullmatch(key)
+    plan = dict(platform=platform, device=device.name, table=table, key=key, op=op, firmware=firmware,
+                commands=[], inverse=[], predicted=dict(before=before, after=after),
+                firmware_support=selected.support(), rest_sha256="0" * 64)
+    # The Fabric Engine catalog alone does not establish a measured build.
+    modes = DEFAULT_ENFORCE
+    if platform == "fabric_engine":
+        modes = dict(modes, document=dict(modes["document"], admin_gate="warn"))
+    with gate.use(gate.parse(modes)):
+        approved = []
+        for preview in (True, False):
+            fresh = plan.copy()
+            decision = execute.gate_plan(device, fresh, gate.CHANGE, preview=preview,
+                                         digest=engine.plan_digest, operation=selected)
+            assert decision["gate"] == gate.ALLOWED
+            approved.append(fresh["plan_sha256"])
+        assert approved[0] == approved[1]
+        for field in ("firmware", "table", "op", "device"):
+            with pytest.raises(Rejected) as changed:
+                execute.gate_plan(device, dict(plan, **{field: "changed"}), gate.CHANGE, preview=False,
+                                  digest=engine.plan_digest, operation=selected)
+            assert changed.value.reason_codes == ["plan_changed"]
+        with pytest.raises(Rejected) as changed:
+            gate.evaluate(gate.CHANGE, selected.support(), platform="ios" if platform != "ios" else "iosxe",
+                          device=device.name, operation=selected)
+        assert changed.value.reason_codes == ["plan_changed"]
+
+    request, expected = execute._profile_undo(dict(device=device.name, change_id="example"), plan, "restore")
+    assert expected == after and request.op == ("delete" if op == "create" else "update")
+    inverse = profiles.profile_operation(platform, request.table, firmware, request.op)
+    undo = dict(plan, op=request.op, predicted=dict(before=after, after=before), firmware_support=inverse.support())
+    kind = execute._gate_kind(undo, undo=True, enrolling=False, transaction=False, batch=False, scoped=False, action=None)
+    assert kind == gate.UNDO
+    with gate.use(gate.parse(DEFAULT_ENFORCE)):
+        assert gate.evaluate(kind, inverse.support(), platform=platform, device=device.name,
+                             operation=inverse)["gate"] == gate.ALLOWED
+        for preview in (True, False):
+            assert execute.gate_plan(device, undo, kind, preview=preview, digest=engine.plan_digest,
+                                     operation=inverse) is None
+        assert engine.SECURITY_MODES not in undo
+
+
+def _gate_calls(monkeypatch):
+    """Every gate_plan call of the real pipeline: (kind, plan identity, the profile operation passed with it)."""
+    from netops_admin import execute
+
+    seen = []
+    real = execute.gate_plan
+
+    def spy(device, plan, kind, **options):
+        decision = real(device, plan, kind, **options)
+        seen.append((kind, plan["table"], plan["op"], plan["firmware"], options.get("operation"), decision))
+        return decision
+
+    monkeypatch.setattr(execute, "gate_plan", spy)
+    return seen
+
+
+def _check_undo_gate(seen, table, op):
+    from netops_admin import gate
+
+    undo = [call for call in seen if call[0] == gate.UNDO]
+    assert len(undo) == 2, seen                           # the undo preview and the undo apply
+    for kind, plan_table, plan_op, firmware, operation, decision in undo:
+        # the plan and the profile operation of the real undo path name the same inverse operation
+        assert (plan_table, plan_op) == (table, op)
+        assert operation is not None
+        assert (operation.profile.table, operation.operation, operation.firmware) == (plan_table, plan_op, firmware)
+        assert decision is None                           # the way back is not gated, as in 1.0.22
+
+
+def test_real_exos_undo_path_gates_the_inverse_profile_operation(monkeypatch, tmp_path):
+    """admin_undo_preview and admin_undo (execute.undo -> _profile_undo -> _prepared) under admin_gate enforce."""
+    seen = _gate_calls(monkeypatch)
+    device = X440Switch().identify("x440")
+    request = args("vlan", {"tag": 3999}, key="gate-vlan", op="create", request_id="gate-fw-undo-vlan")
+    _, applied, _ = gated(monkeypatch, tmp_path, device, request)
+    assert "gate-vlan" in device.vlans
+    base = {"change_id": applied["change_id"], "reason": "restore the VLAN table"}
+    check = call("admin_undo_preview", base)
+    assert check["result"] == "ready", check
+    undone = call("admin_undo", dict(base, expected_plan_sha256=check["plan_sha256"]))
+    assert undone["result"] == "confirmed", undone
+    assert "gate-vlan" not in device.vlans
+    _check_undo_gate(seen, "vlan", "delete")
+
+
+def test_real_fortios_undo_path_gates_the_inverse_profile_operation(monkeypatch, tmp_path):
+    from fake_fortios import FakeFortiOS
+    from test_execute import make_runtime, request as fortios_request
+    from netops_admin import execute, gate
+
+    seen = _gate_calls(monkeypatch)
+    device = FakeFortiOS()
+    runtime = make_runtime(tmp_path, device)
+    change = fortios_request(table="firewall address", op="create", key="gate-undo-host",
+                             changes={"subnet": "192.0.2.33/32"}, request_id="gate-undo-fortios")
+    warn = gate.parse(dict(DEFAULT_ENFORCE, document=dict(DEFAULT_ENFORCE["document"], admin_gate="warn")))
+    with gate.use(warn):
+        preview = execute.preview(runtime, "lab", change)
+        record = execute.apply(runtime, "lab", change, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed" and "gate-undo-host" in device.addresses
+    with gate.use(gate.parse(DEFAULT_ENFORCE)):
+        back = execute.preview_undo(runtime, record["change_id"], "remove the host again")
+        assert back["result"] == "ready", back
+        undone = execute.undo(runtime, record["change_id"], "remove the host again")
+    assert undone["result"] == "confirmed" and "gate-undo-host" not in device.addresses
+    assert "security_modes" not in undone["plan"]
+    _check_undo_gate(seen, "firewall address", "delete")
+
+
+def test_fabric_engine_forward_under_enforce_keeps_the_1_0_22_decision(admin, monkeypatch):
+    """The single Fabric Engine change has its own pipeline (execute._fabric_engine_prepared) that never called the
+    admin gate in 1.0.22; under enforce it stays ready and confirmed without a gate decision in the plan."""
+    from netops_admin import execute, gate
+
+    decided = []
+
+    def spy(module, name):
+        real = getattr(module, name)
+
+        def recorded(*arguments, **options):
+            decided.append(name)
+            return real(*arguments, **options)
+
+        monkeypatch.setattr(module, name, recorded)
+
+    for name in ("evaluate", "decide", "check"):
+        spy(gate, name)
+    spy(execute, "gate_plan")
+    runtime, wire, _ = admin
+    with gate.use(gate.parse(DEFAULT_ENFORCE)):
+        assert gate.modes("example")["admin_gate"] == "enforce"
+        _, plan, result = applied_vlan(runtime, wire)
+    assert plan["result"] == "ready" and result["result"] == "confirmed", result
+    assert decided == []
+    assert "security_modes" not in plan["plan"] and "security_modes" not in result["plan"]
+
+
+def test_registered_operator_and_mcp_commands_in_enforce():
+    from netops_admin import gate
+
+    operations = {"operator": ("cli:doctor", {}), "tool": ("mcp:admin_status", {})}
+    with gate.use(gate.DEFAULT):
+        for kind, support in operations.values():
+            assert gate.check(kind, support, gate.modes(), None)["gate"] == gate.ALLOWED
+        report = gate.doctor("fortios", "lab", "unknown", {}, operations)
+        assert report["gate_operations"] == dict.fromkeys(operations, gate.ALLOWED)
+        assert gate.check("cli:unknown", {}, gate.modes(), None)["gate"] == gate.REFUSED

@@ -5,6 +5,9 @@
 !release/
 release/**
 !release/start.c
+!release/check_installed.py
+!release/engine_regression.py
+!release/unit_shards.py
 !build-requirements.lock
 !requirements.lock
 !src/

@@ -11,6 +11,7 @@ import threading
 import pytest
 
 from netops_helper import engine, wifi_rest as r
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_rest import CERT, auth, fixture
 
 PATH = r.MONITOR + "client"
@@ -41,7 +42,7 @@ class _Tls:
 @pytest.fixture(autouse=True)
 def quiet(monkeypatch):
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
-    r._rates.clear()
+    clear_rates()
 
 
 @pytest.fixture

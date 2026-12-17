@@ -13,6 +13,7 @@ import ast
 from contextlib import contextmanager
 import hashlib
 import importlib.abc
+from importlib.resources.abc import TraversableResources
 import importlib.util
 import io
 import json
@@ -20,8 +21,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tarfile
 from typing import Any, Literal, get_args
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,31 +33,47 @@ SERVER = 'components/netops-helper/src/netops_helper/server.py'
 NOT_ENROLLED_REFUSAL = 'The target alias is not present in the credential vault.'
 
 
+class PackageResources(TraversableResources):
+    def __init__(self, directory):
+        self.directory = directory
+
+    def files(self):
+        return self.directory
+
+
 class SourceTree(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def __init__(self, root, ref):
-        self.root, self.ref, self.files = root, ref, None
+        self.root = self.source = root
         if ref:
-            archive = subprocess.check_output(['git', '-C', str(root), 'archive', ref, *SOURCE_DIRS])
-            with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
-                self.files = {m.name: tree.extractfile(m).read().decode()
-                              for m in tree.getmembers() if m.isfile() and m.name.endswith('.py')}
+            archive = subprocess.check_output(['git', '-C', str(root), 'archive', '--format=zip', ref, *SOURCE_DIRS])
+            self.source = zipfile.Path(io.BytesIO(archive))
 
     def read(self, path):
-        if self.files is not None:
-            return self.files.get(path)
-        file = self.root / path
-        return file.read_text() if file.is_file() else None
+        file = self.source / path
+        return file.read_text(encoding='utf-8') if file.is_file() else None
+
+    def get_resource_reader(self, fullname):
+        # The plugin loads its profiles and audit catalogues through importlib.resources.
+        package = sys.modules[fullname]
+        return PackageResources((self.source / package.__spec__.loader_state).parent)
 
     def find_spec(self, fullname, path=None, target=None):
         if fullname.split('.')[0] not in ('netops', 'netops_helper', 'netops_core'):
             return None
+        namespace = False
         for source in SOURCE_DIRS:
+            base = source + '/' + fullname.replace('.', '/')
             for suffix, package in (('/__init__.py', True), ('.py', False)):
-                name = source + '/' + fullname.replace('.', '/') + suffix
-                if self.read(name) is not None:
+                name = base + suffix
+                if (self.source / name).is_file():
                     spec = importlib.util.spec_from_loader(fullname, self, is_package=package)
                     spec.loader_state = name
                     return spec
+            # Namespace packages have no source of their own. Keep their children
+            # on this finder so an archive never picks them up from the checkout.
+            namespace |= (self.source / base).is_dir()
+        if namespace:
+            return importlib.util.spec_from_loader(fullname, loader=None, is_package=True)
         return None
 
     def create_module(self, spec):

@@ -1,9 +1,9 @@
 {
   "components": {
     "netops-admin": {
-      "branches": 249,
-      "covered": 195,
-      "min_percent": 78,
+      "branches": 221,
+      "covered": 176,
+      "min_percent": 79,
       "modules": {
         "netops_admin/audit.py": {
           "branches": 8,
@@ -12,10 +12,10 @@
           "min_percent": 87
         },
         "netops_admin/execute.py": {
-          "branches": 208,
-          "branches_in_source": 208,
-          "covered": 159,
-          "min_percent": 76
+          "branches": 180,
+          "branches_in_source": 180,
+          "covered": 140,
+          "min_percent": 77
         },
         "netops_admin/notify.py": {
           "branches": 3,
@@ -32,21 +32,21 @@
       }
     },
     "netops-auditor": {
-      "branches": 98,
-      "covered": 83,
-      "min_percent": 84,
+      "branches": 78,
+      "covered": 69,
+      "min_percent": 88,
       "modules": {
         "netops_auditor/cli.py": {
-          "branches": 44,
-          "branches_in_source": 44,
-          "covered": 33,
-          "min_percent": 75
+          "branches": 46,
+          "branches_in_source": 46,
+          "covered": 37,
+          "min_percent": 80
         },
         "netops_auditor/collect.py": {
-          "branches": 42,
-          "branches_in_source": 42,
-          "covered": 38,
-          "min_percent": 90
+          "branches": 20,
+          "branches_in_source": 20,
+          "covered": 20,
+          "min_percent": 100
         },
         "netops_auditor/store.py": {
           "branches": 12,
@@ -57,8 +57,13 @@
       }
     },
     "netops-core": {
-      "branches": 59,
-      "covered": 58,
+      "branches": 60,
+      "covered": 59,
+      "disclosure": {
+        "branches": 58,
+        "covered": 48,
+        "min_percent": 73
+      },
       "min_percent": 98,
       "modules": {
         "netops_core/audit.py": {
@@ -67,10 +72,712 @@
           "covered": 7,
           "min_percent": 100
         },
+        "netops_core/disclosure/config_history.py": {
+          "branches": 17,
+          "branches_in_source": 17,
+          "covered": 17,
+          "min_percent": 100
+        },
+        "netops_core/disclosure/config_strict.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/disclosure/derived_strict.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 1,
+          "min_percent": 33
+        },
+        "netops_core/disclosure/embedded_credentials.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/disclosure/pseudonyms.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 4,
+          "min_percent": 57
+        },
+        "netops_core/disclosure/redaction.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/disclosure/response_chain.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 3,
+          "min_percent": 60
+        },
+        "netops_core/disclosure/response_floor.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/disclosure/sanitize_rules.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/disclosure/strict_projection.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/disclosure_strict/grammars/cisco_ios.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/disclosure_strict/grammars/fabric_engine.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/disclosure_strict/grammars/forti.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 3,
+          "min_percent": 75
+        },
+        "netops_core/disclosure_strict/grammars/indented.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/disclosure_strict/reporting.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/adapter/access.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 2,
+          "min_percent": 40
+        },
+        "netops_core/plugins/ft/adapter/actions.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/adapter/apply.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 4,
+          "min_percent": 44
+        },
+        "netops_core/plugins/ft/adapter/backup.py": {
+          "branches": 21,
+          "branches_in_source": 21,
+          "covered": 3,
+          "min_percent": 14
+        },
+        "netops_core/plugins/ft/adapter/batch.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 4,
+          "min_percent": 80
+        },
+        "netops_core/plugins/ft/adapter/clear.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/adapter/compensation.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 9,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/adapter/exec_fortiadc.py": {
+          "branches": 30,
+          "branches_in_source": 30,
+          "covered": 9,
+          "min_percent": 30
+        },
+        "netops_core/plugins/ft/adapter/exec_fortios.py": {
+          "branches": 73,
+          "branches_in_source": 73,
+          "covered": 3,
+          "min_percent": 4
+        },
+        "netops_core/plugins/ft/adapter/exec_schema_fortios.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 3,
+          "min_percent": 37
+        },
+        "netops_core/plugins/ft/adapter/fortiadc_maintenance.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 1,
+          "min_percent": 20
+        },
+        "netops_core/plugins/ft/adapter/fortiadc_snmp.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 8,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/adapter/fortios_maintenance.py": {
+          "branches": 22,
+          "branches_in_source": 22,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/adapter/fortios_restore.py": {
+          "branches": 10,
+          "branches_in_source": 10,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/adapter/secret_object.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/adapter/undo.py": {
+          "branches": 11,
+          "branches_in_source": 11,
+          "covered": 11,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/audit/checks_cis.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/audit/checks_fortiadc.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/audit/checks_fortiswitch.py": {
+          "branches": 11,
+          "branches_in_source": 11,
+          "covered": 3,
+          "min_percent": 27
+        },
+        "netops_core/plugins/ft/audit/collect_adc.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 8,
+          "min_percent": 88
+        },
+        "netops_core/plugins/ft/audit/collect_rest.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 7,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/audit/collect_ssh.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 8,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/audit/fortiadc_audit.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 2,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/audit/fortiadc_certificates.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/audit/fortios_audit.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 1,
+          "min_percent": 33
+        },
+        "netops_core/plugins/ft/audit/fortiswitch_audit.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 1,
+          "min_percent": 33
+        },
+        "netops_core/plugins/ft/audit/fortiswitch_collect.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/audit/l1_fortiswitch.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 6,
+          "min_percent": 85
+        },
+        "netops_core/plugins/ft/audit/management.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/audit/schema_reports.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/audit/scoped_fortios.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/disclosure/config_fortiadc.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/disclosure/config_fortios.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/disclosure/config_profile.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/disclosure/fortios_redact.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/plugins/ft/disclosure/sanitize_forti.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/identity/fortinet_cli.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/identity/scope.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 6,
+          "min_percent": 85
+        },
+        "netops_core/plugins/ft/plan/fortiadc.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/fortiadc_certificate_import.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 4,
+          "min_percent": 44
+        },
+        "netops_core/plugins/ft/plan/fortiadc_counter_actions.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 2,
+          "min_percent": 40
+        },
+        "netops_core/plugins/ft/plan/fortiadc_ha_action.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/plugins/ft/plan/fortiadc_management_profiles.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/fortiadc_plan.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/fortios.py": {
+          "branches": 23,
+          "branches_in_source": 23,
+          "covered": 5,
+          "min_percent": 21
+        },
+        "netops_core/plugins/ft/plan/fortios_lease.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 1,
+          "min_percent": 25
+        },
+        "netops_core/plugins/ft/plan/fortios_ntp.py": {
+          "branches": 12,
+          "branches_in_source": 12,
+          "covered": 6,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/plan/fortios_path_profiles.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/plan/fortios_scoped_actions.py": {
+          "branches": 10,
+          "branches_in_source": 10,
+          "covered": 2,
+          "min_percent": 20
+        },
+        "netops_core/plugins/ft/plan/fortios_secrets.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/plan/fortios_tab_admin.py": {
+          "branches": 17,
+          "branches_in_source": 17,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/fortios_tab_ipv6.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/plan/fortios_tab_ntp.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/plan/fortios_tab_services.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 1,
+          "min_percent": 25
+        },
+        "netops_core/plugins/ft/plan/fortios_tab_wifi.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/plan/fortios_write_scope.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/normalize.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/plugins/ft/plan/readiness.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/plan/schema_plan.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/schema_policy.py": {
+          "branches": 6,
+          "branches_in_source": 6,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/plan/schema_request.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/plan/schema_runtime.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/read/_vpn_health.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/adc_monitoring.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/read/config_history.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/config_read.py": {
+          "branches": 16,
+          "branches_in_source": 16,
+          "covered": 16,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/costs.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/diagnostic_reads.py": {
+          "branches": 14,
+          "branches_in_source": 14,
+          "covered": 2,
+          "min_percent": 14
+        },
+        "netops_core/plugins/ft/read/exec.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 5,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/fortiadc_catalogue.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/read/fortiadc_diagnostics.py": {
+          "branches": 21,
+          "branches_in_source": 21,
+          "covered": 6,
+          "min_percent": 28
+        },
+        "netops_core/plugins/ft/read/fortigate_tables.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 2,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/read/fortios_bgp_paths.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/read/fortios_diagnostics.py": {
+          "branches": 26,
+          "branches_in_source": 26,
+          "covered": 4,
+          "min_percent": 15
+        },
+        "netops_core/plugins/ft/read/fortios_monitoring.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/read/fortios_routes.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/plugins/ft/read/fortios_vdom.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ft/read/fortiswitch_ports.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/history.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/overview/fortiadc.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 4,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/overview/fortinet.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 5,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/planned.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/policy.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/proxy_plan.py": {
+          "branches": 6,
+          "branches_in_source": 6,
+          "covered": 6,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/schema_operation.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/schema_read.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 2,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/read/slots.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/ssh_page.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/ssh_result.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/switch_managed.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 3,
+          "min_percent": 75
+        },
+        "netops_core/plugins/ft/read/tool_options.py": {
+          "branches": 14,
+          "branches_in_source": 14,
+          "covered": 14,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/triage_flow.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 5,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/triage_health.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/triage_plan.py": {
+          "branches": 12,
+          "branches_in_source": 12,
+          "covered": 11,
+          "min_percent": 91
+        },
+        "netops_core/plugins/ft/read/triage_routing.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/triage_slb.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/triage_vpn.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 4,
+          "min_percent": 80
+        },
+        "netops_core/plugins/ft/read/triage_wifi.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/read/vdom_tables.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/wifi.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 7,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ft/read/wifi_reads.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ft/read/wifi_rest.py": {
+          "branches": 22,
+          "branches_in_source": 22,
+          "covered": 12,
+          "min_percent": 54
+        },
         "netops_core/session.py": {
-          "branches": 29,
-          "branches_in_source": 29,
-          "covered": 29,
+          "branches": 15,
+          "branches_in_source": 15,
+          "covered": 15,
           "min_percent": 100
         },
         "netops_core/ssh.py": {
@@ -78,28 +785,39 @@
           "branches_in_source": 23,
           "covered": 22,
           "min_percent": 95
+        },
+        "netops_core/transport_session.py": {
+          "branches": 15,
+          "branches_in_source": 15,
+          "covered": 15,
+          "min_percent": 100
         }
+      },
+      "plugins": {
+        "branches": 657,
+        "covered": 283,
+        "min_percent": 42
       }
     },
     "netops-helper": {
-      "branches": 352,
-      "covered": 336,
-      "min_percent": 95,
+      "branches": 237,
+      "covered": 228,
+      "min_percent": 96,
       "modules": {
         "netops_helper/engine.py": {
-          "branches": 235,
-          "branches_in_source": 235,
-          "covered": 229,
-          "min_percent": 97
+          "branches": 149,
+          "branches_in_source": 149,
+          "covered": 147,
+          "min_percent": 98
         },
         "netops_helper/proxy.py": {
-          "branches": 117,
-          "branches_in_source": 117,
-          "covered": 107,
-          "min_percent": 91
+          "branches": 88,
+          "branches_in_source": 88,
+          "covered": 81,
+          "min_percent": 92
         }
       }
     }
   },
-  "description": "Floors of scripts/except_branch_coverage.py: per component and module the number of except/else branches of a try statement (branches_in_source counts handlers without a measurable statement too), how many the test suite entered and the measured percentage rounded down; the gate fails below these floors."
+  "description": "Floors of scripts/except_branch_coverage.py: per component and module the number of except/else branches of a try statement (branches_in_source counts handlers without a measurable statement too), how many the test suite entered and the measured percentage rounded down; the gate fails below these floors. Core totals separate security state, disclosure and plugins. Only plugins include Helper tests."
 }

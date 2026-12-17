@@ -16,6 +16,7 @@ import pytest
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
 from netops_helper import engine, fortigate_tables, wifi_rest as r
+from support.wifi_plugin import clear_rates
 from netops_helper.auth import EgressPolicy
 from netops_helper.query_catalog.fortinet import QUERIES
 from netops_helper.read_policy import _validate_query_command
@@ -139,7 +140,7 @@ def _auth(**changes):
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch):
     monkeypatch.setattr(engine, "record", lambda event, **fields: None)
-    r._rates.clear()
+    clear_rates()
 
 
 @pytest.fixture

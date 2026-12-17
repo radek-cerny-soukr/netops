@@ -48,7 +48,7 @@ def _vrf_state(block):
         if line.startswith("description ") and "description" not in state:
             state["description"] = line[len("description "):]
         else:
-            unsupported.append("unsupported VRF line %r" % line.split()[0])
+            unsupported.append("unsupported VRF line")
     return state, unsupported
 
 
@@ -129,7 +129,7 @@ def without_object(lines, table, key, *, keep_vrf_default=False):
 
 def _description(value):
     if not value or DESCRIPTION_REFUSED.search(value) or not value.isprintable() or value != value.strip():
-        raise refusal("the description %r cannot be written literally" % value)
+        raise refusal("the description cannot be written literally")
     return value
 
 

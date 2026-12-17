@@ -315,8 +315,7 @@ def test_shipped_profiles_load():
 
 
 def shipped():
-    from importlib import resources
-    path = resources.files("netops_admin") / "profiles" / "fortios-firewall-address.json"
+    path = next(p for name, _, _, p in profiles.profile_sources() if name == "fortios-firewall-address.json")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -337,10 +336,7 @@ def test_measured_configuration_profiles_describe_the_return_without_qualificati
 
 def test_every_shipped_profile_states_measured_explicitly():
     # O10 (A1.4): each profile declares measurement for its current execution path.
-    from importlib import resources
-    directory = resources.files("netops_admin") / "profiles"
-    raw = {entry.name: json.loads(entry.read_text(encoding="utf-8"))
-           for entry in directory.iterdir() if entry.name.endswith(".json")}
+    raw = {name: json.loads(entry.read_bytes()) for name, _, _, entry in profiles.profile_sources()}
     assert all(isinstance(data.get("measured"), bool) for data in raw.values())
     # 251 from 1.0.17, plus the measured FortiADC health-check profile.
     assert sum(data["measured"] for data in raw.values()) == 252
@@ -394,9 +390,8 @@ def test_shipped_evidence_lists_only_the_measured_kind_of_operation():
 
 
 def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
-    from importlib import resources
-    directory = resources.files("netops_admin") / "profiles"
-    names = sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".json"))
+    sources = {name: path for name, _, _, path in profiles.profile_sources()}
+    names = sorted(sources)
     assert len([name for name in names if not name.startswith(("fabric-engine-", "linux-", "ruckus-zoneflex-"))]) == 422
     account_firewall = {"linux-local-user.json", "linux-ssh-key.json", "linux-firewall-rule.json"}
     assert account_firewall <= set(names)
@@ -411,7 +406,7 @@ def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     assert {"fortios-firewall-address6.json", "fortios-firewall-addrgrp6.json",
             "fortios-router-static6.json"} <= set(names)
     for name in names:
-        text = (directory / name).read_text(encoding="utf-8")
+        text = sources[name].read_text(encoding="utf-8")
         for marker in ("docs/t167", "not releasable", "netops-test-", " branch "):
             assert marker not in text, (name, marker)
 

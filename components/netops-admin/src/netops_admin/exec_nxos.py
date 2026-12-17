@@ -64,7 +64,7 @@ from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext,
 from netops_admin.access import AccessError
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, eos_save
 from netops_admin.errors import Rejected, SnapshotRejected
-from netops_admin.exec_fortios import PromptSpec
+from netops_admin.fortinet_execution import PromptSpec
 from netops_helper.secret_syntax import cisco
 
 FIRING_OBSERVED = True

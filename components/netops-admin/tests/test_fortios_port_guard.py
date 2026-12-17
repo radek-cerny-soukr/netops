@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from contextlib import nullcontext
+from functools import wraps
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,9 @@ import pytest
 from test_fortios_oneshot import Switch, capture as cycle_capture, runtime_for
 from test_port_guard import enforcing, recorded, refused
 
-from netops_admin import exec_fortios, gate, port_guard
+from netops_admin import fortios, gate, plugin_host, port_guard
+from netops_admin.fortinet_execution import exec_fortios
+from netops_admin.errors import Rejected, StateUnreadable
 
 LAB = Path(__file__).parent / "fixtures" / "mgmt-path" / "fortios" / "7.6.9"
 FG80F_DETAIL = Path(__file__).parent / "fixtures" / "port_guard" / "fortiswitch-fg80f__lldp-detail.txt"
@@ -640,10 +643,11 @@ def test_tagged_port_with_a_neighbor_count_without_identity_is_not_an_endpoint(m
     switch = LabSwitch()
     plan = {"key": switch.key, "oneshot": {"action": "port-bounce"}}
     facts = {"mode": "trunk", "lag": False, "routed": False}
-    monkeypatch.setattr(exec_fortios, "_port_guard_facts", lambda *args, **kwargs: ([], 1, dict(facts), [], None))
+    monkeypatch.setattr(plugin_host.native("admin.exec_fortios"), "_port_guard_facts",
+                        lambda *args, **kwargs: ([], 1, dict(facts), [], None))
     basis = {"mode": "trunk", "fortilink": None, "error": None}
     if recheck:
-        with pytest.raises(exec_fortios.Rejected) as caught:
+        with pytest.raises(Rejected) as caught:
             exec_fortios._port_guard(None, plan, basis, None, recheck=True)
         assert list(caught.value.reason_codes) == [port_guard.NEIGHBOR_UNREADABLE]
     else:
@@ -668,12 +672,12 @@ def test_missing_managed_switch_or_port_in_the_snapshot_is_unreadable():
 
     switch = LabSwitch()
     switch.port_lines = "                set allowed-vlans-all enable\n"
-    snapshot = exec_fortios.fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None)
     device = SimpleNamespace(protected={}, address="192.0.2.254", check_address=None)
-    with pytest.raises(exec_fortios.StateUnreadable) as caught:
+    with pytest.raises(StateUnreadable) as caught:
         exec_fortios._protect_management_vlans(_WithoutManagedSwitch(snapshot), device, switch.key)
     assert caught.value.reasons == [f"the configuration snapshot has no managed switch {switch.serial}"]
-    with pytest.raises(exec_fortios.StateUnreadable) as caught:
+    with pytest.raises(StateUnreadable) as caught:
         exec_fortios._protect_management_vlans(snapshot, device, f"{switch.serial}:port99")
     assert caught.value.reasons == [f"the configuration snapshot has no managed switch port {switch.serial}:port99"]
 
@@ -684,14 +688,19 @@ def test_bounce_of_a_port_without_neighbor_returns_the_state_in_every_preflight(
     preview and apply, the repetition immediately before the off step) returns the state dict, in warn and enforce."""
     switch = LabSwitch()
     runtime = runtime_for(tmp_path, switch)
-    original, returned = exec_fortios.switch_port_preflight, []
+    adapter = plugin_host.native("admin.exec_fortios")
+    returned = []
 
+    # Both the initial check and the Admin recheck now use the same registered function.
+    original = adapter.switch_port_preflight
+
+    @wraps(original)
     def preflight(*args, **kwargs):
         state = original(*args, **kwargs)
         returned.append((kwargs.get("state") is not None, state))
         return state
 
-    monkeypatch.setattr(exec_fortios, "switch_port_preflight", preflight)
+    monkeypatch.setattr(adapter, "switch_port_preflight", preflight)
     warn = exec_fortios.preview(runtime, "lab", "port-bounce", request(switch))
     assert warn["result"] == "ready", warn
     # without gate.use the tests run in warn (the previews of LabSwitch above)

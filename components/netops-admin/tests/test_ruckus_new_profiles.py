@@ -14,6 +14,7 @@ from fake_ruckus_e23 import FakeRuckusE23, OK
 from test_mcp_server import call
 from test_ruckus_wireless_wlans import Shell, make_runtime
 
+from netops_core import transport_session
 from netops_admin import access, engine, exec_ruckus, execute, mcp_server, ruckus_maintenance
 from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.request import parse_request
@@ -474,7 +475,7 @@ def test_user_listing_ssh_disconnect_after_password_is_redacted(monkeypatch):
     connection.credential = access.vault.Credential("read", "password", "SyntheticPassword", login="operator")
     monkeypatch.setattr(connection, "_host_key", lambda _address: "unused")
     monkeypatch.setattr(access.hostkey, "known_hosts_file", lambda workspace, _line: workspace + "/known_hosts")
-    spawn = access.session._spawn
+    spawn = transport_session._spawn
     transcript = """
 import sys
 for prompt in ("Please login: ", "Password: ", "ruckus>", "ruckus# "):
@@ -482,7 +483,7 @@ for prompt in ("Please login: ", "Password: ", "ruckus>", "ruckus# "):
     sys.stdin.readline()
 print("      Password= " + sys.argv[1], flush=True)
 """
-    monkeypatch.setattr(access.session, "_spawn",
+    monkeypatch.setattr(transport_session, "_spawn",
                         lambda _call, env: spawn([sys.executable, "-c", transcript, USER_PASSWORD], env))
     with pytest.raises(access.AccessError, match="user listing did not return a complete answer") as caught:
         connection.query("show user name " + USER)

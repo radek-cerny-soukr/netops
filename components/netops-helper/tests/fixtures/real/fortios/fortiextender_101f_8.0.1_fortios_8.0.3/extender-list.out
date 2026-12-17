@@ -1,0 +1,16 @@
+config extension-controller extender
+    edit "wan-unit-01"
+        set id "FXE11FTQ00000001"
+        set authorized enable
+        set extension-type wan-extension
+        set login-password ENC SyntheticFexFixtureOnly01
+        config wan-extension
+            set modem1-extension "wan-ext-01"
+        end
+    next
+    edit "FXE11FTQ00000002"
+        set id "FXE11FTQ00000002"
+        set authorized enable
+        set login-password ENC SyntheticFexFixtureOnly02
+    next
+end

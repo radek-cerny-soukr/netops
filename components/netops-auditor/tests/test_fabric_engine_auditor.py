@@ -500,3 +500,72 @@ def test_hardware_4220_ro_account_uses_the_measured_defaults(monkeypatch):
     for rule in ("fabric-engine.mgmt.http-enabled", "fabric-engine.mgmt.telnet-enabled",
                  "fabric-engine.mgmt.idle-timeout", "fabric-engine.logging.no-syslog-target"):
         assert statuses[rule][0] == "evaluated", (rule, statuses[rule])
+
+
+def test_incomplete_snapshot_without_active_build(monkeypatch):
+    replies = _responses()
+    replies[fe.SOFTWARE] = b""
+    replies[capture.RUNNING] = Result(1, b"Permission denied\n", b"", "", "",
+                                     refusal="device_cli_error", complete=False)
+    _fake_transport(monkeypatch, replies)
+    snapshot, events = _collect()
+    assert not snapshot.metadata.complete and events[-1].outcome == "failed"
+    assert snapshot.metadata.integrity_reason == "permission-denied"
+    assert snapshot.metadata.identity.build is None
+    assert snapshot.metadata.auxiliary["identity"]["firmware_support"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    ("open", "login: authentication-failed"),
+    ("sys-info", r"identity unverified \(timeout\)"),
+    ("identity", "identity-mismatch"),
+    ("enable", None),
+])
+def test_failure_before_or_at_the_first_snapshot_never_escapes_as_an_unbound_identity(monkeypatch, failure, expected):
+    """Every failure up to the first snapshot() keeps the 1.0.22 outcome: before the software read the collection
+    ends with CollectError, the refused enable of the same session gives an incomplete snapshot."""
+    replies = _responses()
+    if failure == "sys-info":
+        replies[fe.SYS_INFO] = SessionError("diagnostic body is private", code="idle_timeout")
+    elif failure == "identity":
+        replies[fe.SYS_INFO] = b"SysDescr : Switch Engine (9.3.1.0)\n"
+    calls = _fake_transport(monkeypatch, replies)
+    opened = capture.fabric_engine_ssh.open_session
+
+    def open_session(target, credential, **options):
+        if failure == "open":
+            raise SessionError("diagnostic body is private", code="auth")
+        shell = opened(target, credential, **options)
+        if failure == "enable":
+            def refused():
+                raise SessionError("diagnostic body is private", code="enable_refused")
+            shell.enable = refused
+        return shell
+
+    monkeypatch.setattr(capture.fabric_engine_ssh, "open_session", open_session)
+    if expected is not None:
+        with pytest.raises(collect.CollectError, match=expected):
+            _collect()
+        assert fe.SOFTWARE not in calls and capture.RUNNING not in calls
+        return
+    snapshot, events = _collect()
+    assert calls == ["open", fe.SYS_INFO, fe.SOFTWARE]
+    assert not snapshot.metadata.complete and not snapshot.text and events[-1].outcome == "failed"
+    assert snapshot.metadata.integrity_reason == "command-rejected"
+    assert snapshot.metadata.identity.os == "fabric_engine"
+    assert snapshot.metadata.identity.build == snapshot.metadata.auxiliary["identity"]["build"]
+
+
+@pytest.mark.parametrize("command", [fe.SYS_INFO, fe.SOFTWARE, fe.CLI_INFO, fe.BOOT_FLAGS, fe.account_query("example-user"),
+                                     capture.RUNNING, capture.VERBOSE, capture.NTP, capture.VIST, capture.ACCESS_POLICY])
+@pytest.mark.parametrize("code", ["idle_timeout", "auth"])
+def test_every_failing_read_ends_in_a_snapshot_or_collect_error(monkeypatch, command, code):
+    replies = _responses()
+    replies[command] = SessionError("diagnostic body is private", code=code)
+    _fake_transport(monkeypatch, replies)
+    try:
+        snapshot, _ = _collect()
+    except collect.CollectError:
+        assert command == fe.SYS_INFO
+        return
+    assert snapshot.metadata.identity is not None and snapshot.metadata.identity.os == "fabric_engine"

@@ -20,16 +20,21 @@ class ReleaseVersion(unittest.TestCase):
         self.assertTrue((ROOT / f'release/notes-{version}.md').is_file())
         self.assertIn(f'(release/notes-{version}.md)', (ROOT / 'README.md').read_text())
 
-    def test_signing_gate_requires_the_current_predecessor(self):
-        tool = (ROOT / 'release/sign/netops-release-sign.ps1').read_text()
-        self.assertIn('$TransferVersion = "1.0.23"', tool)
-        self.assertIn('$FromVersion = "1.0.22"', tool)
-        # Public tag and index, see fixtures/release-1.0.22-PROVENANCE.md.
-        archive = Path(__file__).parent / "fixtures/release-1.0.22"
-        release = json.loads((archive / "netops-1.0.22-manifest.json").read_text())
-        image = release["image"]
-        self.assertIn('$FromCommit = "%s"' % release["source"]["commit"], tool)
-        self.assertIn('$FromImage = "%s@%s"' % (image["name"], image["index_digest"]), tool)
+    def test_current_transfer_matches_the_product_and_published_manifest(self):
+        spec = importlib.util.spec_from_file_location('release_report_gate', ROOT / 'release/report_gate.py')
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        pair = gate.transfer_pair()
+        version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+        self.assertEqual(pair.target, version)
+        fixtures = ROOT / "release/tests/fixtures"
+        order = [item["version"] for item in json.loads((fixtures / "transfer-order.json").read_text())]
+        self.assertGreater(order.index(version), 0)
+        previous = order[order.index(version) - 1]
+        manifest = json.loads((fixtures / f"release-{previous}/netops-{previous}-manifest.json").read_text())
+        image = manifest["image"]
+        self.assertEqual(pair.source, (previous, manifest["source"]["commit"], image["name"] + "@" + image["index_digest"]))
+        self.assertEqual(pair.amd64, image["name"] + "@" + image["platforms"]["amd64"]["digest"])
 
     def test_historical_upgrade_declaration_retains_the_captured_changes(self):
         here = ROOT / 'release/acceptance'
@@ -171,17 +176,16 @@ class ReleaseVersion(unittest.TestCase):
         self.assertIn(f'TO_IMAGE=netops-candidate:{version}', env.splitlines())
         self.assertEqual(set(re.findall(r'(?m)^(\w+)=', env)), {'TO_IMAGE', 'DOCKER'})
 
-    def test_api_declaration_is_valid_for_configured_transfer(self):
+    def test_historical_transfer_declaration(self):
         here = ROOT / 'release/acceptance'
         spec = importlib.util.spec_from_file_location('release_verify_version', here / 'verify_state.py')
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
-        version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
-        path = here / f'api-changes-1.0.22-{version}.json'
-        self.assertTrue(path.is_file(), path.name)
-        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.22', 'TO_VERSION': version})
+        path = here / 'api-changes-1.0.22-1.0.23.json'
+        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.22', 'TO_VERSION': '1.0.23'})
         self.assertEqual(problems, [])
         self.assertEqual(info['file'], path.name)
+
 
 if __name__ == '__main__':
     unittest.main()

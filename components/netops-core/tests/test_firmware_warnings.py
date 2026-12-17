@@ -157,3 +157,129 @@ def test_show_switch_alone_makes_no_warning_and_a_refused_one_no_model():
     # Without a result scope nothing is observed.
     assert warnings.observed_model("device") is None
     warnings.observe_cli("device", "exos", "show switch", 0, switch_text)
+
+
+def test_fortios_equivalent_records_keep_build_and_display_model():
+    capture = (Path(__file__).parent / "fixtures/fortios-identity/80f-status.txt").read_bytes()
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("cli", "fortinet", "get system status", 0, capture)
+        # Derived configuration header and REST projection of the same version.
+        warnings.observe_fortios_config("file", "#config-version=FGT80F-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
+        warnings.observe_fortios_api("api", {"version": "v8.0.3", "build": 253})
+        cli, file, api = (warnings.observed_identity(name) for name in ("cli", "file", "api"))
+        assert (cli.vendor, cli.os, cli.version, cli.build) == ("fortinet", "fortios", "8.0.3", "0253")
+        assert cli.key == file.key
+        assert (cli.model, file.model) == ("FortiGate-80F", "FGT80F")
+        assert api.build == "0253" and api.model is None and api.key != cli.key
+        assert warnings.observed_version("cli") == "8.0.3 build0253"
+        assert finish({}) == {}
+
+
+def test_equivalent_exos_banners_and_separate_targets():
+    version = (SWITCH_ENGINE / "5320-version.out").read_text()
+    old = version.replace("Extreme Networks Switch Engine", "ExtremeXOS")
+    switch = (SWITCH_ENGINE / "5320-switch.out").read_text()
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("a", "extreme_switch_engine", "show version", 0, version)
+        warnings.observe_cli("b", "extreme_exos", "show version", 0, old)
+        a = warnings.observed_identity("a")
+        assert a.model is None and a.key == warnings.observed_identity("b").key
+        assert a.version == "33.7.1.6-patch1-32"
+        warnings.observe_cli("a", "exos", "show switch", 0, switch)
+        assert warnings.observed_identity("a").model == MODELS["5320"]
+        assert warnings.observed_identity("b").model is None
+        warnings.observe_cli("c", "exos", "show version", 0, old.replace("patch1-32", "patch1-11"))
+        assert warnings.observed_identity("c").key != a.key
+        assert [row["target"] for row in finish({})["warnings"]] == ["b"]
+    assert warnings.observed_identity("a") is None
+    with warnings.firmware_result():
+        assert warnings.observed_identity("a") is None
+
+
+def test_fabric_engine_release_survives_unknown_image_without_changing_warning():
+    from netops_core import fabric_engine
+
+    info = "SysDescr : 5520-24T-FabricEngine (9.3.1.0)"
+    with warnings.firmware_result() as finish:
+        warnings.observe_fabric_engine("a", fabric_engine.identity(info))
+        warnings.observe_fabric_engine("b", fabric_engine.identity(info, "Active Image: FEGNS3.9.3.1.0.GA"))
+        a, b = warnings.observed_identity("a"), warnings.observed_identity("b")
+        assert a.version == b.version == "9.3.1.0"
+        assert a.build is None and b.build == "FEGNS3.9.3.1.0.GA"
+        assert a.key != b.key and warnings.observed_version("a") is None
+        [warning] = finish({})["warnings"]
+        assert (warning["target"], warning["code"]) == ("a", "firmware_version_unknown")
+
+
+def test_unleashed_build_and_exact_admin_profile_names():
+    from netops_core import platforms
+
+    with warnings.firmware_result():
+        warnings.observe_cli("ap", "ruckus", "show sysinfo", 0, (FIXTURES / IDENTITIES["ruckus_unleashed"]).read_bytes())
+        identity = warnings.observed_identity("ap")
+        assert (identity.version, identity.build) == ("200.15.6.212", "27")
+        assert identity.key == platforms.device_identity("ruckus_unleashed", "200.15.6.212.27", identity.model).key
+        assert warnings.observed_version("ap") == "200.15.6.212 build 27"
+    for profile, os in platforms.ADMIN_PROFILES.items():
+        assert warnings.catalog_platform(profile) == os
+    assert warnings.catalog_platform(" IOS ") is None
+
+
+def test_mismatched_or_duplicate_fortinet_record_stays_unknown():
+    from netops_core import platforms
+
+    capture = (FIXTURES / IDENTITIES["fortios"]).read_text()
+    for platform, output in (("fortiadc", capture), ("fortios", capture + "\n" + capture)):
+        with pytest.raises(platforms.PlatformError):
+            platforms.require_identity(platform, output)
+        with warnings.firmware_result() as finish:
+            warnings.observe_cli("device", platform, "get system status", 0, output)
+            record = warnings.observed_identity("device")
+            assert (record.version, record.build, record.model) == (None, None, None)
+            [warning] = finish({})["warnings"]
+            assert warning["code"] == "firmware_version_unknown"
+
+
+def test_managed_switch_observation_does_not_replace_controller_firmware():
+    from netops_core.platforms import SessionIdentity
+
+    with warnings.firmware_result() as finish:
+        warnings.observe("controller", "fortios", "8.0.3 build0253", "FortiGate-80F")
+        warnings.observe_tested("switch", tested.support(
+            "fortiswitch", "8.0.2 build0107", ["8.0.1 build0069"], model="FortiSwitch-224E-POE"))
+        reading = SessionIdentity("switch", object(), warnings.observed_identity("switch"),
+                                  warnings.observed_identity("controller"))
+        assert (reading.controller.build, reading.device.build) == ("0253", "0107")
+        [warning] = finish({})["warnings"]
+        assert (warning["target"], warning["device_version"]) == ("switch", "8.0.2 build0107")
+
+
+@pytest.mark.parametrize("software", [None, "", "Active Image: FEGNS3.9.3.1.0.GA",
+                                      "Active Image: FEGNS3.9.3.1.0.OTHER"])
+def test_fabric_image_warning_matches_original_observe_call(software):
+    from netops_core import fabric_engine
+
+    info = "SysDescr : 5520-24T-FabricEngine (9.3.1.0)"
+    identity = None if software is None else fabric_engine.identity(info, software)
+    with warnings.firmware_result() as finish:
+        # The complete 1.0.22 implementation of observe_fabric_engine.
+        warnings.observe("target", fabric_engine.PLATFORM, identity.build if identity else None,
+                         identity.model if identity else None)
+        expected = finish({}), warnings.observed_model("target"), warnings.observed_version("target")
+    with warnings.firmware_result() as finish:
+        warnings.observe_fabric_engine("target", identity)
+        assert (finish({}), warnings.observed_model("target"), warnings.observed_version("target")) == expected
+
+
+def test_poe_header_and_status_name_only_one_model():
+    # Derived from the 80F status and header above, with the PoE suffix.
+    with warnings.firmware_result():
+        warnings.observe_cli("cli", "fortios", "get system status", 0,
+                             "Version: FortiGate-80F-POE v8.0.3,build0253,release")
+        warnings.observe_fortios_config("file", "#config-version=FGT80FPOE-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
+        cli, file = (warnings.observed_identity(name) for name in ("cli", "file"))
+        assert cli.model == "FortiGate-80F-POE" and file.model == "FGT80FPOE"
+        assert cli.key == file.key
+        assert cli.key[-1] != "FGT80F"
+        warnings.observe_fortios_config("hyphen", "#config-version=FGT80F-POE-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
+        assert cli.key == warnings.observed_identity("hyphen").key

@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from netops_core import session as session_module
+from refusal_messages import assert_type_only
+
+from netops_core import transport_session as session_module
 from netops_core import ssh as ssh_module
 from netops_core.session import Session, SessionError, argv
 from netops_core.ssh import OWNER_NAME, WORKSPACE_PREFIX, SshError
@@ -171,13 +173,13 @@ def pipe_session():
 def test_argv_refuses_an_empty_known_hosts_naming_the_field():
     with pytest.raises(SshError) as caught:
         argv(HOST, PORT, LOGIN, "")
-    assert_sentence(caught.value, "known_hosts must be a non-empty string", repr(""))
+    assert_type_only(caught.value, "known_hosts must be a non-empty string", "")
 
 
 def test_argv_refuses_an_empty_identity_naming_the_field():
     with pytest.raises(SshError) as caught:
         argv(HOST, PORT, LOGIN, "/w/known_hosts", identity=" ")
-    assert_sentence(caught.value, "identity must be a non-empty string", repr(" "))
+    assert_type_only(caught.value, "identity must be a non-empty string", " ")
 
 
 def test_a_single_text_pattern_is_awaited_as_it_is(terminal):
@@ -242,7 +244,7 @@ def test_without_a_login_the_session_takes_the_login_of_the_credential():
 def test_a_credential_without_a_login_and_no_login_is_refused_as_a_login(private_tmp):
     with pytest.raises(SshError) as caught:
         opened(login=None, credential=Nameless())
-    assert_sentence(caught.value, "login must be a non-empty string", "None")
+    assert_type_only(caught.value, "login must be a non-empty string", None)
     assert os.listdir(private_tmp) == []
 
 

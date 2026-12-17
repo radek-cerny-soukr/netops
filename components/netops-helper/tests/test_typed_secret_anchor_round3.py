@@ -31,6 +31,7 @@ import pytest
 
 from netops.redaction import redact as product_redact
 from netops.redaction_spans import Marked
+from netops_core.disclosure import response_chain as core_chain
 from netops_helper import sanitize as S
 from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
@@ -330,6 +331,7 @@ def test_floor_would_miss_it_with_the_current_proxy_in_the_reference(monkeypatch
     monkeypatch.setattr(P, "CISCO_TYPED_SECRET", _R2_RULE)
     monkeypatch.setattr(P, "_replace_typed", _r2_replace)
     monkeypatch.setattr(S, "_proxy_1_0_8", lambda value, secrets: P._sanitize_object(value, secrets))
+    monkeypatch.setattr(core_chain, "_covering_floor", lambda plain, released, output, later: output)
     monkeypatch.setattr(S, "_covering_floor", lambda plain, released, output, later: output)
     for text in WEAKENED[:2]:
         assert CANARY in redact_response(text, ()), text

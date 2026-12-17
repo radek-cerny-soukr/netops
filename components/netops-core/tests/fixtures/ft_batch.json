@@ -1,0 +1,477 @@
+{
+  "allowed": null,
+  "arp": {
+    "commands": [
+      "diagnose netlink neighbor flush lan"
+    ],
+    "endpoint_impact": "lan",
+    "firmware": "7.6.6 build0600",
+    "firmware_support": {
+      "device_version": "7.6.6 build0600",
+      "message": null,
+      "model": null,
+      "platform": "fortiadc",
+      "status": "untested",
+      "tested_versions": [
+        "7.6.7 build0676"
+      ]
+    },
+    "key": "lan",
+    "prechecks": [
+      "FortiADC reported an effect that can be checked against the pre-action read",
+      "Flush IPv4 neighbor entries on lan"
+    ],
+    "predicted": {
+      "after": {
+        "entries": [],
+        "protected_entries": []
+      },
+      "before": {
+        "entries": [
+          [
+            "192.0.2.1",
+            "00:00:5e:00:53:01"
+          ]
+        ],
+        "protected_entries": []
+      }
+    },
+    "rest_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045",
+    "rollback_evidence": "Cleared FortiADC counters and ARP entries cannot be restored by Admin.",
+    "snapshot_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045"
+  },
+  "arp_delete": {
+    "commands": [
+      "diagnose netlink neighbor delete lan 192.0.2.1"
+    ],
+    "endpoint_impact": "lan",
+    "firmware": "7.6.7 build0676",
+    "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": null,
+      "platform": "fortiadc",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.7 build0676"
+      ]
+    },
+    "key": "lan",
+    "prechecks": [
+      "FortiADC reported an effect that can be checked against the pre-action read",
+      "Delete 1 approved IPv4 neighbor entries on lan"
+    ],
+    "predicted": {
+      "after": {
+        "entries": [],
+        "protected_entries": []
+      },
+      "before": {
+        "entries": [
+          [
+            "192.0.2.1",
+            "00:00:5e:00:53:01"
+          ]
+        ],
+        "protected_entries": []
+      }
+    },
+    "rest_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045",
+    "rollback_evidence": "Cleared FortiADC counters and ARP entries cannot be restored by Admin.",
+    "snapshot_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045"
+  },
+  "create": {
+    "admin_version": "1.0.23",
+    "commands": [
+      "action"
+    ],
+    "device": "unit",
+    "endpoint_impact": "192.0.2.1",
+    "firmware": "7.6.8 build3744",
+    "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": "FortiGate-60F",
+      "platform": "fortios",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.8 build3744"
+      ]
+    },
+    "format": "netops-admin-plan/1",
+    "ignored_attributes": [],
+    "inverse": [
+      "inverse"
+    ],
+    "inverse_identity_changes": [],
+    "key": "192.0.2.1",
+    "op": "create",
+    "platform": "fortios",
+    "prechecks": [
+      "The write and check accounts verified the FortiOS runtime scope and configuration checksum"
+    ],
+    "predicted": {
+      "after": {
+        "present": true
+      },
+      "before": {
+        "present": false
+      }
+    },
+    "reason_characters": 5,
+    "request_id": "11111111111111111111111111111111",
+    "request_sha256": "6308e2944e41bc99e2421cad162617137e5cd6078d881c3157deb11bf6f20b13",
+    "rest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "rollback_evidence": "Admin undo removes the exact ban created by this operation.",
+    "safeguard_id": null,
+    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "table": "banned-ip",
+    "user_request_characters": 4
+  },
+  "delete": {
+    "admin_version": "1.0.23",
+    "commands": [
+      "action"
+    ],
+    "device": "unit",
+    "endpoint_impact": "192.0.2.1",
+    "firmware": "7.6.8 build3744",
+    "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": "FortiGate-60F",
+      "platform": "fortios",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.8 build3744"
+      ]
+    },
+    "format": "netops-admin-plan/1",
+    "ignored_attributes": [],
+    "inverse": [
+      "inverse"
+    ],
+    "inverse_identity_changes": [],
+    "key": "192.0.2.1",
+    "op": "delete",
+    "platform": "fortios",
+    "prechecks": [
+      "The write and check accounts verified the FortiOS runtime scope and configuration checksum"
+    ],
+    "predicted": {
+      "after": {
+        "present": false
+      },
+      "before": {
+        "present": true
+      }
+    },
+    "reason_characters": 5,
+    "request_id": "11111111111111111111111111111111",
+    "request_sha256": "b76aab448ea994e9fd4352c7103af5b90d08d606f488367a15de985019d9d887",
+    "rest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "rollback_evidence": "Admin undo restores the ban while its original expiry is valid and refuses to restore a ban on a protected management address.",
+    "safeguard_id": null,
+    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "table": "banned-ip",
+    "user_request_characters": 4
+  },
+  "firmware": "7.6.8 build3744",
+  "ha": {
+    "commands": [
+      "execute ha force failover-standby unset"
+    ],
+    "endpoint_impact": "unit",
+    "firmware": "7.6.7 build0676",
+    "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": null,
+      "platform": "fortiadc",
+      "status": "untested",
+      "tested_versions": []
+    },
+    "key": "unit",
+    "prechecks": [
+      "Both pinned FortiADC members report synchronized configuration and agree on roles",
+      "Remove forced standby on unit; enrolled peer peer",
+      "FortiADC elects the roles; Admin reports the observed role of each node separately"
+    ],
+    "predicted": {
+      "after": {
+        "forced_standby": false
+      },
+      "before": {
+        "local": {
+          "firmware": "7.6.7 build0676",
+          "forced_standby": true,
+          "role": "secondary"
+        },
+        "peer": {
+          "forced_standby": false
+        }
+      }
+    },
+    "rest_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045",
+    "rollback_evidence": "A new HA role operation requires a separate approved preview.",
+    "snapshot_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045"
+  },
+  "ipsec": {
+    "commands": [
+      "diagnose vpn tunnel down p2 p1",
+      "diagnose vpn tunnel up p2 p1"
+    ],
+    "endpoint_impact": null,
+    "firmware": "7.6.8 build3744",
+    "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "fortios",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.8 build3744"
+      ]
+    },
+    "key": "p2",
+    "prechecks": [
+      "the protected management interface and targeted static Phase 2 were checked",
+      "Phase 2 p2 on p1: interrupt and restore this selector"
+    ],
+    "predicted": {
+      "after": {
+        "phase1": "p1",
+        "phase2": "p2",
+        "up": true
+      },
+      "before": {
+        "phase1": "p1",
+        "phase2": "p2",
+        "up": true
+      }
+    },
+    "rest_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce",
+    "rollback_evidence": "IPsec selector recovery changes runtime state and has no Admin undo.",
+    "snapshot_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce"
+  },
+  "lease": {
+    "commands": [
+      "execute dhcp lease-clear 192.0.2.1"
+    ],
+    "endpoint_impact": "192.0.2.1",
+    "firmware": "7.6.8 build3744",
+    "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": null,
+      "platform": "fortios",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.8 build3744"
+      ]
+    },
+    "key": "192.0.2.1",
+    "prechecks": [
+      "lease read with the check account from the unfiltered lease list of every interface",
+      "DHCP lease 192.0.2.1 on interface lan, MAC 00:00:5e:00:53:01, DHCP server 1 will be released; 0 other leases stay"
+    ],
+    "predicted": {
+      "after": {
+        "leases": [],
+        "target": "192.0.2.1"
+      },
+      "before": {
+        "leases": [
+          {
+            "detail": "",
+            "interface": "lan",
+            "ip": "192.0.2.1",
+            "mac": "00:00:5e:00:53:01",
+            "server_id": 1
+          }
+        ],
+        "target": "192.0.2.1"
+      }
+    },
+    "rest_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce",
+    "rollback_evidence": "A released DHCP lease cannot be restored by Admin; the client asks for a new lease.",
+    "snapshot_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce"
+  },
+  "maintenance": {
+    "commands": [
+      "execute reboot"
+    ],
+    "endpoint_impact": "unit",
+    "firmware": "7.6.7 build0676",
+    "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": null,
+      "platform": "fortiadc",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.7 build0676"
+      ]
+    },
+    "key": "unit",
+    "prechecks": [
+      "FortiADC reported valid licensing, firmware and free system disk space",
+      "Admin read a nonempty backup file and computed its SHA-256",
+      "The operator attested to independent console access and backup recoverability",
+      "Admin checked the receipt's device, backup SHA-256 and timestamp",
+      "Restart device unit"
+    ],
+    "predicted": {
+      "after": {
+        "firmware": "7.6.7 build0676",
+        "identity_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reboot_observed": true
+      },
+      "before": {
+        "firmware": "7.6.7 build0676",
+        "identity_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    "rest_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045",
+    "rollback_evidence": "Recovery uses the console and backup identified in the operator receipt.",
+    "snapshot_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045"
+  },
+  "move": [
+    [
+      "batch step 1: a FortiOS batch holds firewall address, firewall addrgrp, firewall policy changes"
+    ],
+    [
+      "action_unsupported"
+    ],
+    []
+  ],
+  "policies": [
+    [
+      "a FortiOS batch holds at most one firewall policy"
+    ],
+    [
+      "action_unsupported"
+    ],
+    []
+  ],
+  "session": {
+    "commands": [
+      "diagnose sys session filter vd 0",
+      "diagnose sys session filter session-state1 00000000 80000100",
+      "diagnose sys session filter src 192.0.2.1 192.0.2.1",
+      "diagnose sys session clear",
+      "diagnose sys session filter clear"
+    ],
+    "endpoint_impact": "src:192.0.2.1",
+    "firmware": "7.6.8 build3744",
+    "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": "FortiGate-60F",
+      "platform": "fortios",
+      "status": "tested",
+      "tested_versions": [
+        "FortiGate-60F 7.6.8 build3744"
+      ]
+    },
+    "key": "src:192.0.2.1",
+    "prechecks": [
+      "The check account verified the positive filter, forwarded sessions and an empty expectation table",
+      "The write session must verify the same filter and session identifiers immediately before clear",
+      "1 forwarded session(s) matched by src:192.0.2.1 will be interrupted"
+    ],
+    "predicted": {
+      "after": {
+        "entries": []
+      },
+      "before": {
+        "entries": [
+          1
+        ]
+      }
+    },
+    "rest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "rollback_evidence": "Cleared FortiOS sessions cannot be restored by Admin. Clients can open new sessions.",
+    "snapshot_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "slb": {
+    "commands": [
+      "diagnose server-load-balance session filter 'vs-name vs source-ip 192.0.2.1'",
+      "diagnose server-load-balance session clear l4",
+      "diagnose server-load-balance session filter clear"
+    ],
+    "firmware": "7.6.7 build0676",
+    "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": null,
+      "platform": "fortiadc",
+      "status": "tested",
+      "tested_versions": [
+        "7.6.7 build0676"
+      ]
+    },
+    "key": "vs",
+    "prechecks": [
+      "operational scope verified from an unfiltered FortiADC listing",
+      "virtual server vs from 192.0.2.1: 1 active entries will be cleared"
+    ],
+    "predicted": {
+      "after": {
+        "entries": []
+      },
+      "before": {
+        "entries": [
+          1
+        ]
+      }
+    },
+    "rest_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045",
+    "rollback_evidence": "Released WAF blocks and cleared SLB entries cannot be restored by Admin.",
+    "snapshot_sha256": "5eaf57e6533b4f827326e4e8c8a4edc020ff9f267c4a4f48e85057811ccd1045"
+  },
+  "webhook": [
+    [
+      "a FortiOS profile batch needs the cli-script safeguard; firmware 8.0.1 build0001 keeps the webhook safeguard of one object"
+    ],
+    [
+      "action_unsupported"
+    ],
+    []
+  ],
+  "wifi": {
+    "commands": [
+      "disconnect"
+    ],
+    "endpoint_impact": null,
+    "firmware": "7.6.8 build3744",
+    "firmware_support": {
+      "device_version": "7.6.8 build3744",
+      "message": null,
+      "model": "FortiGate-60F",
+      "platform": "fortios",
+      "status": "untested",
+      "tested_versions": [
+        "FortiGate-80F 8.0.2 build0251"
+      ]
+    },
+    "key": "client",
+    "prechecks": [
+      "The check account identified one active wireless association",
+      "Disconnect only wireless client client"
+    ],
+    "predicted": {
+      "after": {
+        "entries": []
+      },
+      "before": {
+        "entries": [
+          1
+        ]
+      }
+    },
+    "rest_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce",
+    "rollback_evidence": "A client can reconnect. Admin cannot restore its previous association.",
+    "snapshot_sha256": "95220dc5618382bda5724e2f62c973dbd1d472223836298c50aac1bc017b62ce"
+  }
+}

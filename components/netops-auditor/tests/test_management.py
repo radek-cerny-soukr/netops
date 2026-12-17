@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_exos, checks_fortios, l1_exos, l1_fortios, management
+from netops_auditor import checks_exos, l1_exos, l1_fortios, management
 from netops_auditor.engine import load_catalog, run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
@@ -115,7 +115,9 @@ def test_changing_or_removing_policy_cannot_resolve_historical_findings(tmp_path
 
 def test_cycles_only_report_edges_inside_a_strongly_connected_component():
     graph = {"a": {"b"}, "b": {"c", "leaf"}, "c": {"a"}, "leaf": set(), "start": {"a"}, "self": {"self"}}
-    assert management._cyclic_edges(graph) == {("a", "b"), ("b", "c"), ("c", "a"), ("self", "self")}
+    from netops_core.plugins.ft.audit import management as fortios_management
+
+    assert fortios_management._cyclic_edges(graph) == {("a", "b"), ("b", "c"), ("c", "a"), ("self", "self")}
 
 
 GUESS = "guess-of-a-secret"

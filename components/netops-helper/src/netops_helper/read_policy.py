@@ -7,6 +7,13 @@ import re
 from string import Formatter
 from typing import Mapping
 
+from netops_core.platforms import HELPER_CATALOGS
+from netops_core.port_protection import FABRIC_ENGINE_PORT
+from netops_core.read import policy as _policy, query as _query
+from netops_core.read.policy import (LOG_SEVERITIES, LOOKUP_KINDS, MAX_SHOWN_PLATFORM,
+                                     canonical_address as _canonical_address, check_log_range, normalize_platform)
+
+from . import plugin_host
 from .fortiadc_diagnostics import RECIPES as FORTIADC_LOG_RECIPES
 from .query_catalog import READ_QUERIES
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
@@ -18,34 +25,13 @@ from .query_catalog.extreme import (
     LOG_SEVERITIES as EXOS_LOG_SEVERITIES, LOG_SOURCES as EXOS_LOG_SOURCES,
 )
 from .query_catalog.fabric_engine import QUERIES as FABRIC_ENGINE_QUERIES
-from netops_core.port_protection import FABRIC_ENGINE_PORT
 from .query_catalog.junos import CONFIG_COMMANDS, FILTER_BINDING_COMMAND, LOG_HISTORY_COMMAND, LOG_HISTORY_QUERY, log_time, log_window
 from .query_catalog.model import DEVICE_TYPES, LITERAL, Query, SequenceQuery, Slot
+from .query_catalog.table_sources import CANDIDATES
 from .normalization import normalize_mac
 
 
-PLATFORM_MAP = {
-    "linux": "linux",
-    "fortinet": "fortinet",
-    "fortios": "fortinet",
-    "exos": "extreme_exos",
-    "extreme_exos": "extreme_exos",
-    "extreme_switch_engine": "extreme_exos",
-    "fabric_engine": "fabric_engine",
-    "extreme_fabric_engine": "fabric_engine",
-    "fabric engine": "fabric_engine",
-    "voss": "fabric_engine",
-    "vsp": "fabric_engine",
-    "cisco_ios": "cisco_ios",
-    "cisco_xe": "cisco_xe",
-    "cisco_nxos": "cisco_nxos",
-    "arista_eos": "arista_eos",
-    "juniper_junos": "juniper_junos",
-    "juniper_junos_els": "juniper_junos_els",
-    "ruckus_unleashed": "ruckus_unleashed",
-    "ruckus_zoneflex": "ruckus_zoneflex",
-    "fortiadc": "fortiadc",
-}
+PLATFORM_MAP = HELPER_CATALOGS
 CATALOG_PLATFORM_FILTER = re.compile(r"(?:[A-Za-z0-9_.-]{0,64}|fabric engine)")
 
 
@@ -76,12 +62,8 @@ _JUNOS_LACP = (
     r"[0-9]{1,2}/[0-9]{1,2})"
 )
 
-_FORTIOS_INTERFACE_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
-_FORTIOS_INTERFACE_RESERVED = frozenset({
-    "all", "any", "none", "clear", "list", "packet-rate", "speed-test",
-    "speed-test-result", "speed-test-result-clear", "speed-test-shaping-reset",
-    "speed-test-tunnel",
-})
+_ft = plugin_host.read_catalogue()
+_canonical_fortios_interface = _ft.interfaces["fortios_interface"]
 _CISCO_IOS_RESERVED = frozenset({
     "all", "brief", "module", "vlan", "accounting", "capabilities",
     "counters", "debounce", "description", "etherchannel", "flowcontrol",
@@ -106,15 +88,6 @@ def _canonical_decimal(value: str, minimum: int, maximum: int) -> int | None:
     if not minimum <= number <= maximum or str(number) != value:
         return None
     return number
-
-
-def _canonical_fortios_interface(value: str) -> str | None:
-    if (
-        _FORTIOS_INTERFACE_PATTERN.fullmatch(value)
-        and value.casefold() not in _FORTIOS_INTERFACE_RESERVED
-    ):
-        return value
-    return None
 
 
 def _canonical_cisco_ethernet(value: str) -> str | None:
@@ -335,11 +308,7 @@ def _canonical_cisco_nxos_interface(
 
 
 _VENDOR_INTERFACE_CANONICALIZERS = {
-    "fortios_interface": _canonical_fortios_interface,
-    "fortios_physical_interface": _canonical_fortios_interface,
-    "fortiadc_interface": lambda value: (
-        _canonical_fortios_interface(value) if value[:1].isalnum() else None
-    ),
+    **_ft.interfaces,
     "cisco_ios_interface": lambda value: _canonical_cisco_ios_interface(
         value, False,
     ),
@@ -389,7 +358,8 @@ def enrolled_interface(value: object, kind: str, listed: object) -> bool:
     )
 
 
-SAFE_FORTIADC_OBJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}")
+FORTIOS_EXTENDER_SERIAL = _ft.extender_serial
+SAFE_FORTIADC_OBJECT = _ft.safe_adc_object
 _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "acl_policy": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"),
     "nxos_image_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,123}\.bin"),
@@ -400,27 +370,8 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
     "junos_vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
     "c9800_ap_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
-    "certificate_name": re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,78}"),
-    "fortios_address_object": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}"),
-    "fortios_station_mac": re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"),
-    "fortios_wtp_id": re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,34}"),
     "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
     "wifi_mac_literal": re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"),
-    "flow_port": re.compile(r"(?:0|[1-9][0-9]{0,4})"),
-    "ip_protocol": re.compile(r"(?:0|[1-9][0-9]{0,2})"),
-    "fortios_policy_type": re.compile(r"(?:policy|proxy)"),
-    "fortios_nat_pool": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}"),
-    "fortios_extender_serial": re.compile(r"FX[A-Z0-9]{12,14}"),
-    "fortios_extender_modem": re.compile(r"[12]"),
-    # Same form as the triage_vpn tunnel argument (FortiOS phase-1 names have at most 35 characters).
-    "fortios_ipsec_tunnel": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}"),
-    "managed_switch_serial": re.compile(r"S[A-Z0-9]{11,15}"),
-    "managed_switch_port": re.compile(r"port[1-9][0-9]{0,2}"),
-    "fortiadc_member_id": re.compile(r"[1-9][0-9]{0,9}"),
-    "fortiadc_vdom": SAFE_FORTIADC_OBJECT,
-    "fortiadc_virtual_server": SAFE_FORTIADC_OBJECT,
-    "managed_switch_trunk_binding": re.compile(r"S[A-Z0-9]{11,15}:[A-Za-z0-9_][A-Za-z0-9_-]{0,34}"),
-    "managed_switch_trunk": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,34}"),
     "extreme_physical_port": re.compile(
         r"[1-9][0-9]{0,2}(?:(?::[1-9][0-9]{0,2}){1,2}|"
         r"/[1-9][0-9]{0,2})?"
@@ -541,21 +492,7 @@ _INVENTORY_KINDS = {
     "adc_virtual_servers": "fortiadc_virtual_server",
 }
 
-_EXPECTED_PLATFORMS = frozenset({
-    "linux",
-    "fortinet",
-    "extreme_exos",
-    "fabric_engine",
-    "cisco_ios",
-    "cisco_xe",
-    "cisco_nxos",
-    "arista_eos",
-    "juniper_junos",
-    "juniper_junos_els",
-    "ruckus_unleashed",
-    "ruckus_zoneflex",
-    "fortiadc",
-})
+_EXPECTED_PLATFORMS = frozenset(PLATFORM_MAP.values())
 _LINUX_COMMANDS = frozenset({
     "hostname",
     "uname -a",
@@ -575,255 +512,6 @@ _LINUX_COMMANDS = frozenset({
     "ip neigh show",
     "bridge fdb show",
 })
-_FORTINET_COMMANDS = frozenset({
-    "get extender modem-status {serial}",
-    "get extender modem-status {serial} {modem}",
-    "get extender sys-info {serial}",
-    'diagnose switch-controller switch-info port-stats {managed_switch} {port}',
-    'diagnose switch-controller switch-info port-stats {managed_switch}',
-    'show switch-controller managed-switch {managed_switch}',
-    'show system interface',
-    "get wireless-controller wtp-status",
-    "get wireless-controller wtp-status {wtp_id}",
-    "get wireless-controller vap-status",
-    "get wireless-controller scan",
-    "get wireless-controller status",
-    "get wireless-controller statistics",
-    "get wireless-controller rf-analysis",
-    "get wireless-controller rf-analysis {wtp_id}",
-    "execute ping-options view-settings",
-    "execute traceroute-options view-settings",
-    "diagnose debug info",
-    "diagnose user device list",
-    "diagnose sys session filter",
-    "get vpn certificate local details {certificate}",
-    "get vpn certificate local details",
-    "get system admin list",
-    "diagnose user banned-ip list",
-    "diagnose test application dnsproxy 3",
-    "execute revision list config",
-    "diagnose test application miglogd 6",
-    "diagnose test application fgtlogd 4",
-    "diagnose test application syslogd 4",
-    "get system fortiguard-service status",
-    "diagnose test update info contract",
-    "diagnose switch-controller switch-info modules status {managed_switch} {port}",
-    "diagnose sys flash list",
-    "diagnose fdsm image-list",
-    "diagnose fdsm image-upgrade-matrix",
-    "diagnose firewall fqdn get-ip {name}",
-    "diagnose firewall iprope lookup {src_ip} {src_port} {dst_ip} {dst_port} {protocol} {device} {pol_type}",
-    "diagnose firewall iprope6 lookup {src_ip} {src_port} {dst_ip} {dst_port} {protocol} {device} {pol_type}",
-    'diagnose switch-controller switch-info status {managed_switch}',
-    'diagnose switch-controller switch-info poe summary {managed_switch}',
-    'diagnose switch-controller switch-info mac-table {managed_switch}',
-    'diagnose switch-controller switch-info stacking status {managed_switch}',
-    'diagnose switch-controller switch-info lldp neighbors-summary {managed_switch}',
-    'diagnose switch-controller switch-info loop-guard {managed_switch}',
-    'diagnose switch-controller switch-info bpdu-guard-status {managed_switch}',
-    'diagnose switch-controller switch-info flapguard status {managed_switch}',
-    'diagnose switch-controller switch-info dhcp-snooping status {managed_switch}',
-    'diagnose switch-controller switch-info dhcp-snooping database {managed_switch}',
-    'diagnose switch-controller switch-info fan {managed_switch}',
-    'diagnose switch-controller switch-info ip-source-guard violations {managed_switch}',
-    "diagnose switch-controller switch-info lldp neighbors-detail {managed_switch} {port}",
-    "diagnose switch-controller switch-info mac-limit-violations interface {managed_switch} {port}",
-    "diagnose switch-controller switch-info mclag icl {managed_switch}",
-    "diagnose switch-controller switch-info trunk status {managed_switch} {mclag_trunk}",
-    "diagnose switch-controller switch-info mclag peer-consistency-check {managed_switch} {mclag_trunk}",
-
-    "get system status",
-    "get system performance status",
-    "get system ha status",
-    "diagnose sys session stat",
-    "diagnose hardware sysinfo conserve",
-    "diagnose hardware sysinfo cpu",
-    "diagnose sys service-communication",
-    "diagnose hardware sysinfo memory",
-    "diagnose hardware deviceinfo disk",
-    "execute sensor detail",
-    "diagnose debug crashlog read",
-    "diagnose debug config-error-log read",
-    "get system interface physical",
-    "get system interface transceiver",
-    "get system interface",
-    "diagnose netlink aggregate name {aggregate} show",
-    "diagnose netlink interface list {interface}",
-    "diagnose hardware deviceinfo nic {interface}",
-    "get router info routing-table all",
-    "get router info routing-table details {address}",
-    "get router info6 routing-table {address}",
-    "get router info protocols",
-    "get router info6 protocols",
-    "get system arp",
-    "diagnose ipv6 address list",
-    "diagnose ipv6 neighbor-cache list",
-    "diagnose lldp rx neighbor summary",
-    "diagnose lldp rx neighbor details",
-    "diagnose netlink brctl name host {switch}",
-    "diagnose sys sdwan health-check",
-    "diagnose sys sdwan intf-sla-log {interface}",
-    "diagnose sys sdwan sla-log {health_check} {member}",
-    "diagnose sys link-monitor status {monitor}",
-    # ipsec status: name-scoped IPsec detail; key material is withheld after the read (sanitize.redact_fortios_ipsec_keys).
-    "diagnose vpn ike gateway list name {tunnel}",
-    "diagnose vpn tunnel list name {tunnel}",
-    "diagnose sys sdwan member {member}",
-    "diagnose sys sdwan service4 {rule}",
-    "diagnose sys sdwan service6 {rule}",
-    "diagnose sys sdwan route {member}",
-    "diagnose sys sdwan route6 {member}",
-    "diagnose sys ha checksum cluster",
-    "diagnose sys ha history read",
-    "get vpn ipsec tunnel summary",
-    "diagnose vpn ipsec status",
-    "diagnose vpn tunnel stat",
-    "execute dhcp lease-list {interface}",
-    "execute dhcp lease-list",
-    "show system dhcp server",
-    "diagnose wireless-controller wlac -c sta",
-    "diagnose wireless-controller wlac -d sta {mac}",
-    "diagnose wireless-controller wlac -c wtp",
-    "diagnose wireless-controller wlac -d wtp",
-    "diagnose wireless-controller wlac -c vap",
-    "get router info bgp neighbors {peer} advertised-routes",
-    "get router info bgp neighbors {peer} received-routes",
-    "get router info bgp neighbors {peer} routes",
-    "get router info6 bgp neighbors {peer6} advertised-routes",
-    "get router info6 bgp neighbors {peer6} received-routes",
-    "get router info6 bgp neighbors {peer6} routes",
-    "get router info bgp network {prefix}",
-    "get router info6 bgp network {prefix}",
-    "get router info ospf interface",
-    "get router info6 ospf interface",
-
-    "diagnose sys ha checksum show-nonsync",
-    "diagnose sys ha sync-stats",
-    "diagnose test application dnsproxy 7",
-    "diagnose firewall ippool stats",
-    "diagnose firewall ippool list nat-ip {pool}",
-    "diagnose firewall fqdn list-ip",
-    "diagnose test application dnsproxy 6",
-    "diagnose sys sdwan zone",
-    "diagnose ip rtcache list",
-    "get router info ospf database brief",
-    "get router info6 ospf database",
-    "diagnose firewall proute list",
-    "diagnose ip proute match {dst_ip} {src_ip} {device} {protocol} {dst_port} {src_port}",
-    "diagnose firewall proute6 list",
-    "diagnose vpn ike counts",
-    "diagnose vpn ike errors",
-    "diagnose vpn ike stats",
-
-    "get router info bgp summary",
-    "get router info6 bgp summary",
-    # firewall routing (1.0.12): measured on FortiGate-60F 7.6.8 and FortiGate-80F 8.0.2 (read-only accounts).
-    "get router info6 routing-table",
-    "get router info routing-table database",
-    "get router info6 routing-table database",
-    "get router info bgp neighbors {peer}",
-    "get router info bgp neighbors",
-    "get router info6 bgp neighbors {peer6}",
-    "get router info6 bgp neighbors",
-    "diagnose netlink interface list",
-    "diagnose netlink device list",
-    "diagnose netlink interface packet-rate",
-    "get system stp list",
-    "show system virtual-switch",
-    "get router info ospf status",
-    "get router info6 ospf status",
-    "get router info ospf neighbor all",
-    "get router info6 ospf neighbor all",
-    "get router info bfd neighbor",
-    "get router info6 bfd neighbor",
-    "diagnose sys ntp status",
-    "diagnose sys top 1 5 1",
-    "diagnose autoupdate status",
-    "diagnose autoupdate versions",
-    "diagnose vpn ssl list",
-    "diagnose vpn ssl statistics",
-    "diagnose firewall auth list",
-    "diagnose ips filter status",
-    "diagnose ips anomaly status",
-    "diagnose antivirus outbreak-prevention statistics list",
-})
-_FORTIADC_INTERFACE_SUMMARY = ("get system interface", "diagnose hardware get deviceinfo nic-detail")
-_FORTIADC_COMMANDS = frozenset({
-    "get system certificate local",
-    "execute ha force failover-standby status",
-    "get system status",
-    "get system performance",
-    "diagnose system vm",
-    "diagnose netlink interface list {interface}",
-    "diagnose netlink interface list",
-    "get system interface",
-    "diagnose hardware get deviceinfo nic-detail",
-    "diagnose netlink device",
-    "get router info routing-table all",
-    "diagnose netlink neighbor list",
-    "diagnose netlink neighbor6 list",
-    "get firewall global",
-    "diagnose server-load-balance slb_load",
-    "get security waf-signature-status",
-    "diagnose server-load-balance vs_stat vdom {vdom} vs {virtual_server}",
-    "diagnose server-load-balance vs_stat vdom {vdom}",
-    "diagnose server-load-balance vs_stat vdom {vdom} vs {virtual_server} rs {real_server}",
-    "diagnose hardware get sysinfo cpu",
-    "diagnose server-load-balance session list",
-    "diagnose server-load-balance persistence list",
-    "diagnose hardware get deviceinfo nic-detail {interface}",
-    "execute ssl-handshake-n-record-statistics show virtual-server {virtual_server}",
-    "execute ssl-client-side-session-statistics show virtual-server {virtual_server}",
-    "execute dos get dos-access-limit {virtual_server}",
-    "execute dos get dos-conn-limit {virtual_server}",
-    "execute dos get dos-req-limit {virtual_server}",
-    "execute waf block-ip list",
-    "execute log list-type tlog",
-    "execute log list-type alog",
-    "execute autoupdate contract",
-    "execute date",
-    "execute log list-type all",
-    "diagnose lldprx neighbor summary",
-    "get router info bgp summary",
-    "get router info bgp neighbors",
-    "get router info ospf neighbor",
-    "get system ha-status",
-    "get system traffic-group-status brief",
-    "get system traffic-group-status detail",
-    "diagnose llb policy list",
-})
-# The only `execute` sequences a catalogue query may run, in one SSH session and in this order.
-# A sequence query is a separate template type (SequenceQuery); nothing else may contain `execute log`.
-_FORTINET_SEQUENCES = frozenset({
-    (
-        "execute log filter category event",
-        "execute log filter field subtype wireless",
-        "execute log filter view-lines {lines}",
-        "execute log display",
-    ),
-})
-_FORTINET_SEQUENCE_RENDERED = (
-    re.compile(r"execute log filter category event"),
-    re.compile(r"execute log filter field subtype wireless"),
-    re.compile(r"execute log filter view-lines (?:[1-9][0-9]?|1[0-9]{2}|200)"),
-    re.compile(r"execute log display"),
-)
-
-
-def require_fortinet_sequence(commands: object) -> tuple[str, ...]:
-    """Last check before a FortiOS sequence is sent: exactly the four reviewed `execute log` shapes, in order."""
-    if (
-        not isinstance(commands, tuple)
-        or len(commands) != len(_FORTINET_SEQUENCE_RENDERED)
-        or not all(isinstance(command, str) for command in commands)
-        or not all(pattern.fullmatch(command) for pattern, command in zip(_FORTINET_SEQUENCE_RENDERED, commands))
-    ):
-        raise ValueError("FortiOS command sequence is outside the reviewed shapes")
-    return commands
-
-
-_FORTINET_TOP_PREFIX = "diagnose sys top"
-_FORTINET_TOP_SNAPSHOT = "diagnose sys top 1 5 1"
 _FORBIDDEN_SHOW_SECOND = re.compile(
     r"(?:run(?:ning-config)?|start(?:up-config)?|full-configuration|"
     r"conf(?:ig(?:uration)?)?|tech(?:-support)?|file|key-chain|"
@@ -887,37 +575,9 @@ _SHELL_METACHARACTERS = frozenset({
 })
 
 
-MAX_SHOWN_PLATFORM = 64
-
-
-def normalize_platform(platform: str) -> str:
-    if not isinstance(platform, str):
-        raise ValueError("platform must be a string")
-    normalized = PLATFORM_MAP.get(platform.strip().lower())
-    if not normalized:
-        shown = platform if len(platform) <= MAX_SHOWN_PLATFORM else platform[:MAX_SHOWN_PLATFORM] + "..."
-        raise ValueError(f"unsupported platform: {shown}")
-    return normalized
-
-
-def _canonical_address(value: str, kind: str) -> str:
-    if "%" in value:
-        raise ValueError(f"invalid typed {kind} value")
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError as exc:
-        raise ValueError(f"invalid typed {kind} value") from exc
-    if kind == "ipv4_address" and not isinstance(address, ipaddress.IPv4Address):
-        raise ValueError("invalid typed ipv4_address value")
-    canonical = str(address)
-    if value != canonical:
-        raise ValueError(f"invalid typed {kind} value")
-    if kind == "ipv6_address" and not isinstance(address, ipaddress.IPv6Address):
-        raise ValueError("invalid typed ipv6_address value")
-    return canonical
-
-
-LOOKUP_KINDS = {"ipv4_lookup": 4, "ipv6_lookup": 6}
+def require_fortinet_sequence(commands: object) -> tuple[str, ...]:
+    """Final sequence check retained for the engine."""
+    return plugin_host.plugin_call("read.commands.require_fortinet_sequence", "fortinet", {"commands": commands})
 
 
 def canonical_prefix(value: object, version: int | None = None):
@@ -1003,66 +663,17 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}", value):
             return value
         raise ValueError(f"invalid typed {kind} value")
-    if kind in {"fortios_sdwan_health_check", "fortios_link_monitor"}:
-        if (
-            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}", value)
-            and not (kind == "fortios_link_monitor" and value.casefold() == "all")
-        ):
-            return value
-        raise ValueError(f"invalid typed {kind} value")
-    if kind in {"fortios_sdwan_member", "fortios_sdwan_rule"}:
-        maximum = 512 if kind == "fortios_sdwan_member" else 4000
-        if len(value) <= len(str(maximum)) and _canonical_decimal(value, 1, maximum) is not None:
-            return value
-        raise ValueError(f"invalid typed {kind} value")
+    validated = _ft.validate_slot(value, kind, fortiadc_log_recipes=FORTIADC_LOG_RECIPES)
+    if validated is not None:
+        return validated
     if kind in LOG_WINDOW_KINDS:
         if _valid_log_window_value(value, kind):
-            return value
-        raise ValueError(f"invalid typed {kind} value")
-    if kind == "wifi_log_lines":
-        if len(value) <= 3 and _canonical_decimal(value, 1, 200) is not None:
-            return value
-        raise ValueError(f"invalid typed {kind} value")
-    if kind in {"flow_port", "ip_protocol"}:
-        maximum = 65535 if kind == "flow_port" else 255
-        if _canonical_decimal(value, 0, maximum) is not None:
             return value
         raise ValueError(f"invalid typed {kind} value")
     if kind == "config_permission":
         if value in {"read", "compare"}:
             return value
         raise ValueError("invalid configuration permission")
-    if kind == "fortios_diagnostic_vdom":
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,30}",value):
-            return value
-        raise ValueError("invalid diagnostic VDOM")
-    if kind == "fortiadc_virtual_server":
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}",value):
-            return value
-        raise ValueError("invalid FortiADC virtual server name")
-    if kind == "fortios_diagnostic_recipe":
-        if value in FORTIADC_LOG_RECIPES or value in {
-            "ping", "traceroute", "sniffer", "sessions", "flow", "speedtest", "nslookup", "http_probe", "health_check_verify",
-            "logs", "session_list", "persistence_list", "disk_usage", "ntp_status", "admin_sessions", "packet_capture",
-        }:
-            return value
-        raise ValueError("invalid diagnostic recipe")
-    if kind == "diagnostic_http_url":
-        match = re.fullmatch(r"http://([0-9.]{7,15})(?::([1-9][0-9]{0,4}))?((?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63})+|/)", value)
-        if match is not None and len(value) <= 128:
-            host, port = match.group(1), match.group(2)
-            try:
-                ip = ipaddress.IPv4Address(host)
-            except ValueError:
-                ip = None
-            if (ip is not None and str(ip) == host and not ip.is_multicast and not ip.is_unspecified
-                    and int(ip) != 4294967295 and (port is None or (port != "80" and int(port) <= 65535))):
-                return value
-        raise ValueError("invalid diagnostic HTTP endpoint")
-    if kind == "fortiadc_health_check":
-        if SAFE_FORTIADC_OBJECT.fullmatch(value):
-            return value
-        raise ValueError("invalid FortiADC health check name")
     if kind in {"diagnostic_dns_name", "eos_dns_name", "junos_dns_name"}:
         if len(value) <= 253 and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", value):
             return value
@@ -1074,10 +685,6 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         if re.fullmatch(r"[0-7]", value):
             return value
         raise ValueError("log severity must be one digit from 0 to 7")
-    if kind == "fortios_config_path":
-        if len(value) <= 128 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*(?: [A-Za-z0-9][A-Za-z0-9_.+-]*){0,31}",value):
-            return value
-        raise ValueError("invalid measured configuration path")
     if kind in {"ipv4_neighbor", "ipv6_neighbor"}:
         return _canonical_address(value, kind.replace("neighbor", "address"))
     if kind in {"address", "ipv4_address", "ipv6_address"}:
@@ -1088,8 +695,6 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         if canonical is not None:
             return canonical
         raise ValueError(f"invalid typed {kind} value")
-    if kind == "certificate_name" and value.casefold() in {"all", "any", "none", "detail", "details"}:
-        raise ValueError("reserved certificate selector")
     if kind == "acl_policy" and value.casefold() in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}:
         raise ValueError("reserved policy selector")
     if kind == "nxos_acl_name" and value and any(
@@ -1136,22 +741,11 @@ def validate_query_inventory(
     if platform is None:
         return
     normalized = normalize_platform(platform)
-    recipe_allowlists = {
-        "fortinet": {"ping", "traceroute", "sniffer", "sessions", "flow", "logs", "speedtest"},
-        "fortiadc": FORTIADC_LOG_RECIPES.keys() | {"ping", "traceroute", "nslookup", "http_probe",
-                     "health_check_verify", "session_list", "persistence_list", "disk_usage", "ntp_status",
-                     "packet_capture", "admin_sessions"},
-    }
-    allowed_recipes = recipe_allowlists.get(normalized, set())
-    if not set(inventory.get("diagnostic_recipes", ())) <= allowed_recipes:
-        raise ValueError("enrolled diagnostic recipe does not exist on this platform")
+    _ft.validate_recipes(normalized, inventory, FORTIADC_LOG_RECIPES)
     dns_platforms = _JUNOS_PLATFORMS | {"fortiadc", "fortinet", "arista_eos", "extreme_exos"}
     if inventory.get("diagnostic_names") and normalized not in dns_platforms:
         raise ValueError("enrolled diagnostic DNS names exist only on FortiADC, FortiOS, EOS, Extreme Switch Engine (EXOS) and Junos")
-    if (inventory.get("diagnostic_http_endpoints") or inventory.get("adc_health_checks")) and normalized != "fortiadc":
-        raise ValueError("enrolled diagnostic HTTP endpoints and health checks exist only on FortiADC")
-    if inventory.get("diagnostic_virtual_servers") and normalized != "fortiadc":
-        raise ValueError("enrolled virtual servers exist only on FortiADC")
+    _ft.validate_fortiadc_only(normalized, inventory)
     if normalized == "fabric_engine" and any(
         value.casefold() == "globalrouter" for value in inventory.get("vrfs", ())
     ):
@@ -1231,18 +825,7 @@ def _validate_query_command(platform: str, command: object) -> None:
         if inspected not in _LINUX_COMMANDS:
             raise RuntimeError("Linux query is outside the reviewed templates")
         return
-    if platform == "fortinet":
-        if (
-            inspected.startswith(_FORTINET_TOP_PREFIX)
-            and inspected != _FORTINET_TOP_SNAPSHOT
-        ):
-            raise RuntimeError("FortiOS process snapshot must be the fixed single-iteration form")
-        if inspected not in _FORTINET_COMMANDS:
-            raise RuntimeError("Fortinet query is outside the reviewed templates")
-        return
-    if platform == "fortiadc":
-        if inspected not in _FORTIADC_COMMANDS:
-            raise RuntimeError("FortiADC query is outside the reviewed templates")
+    if _ft.validate_command(platform, inspected):
         return
 
     # The NX-OS exception lists the bootflash directory and capacity only.
@@ -1332,14 +915,7 @@ def _validate_query_command(platform: str, command: object) -> None:
         raise RuntimeError("network query uses a forbidden show family")
 
 
-def _validate_query_sequence(platform: str, query: SequenceQuery) -> None:
-    if platform == "fortiadc":
-        if query.commands != _FORTIADC_INTERFACE_SUMMARY or query.slots:
-            raise RuntimeError("FortiADC command sequence is outside the reviewed shape")
-    elif query.commands not in _FORTINET_SEQUENCES:
-        raise RuntimeError("Fortinet command sequence is outside the reviewed shapes")
-    if query.command != "; ".join(query.commands):
-        raise RuntimeError("sequence display form must be the joined commands")
+_validate_query_sequence = _ft.validate_query_sequence
 
 
 def _validate_query_catalogs(
@@ -1448,8 +1024,6 @@ if set(READ_QUERIES) != _EXPECTED_PLATFORMS:
 _validate_query_catalogs(READ_QUERIES)
 
 
-LOG_SEVERITIES = ("emergencies", "alerts", "critical", "errors", "warnings", "notifications", "informational",
-                  "debugging")
 LOG_WINDOW_KINDS = frozenset({
     "eos_log_minutes", "nxos_log_count", "log_severity", "log_date", "log_time", "exos_log_source", "exos_log_severity",
 })
@@ -1477,11 +1051,6 @@ def _valid_log_window_value(value: str, kind: str) -> bool:
     return True
 
 
-def check_log_range(parameters: Mapping[str, str]) -> None:
-    if (parameters["begin_date"], parameters["begin_time"]) > (parameters["end_date"], parameters["end_time"]):
-        raise ValueError("log time range must not end before it begins")
-
-
 def render_read_query(
     platform: str,
     query_name: str,
@@ -1507,10 +1076,8 @@ def render_read_query(
     if isinstance(query, SequenceQuery):
         raise ValueError("query is a command sequence; use render_read_sequence")
     rendered = _render_slots(query, parameters, inventory)
-    if normalized == "fortinet" and query_name in {"bgp_prefix_paths", "ipv6_bgp_prefix_paths"}:
-        # Keep an enrolled prefix intact so the device looks up that network.
-        prefix = parameters["prefix"]
-        rendered["prefix"] = str(canonical_prefix(prefix) if "/" in prefix else ipaddress.ip_address(prefix))
+    if normalized == "fortinet" and query_name in _ft.bgp_prefix_queries:
+        rendered["prefix"] = _ft.render_bgp_prefix(parameters["prefix"], canonical_prefix)
     if normalized in {"cisco_ios", "cisco_xe"} and query_name in {"mac_table_address", "c9800_client_detail"}:
         # Catalyst IOS and IOS XE use the H.H.H form for MAC lookups.
         compact = rendered["mac"].replace(":", "")
@@ -1569,91 +1136,37 @@ def render_read_sequence(
     inventory: Mapping[str, tuple[str, ...]],
 ) -> tuple[str, tuple[str, ...], dict[str, str]]:
     """Render a SequenceQuery into its exact commands and the filters the Helper applies to the output."""
-    normalized = normalize_platform(platform)
-    if not isinstance(query_name, str):
-        raise ValueError("query name must be a string")
-    if parameters is not None and (
-        not isinstance(parameters, dict)
-        or len(parameters) > 16
-        or any(not isinstance(name, str) or not isinstance(value, str) for name, value in parameters.items())
-    ):
-        raise ValueError("query parameters must be a bounded string mapping")
-    query = READ_QUERIES[normalized].get(query_name)
-    if not isinstance(query, SequenceQuery):
-        raise ValueError(f"unknown read sequence for platform: {normalized}")
-    rendered = _render_slots(query, parameters, inventory)
-    commands = tuple(command.format_map(rendered) for command in query.commands)
-    if normalized == "fortiadc":
-        if commands != _FORTIADC_INTERFACE_SUMMARY:
-            raise ValueError("FortiADC command sequence is outside the reviewed shape")
-    else:
-        require_fortinet_sequence(commands)
-    return normalized, commands, {name: rendered[name] for name in query.filter_slots if name in rendered}
+    return plugin_host.plugin_call("policy.render_read_sequence", "fortinet", dict(
+        catalog=READ_QUERIES, platform=platform, query_name=query_name, parameters=parameters,
+        inventory=inventory, render_slots=_render_slots))
 
 
 def is_read_sequence(platform: str, query_name: str) -> bool:
-    return isinstance(READ_QUERIES.get(normalize_platform(platform), {}).get(query_name), SequenceQuery)
+    return _policy.is_read_sequence(READ_QUERIES, platform, query_name)
 
 
 def overview_read_cost(platform: str, query: str, parameters: dict, read_inventory: Mapping) -> int:
-    """Validate the exact read against enrolled slots and count its catalogue commands."""
-    catalogue = READ_QUERIES[normalize_platform(platform)]
-    if query not in catalogue or any(
-        name not in catalogue[query].slots or catalogue[query].slots[name].inventory in (None, LITERAL)
-        for name in parameters
-    ):
-        raise ValueError("overview slots require enrolled inventory values")
-    if is_read_sequence(platform, query):
-        return len(render_read_sequence(platform, query, parameters, read_inventory)[1])
-    render_read_query(platform, query, parameters, read_inventory)
-    return 1
+    return _policy.overview_read_cost(READ_QUERIES, platform, query, parameters, read_inventory,
+                                      render_sequence=render_read_sequence, render_query=render_read_query)
 
 
 def is_private_table_query(platform, name):
-    from .query_catalog.table_sources import CANDIDATES
-    return name in CANDIDATES.get(platform, {})
+    return _query.is_private_table_query(platform, name, CANDIDATES)
+
+
+def _private_definition(platform, name):
+    from .tables import private_query_definition
+    return private_query_definition(platform, name)
 
 
 def read_query_definition(platform, name, *, catalogue=None):
-    """Resolve a public or qualified table source without merging the catalogues."""
     public = READ_QUERIES if catalogue is None else catalogue
-    if is_private_table_query(platform, name):
-        from .tables import private_query_definition
-
-        return private_query_definition(platform, name)
-    return public.get(platform, {}).get(name)
+    return _policy.read_query_definition(public, CANDIDATES, _private_definition, platform, name)
 
 
 def public_query_catalog() -> dict[str, dict[str, list[str]]]:
-    return {
-        platform: {
-            name: sorted(slot.inventory for slot in query.slots.values() if slot.inventory is not None)
-            for name, query in sorted(queries.items()) if not is_private_table_query(platform, name)
-        }
-        for platform, queries in sorted(READ_QUERIES.items())
-    }
+    return _policy.public_query_catalog(READ_QUERIES, CANDIDATES)
 
 
 def public_query_metadata() -> dict[str, dict[str, dict[str, object]]]:
-    return {
-        platform: {
-            name: {
-                "command_template": query.command,
-                "description": query.description,
-                "high_volume": query.high_volume,
-                **({"requires_device_permission": query.requires_device_permission,
-                    "read_only_account": query.read_only_account} if query.requires_device_permission else {}),
-                "parameters": {
-                    slot_name: {
-                        "inventory": slot.inventory,
-                        "kind": slot.kind,
-                        **({"optional": True} if slot_name in query.optional_slots else {}),
-                        **({"lookup_only": True} if slot.lookup_only else {}),
-                    }
-                    for slot_name, slot in sorted(query.slots.items())
-                },
-            }
-            for name, query in sorted(queries.items()) if not is_private_table_query(platform, name)
-        }
-        for platform, queries in sorted(READ_QUERIES.items())
-    }
+    return _policy.public_query_metadata(READ_QUERIES, CANDIDATES)

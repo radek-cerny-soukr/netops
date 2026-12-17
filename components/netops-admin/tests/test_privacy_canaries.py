@@ -328,7 +328,12 @@ def fortios_paths(base, notifier, journal):
     kept = keep("foreign value on the object", lambda: apply_with(device, runtime, "lab", fortios_request(
         op="update", key="spare-host", changes={"subnet": "192.0.2.77/32"}, request_id="k7c-foreign-2"),
         lambda fake, lines: fake.addresses["spare-host"].__setitem__("comment", ATTRIBUTE + " foreign")))
-    assert kept["result"] == "unknown" and any("Vb8Wn" in item for item in kept["differences"])
+    assert kept["result"] == "unknown"
+    assert any(item.startswith("comment: expected str (length ") for item in kept["differences"])
+    assert leaks({"differences": str(kept["differences"])}, ATTRIBUTE_VALUES) == []
+    expected = f"comment: expected str (length {len('unused')}), found str (length {len(ATTRIBUTE + ' foreign')})"
+    assert expected in kept["differences"]
+    assert all(ATTRIBUTE not in item for item in kept["differences"])
     safeguard_removed_by_a_person(device)
     keep("unblock after the foreign value", lambda: execute.unblock(runtime, "lab", "checked"))
     device.addresses["spare-host"]["comment"] = "unused"
@@ -651,7 +656,8 @@ def test_fortios_userinfo_header_and_vault_canaries_end_to_end(tmp_path, monkeyp
     import contextlib
     from types import SimpleNamespace
 
-    from netops_admin import access as access_module, exec_fortios, fortios_redact, mcp_server
+    from netops_admin import access as access_module, fortios_redact, mcp_server, plugin_host
+    from netops_admin.fortinet_execution import exec_fortios
     from netops_core import vault
 
     device = E2EFortiOS()
@@ -720,10 +726,11 @@ def test_fortios_userinfo_header_and_vault_canaries_end_to_end(tmp_path, monkeyp
     runtime.config = dataclasses.replace(runtime.config, limits=dict(LIMITS), mcp_undo=True)
     runtime.notifier = notifier
     readbacks = {"account_table": [], "audit_source": []}
-    account_table, audit_source = exec_fortios.account_table, exec_fortios.audit_source
+    adapter = plugin_host.native("admin.exec_fortios")
+    account_table, audit_source = adapter.account_table, exec_fortios.audit_source
 
-    def observed_account_table(access, tag_key):
-        read, raw = account_table(access, tag_key)
+    def observed_account_table(access, tag_key, *, host):
+        read, raw = account_table(access, tag_key, host=host)
         readbacks["account_table"].append(str(read))
         return read, raw
 
@@ -734,7 +741,7 @@ def test_fortios_userinfo_header_and_vault_canaries_end_to_end(tmp_path, monkeyp
             assert any(value in raw for value in E2E_CANARIES.values())
         return raw
 
-    monkeypatch.setattr(exec_fortios, "account_table", observed_account_table)
+    monkeypatch.setattr(adapter, "account_table", observed_account_table)
     monkeypatch.setattr(exec_fortios, "audit_source", observed_audit_source)
     replies = {"preview": reply}
     replies["apply"] = mcp_server.admin_apply(**body, expected_plan_sha256=reply["plan_sha256"])

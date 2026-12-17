@@ -19,6 +19,8 @@ COPY src /repo/src
 COPY tests /repo/tests
 COPY release/engine_regression.py release/unit_shards.py release/notes-*.md /repo/release/
 COPY release/acceptance/api-changes-*.json /repo/release/acceptance/
+COPY release/tests/support/parity_record.py /repo/release/tests/support/
+COPY release/tests/fixtures/parita-1.0.23/zaznamy/zaznamy.json release/tests/fixtures/parita-1.0.23/zaznamy/hranice.json /repo/release/tests/fixtures/parita-1.0.23/zaznamy/
 COPY README.md CHANGELOG.md SECURITY.md LICENSE pyproject.toml requirements.lock requirements.in /repo/
 RUN mkdir -p /run/sshd \
     && addgroup -S -g 51999 netops-ssh-test \

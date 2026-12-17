@@ -15,7 +15,8 @@ import pytest
 
 from netops import access_tokens, auditor_delegation, gateway, ipc, operator, worker
 from netops.files import write_private
-from netops_auditor import cli, fortios_audit, inventory, l1_linux, mcp_server, store as store_module
+from netops_auditor import cli, inventory, l1_linux, mcp_server, store as store_module
+from netops_core.plugins.ft.audit import fortios_audit
 from netops_auditor.disclosure import COVERAGE_ORDER, NO_DEVICE_TEXT_TOOLS, STRICT_TOOLS
 from netops_auditor.store import Store
 from netops_core import security_modes

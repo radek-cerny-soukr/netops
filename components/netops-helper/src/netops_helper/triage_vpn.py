@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
-from .triage_health import (IDENTITIES, missing_read, Unparsed, UnsupportedPlatform, _lines, _utc, firmware_fields,
-                           firmware_support, identity, in_vdom, vdom_fields, vdom_scope)
+from .triage_health import Unparsed, _lines
 
 STEPS = (
     ("identity", "system_status"),
@@ -20,8 +20,6 @@ DETAIL_STEPS = (
 DETAIL_IDENTITIES = frozenset({("FortiGate-60F", "7.6.8", "3744")})
 PLANNED_READS = len(STEPS) + len(DETAIL_STEPS)
 REQUIRED = frozenset(query for _, query in STEPS)
-# packet errors below this share of the packets of their direction are a notice, not a fault (1 %)
-ERROR_SHARE_FAULT = 0.01
 # HA synchronisation counters in `diagnose vpn ike errors` describe the cluster, not IKE failures: context only
 CONTEXT_PREFIX = "ha."
 TUNNEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}")
@@ -263,183 +261,10 @@ PARSERS = {"ipsec_summary": ipsec_summary, "routing_table": routing_table, "ike_
            "ike_gateway_detail": ike_gateway_detail, "ipsec_tunnel_detail": ipsec_tunnel_detail}
 
 
-def _instance(name, tunnel):
-    return name == tunnel or re.fullmatch(re.escape(tunnel) + r"_\d+", name) is not None
-
-
-def _share(errors, packets):
-    return 0.0 if errors == 0 else errors / packets if packets else float("inf")
-
-
-def findings_for(tunnel, instances, routes, sources):
-    found = []
-
-    def add(rule, query, obj, fact, severity="fault"):
-        found.append({"id": rule, "severity": severity, "layer": "runtime", "object": "vpn:" + obj, "fact": fact,
-                      "sources": [sources[query]]})
-
-    if instances is None:
-        return found
-    if not instances:
-        add("F-VPN-NOT-FOUND", "ipsec_summary", tunnel, "tunnel not in get vpn ipsec tunnel summary")
-        return found
-    for item in instances:
-        counts = "selectors(total,up): %d/%d" % (item["selectors_total"], item["selectors_up"])
-        if item["selectors_up"] == 0:
-            add("F-VPN-DOWN", "ipsec_summary", item["name"], counts)
-        elif item["selectors_up"] < item["selectors_total"]:
-            add("F-VPN-PARTIAL", "ipsec_summary", item["name"], counts)
-        if item["selectors_up"] > 0 and item["rx_packets"] == 0:
-            add("F-VPN-NO-RX", "ipsec_summary", item["name"],
-                "selectors up %d but rx(pkt) 0" % item["selectors_up"])
-        if item["rx_errors"] > 0 or item["tx_errors"] > 0:
-            share = max(_share(item["rx_errors"], item["rx_packets"]), _share(item["tx_errors"], item["tx_packets"]))
-            add("F-VPN-ERRORS", "ipsec_summary", item["name"],
-                "rx(err) %d of %d, tx(err) %d of %d packets (%s)" % (
-                    item["rx_errors"], item["rx_packets"], item["tx_errors"], item["tx_packets"],
-                    "%.2f %% at most" % (share * 100) if share != float("inf") else "errors without packets"),
-                "fault" if share >= ERROR_SHARE_FAULT else "notice")
-    if routes is not None and not routes:
-        add("F-VPN-NO-ROUTE", "routing_table", tunnel, "no route in routing-table via " + tunnel)
-    return found
-
-
-def _detail(read, clock, tunnel, instances, scope, parsed, sources, missing, checked):
-    """Phase 1/2 detail of the exactly named tunnel. Not enrolled = `not_enrolled` (the summary triage stays as
-    it was); enrolled but failed = a missing step, the verdict becomes incomplete."""
-    if not instances or not any(item["name"] == tunnel for item in instances):
-        return {"status": "not_applicable", "phase1": None, "phase2": None,
-                "last_error": {"status": "unavailable", "reason": "detail_not_applicable"}}
-    attempted = False
-    previous_missing = len(missing)
-    for _, query in DETAIL_STEPS:
-        moment = clock()
-        answer = read(query, {"tunnel": tunnel})
-        if answer.get("reason") == "not_enrolled":
-            continue
-        attempted = True
-        if not answer.get("ok"):
-            missing.append(missing_read(query, answer))
-            continue
-        if not in_vdom(scope, answer):
-            missing.append({"step": query, "reason": "vdom_unverified"})
-            continue
-        sources[query] = {"call": "triage_vpn", "query": query,
-                          "content_sha256": answer["content_sha256"], "captured_at": _utc(moment)}
-        try:
-            parsed[query] = PARSERS[query](answer["text"])
-        except Unparsed:
-            missing.append({"step": query, "reason": "unparsed"})
-        else:
-            checked.append(query)
-    phase1 = parsed.get("ike_gateway_detail")
-    phase2 = parsed.get("ipsec_tunnel_detail")
-    if len(missing) > previous_missing:
-        status, reason = "incomplete", "detail_incomplete"
-    elif attempted:
-        # The verified name-scoped outputs carry status and counters, with no per-tunnel last error.
-        status, reason = "read", "not_reported_by_fortios"
-    else:
-        status, reason = "not_enrolled", "detail_not_enrolled"
-    return {"status": status,
-            "phase1": None if phase1 is None else [item for item in phase1 if item["name"] == tunnel],
-            "phase2": None if phase2 is None else [item for item in phase2 if item["name"] == tunnel],
-            "last_error": {"status": "unavailable", "reason": reason}}
-
-
-def detail_findings(tunnel, parsed, sources):
-    """F-VPN-IKE-DOWN: the tunnel is known to the kernel (`diagnose vpn tunnel list`) but has no established IKE
-    SA (`diagnose vpn ike gateway list` empty or without an established SA). Needs both detail reads."""
-    if "ike_gateway_detail" not in parsed or "ipsec_tunnel_detail" not in parsed:
-        return []
-    kernel = [item for item in parsed["ipsec_tunnel_detail"] if item["name"] == tunnel]
-    gateways = [item for item in parsed["ike_gateway_detail"] if item["name"] == tunnel]
-    if not kernel or any(sa["status"].startswith("established") for gw in gateways for sa in gw["sas"]):
-        return []
-    state = kernel[0]
-    fact = "no established IKE SA (phase 1) for %s; tunnel status=%s, dpd status=%s, selectors with SA %d/%d" % (
-        tunnel, state["status"], state["dpd_status"], sum(1 for item in state["selectors"] if item["sa"]),
-        len(state["selectors"]))
-    return [{"id": "F-VPN-IKE-DOWN", "severity": "fault", "layer": "runtime", "object": "vpn:" + tunnel,
-             "fact": fact, "sources": [sources["ike_gateway_detail"], sources["ipsec_tunnel_detail"]]}]
-
-
 def run(read, clock, tunnel):
-    if not valid_tunnel(tunnel):
-        raise ValueError("invalid_argument: tunnel must match [A-Za-z0-9][A-Za-z0-9_.-]{0,34}")
-    started = clock()
-    missing = []
-    parsed = {}
-    sources = {}
-    checked = []
-    first = read("system_status")
-    if not first.get("ok"):
-        raise UnsupportedPlatform("config_platform_not_supported: the identity read failed")
-    ident = identity(first["text"])
-    scope = vdom_scope(first["text"])
-    for _, query in STEPS[1:]:
-        moment = clock()
-        answer = read(query)
-        if not answer.get("ok"):
-            missing.append(missing_read(query, answer))
-            continue
-        if not in_vdom(scope, answer):
-            # Multi-VDOM: a tunnel list of another or an unverified VDOM is no evidence for this VDOM.
-            missing.append({"step": query, "reason": "vdom_unverified"})
-            continue
-        if not answer["text"].strip() and query != "ipsec_summary":
-            missing.append({"step": query, "reason": "empty"})
-            continue
-        sources[query] = {"call": "triage_vpn", "query": query,
-                          "content_sha256": answer["content_sha256"], "captured_at": _utc(moment)}
-        try:
-            parsed[query] = PARSERS[query](answer["text"])
-        except Unparsed:
-            missing.append({"step": query, "reason": "unparsed"})
-        else:
-            checked.append(query)
-    instances = None
-    if "ipsec_summary" in parsed:
-        instances = [item for item in parsed["ipsec_summary"] if _instance(item["name"], tunnel)]
-    detail = _detail(read, clock, tunnel, instances, scope, parsed, sources, missing, checked)
-    detailed = detail["status"] in {"read", "incomplete"}
-    support = firmware_support(ident, DETAIL_IDENTITIES if detailed else IDENTITIES,
-                               "triage_vpn with IPsec detail" if detailed else "triage_vpn")
-    routes = None
-    if "routing_table" in parsed:
-        routes = [item for item in parsed["routing_table"] if _instance(item["interface"], tunnel)]
-        routes = [item for number, item in enumerate(routes) if item not in routes[:number]]
-    findings = findings_for(tunnel, instances, routes, sources)
-    findings.extend(detail_findings(tunnel, parsed, sources))
-    if scope and scope["vdom_mode"] == "multiple":
-        for item in findings:
-            if item["id"] == "F-VPN-NOT-FOUND":
-                # Measured: the summary lists only the tunnels of the current VDOM.
-                item["fact"] += " in VDOM " + str(scope["vdom"])
-    if missing:
-        verdict = "incomplete"
-    elif any(item["severity"] == "fault" for item in findings):
-        verdict = "fault_found"
-    else:
-        verdict = "no_fault_in_checked_data"
-    return {
-        "ok": True,
-        "tunnel": tunnel,
-        "identity": ident,
-        **vdom_fields(scope),
-        "current_vdom": scope["vdom"] if scope else None,
-        "started_at": _utc(started),
-        "finished_at": _utc(clock()),
-        "chain": {"tunnel": {"name": tunnel, "instances": instances}, "routes": routes,
-                  "ike_errors": parsed.get("ike_errors"), "detail": detail},
-        "findings": findings,
-        "hypotheses": [],
-        "next_steps": [],
-        "missing": missing,
-        "checked": ["system_status"] + checked,
-        "verdict": verdict,
-        **firmware_fields(support),
-    }
+    """The FortiOS IPsec tunnel triage of the plugin over the reads of this role."""
+    from .plugin_host import triage_call
+    return triage_call("triage_vpn", {"tunnel": tunnel}, services=SimpleNamespace(read=read, clock=clock))
 
 
 def srx_ike_associations(text):

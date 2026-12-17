@@ -1,0 +1,1 @@
+Anonymised controller capture from `components/netops-auditor/tests/fixtures/fortiswitch/fg80f-ha-8.0.3/good/ro/001-get_system_status.txt` (FortiGate-80F, FortiOS 8.0.3 build0253). Line endings and trailing whitespace normalized. The PoE example in the test is derived.

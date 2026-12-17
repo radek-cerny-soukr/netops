@@ -40,6 +40,7 @@ from typing import Any, Mapping, Sequence
 from netops_core.platforms import PRODUCT_HARDWARE
 
 from .. import markers
+from .indented import _Refused
 from ..projection import Decision, Refusal, hide, keep, values
 from ..tables.forti import TABLES as POLICY_TABLES
 
@@ -110,12 +111,6 @@ _EDIT = re.compile(r"([ \t]*edit )(.+)")
 _CONFIG = re.compile(r"([ \t]*config )(.+)")
 _WORD = re.compile(r'"(?:[^"\\]|\\.)*"|[^\s"]+')
 _HIDE = object()
-
-
-class _Refused(Exception):
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
 
 
 @dataclass(frozen=True)

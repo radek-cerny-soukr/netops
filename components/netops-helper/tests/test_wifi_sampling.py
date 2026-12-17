@@ -1,5 +1,6 @@
 """Three controller snapshots retain transient signal trouble and missing samples."""
 from netops_helper import triage_wifi as t
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_diagnostic import triage, live_answer
 
 
@@ -109,7 +110,7 @@ def test_engine_reads_enrichment_once_and_samples_only_station_endpoint(monkeypa
         text = outputs()[query]
         return {'ok': True, 'text': text, 'content_sha256': hashlib.sha256(text.encode()).hexdigest()}
     original = t.run
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
     monkeypatch.setattr(engine, 'triage_wifi_read', read)
     monkeypatch.setattr(engine, '_run_triage', lambda auth, run, read, tool: run(read))

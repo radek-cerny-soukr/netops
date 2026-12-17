@@ -6,6 +6,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from netops_core.disclosure import sanitize_rules
 from netops_helper import sanitize
 
 from loop_handoff import WAIT, Windows
@@ -56,20 +57,20 @@ class AssignedSecrets(unittest.TestCase):
         # holds the interpreter lock at a time), and the main thread runs while the worker is
         # half way through the first rule. The waits are stops against a hang, not budgets.
         value = " " * (16 * 1024 * 1024)
-        middle = len(value) // sanitize.LABEL_CHUNK // 2
+        middle = len(value) // sanitize_rules.LABEL_CHUNK // 2
         asked, answer = threading.Event(), threading.Event()
         result, errors, answers = [], [], []
         def during(count):
             if count == middle:
                 asked.set()
                 answers.append(answer.wait(WAIT))
-        scans = Windows(sanitize.SECRET_LABEL, during)
+        scans = Windows(sanitize_rules.SECRET_LABEL, during)
         def work():
             try:
                 result.append(sanitize.redact(value))
             except BaseException as error:
                 errors.append(error)
-        with patch.object(sanitize, "SECRET_LABEL", scans):
+        with patch.object(sanitize_rules, "SECRET_LABEL", scans):
             worker = threading.Thread(target=work, daemon=True)
             worker.start()
             self.assertTrue(asked.wait(WAIT), "the worker did not reach the middle of the label search")

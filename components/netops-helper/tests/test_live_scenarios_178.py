@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from netops_core import config_compare
 from netops_helper import configuration, engine, switch_mlag_eos_interfaces
 from netops_helper.config_buffers import ChangedRecords, ContentBuilder, HiddenRecords
 from support.work_count import hard_stop, profile
@@ -142,7 +143,7 @@ def test_edit_script_is_a_shortest_one_on_random_sequences():
     for _ in range(400):
         a = array('i', (rng.randrange(4) for _ in range(rng.randrange(0, 25))))
         b = array('i', (rng.randrange(4) for _ in range(rng.randrange(0, 25))))
-        hunks = configuration._edit_script(a, b, [0])
+        hunks = config_compare.edit_script(a, b, [0], budget=configuration._budget)
         deleted = [i for hunk in hunks for i in hunk[0]]
         inserted = [j for hunk in hunks for j in hunk[1]]
         assert deleted == sorted(set(deleted)) and inserted == sorted(set(inserted))
@@ -168,7 +169,7 @@ def test_large_snapshot_with_small_changes_is_fast_and_exact():
 
 
 def test_edit_and_work_limits_refuse_instead_of_running_without_bound(monkeypatch):
-    monkeypatch.setattr(configuration, 'LINE_DIFF_MAX_EDITS', 50)
+    monkeypatch.setattr(config_compare, 'LINE_DIFF_MAX_EDITS', 50)
     near = _lines(*(f'line {n}' for n in range(400)))
     assert _diff_text(near, near.replace('line 7\n', 'line 7b\n')) == '--- base\n+++ other\n-line 7\n+line 7b\n'
     different = _lines(*(f'other {n}' for n in range(400)))
@@ -177,8 +178,8 @@ def test_edit_and_work_limits_refuse_instead_of_running_without_bound(monkeypatc
     assert str(raised.value) == configuration.DIFF_LIMIT_EXCEEDED
     with pytest.raises(configuration.DiffLimitExceeded):
         _diff_text(_lines('h', 'x', 't'), _lines('h', *(f'n{n}' for n in range(60)), 't'))   # |n - m| > 50, no pass
-    monkeypatch.setattr(configuration, 'LINE_DIFF_MAX_EDITS', 3000)
-    monkeypatch.setattr(configuration, 'LINE_DIFF_MAX_WORK', 100)
+    monkeypatch.setattr(config_compare, 'LINE_DIFF_MAX_EDITS', 3000)
+    monkeypatch.setattr(config_compare, 'LINE_DIFF_MAX_WORK', 100)
     with pytest.raises(configuration.DiffLimitExceeded):
         _diff_text(near, _lines(*(f'line {n}' if n % 7 else f'x {n}' for n in range(400))))
 
@@ -296,7 +297,7 @@ def test_diff_over_its_limit_is_refused_with_a_machine_code(env, monkeypatch):
     spec = env['spec']
     base = family._capture(env)
     changed = family._capture(env, family._edit(spec['config'], *spec['visible']))
-    monkeypatch.setattr(configuration, 'LINE_DIFF_MAX_EDITS', 1)
+    monkeypatch.setattr(config_compare, 'LINE_DIFF_MAX_EDITS', 1)
     result = family._diff(env, base, changed)
     data = result['structuredContent']
     assert result['isError'] is True and data['ok'] is False, result

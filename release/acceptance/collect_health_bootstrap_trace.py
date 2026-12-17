@@ -228,6 +228,28 @@ def terminal_exit(handle, timeout=0):
     return proof
 
 
+def process_gone(handle):
+    if pidfd_events(handle["pidfd"]) & select.POLLHUP:
+        return True
+    try:
+        stat_detail_at(handle["directory"], handle["key"][0])
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return False
+
+
+def await_reap(handles, timeout):
+    require(type(timeout) in (int, float) and 0 <= timeout <= .020, "invalid-reap-wait-timeout")
+    poller = select.poll()
+    for handle in handles:
+        poller.register(handle["pidfd"], 0)
+    started = clock()
+    events = poller.poll(int(timeout * 1000))
+    pids = {handle["pidfd"]: handle["key"][0] for handle in handles}
+    return {"pids": sorted(pids.values()), "requested_seconds": timeout, "elapsed_seconds": clock() - started,
+            "hangup": sorted(pids[fd] for fd, event in events if event & select.POLLHUP)}
+
+
 def runtime_parent(pid, child, shim_pid, cid, runtime):
     started = clock()
     directory = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -1223,7 +1245,7 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
     inventories, observed_rows, observed_failures = [], {}, []
     first = (members(directory) if scope is None else
              scoped_inventory(scope, directory, failures, inventories))
-    vanished_reads = set()
+    vanished_reads, exiting_health = set(), {}
     previous_pids = {key[0] for key in previous}
     def capture(pids):
         for pid in sorted(pids, key=lambda value: (value in previous_pids, value)):
@@ -1263,12 +1285,15 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
                             pass
                         else:
                             vanished_reads.add(pid)
+                            key = tuple(prior["key"])
+                            if key in handles and handles[key]["key"] == key and handles[key]["evidence"] == prior["binding"]:
+                                exiting_health[pid] = key
                 failures.append(failure(error, pid=pid, partial_observation=partial, **({"attempts": attempts} if attempts else {})))
         observed_rows.update(rows)
         observed_failures.extend(failures[len(observed_failures):])
 
     capture(first)
-    capture_passes = 0
+    capture_passes, waited, reap_waits = 0, {}, []
     if scope is None:
         last = members(directory)
         added, removed = last - first, first - last
@@ -1283,10 +1308,15 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
             current_keys = {tuple(item["key"]) for item in inventories[-1]["mappings"] + inventories[-1]["excluded"]}
             added_keys = current_keys - seen_keys
             all_inside.update(last)
-            if not added_keys and inventories[-1].get("stable") is True:
+            zombies = {tuple(item["key"]) for item in inventories[-1].get("vanished", []) if "zombie" in item}
+            pending = {pid: key for pid, key in exiting_health.items() if key in current_keys or key in zombies}
+            if not added_keys and inventories[-1].get("stable") is True and not pending:
                 break
             if capture_passes == 3:
-                failures.append({"reason": "namespace-discovery-limit", "keys": [list(key) for key in sorted(added_keys)]})
+                if added_keys or inventories[-1].get("stable") is not True:
+                    failures.append({"reason": "namespace-discovery-limit", "keys": [list(key) for key in sorted(added_keys)]})
+                if pending:
+                    failures.append({"reason": "known-health-zombie-not-reaped", "pids": sorted(pending)})
                 break
             if clock() - read_started > .2:
                 failures.append({"reason": "namespace-snapshot-budget-exceeded"})
@@ -1294,6 +1324,10 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
             capture_passes += 1
             capture({key[0] for key in added_keys if key[0] in last})
             seen_keys.update(current_keys)
+            if pending:
+                waited.update(pending)
+                reap_waits.append(await_reap([handles[key] for _, key in sorted(pending.items())],
+                                             max(0, min(.020, read_started + .2 - clock()))))
         removed = all_inside - last
 
     observed_failures = list(failures)
@@ -1308,7 +1342,10 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
             except InvalidProfile:
                 pass
             else:
-                timeout = .020
+                # A key already waited for in await_reap gets no further blocking wait; any other wait of a
+                # scoped snapshot is capped by what is left of its 200 ms budget.
+                timeout = (0 if key in waited.values() else .020 if scope is None else
+                           max(0, min(.020, read_started + .2 - clock())))
         proof = terminal_exit(handle, timeout=timeout)
         try:
             verified_exit(proof, previous[key], path, clock(), previous_time)
@@ -1343,6 +1380,14 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
             prove_exit(key)
         except (OSError, ValueError, KeyError, EvidenceError) as error:
             failures.append(failure(error, pid=key[0]))
+    for pid, key in sorted(waited.items()):
+        try:
+            gone = process_gone(handles[key])
+        except (OSError, ValueError, KeyError, EvidenceError):
+            gone = False
+        if not (gone and pid in removed and key in exit_proofs and
+                {"kind": "verified-known-exit-during-snapshot", "key": list(key)} in races):
+            failures.append({"pid": pid, "reason": "known-health-exit-unproven"})
     observed_shim = None
     try:
         observed_shim = shim(shim_pid, cid)
@@ -1366,6 +1411,8 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
         result["scope"] = {"inventories": inventories, "capture_passes": capture_passes,
                            "observed_processes": list(observed_rows.values()),
                            "observed_failures": observed_failures, "closed": complete}
+        if reap_waits:
+            result["scope"]["reap_waits"] = reap_waits
     return result
 
 

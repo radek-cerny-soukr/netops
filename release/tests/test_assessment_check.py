@@ -15,6 +15,25 @@ REQ = {"id": "CVE-1", "package": "libx", "version": "1.0", "type": "apk"}
 
 
 class AssessmentCheck(unittest.TestCase):
+    def test_apk_exception_requires_https_and_sha256(self):
+        approval = dict(OK, fix_unavailable_for=["linux/arm64"])
+        gate = {"status": "pass", "image": {"architecture": "arm64"},
+                "fix_unavailable_assessed": [dict(REQ, severity="High")]}
+        index = {"source": "https", "sha256": "a" * 64}
+        self.assertEqual(assessment_check.check(dict(gate, apk_index=index), [approval])[0], 0)
+        self.assertEqual(assessment_check.check(gate, [approval])[0], 1)
+        for invalid in (None, {}, {"sha256": index["sha256"]}, dict(index, source="local"),
+                        {"source": "https"}, dict(index, sha256=""), dict(index, sha256="invalid")):
+            with self.subTest(index=invalid):
+                result = dict(gate, status="needs-assessment", apk_index=invalid)
+                self.assertEqual(assessment_check.check(result, [approval])[0], 1)
+
+    def test_critical_apk_exception_is_rejected(self):
+        gate = {"status": "pass", "image": {"architecture": "arm64"},
+                "fix_unavailable_assessed": [dict(REQ, severity="Critical")],
+                "apk_index": {"source": "https", "sha256": "a" * 64}}
+        self.assertEqual(assessment_check.check(gate, [dict(OK, fix_unavailable_for=["linux/arm64"])])[0], 1)
+
     def test_pass_needs_nothing(self):
         self.assertEqual(assessment_check.check({"status": "pass"}, [])[0], 0)
 

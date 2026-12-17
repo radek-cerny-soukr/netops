@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.shells import patch_shell
 from conftest import _target
 from netops_helper import adc_monitoring as m, engine, proxy, read_policy
 
@@ -132,7 +133,7 @@ def wire_monitor(monkeypatch):
     monkeypatch.setattr(engine, 'host_key_line', lambda *a: 'pinned')
     monkeypatch.setattr(engine, '_paced_connection', lambda *a: nullcontext())
     monkeypatch.setattr(engine.core_session, 'fortinet_session', lambda *a, **k: nullcontext(shell))
-    monkeypatch.setattr(engine, '_FortiosDiagnosticShell', lambda session, *a, **k: session)
+    patch_shell(monkeypatch, engine, lambda session, *a, **k: session)
     return shell
 
 
@@ -253,8 +254,11 @@ def gate_tree(tmp_path_factory):
     """One copy of the Helper source and the loaded gate for every case; the clean copy passes the gate."""
     import shutil
     from test_phase1_gate_source import _load_gate
-    root = tmp_path_factory.mktemp('gate-tree')
-    shutil.copytree(Path(__file__).parents[1] / 'src', root / 'src')
+    tree = tmp_path_factory.mktemp('gate-tree')
+    components = Path(__file__).parents[2]
+    for component in ('netops-helper', 'netops-core'):
+        shutil.copytree(components / component / 'src', tree / component / 'src')
+    root = tree / 'netops-helper'
     gate = _load_gate()
     assert gate._phase1_surface_errors(root) == []
     monitor = root / 'src/netops_helper/adc_monitoring.py'

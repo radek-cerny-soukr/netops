@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,8 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[1]
-with patch.object(sys, "path", [str(HERE.parent), str(HERE), *sys.path]):
+with patch.object(sys, "path", [str(HERE.parent), str(HERE), str(HERE.parent / "tests"), *sys.path]):
+    from acceptance_fixture import NEXT_SOURCE, NEXT_VERSION, SCOPED_SOURCE, SCOPED_VERSION, transfer_tree
     import report_gate as gate
     import transfer_rehearsal as rehearsal
 
@@ -30,7 +32,9 @@ args = sys.argv[1:]
 mode = os.environ["SCENARIO"]
 volume, container = Path("volume"), Path("container")
 if args[:2] == ["image", "inspect"]:
-    labels = {"org.opencontainers.image.revision": "a" * 40, "org.opencontainers.image.version": "1.0.23"}
+    labels = {"org.opencontainers.image.revision": "a" * 40, "org.opencontainers.image.version": os.environ["TARGET_VERSION"]}
+    if mode == "wrong-label":
+        labels["org.opencontainers.image.version"] = os.environ["SOURCE_VERSION"]
     image = "sha256:" + "b" * 64
     print(json.dumps([dict(Architecture="amd64", Os="linux", Config=dict(Labels=labels), Id=image,
                            RepoDigests=[args[-1]] if mode == "acceptance" else [])]))
@@ -51,7 +55,9 @@ elif args[0] == "run":
     assert "PYTHONPATH=/tests:/admin-tests" in args
     old = step in ("source", "export")
     assert args[-5] == (os.environ["BRIDGE"] if old else "sha256:" + "b" * 64)
-    log = dict(version="1.0.22" if old else "1.0.23", elapsed_ms=1000 + len(step))
+    for key in ("SOURCE_VERSION", "TARGET_VERSION"):
+        assert "NETOPS_" + key + "=" + os.environ[key] in args
+    log = dict(version=os.environ["SOURCE_VERSION" if old else "TARGET_VERSION"], elapsed_ms=1000 + len(step))
     if step == "export":
         log["secret"] = os.environ["SYNTHETIC_KEY"]
     if mode == "privacy" and step == "roles":
@@ -83,12 +89,18 @@ class FixtureRun(unittest.TestCase):
         docker.write_text(FAKE_DOCKER)
         docker.chmod(0o700)
 
-    def launch(self, mode, *options, image="fixture"):
-        manifest = HERE.parent / "tests/fixtures/release-1.0.22/netops-1.0.22-manifest.json"
+    def launch(self, mode, *options, image="fixture", here=HERE):
+        root = here.parents[1]
+        version = (root / "src/netops/__init__.py").read_text().split('"')[1]
+        fixtures = here.parent / "tests/fixtures"
+        versions = [item["version"] for item in json.loads((fixtures / "transfer-order.json").read_text())]
+        previous = versions[versions.index(version) - 1]
+        manifest = fixtures / f"release-{previous}/netops-{previous}-manifest.json"
         bridge = json.loads(manifest.read_text())["image"]
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], SCENARIO=mode,
+                   SOURCE_VERSION=previous, TARGET_VERSION=version,
                    SYNTHETIC_KEY=self.key, BRIDGE=bridge["name"] + "@" + bridge["platforms"]["amd64"]["digest"])
-        command = [sys.executable, "-B", str(HERE / "transfer_rehearsal.py")]
+        command = [sys.executable, "-B", str(here / "transfer_rehearsal.py")]
         if mode == "timeout":
             # Shorten only the clock for this real subprocess timeout.
             env["PYTHONPATH"] = os.pathsep.join(map(str, (HERE, HERE.parent)))
@@ -154,9 +166,36 @@ class FixtureRun(unittest.TestCase):
     def test_rehearsal_logs(self):
         self.check_report(self.launch("rehearsal"), False)
 
+    def check_release_pair(self, version, source):
+        root = self.root / "tree"
+        here = transfer_tree(root, version) / "acceptance"
+        here.mkdir()
+        shutil.copyfile(HERE / "transfer_rehearsal.py", here / "transfer_rehearsal.py")
+        for name in ("redaction.py", "redaction_spans.py"):
+            shutil.copyfile(HERE.parents[1] / "src/netops" / name, root / "src/netops" / name)
+        (root / "components").symlink_to(HERE.parents[1] / "components")
+        pinned = source[2].split("@")[0] + "@sha256:" + "e" * 64
+        result = self.launch("acceptance", "--acceptance", image=pinned, here=here)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((self.output / "acceptance-transfer-amd64.json").read_text())
+        self.assertEqual(report["version"], version)
+        self.assertEqual((report["from_version"], report["from_commit"], report["from_image"]), source)
+
+    def test_scoped_pair(self):
+        self.check_release_pair(SCOPED_VERSION, SCOPED_SOURCE)
+
+    def test_next_pair(self):
+        self.check_release_pair(NEXT_VERSION, NEXT_SOURCE)
+
     def test_acceptance_logs(self):
-        pinned = gate.TRANSFER_SOURCE[2].split("@")[0] + "@sha256:" + "e" * 64
+        pinned = gate.transfer_pair().source[2].split("@")[0] + "@sha256:" + "e" * 64
         self.check_report(self.launch("acceptance", "--acceptance", image=pinned), True)
+
+    def test_wrong_image_version_fails_before_creating_the_instance(self):
+        result = self.launch("wrong-label")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "steps").exists())
+        self.assertFalse((self.root / "volume").exists())
 
     def test_acceptance_requires_pinned_image(self):
         result = self.launch("acceptance", "--acceptance")
@@ -164,7 +203,7 @@ class FixtureRun(unittest.TestCase):
         self.assertFalse((self.root / "steps").exists())
 
     def test_acceptance_requires_repo_digest_match(self):
-        pinned = gate.TRANSFER_SOURCE[2].split("@")[0] + "@sha256:" + "e" * 64
+        pinned = gate.transfer_pair().source[2].split("@")[0] + "@sha256:" + "e" * 64
         result = self.launch("unverified", "--acceptance", image=pinned)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "steps").exists())

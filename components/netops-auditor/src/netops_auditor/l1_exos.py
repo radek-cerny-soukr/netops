@@ -85,7 +85,7 @@ def tokenize(text: str, line: int = 0) -> list:
 
 def parse(text: str) -> Configuration:
     if not isinstance(text, str):
-        raise ParseError("configuration must be a string, got %r" % (text,))
+        raise ParseError("configuration must be a string, got %s" % type(text).__name__)
     raw = split_lines(text)
     commands, modules, module = [], [], NO_MODULE
     seen_modules = set()

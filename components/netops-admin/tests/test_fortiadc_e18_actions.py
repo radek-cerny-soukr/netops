@@ -8,8 +8,9 @@ import time
 import pytest
 
 from fake_fortiadc_admin import FakeADC, measured
-from netops_admin import execute, fortiadc, fortiadc_counter_actions as counters, fortiadc_ha_action as ha
-from netops_admin import fortiadc_maintenance as maintenance
+from netops_admin import execute, fortiadc
+from netops_admin.fortinet_execution import fortiadc_counter_actions as counters, fortiadc_ha_action as ha
+from netops_admin.fortinet_execution import fortiadc_maintenance as maintenance
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import make_runtime, request
 from test_fortinet_ssh_operation import wired  # noqa: F401  (pytest fixture)
@@ -371,7 +372,17 @@ def test_reboot_checks_new_boot_of_same_chassis(tmp_path, ignored):
     assert fake.writes == [maintenance.REBOOT_COMMAND]
 
 
-def test_reboot_needs_evidence_and_firmware_only_previews(tmp_path):
+def test_reboot_needs_evidence_and_firmware_only_previews(tmp_path, monkeypatch):
+    from netops_admin import engine
+
+    build = engine.build_clear_plan
+    observed = {}
+
+    def capture(device, snapshot_text, request, target, before, **kwargs):
+        observed.update(image=dict(target.image), backup=before["backup_sha256"], time=before["console_verified_at"])
+        return build(device, snapshot_text, request, target, before, **kwargs)
+
+    monkeypatch.setattr(engine, "build_clear_plan", capture)
     fake = MaintenanceADC()
     paths = maintenance_paths(tmp_path)
     runtime = make_runtime(tmp_path, fake, certified=True, fortiadc_maintenance=paths)
@@ -380,7 +391,11 @@ def test_reboot_needs_evidence_and_firmware_only_previews(tmp_path):
         "upgrade-path-verified": "yes"})
     plan = execute.preview(runtime, "adc", req)
     assert plan["result"] == "ready" and plan["commands"] == []
-    assert plan["predicted"]["after"]["execution"] == "manual"
+    assert observed["image"]["target-version"] == req.changes["target-version"]
+    assert plan["predicted"]["after"] == {**observed["image"], "execution": "manual"}
+    proof = json.loads(Path(paths["console_check_file"]).read_bytes())
+    assert plan["predicted"]["before"]["backup_sha256"] == observed["backup"] == proof["backup_sha256"]
+    assert plan["predicted"]["before"]["console_verified_at"] == observed["time"] == proof["verified_at"]
     with pytest.raises(Rejected, match="manual operation"):
         apply(runtime, req, plan)
     Path(paths["backup_file"]).unlink()

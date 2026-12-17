@@ -10,45 +10,61 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from netops_core import vault
+from netops_core import formats, vault
 from netops_core import firmware_warnings, tested
 from netops_core.firmware_warnings import firmware_result
 from netops_core.terminal_text import terminal_safe
 
-from . import management
-from . import checks_fortiadc
-from . import collect
-from .disclosure import requested_mode
-from . import inventory
-from . import jsontext
-from . import l1_exos
-from . import l1_fortios
-from . import l1_fortiswitch
-from . import l1_cli
-from . import l1_linux
-from . import l1_ruckus
-from . import platforms
-from . import sarif
-from .engine import NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required, load_catalog_digest
-from .findings import Finding, FingerprintError, checked_component
-from .inputs import InputError, read_regular
-from .state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, classify
-from .state import STATE_NOT_EVALUATED, coverage, evaluation_complete, is_not_applicable, last_evaluated, stored_statuses
-from .state import AGE_FRESH, AGE_STALE, age_state, suppressions_for_device
-from .store import DEFAULT_DISCLOSURE, Store, StoreError
-from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
+from .store import DEFAULT_DISCLOSURE
 
-PLATFORMS = platforms.PLATFORMS
-PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError, l1_linux.ParseError,
-                l1_ruckus.ParseError, l1_fortiswitch.ParseError)
+# The fixed plugin list loads the audit modules during import. Preserve the
+# operator diagnostic if the FortiADC reader is missing from an installation.
+_STARTUP_ERROR = None
+try:
+    from . import platforms
+except ImportError as error:
+    if error.name != "netops_core.plugins.ft.audit.fortiadc_audit" and not (
+        error.name == "netops_core.plugins.ft.audit" and "fortiadc_audit" in str(error)
+    ):
+        raise
+    _STARTUP_ERROR = "platform fortiadc needs its audit module, which is not installed"
+else:
+    from . import (
+        collect, inventory, jsontext, l1_cli, l1_exos, l1_fortios,
+        l1_linux, l1_ruckus, management, sarif,
+    )
+    from .disclosure import requested_mode
+    from .plugin_host import capability, plugin_call
+    from .engine import NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required, load_catalog_digest
+    from .findings import Finding, FingerprintError, checked_component
+    from .inputs import InputError, read_regular
+    from .state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, classify
+    from .state import STATE_NOT_EVALUATED, coverage, evaluation_complete, is_not_applicable, last_evaluated, stored_statuses
+    from .state import AGE_FRESH, AGE_STALE, age_state, suppressions_for_device
+    from .store import Store, StoreError
+    from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
+
+    checks_fortiadc = capability("checks_fortiadc", "fortiadc")
+    PLATFORMS = platforms.PLATFORMS
+    PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError, l1_linux.ParseError,
+                    l1_ruckus.ParseError, formats.ParseError)
+
+    STATE_ORDER = (STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, STATE_GONE)
+
+    PRESENT_STATES = (STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED)
+
+    STATUS_FRESH = AGE_FRESH
+    STATUS_STALE = AGE_STALE
+
+    CHANNEL_KINDS = {
+        inventory.CHANNEL_REST: ("api-token",),
+        inventory.CHANNEL_SSH: ("password", "ssh-key"),
+    }
+
 # Platforms the auditor audits only from an exported file (none since live FortiADC collection).
 RUN_ONLY_PLATFORMS = frozenset()
 
 SEVERITY_ORDER = ("high", "medium", "low", "info")
-
-STATE_ORDER = (STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, STATE_GONE)
-
-PRESENT_STATES = (STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED)
 
 SUPPRESSION_SECTIONS = ("orphaned", "expired")
 
@@ -68,8 +84,6 @@ GONE_KEYS = ("rule_id", "severity", "object_key", "fingerprint")
 
 SUPPRESSION_KEYS = ("rule_id", "object_key", "fingerprint", "author", "expires", "reason")
 
-STATUS_FRESH = AGE_FRESH
-STATUS_STALE = AGE_STALE
 STATUS_NEVER = "never"
 
 DEFAULT_STALE_AFTER_HOURS = 26.0
@@ -89,11 +103,6 @@ COLLECTION_KEYS = (
     "snapshot_sha256",
     "legacy_ssh",
 )
-
-CHANNEL_KINDS = {
-    inventory.CHANNEL_REST: ("api-token",),
-    inventory.CHANNEL_SSH: ("password", "ssh-key"),
-}
 
 LEGACY_NONE = "none"
 
@@ -228,10 +237,10 @@ def _with_context(args, policy, digest):
     context = None
     if path:
         try:
-            context = checks_fortiadc.load_context(path, digest)
+            context = plugin_call("fortiadc.load_context", "fortiadc", dict(path=path, text_sha256=digest))
         except checks_fortiadc.ContextError as error:
             raise Failure("snapshot metadata %s: %s" % (path, error)) from None
-    return checks_fortiadc.attach(policy, context)
+    return plugin_call("fortiadc.attach", "fortiadc", dict(policy=policy, context=context))
 
 
 def _audit(platform: str, text: str, tenant: str, device: str, rules, policy=None, context=None) -> tuple:
@@ -583,7 +592,7 @@ def _render(report: dict, as_json: bool, renderer) -> str:
 
 def _command_schema_check(args) -> int:
     from netops_core import schema
-    from . import schema_checks, schema_reports, scoped_fortios
+    from . import schema_checks, scoped_fortios
     catalog_coverage = None
     try:
         library = schema.load(args.library, args.schema_sha256)
@@ -612,8 +621,9 @@ def _command_schema_check(args) -> int:
                 _scope, rule = json.loads(key)
                 name = rule[len("fortios.management."):] if rule.startswith("fortios.management.") else None
                 catalog_coverage[key] = {"status": status, "reason": reason, "required": name is None or name in required}
-            if len(catalog_coverage) > schema_reports.MAX_CATALOG_COVERAGE:
-                raise Failure("coverage exceeds %d entries; narrow the VDOMs" % schema_reports.MAX_CATALOG_COVERAGE)
+            maximum = capability("schema_reports.MAX_CATALOG_COVERAGE", "fortios")
+            if len(catalog_coverage) > maximum:
+                raise Failure("coverage exceeds %d entries; narrow the VDOMs" % maximum)
     except CatalogError as error:
         raise Failure("catalog fortios: %s" % error) from None
     except CheckError as error:
@@ -629,8 +639,6 @@ def _command_schema_check(args) -> int:
               "schema_sha256":library.sha256,"target_schema_sha256":target.sha256 if target else None,"identity":library.identity,
               "identity_assurance":"operator-declared","findings":findings,
               "reference_coverage":reference_coverage,"upgrade_coverage":upgrade_coverage}
-    if catalog_coverage is not None:
-        report["catalog_coverage"] = catalog_coverage
     if catalog_coverage is not None:
         report["catalog_coverage"] = catalog_coverage
     sys.stdout.write(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
@@ -681,8 +689,8 @@ def _command_run(args) -> int:
 def _fortiswitch_offline(text, serial) -> str:
     """The typed snapshot of one switch from its controller's configuration file (no operational state)."""
     try:
-        snapshot = l1_fortiswitch.offline(text, serial)
-    except l1_fortiswitch.ParseError as error:
+        snapshot = PLATFORMS["fortiswitch"].parser.offline(text, serial)
+    except formats.ParseError as error:
         raise Failure("cannot parse configuration: %s" % error) from None
     if snapshot.gap("switch.serial") == "switch-not-managed":
         raise Failure("the configuration manages no switch %s (switch-not-managed); no audit was recorded" % serial)
@@ -766,7 +774,7 @@ def _catalog_platform(record) -> str:
         )
         error.diagnostic = ("inventory.devices[].platform", "auditor-run-only")
         raise error
-    if key == collect.PLATFORM_FORTIADC and platforms.optional_collector(key) is None:
+    if key == collect.PLATFORM_FORTIADC and not platforms.has_collector(key):
         raise Failure(collect.FORTIADC_MODULE_REQUIRED)
     return key
 
@@ -890,7 +898,7 @@ def _completeness(tenant, record, section, snapshot):
         if incomplete_raw:
             missing = ()
         elif snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None and metadata.tree is not None:
-            present = platforms.optional_collector(snapshot.platform).present_sections(metadata.tree)
+            present = plugin_call("fortiadc.present_sections", snapshot.platform, dict(tree=metadata.tree))
             missing = tuple(dict.fromkeys(name for name in section.required_sections
                                           if " ".join(name.split()) not in present))
         elif snapshot.platform == collect.PLATFORM_FORTISWITCH and metadata is not None:
@@ -1053,7 +1061,7 @@ def _collection_report(args, delegated_catalog, authorize, disclosure_at_capture
         if platform == collect.PLATFORM_FORTIADC:
             # The live context joins the policy only after its digest: rules_version equals that of run.
             live = snapshot.metadata.audit_context if snapshot.metadata is not None else None
-            policy = checks_fortiadc.attach(policy, live)
+            policy = plugin_call("fortiadc.attach", platform, dict(policy=policy, context=live))
         if gate is not None:
             findings, states = (gate,), {rule.id: (NOT_EVALUATED, COMPLETENESS_REASON) for rule in rules}
             if (platform == collect.PLATFORM_EXOS and snapshot.metadata is not None
@@ -1159,11 +1167,14 @@ def _checked_arguments(args) -> None:
 
 
 def main(argv=None) -> int:
+    if _STARTUP_ERROR:
+        sys.stderr.write("error: %s\n" % _STARTUP_ERROR)
+        return EXIT_ERROR
     args = _parser().parse_args(argv)
     try:
         _checked_arguments(args)
         return args.handler(args)
-    except Failure as error:
+    except (Failure, CheckError, collect.CollectError) as error:
         sys.stderr.write("error: %s\n" % terminal_safe(error))
         return EXIT_ERROR
 

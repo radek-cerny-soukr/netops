@@ -123,14 +123,14 @@ def test_public_url_is_preserved():
 ])
 def test_unknown_table_code_and_local_diagnostic(line, diagnostic, reason, caplog):
     snapshot = line + f"\nset password {CANARY}\nend\n"
-    with caplog.at_level("DEBUG", logger=fortios_redact.__name__):
+    with caplog.at_level("DEBUG", logger="netops_core.plugins.ft.disclosure.fortios_redact"):
         with pytest.raises(Rejected) as caught:
             _access({"get system console": "output              : standard\n", "show": snapshot}).snapshot()
     error = caught.value
     assert error.reason_codes == [reason]
     assert slots.REASON_CODES["fortios_unknown_table"] == "AF2"
     assert "example-table" not in str(error) and CANARY not in str(error)
-    records = [record.getMessage() for record in caplog.records if record.name == fortios_redact.__name__]
+    records = [record.getMessage() for record in caplog.records if record.name == "netops_core.plugins.ft.disclosure.fortios_redact"]
     assert records == ([diagnostic] if diagnostic else [])
     assert fortios_redact.scrub(f"failed near {CANARY}", snapshot) == "a FortiOS check failed (details withheld)"
 

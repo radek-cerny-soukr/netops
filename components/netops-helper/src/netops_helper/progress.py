@@ -11,9 +11,13 @@ from __future__ import annotations
 from contextvars import ContextVar
 from typing import Any, Awaitable, Callable
 
+from netops_core import progress_tools
+
 # Upper bounds for triage progress and default reservations when there is no target-specific plan.
 TRIAGE_READS = {"triage_health": 10, "triage_routing": 5, "triage_vpn": 6, "triage_slb": 21, "network_overview": 30,
                 "history_capture": 16, "topology": 10}
+if set(TRIAGE_READS) != progress_tools.PROGRESS_TOOLS:
+    raise RuntimeError("the progress plans differ from netops_core.progress_tools")
 
 Report = Callable[[int, int, str], None]
 Sink = Callable[[int, int, str], Awaitable[Any]]

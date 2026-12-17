@@ -44,6 +44,7 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 | `switch_poe_unit_temperature` | `diagnose switch-controller switch-info poe summary {managed_switch}` | `managed_switches.managed_switch_serial` | normal | F-FORTILINK-POE-TEMPERATURE |
 | `syslog_delivery_stats` | `diagnose test application syslogd 4` | none | high-volume | F-LOGGING-SYSLOG-STATS |
 | `wifi_client_signal` | `diagnose wireless-controller wlac -d sta {mac}` | `wireless_clients.fortios_station_mac` | normal | F-WIFI-STA-SIGNAL, F-WIFI-WLAC-76 |
+| `extender_list` | `show extension-controller extender` | none | normal | F-FEX-LIST-80, F-FEX-SHOW-80 |
 | `extender_modem_status` | `get extender modem-status {serial} {modem}` | `modem -> literal.fortios_extender_modem, serial -> literal.fortios_extender_serial` | normal | F-FEX-MODEM-80 |
 | `extender_firmware` | `get extender sys-info {serial}` | `literal.fortios_extender_serial` | normal | F-FEX-SYSINFO-723 |
 | `route_cache` | `diagnose ip rtcache list` | none | high-volume | F-CLI-768, F-CLI-802 |
@@ -260,6 +261,8 @@ The [FortiOS 7.4.4 physical interface guide](https://docs.fortinet.com/document/
 | F-FSW-DEVICE-DETECTION-760 | FortiSwitch 7.6.0 FortiLink Guide: Enabling network-assisted device detection (lists detected devices with `diagnose user device list`; measured on FortiOS 8.0.2 build0251 with a read-only account, 2026-11-17) | `user_devices` | https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801195 |
 | F-SDWAN-80 | FortiOS 8.0.0 Administration Guide: Dynamic application steering with lowest cost and best quality strategies | `sdwan_health` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/80739/dynamic-application-steering-with-lowest-cost-and-best-quality-strategies |
 | F-HA-CHECKSUM-80 | FortiOS 8.0.0 Administration Guide: Check HA synchronization status | `ha_checksum`, `ha_status` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/63913/check-ha-synchronization-status |
+| F-FEX-LIST-80 | FortiOS 8.0.0 CLI Reference: config extension-controller extender | `extender_list` | https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/278860181/config-extension-controller-extender |
+| F-FEX-SHOW-80 | FortiOS 8.0.0 Administration Guide: Subcommands (show) | `extender_list` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/627485/subcommands |
 | F-FEX-MODEM-80 | FortiOS 8.0.0 Administration Guide: Adding a FortiExtender (the example passes the modem ID after the serial number) | `extender_modem_status` | https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/78353/adding-a-fortiextender |
 | F-FEX-SYSINFO-723 | FortiOS 7.2.3 CLI Reference: extender sys-info (`<sn>`, FortiExtender serial number; measured as `get extender sys-info <serial>` on FortiOS 8.0.3 build0253 with FortiExtender 101F 8.0.1 build058, 2026-12-10) | `extender_firmware` | https://docs.fortinet.com/document/fortigate/7.2.3/cli-reference/673620 |
 | F-HA-76 | FortiOS 7.6.4 Administration Guide: HA | `ha_status`, `ha_checksum`, `ha_history` | https://docs.fortinet.com/document/fortigate/7.6.4/administration-guide/587596/ha |

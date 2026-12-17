@@ -301,7 +301,7 @@ class FortiAdcF1Wire(unittest.TestCase):
         self.enterContext(patch.object(engine, "_SSH_PAGE_CACHE", self.cache))
         # read_inventory: TargetAuth always carries it (auth.py, default {}); 168e2a5 reads it for the VDOM scope.
         self.auth = SimpleNamespace(alias="f1-wire", secrets=(),output_secrets=(),redaction_secrets=(), legacy_ssh=None, ssh_platform="fortiadc",
-                                    read_inventory={})
+                                    account_role="read-only", read_inventory={})
 
     def read(self, platform, command, responses, offset=0, snapshot=None, full=False, events=None):
         def device(auth, selected, issued):

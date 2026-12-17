@@ -11,12 +11,17 @@ import pytest
 from conftest import request_bytes
 from fake_fortiadc_admin import FakeADC, measured
 
-from netops_admin import (cli, engine, enrollment, exec_fortiadc, execute, fortiadc_plan, readiness)
+from netops_admin import cli, engine, enrollment, execute, readiness
+from netops_admin.fortinet_execution import exec_fortiadc
+from netops_admin import plugin_host
+
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile, firmware_support, load_profiles
 from netops_admin.request import parse_request
 from approved_apply import approved_apply, preview_hash
+
+fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 
 SECRET = "SECRET-MARKER-0306"
 TABLE = "load-balance pool/pool_member"

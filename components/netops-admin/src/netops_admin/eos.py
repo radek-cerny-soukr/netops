@@ -433,7 +433,7 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str) -> str:
     if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value %r cannot be written safely" % value])
+        raise Rejected(["the value cannot be written safely"])
     return value
 
 
@@ -441,8 +441,8 @@ def _description(value: str) -> str:
     """A description of printable characters (diacritics too) that EOS stores literally (measured: '|', '!',
     '#', quotes, backslash and '$' are kept; '?', tab and control characters are not, a trailing space is cut)."""
     if DESCRIPTION_REFUSED.search(value) or not value.isprintable() or value != value.strip():
-        raise Rejected(["the description %r cannot be written literally: EOS drops '?', tabs, control characters and "
-                        "leading or trailing spaces" % value])
+        raise Rejected(["the description cannot be written literally: EOS drops '?', tabs, control characters and "
+                        "leading or trailing spaces"])
     return value
 
 
@@ -536,7 +536,7 @@ def _speed(value: str) -> str:
     if words == [SPEED_AUTO] or (len(words) == 1 and words[0] in FORCED_SPEEDS) \
             or (len(words) == 2 and words[0] == SPEED_AUTO and words[1] in AUTO_SPEEDS):
         return " ".join(words)
-    raise Rejected(["speed %r is not an EOS speed: auto, auto SPEED or a forced speed such as 1g or 100mfull" % value])
+    raise Rejected(["speed must be an EOS speed: auto, auto SPEED or a forced speed such as 1g or 100mfull"])
 
 
 def render_update(profile, key: str, assign: dict, remove: list) -> list:

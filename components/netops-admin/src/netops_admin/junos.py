@@ -840,7 +840,7 @@ def text_value(value: str) -> str:
     leading or trailing blanks."""
     if (not value or value != value.strip() or '"' in value or "\\" in value or "?" in value
             or not value.isprintable()):
-        raise Rejected(["the value %r cannot be written safely" % value[:40]])
+        raise Rejected(["the value cannot be written safely"])
     return value
 
 
@@ -1671,7 +1671,7 @@ def canonical_address(value: str) -> str:
             raise ValueError(value)
         address = ipaddress.ip_address(value)
     except ValueError:
-        raise Rejected(["%r is not an IPv4 or IPv6 address" % str(value)[:60]]) from None
+        raise Rejected(["the value is not an IPv4 or IPv6 address"]) from None
     if address.is_multicast or address.is_unspecified or address.is_loopback or address.is_link_local:
         raise Rejected(["%s is not a usable unicast address" % address])
     return str(address)
@@ -2003,7 +2003,7 @@ def commits(text: str) -> list:
                                 int(match.group(6)) if match.group(6) else None))
             continue
         if not row.startswith("    ") or not found:
-            raise Rejected(["the commit history row %r is not recognised" % row.strip()[:40]])
+            raise Rejected(["a commit history row is not recognised"])
         if row.strip() == "rollback pending":
             found[-1].pending = True
         elif found[-1].comment is None and not found[-1].pending:

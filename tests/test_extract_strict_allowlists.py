@@ -12,7 +12,7 @@ _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "extract_strict_allo
 _SPEC = importlib.util.spec_from_file_location("extract_strict_allowlists", _SCRIPT)
 _MODULE = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MODULE)
-TABLES, fingerprint = _MODULE.TABLES, _MODULE.fingerprint
+fingerprint = _MODULE.fingerprint
 ROOT = _SCRIPT.parents[1]
 
 
@@ -21,17 +21,17 @@ FROZEN_FINGERPRINT = "a6c2427879bb548a9569617a6611ab8b1cfaebaf3c8d74ec04b5027135
 
 
 def read_table(name):
-    source = (TABLES / f"{name}.py").read_text(encoding="utf-8")
+    source = _MODULE.table_paths()[f"{name}.py"].read_text(encoding="utf-8")
     return ast.literal_eval(ast.parse(source).body[0].value)
 
 
 class StrictAllowlistTablesTest(unittest.TestCase):
     def test_generated_tables_match_frozen_fingerprint(self):
-        files = {path.name: path.read_bytes() for path in TABLES.glob("*.py")}
+        files = {name: path.read_bytes() for name, path in _MODULE.table_paths().items()}
         self.assertEqual(fingerprint(files), FROZEN_FINGERPRINT)
 
     def test_the_tables_are_lf_files_and_a_changed_value_changes_the_fingerprint(self):
-        files = {path.name: path.read_bytes() for path in TABLES.glob("*.py")}
+        files = {name: path.read_bytes() for name, path in _MODULE.table_paths().items()}
         self.assertTrue(files)
         self.assertEqual([name for name, content in files.items() if b"\r" in content], [])
         crlf = dict(files, **{"ruckus.py": files["ruckus.py"].replace(b"\n", b"\r\n")})
@@ -43,7 +43,7 @@ class StrictAllowlistTablesTest(unittest.TestCase):
     def test_a_checkout_with_line_ending_conversion_keeps_the_bytes(self):
         git = shutil.which("git")
         self.assertIsNotNone(git, "git is required to check the conversion of a checkout")
-        files = {path.name: path.read_bytes() for path in TABLES.glob("*.py")}
+        files = {name: path.read_bytes() for name, path in _MODULE.table_paths().items()}
         with tempfile.TemporaryDirectory() as raw:
             work = Path(raw)
 
@@ -56,17 +56,38 @@ class StrictAllowlistTablesTest(unittest.TestCase):
             run("config", "core.autocrlf", "true")
             run("config", "core.eol", "crlf")
             shutil.copy(ROOT / ".gitattributes", work / ".gitattributes")
-            relative = TABLES.relative_to(ROOT)
-            (work / relative).mkdir(parents=True)
-            for name, content in files.items():
-                (work / relative / name).write_bytes(content)
+            paths = {name: work / path.relative_to(ROOT) for name, path in _MODULE.table_paths().items()}
+            for name, path in paths.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(files[name])
             run("add", "-A")
             run("commit", "-q", "-m", "tables")
-            for name in files:
-                (work / relative / name).unlink()
+            for path in paths.values():
+                path.unlink()
             run("checkout", "--", ".")
-            restored = {path.name: path.read_bytes() for path in (work / relative).glob("*.py")}
+            restored = {name: path.read_bytes() for name, path in paths.items()}
         self.assertEqual(fingerprint(restored), FROZEN_FINGERPRINT)
+
+    def test_split_tables_and_policy_follow_plugin_without_changing_digest(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            core = root / "components/netops-core/src/netops_core"
+            tables = core / "disclosure_strict/tables"
+            plugin = core / "plugins/example/disclosure"
+            for name, path in _MODULE.table_paths().items():
+                directory = plugin / "tables" if name == "forti.py" else tables
+                directory.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, directory / name)
+            paths = _MODULE.table_paths(root)
+            self.assertEqual(paths["forti.py"], plugin / "tables/forti.py")
+            self.assertEqual(fingerprint({k: p.read_bytes() for k, p in paths.items()}), FROZEN_FINGERPRINT)
+            policy = "config-fortios-7.6.8.json"
+            shutil.copy(_MODULE.policy_path(policy), plugin / policy)
+            self.assertEqual(_MODULE.forti_policy("fortios", "7.6.8", root),
+                             read_table("forti")["fortios"]["policies"]["7.6.8"])
+            shutil.copy(paths["forti.py"], tables / "forti.py")
+            with self.assertRaisesRegex(ValueError, "forti.py"):
+                _MODULE.table_paths(root)
 
     def test_section_and_statement_tables(self):
         ruckus = read_table("ruckus")

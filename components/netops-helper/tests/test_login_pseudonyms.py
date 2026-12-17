@@ -25,6 +25,7 @@ import re
 
 import pytest
 
+from support.shells import patch_shell
 from netops_core import failed_login, pseudonym
 from netops_core.disclosure_strict import assert_idempotent, assert_subset
 from netops_core.disclosure_strict.markers import LOG_BODY
@@ -372,7 +373,7 @@ def test_fortios_event_log_pseudonymizes_only_the_invalid_name(tmp_path, monkeyp
     first.responses["execute log display"] = [display]
     shells = iter((first, _Replay("fresh")))
     monkeypatch.setattr(engine.core_session, "fortinet_session", _ClosedAfterDisplay)
-    monkeypatch.setattr(engine, "_FortiosDiagnosticShell", lambda opened, *args, **options: _SHELL(next(shells)))
+    patch_shell(monkeypatch, engine, lambda opened, *args, **options: _SHELL(next(shells)))
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     auth = _engine_target(diagnostic_recipes=("logs",), addresses=("192.0.2.36",))
     monkeypatch.setattr(server, "_paged_auth", lambda *_: auth)

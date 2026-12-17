@@ -10,12 +10,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.rule_engine import substitute
+
 pytest.importorskip("fastmcp")
 
 from fastmcp.exceptions import ToolError
 
 from netops_auditor import mcp_server, query
-from netops_auditor.engine import CATALOG_DIR, load_catalog
+from netops_auditor.engine import load_catalog
 from netops_auditor.findings import Finding
 from netops_auditor.state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED
 from netops_auditor.findings import fingerprint_of
@@ -569,7 +571,7 @@ def test_configure_loads_only_the_selected_catalog(audited, tmp_path, monkeypatc
 
     (tmp_path / f"{PLATFORM}.json").write_bytes(engine.catalog_path(PLATFORM).read_bytes())
     (tmp_path / "arista-eos.json").write_text("{")
-    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    substitute(monkeypatch, tmp_path)
     loaded = []
 
     def load(platform):
@@ -590,7 +592,7 @@ def test_configure_reports_why_a_catalog_cannot_be_read_without_its_path(audited
 
     # A real OSError of the platform's catalog file: here the name holds a directory.
     (tmp_path / f"{PLATFORM}.json").mkdir()
-    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    substitute(monkeypatch, tmp_path)
     with pytest.raises(mcp_server.ConfigurationError) as error:
         mcp_server.configure(_environment(audited))
     assert str(error.value) == "cannot read catalog %s: Is a directory" % PLATFORM
@@ -715,7 +717,8 @@ def test_main_configures_before_it_serves(audited, monkeypatch):
 
 
 def test_the_server_offers_a_catalog_for_both_platforms():
-    assert mcp_server.available_platforms() == tuple(sorted(path.stem for path in CATALOG_DIR.glob("*.json")))
+    from netops_auditor import engine
+    assert mcp_server.available_platforms() == tuple(sorted(engine.rule_engine().catalogs))
 
 
 def test_configure_accepts_the_exos_catalog(audited):
@@ -733,20 +736,20 @@ def test_schema_report_without_operator_manifest_is_refused(configured, monkeypa
         mcp_server.schema_report(DEVICE)
 
 
-def test_schema_report_binds_configured_tenant_and_explicit_page(configured, monkeypatch):
-    from netops_auditor import schema_reports
-    monkeypatch.setenv("NETOPS_AUDITOR_SCHEMA_REPORTS", "/operator/manifest.json")
-    seen = []
-    def read(*args):
-        seen.append(args)
-        return {"view": args[3], "untrusted_configuration_data": True}
-    monkeypatch.setattr(schema_reports, "read", read)
-    assert mcp_server.schema_report(DEVICE, "reference", 20, 10)["untrusted_configuration_data"]
-    assert seen == [("/operator/manifest.json", TENANT, DEVICE, "reference", 20, 10)]
-    def rejected(*args):
-        raise ValueError("schema binding refused")
-    monkeypatch.setattr(schema_reports, "read", rejected)
-    with pytest.raises(ToolError, match="schema binding refused"):
+def test_schema_report_binds_configured_tenant_and_explicit_page(configured, monkeypatch, tmp_path):
+    from test_schema_reports import fixture, save_report
+
+    manifest, path, report = fixture(tmp_path, tenant=TENANT)
+    field = {"status": "evaluated", "checked_values": 1}
+    report["reference_coverage"]["fields"] = {f"field-{i:02}": field for i in range(31)}
+    save_report(manifest, path, report)
+    monkeypatch.setenv("NETOPS_AUDITOR_SCHEMA_REPORTS", str(manifest))
+    result = mcp_server.schema_report("device-a", "reference", 20, 10)
+    assert result["untrusted_configuration_data"]
+    assert (result["tenant"], result["device"], result["view"]) == (TENANT, "device-a", "reference")
+    assert result["offset"] == 20 and result["next_offset"] == 30
+    assert [item["field"] for item in result["items"]] == [f"field-{i}" for i in range(20, 30)]
+    with pytest.raises(ToolError, match="cannot be verified"):
         mcp_server.schema_report(DEVICE)
 
 

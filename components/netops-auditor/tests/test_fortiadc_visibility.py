@@ -10,7 +10,8 @@ import pytest
 from netops_core.session import fortinet_session
 
 import fortiadc_fake as fake
-from netops_auditor import checks_fortiadc, cli, collect, engine, fortiadc_audit, l1_fortios, mcp_server, sarif
+from support.fortinet import checks_fortiadc, fortiadc_audit
+from netops_auditor import cli, collect, engine, l1_fortios, mcp_server, sarif
 from netops_auditor.engine import evaluate, load_catalog
 
 STATUS = fake.status_body()

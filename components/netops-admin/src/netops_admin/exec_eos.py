@@ -24,7 +24,7 @@ import re
 
 from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_identity, eos_l2, eos_l3, eos_routing, eos_services, oneshot, port_guard
 from netops_admin.errors import Rejected
-from netops_admin.exec_fortios import PromptSpec
+from netops_admin.fortinet_execution import PromptSpec
 
 TIMER_TOLERANCE_SECONDS = 10
 LOG_MINUTES = 60

@@ -34,7 +34,7 @@ def capture(auth, arguments):
     requested = arguments["platform"]
     for right in ("read", "compare"):
         configuration.require(auth, requested, right)
-    platform = engine._DIFF_PLATFORMS[requested]
+    platform = engine._diff_platform(requested)
     response = {"target": auth.alias, "platform": platform, "origin": "backup"}
 
     def failed(code, **fields):

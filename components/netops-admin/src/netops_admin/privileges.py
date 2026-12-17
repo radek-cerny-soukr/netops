@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 
-from netops_admin import fortios, fortios_redact
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+_ft = plugin_host.exports("privileges")
 
 OK = "ok"
 WARNING = "warning"
@@ -29,7 +31,7 @@ def _row(platform, row):
 
 
 def _shown(line):
-    return fortios_redact.mask_text(line.strip(), diagnostic=True)
+    return _ft._shown(line, configuration=plugin_host.host().configuration)
 
 
 def _refusal(command, text, entry):
@@ -58,92 +60,40 @@ def _read(access, command, check, allowed, areas=False, entry=False):
     return _fields(text, allowed, areas)
 
 
-def _admin_command(login):
-    return "show system admin %s" % fortios._quoted(login)
-
-
-def _profile_command(profile):
-    return "show system accprofile %s" % fortios._quoted(profile)
-
-
 def _fortios_profile(access, login, check):
-    profile = _read(access, _admin_command(login), check, FORTIOS_FIELD, entry=True).get("accprofile")
-    if profile is None:
-        raise Rejected(["the administrator entry of %s shows no local access profile (a wildcard, RADIUS, TACACS+"
-                        " or VDOM administrator cannot be verified)" % login])
-    return profile
+    fields = _read(access, _ft._admin_command(login), check, FORTIOS_FIELD, entry=True)
+    return _ft._fortios_profile(fields, login)
 
 
 def fortios_write(access, firmware):
     login = access.credential.login
-    profile = _fortios_profile(access, login, False)
-    if profile not in ADMINISTRATOR_PROFILES:
-        return OK, "access profile %s" % profile
-    if not firmware:
-        return UNVERIFIED, ("access profile %s; the firmware is unknown, so it cannot be told whether the webhook"
-                            " safeguard of FortiOS 8.0.1 and later needs it" % profile)
-    if fortios.webhook_firmware(firmware):
-        return OK, "access profile %s; the webhook safeguard of FortiOS 8.0.1 and later needs super_admin" % profile
-    return WARNING, ("the write account %s has access profile %s, more than Admin needs on FortiOS %s; %s"
-                     % (login, profile, firmware.split()[0], _row("FortiOS", FORTIOS_WRITE_ROW)))
+    return _ft.fortios_write(login, _fortios_profile(access, login, False), firmware, _row("FortiOS", FORTIOS_WRITE_ROW))
 
 
 def fortios_oneshot_write(access):
     profile = _fortios_profile(access, access.credential.login, False)
-    if profile == "super_admin":
-        return
-    rights = _read(access, "show full-configuration system accprofile %s" % fortios._quoted(profile),
-                   False, FORTIOS_FIELD)
-    if (rights.get("wifi"), rights.get("cli-config"), rights.get("cli-exec")) != ("read-write", "enable", "enable"):
-        raise Rejected(["FortiSwitch one-shot enrollment needs WiFi & Switch Controller read/write, cli-config"
-                        " and cli-exec"], reason_codes=["fortiswitch_write_permission_required"])
+    command = _ft.oneshot_command(profile)
+    rights = _read(access, command, False, FORTIOS_FIELD) if command else {}
+    return _ft.fortios_oneshot_write(profile, rights)
 
 
 def fortios_check(access):
     login = access.check_credential.login
     profile = _fortios_profile(access, login, True)
-    if profile in ADMINISTRATOR_PROFILES:
-        return WARNING, ("the check account %s has access profile %s; it only reads, %s"
-                         % (login, profile, _row("FortiOS", "Admin check")))
-    rights = _read(access, _profile_command(profile), True, FORTIOS_FIELD)
-    rights.pop("accprofile", None)
-    if not rights:
-        raise Rejected(["the check account %s does not see its own access profile %s" % (login, profile)])
-    extra = ["%s %s" % item for item in sorted(rights.items())
-             if item[1] == "read-write" or item == ("cli-config", "enable")]
-    if extra:
-        return WARNING, ("the check account %s has access profile %s with %s; it only reads, %s"
-                         % (login, profile, ", ".join(extra), _row("FortiOS", "Admin check")))
-    custom = ["%s custom" % name for name, value in sorted(rights.items()) if value == "custom"]
-    if custom:
-        return UNVERIFIED, ("access profile %s has %s; the permissions inside a custom group are not read"
-                            % (profile, ", ".join(custom)))
-    return OK, "access profile %s: read only" % profile
+    rights = {} if profile in ADMINISTRATOR_PROFILES else _read(access, _ft._profile_command(profile), True, FORTIOS_FIELD)
+    return _ft.fortios_check(login, profile, rights, _row("FortiOS", "Admin check"))
 
 
 def fortiadc_write(access):
-    fields = _read(access, _admin_command(access.credential.login), False, FORTIADC_FIELD, entry=True)
-    if fields.get("is-system-admin") == "yes":
-        return OK, "system administrator, which the pool member health precheck (vs_stat) and pool-member need"
-    if "access-profile" not in fields:
-        raise Rejected(["the administrator entry of %s shows no local access profile" % access.credential.login])
-    return OK, "access profile %s" % fields["access-profile"]
+    login = access.credential.login
+    fields = _read(access, _ft._admin_command(login), False, FORTIADC_FIELD, entry=True)
+    return _ft.fortiadc_write(login, fields)
 
 
 def fortiadc_check(access):
     login = access.check_credential.login
-    fields = _read(access, _admin_command(login), True, FORTIADC_FIELD, entry=True)
-    if fields.get("is-system-admin") == "yes":
-        return WARNING, ("the check account %s is a system administrator (is-system-admin yes); it only reads, %s"
-                         % (login, _row("FortiADC", "Admin check")))
-    profile = fields.get("access-profile")
-    if profile is None:
-        raise Rejected(["the administrator entry of %s shows no local access profile" % login])
-    areas = _read(access, _profile_command(profile), True, NOTHING, areas=True)
-    if not areas:
-        raise Rejected(["the check account %s does not see its own access profile %s" % (login, profile)])
-    extra = ["%s read-write" % name for name, value in sorted(areas.items()) if value == "read-write"]
-    if extra:
-        return WARNING, ("the check account %s has access profile %s with %s; it only reads, %s"
-                         % (login, profile, ", ".join(extra), _row("FortiADC", "Admin check")))
-    return OK, "access profile %s: read only" % profile
+    fields = _read(access, _ft._admin_command(login), True, FORTIADC_FIELD, entry=True)
+    areas = {}
+    if fields.get("is-system-admin") != "yes" and fields.get("access-profile") is not None:
+        areas = _read(access, _ft._profile_command(fields["access-profile"]), True, NOTHING, areas=True)
+    return _ft.fortiadc_check(login, fields, areas, _row("FortiADC", "Admin check"))

@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import engine, wifi_rest
+from support.wifi_plugin import plugin as wifi_rest
+from netops_helper import engine
 from netops_helper.overview import model
 from conftest import HOST_KEY_BLOB, HOST_KEY_PIN
 from test_network_overview import device, setup  # noqa: F401  (pytest fixture)
@@ -123,7 +124,7 @@ class Device:
             finally:
                 self.events.append("close")
 
-        def get(auth, path, *, budget_seconds):
+        def get(services, path, *, budget_seconds):
             assert 0 < budget_seconds <= model.READ_SECONDS
             self.events.append("GET " + PATHS[path])
             error = self.rest_error.get(PATHS[path]) if isinstance(self.rest_error, dict) else self.rest_error
@@ -250,6 +251,8 @@ def test_ambiguous_health_row_is_not_joined(setup, monkeypatch):
 
 
 def test_rest_permission_denied_keeps_ssh_facts_and_enrolled_switches(setup, monkeypatch):
+    from netops_helper import wifi_rest as helper_rest
+    monkeypatch.setattr(helper_rest, "get", lambda *a, **k: pytest.fail("unexpected Helper GET"))
     answers = commands()
     answers["get system ha status"] = "command parse error before 'ha'\nCommand fail. Return code -61\n"
     error = wifi_rest.RestError("authorization_failed", "HTTP 403", http_status=403)
@@ -676,7 +679,7 @@ class MonitorEndpoint:
 
         threading.Thread(target=serve, daemon=True).start()
         monkeypatch.setattr(wifi_rest.socket, "create_connection", redirected)
-        monkeypatch.setattr(wifi_rest, "_rates", {})
+        monkeypatch.setattr(wifi_rest.rest_rate, "rates", {})
 
     def close(self):
         self.listener.close()
@@ -700,7 +703,7 @@ def test_monitor_documents_through_the_real_pinned_rest_client(setup, monkeypatc
             # Earlier REST tool calls on this target leave two requests in the REST window.
             import time as clock
             from collections import deque
-            wifi_rest._rates[("controller", "192.0.2.21")] = deque([clock.monotonic()] * 58)
+            wifi_rest.rest_rate.rates[("controller", "192.0.2.21")] = deque([clock.monotonic()] * 58)
         answer = setup.call({})
     finally:
         endpoint.close()
@@ -861,3 +864,34 @@ def test_declared_field_left_null_without_cause_is_unparsed(setup, monkeypatch):
     assert read(row, "autoupdate_versions")["status"] == "ok"
     # Fields with a stated cause get no second entry.
     assert missing(row, "licenses") == {"not_applicable"} and missing(row, "poe") == {"not_applicable"}
+
+
+def test_overview_without_build_keeps_other_facts(setup, monkeypatch):
+    answers = commands()
+    status = derived(answers["get system status"])
+    answers["get system status"] = "\n".join(
+        "Version: FortiGate-80F v8.0.3" if line.startswith("Version:") else line
+        for line in status.split("\n"))
+    rows, fake, _ = overview(setup, monkeypatch, answers=answers)
+    row = rows["controller"]
+    assert "get system interface" in fake.commands
+    assert row["reachability"] == "reachable" and row["cpu"]["used_pct"] == 4
+    assert row["version"] is None and "unparsed" in missing(row, "version")
+    assert not row.get("firmware_support") or row["firmware_support"]["status"] == "unknown"
+
+
+def test_monitor_document_redacts_enrolled_values_before_parsing(monkeypatch):
+    from types import SimpleNamespace
+    from netops_helper.auth import EgressPolicy, TargetAuth
+
+    auth = TargetAuth(alias="controller", host="192.0.2.21", port=22, login="reader",
+                      secret="sample-session-value", host_key_fingerprint=HOST_KEY_PIN,
+                      fortios_rest_token=MONITOR_TOKEN, fortios_rest_certificate_sha256="c" * 64,
+                      output_secrets=("sample-extra-value",), egress=EgressPolicy(tcp_ports=(443,)))
+    values = (*auth.secrets, *auth.output_secrets)
+    document = dict(status="success", http_method="GET", vdom="root",
+                    results=[{"note": "sample-" + value} for value in values])
+    monkeypatch.setattr(wifi_rest, "get", lambda *args, **kwargs: document)
+    result = engine._overview_rest_document(auth, "switch_health", SimpleNamespace(remaining=lambda: 5))
+    assert len(result["results"]) == len(values)
+    assert all(value not in json.dumps(result) for value in values)

@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_auditor import cli, collect, fortios_audit
+from netops_auditor import cli, collect
+from netops_core.plugins.ft.audit import fortios_audit
 from netops_core.firmware_warnings import firmware_result
 from netops_core.session import fortinet_session
 from test_channel_events_on_failure import (
@@ -175,11 +176,7 @@ def test_single_step_fortios_ssh_collection_observes_the_snapshot(tmp_path, monk
     header = CONFIG.read_bytes().splitlines()[0]
     snapshot = b"#\n" + header.replace(b"7.6.8", b"7.6.9") + b"\n" + DUMP.encode()
     log = _fake_client(tmp_path, monkeypatch, CONSOLE, snapshot)
-    implementation = SimpleNamespace(
-        SSH_STEPS=(collect.SSHStep("show", snapshot=True, prompt=True),),
-        snapshot_metadata=fortios_audit.snapshot_metadata,
-    )
-    monkeypatch.setattr(collect.platforms, "optional_collector", lambda _: implementation)
+    monkeypatch.setattr(fortios_audit, "SSH_STEPS", (collect.SSHStep("show", snapshot=True, prompt=True),))
 
     with firmware_result() as finish:
         taken, events = collect.collect_ssh(
@@ -187,6 +184,7 @@ def test_single_step_fortios_ssh_collection_observes_the_snapshot(tmp_path, monk
         )
         [warning] = finish({})["warnings"]
     assert taken.text.encode() == snapshot
+    assert (taken.metadata.identity.version, taken.metadata.identity.build) == ("7.6.9", "3744")
     assert [event.request for event in events] == [SHOW]
     assert log.read_text().splitlines() == ["ssh", "command: show"]
     assert (warning["code"], warning["device_version"]) == ("firmware_untested", "7.6.9 build3744")

@@ -2,7 +2,8 @@ import pytest
 from conftest import FIXTURES, request_bytes
 from test_access import Shell, device_access
 
-from netops_admin import engine, exec_fortios, exos, fortios
+from netops_admin import engine, exos, fortios
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 

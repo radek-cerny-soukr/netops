@@ -693,7 +693,7 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str) -> str:
     if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value %r cannot be written safely" % value])
+        raise Rejected(["the value cannot be written safely"])
     return value
 
 

@@ -52,7 +52,7 @@ These historical measurements use the NetOps 1.0.5 rule catalogue and release pa
 ## Known limitations
 
 - 1.0 starts from a clean installation; it does not upgrade or migrate 0.x installations or data.
-- NetOps 1.0.23 refuses previous state volumes before startup. Use export and import with a clean target.
+- NetOps 1.0.24 refuses previous state volumes before startup. Use export and import with a clean target.
 - NetOps runs as one instance in one container (`compose.yaml` defines the single service `netops`). There is no high-availability or clustering mode and no state shared between instances, and there is no graphical user interface: access is through MCP clients and the operator commands.
 - On FortiOS the Auditor collects with a `super_admin` administrator, which can also write; restrict it with `trusthost`. A read-only profile hides other accounts' entries without saying so. See [account model](account-model.md#auditor).
 - Each role reads its device credentials only from its own private vault, a single JSON document (see [Core vault](../components/netops-core/docs/vault.md)); the same device login can be enrolled in several roles, and NetOps does not compare them ([account model](account-model.md)).

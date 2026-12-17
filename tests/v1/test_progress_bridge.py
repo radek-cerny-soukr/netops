@@ -1,12 +1,12 @@
-"""The Helper worker hands the gateway's progress sink to the triage tool and only for the call that asked."""
+"""The Helper worker supplies the gateway's progress sink only for the call that asked."""
 
 import asyncio
 import json
 import unittest
 from types import SimpleNamespace
 
-from netops import ipc, worker
-from netops_helper import progress
+from netops import gateway, ipc, worker
+from netops_core import tools as progress
 
 
 class Proxy:
@@ -35,10 +35,42 @@ class Server:
 
 
 class ProgressBridge(unittest.IsolatedAsyncioTestCase):
+    def test_gateway_and_worker_cancellation_contract(self):
+        expected = {"network_overview", "history_capture", "topology", "config_backup"}
+        self.assertEqual(gateway.CANCELLABLE_TOOLS, expected)
+        self.assertEqual(worker.CANCELLABLE_TOOLS, expected)
+        self.assertEqual(worker.OWNED_TOOLS, expected)
+
     def bridge(self):
         bridge = worker.HelperBridge.__new__(worker.HelperBridge)
         bridge.proxy = Proxy()
         return bridge
+
+    async def test_overview_relays_each_target_in_order_with_the_helper_transport(self):
+        from netops_helper import progress as helper_progress, server
+
+        reports, transports = [], []
+
+        async def sink(done, total, text):
+            reports.append((done, total, text))
+            transports.append(helper_progress.transport())
+
+        # Two skipped targets exercise the real overview runner without opening a connection.
+        plan = {
+            "remaining_ms": 5000, "started_at": "2026-01-01T00:00:00Z", "secrets": [],
+            "selection": {"returned": 2, "remaining": 0, "unverified": 2},
+            "rows": [{"target": name, "platform": "linux", "context": None, "reason": "auth_failed"}
+                     for name in ("edge-a", "edge-b")],
+        }
+        result = await self.bridge().call(server.mcp, "network_overview", {"overview_plan": plan}, sink)
+        self.assertFalse(result["isError"])
+        self.assertEqual(reports, [
+            (1, 2, "Network overview target processed"),
+            (2, 2, "Network overview target processed"),
+        ])
+        self.assertIsNone(helper_progress.transport())
+        self.assertIsNone(progress.transport())
+        self.assertEqual(transports, [sink, sink])
 
     async def test_the_sink_is_bound_for_the_call_that_asked_and_unbound_afterwards(self):
         got, server = [], Server()
@@ -50,6 +82,31 @@ class ProgressBridge(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["structuredContent"], {"ok": True})
         self.assertEqual([item[:2] for item in got], [(0, 4), (1, 4)])
         self.assertIs(server.seen[0], sink)
+        self.assertIsNone(progress.transport())
+
+    async def test_worker_relays_core_steps_through_the_helper_thread(self):
+        from netops_helper import server
+
+        reports = []
+
+        async def sink(done, total, text):
+            reports.append((done, total, text))
+
+        def read():
+            progress.Steps("triage_vpn").read("system_status")
+            return {"ok": True}
+
+        class TriageServer:
+            async def call_tool(self, name, arguments):
+                result = await server._triage(None, read)
+                return SimpleNamespace(content=[], structured_content=result, is_error=False, meta=None)
+
+        result = await self.bridge().call(TriageServer(), "triage_vpn", {}, sink)
+        self.assertTrue(result["structuredContent"]["ok"])
+        self.assertEqual(reports, [
+            (0, 6, "triage_vpn: 0 of at most 6 reads (started)"),
+            (1, 6, "triage_vpn: 1 of at most 6 reads (system_status)"),
+        ])
         self.assertIsNone(progress.transport())
 
     async def test_a_call_without_a_sink_sees_none(self):

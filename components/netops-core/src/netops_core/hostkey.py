@@ -66,13 +66,13 @@ def checked_pin(value) -> str:
     raise HostKeyError(
         "host_key_fingerprint must hold the sha256 host key fingerprint of the device as"
         " ssh-keygen -lf prints it (%s followed by %d base64 characters), no first contact"
-        " trust, got %r" % (PREFIX, DIGEST_LENGTH, value)
+        " trust, got %s" % (PREFIX, DIGEST_LENGTH, type(value).__name__)
     )
 
 
 def fingerprint_of(blob) -> str:
     if not isinstance(blob, str) or not blob.strip():
-        raise HostKeyError("host key blob must be a non-empty base64 string, got %r" % (blob,))
+        raise HostKeyError("host key blob must be a non-empty base64 string, got %s" % type(blob).__name__)
     try:
         material = base64.b64decode(blob, validate=True)
     except Exception:
@@ -151,7 +151,7 @@ def pinned_line(host, port, pin, public_key) -> str:
 
 def _checked_host(value) -> str:
     if not isinstance(value, str):
-        raise HostKeyError("host must be a bare host name or address, got %r" % (value,))
+        raise HostKeyError("host must be a bare host name or address, got %s" % type(value).__name__)
     host = value.strip()
     if (
         not host
@@ -160,29 +160,24 @@ def _checked_host(value) -> str:
         or "://" in host
         or any(mark in host for mark in ("/", "?", "#", " ", "\t"))
     ):
-        raise HostKeyError("host must be a bare host name or address, got %r" % (value,))
+        raise HostKeyError("host must be a bare host name or address, got %s" % type(value).__name__)
     return host
 
 
 def _checked_port(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise HostKeyError(
-            "port must be a whole number between %d and %d, got %r" % (MIN_PORT, MAX_PORT, value)
+            "port must be a whole number between %d and %d, got %s" % (MIN_PORT, MAX_PORT, type(value).__name__)
         )
     if not MIN_PORT <= value <= MAX_PORT:
         raise HostKeyError(
-            "port must be a whole number between %d and %d, got %r" % (MIN_PORT, MAX_PORT, value)
+            "port must be a whole number between %d and %d, got %s" % (MIN_PORT, MAX_PORT, type(value).__name__)
         )
     return value
 
 
 def _checked_timeout(value) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise HostKeyError("timeout must be a positive number of seconds, got %r" % (value,))
-    seconds = float(value)
-    if not 0 < seconds < float("inf"):
-        raise HostKeyError("timeout must be a positive number of seconds, got %r" % (value,))
-    return seconds
+    return ssh_module._checked_timeout(value, HostKeyError)
 
 
 def keyscan_argv(host, port, timeout_seconds, key_type=None) -> list:
@@ -193,7 +188,7 @@ def keyscan_argv(host, port, timeout_seconds, key_type=None) -> list:
     if key_type is not None:
         if key_type not in KEY_TYPES:
             raise HostKeyError(
-                "key type must be one of %s, got %r" % (", ".join(KEY_TYPES), key_type)
+                "key type must be one of %s, got %s" % (", ".join(KEY_TYPES), type(key_type).__name__)
             )
         argv.extend(["-t", key_type])
     argv.append(name)
@@ -377,9 +372,9 @@ def _scan_one(runner, argv, name, seconds):
 
 def known_hosts_file(directory, line) -> str:
     if not isinstance(line, str) or not line.strip():
-        raise HostKeyError("host key line must be a non-empty single line, got %r" % (line,))
+        raise HostKeyError("host key line must be a non-empty single line, got %s" % type(line).__name__)
     if any(mark in line for mark in ("\n", "\r", "\x00")):
-        raise HostKeyError("host key line must be a single line, got %r" % (line,))
+        raise HostKeyError("host key line must be a single line, got %s" % type(line).__name__)
     path = os.path.join(directory, KNOWN_HOSTS_NAME)
     try:
         handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

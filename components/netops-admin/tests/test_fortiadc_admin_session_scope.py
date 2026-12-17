@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from fake_fortiadc import DeviceRefused
-from netops_admin import audit_gate, exec_fortiadc, execute, fortiadc_admin_session_scope
+from netops_admin import audit_gate, execute
+from netops_admin.fortinet_execution import exec_fortiadc, fortiadc_admin_session_scope
 from netops_admin.access import fortiadc_audit_rejected
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import FakeADC, make_runtime, request, steps

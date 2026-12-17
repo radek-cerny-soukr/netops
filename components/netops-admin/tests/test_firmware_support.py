@@ -241,3 +241,46 @@ def test_tool_descriptions_omit_operation_qualification():
         assert not any(text in tools[name].description.lower() for text in qualifying), name
     assert not any(text in mcp_server.INSTRUCTIONS.lower() for text in qualifying)
     assert "Unmeasured operations are refused" not in tools["admin_schema_apply"].description
+
+
+def test_profile_operation_uses_the_snapshot_and_keeps_identity_out_of_the_plan(fortios_snapshot):
+    from netops_admin import config, profiles
+    from netops_core import platforms
+
+    catalog = profiles.load_profiles()
+    expected = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus",
+                "fabric_engine", "ruckus_zoneflex", "linux")
+    assert tuple(platforms.ADMIN_PROFILES) == profiles.PLATFORMS == config.ADMIN_PLATFORMS == expected
+    assert (len(catalog), sum(len(p.ops) for p in catalog.values())) == (459, 947)
+    change = parse_request(request_bytes())
+    plan, selected = engine.build_plan_with_operation("fortios", fortios_snapshot, change, device="lab")
+    assert selected.profile.table == change.table and selected.operation == change.op
+    assert selected.identity == platforms.device_identity("fortios", "8.0.0 build0167", "FortiGate-80F")
+    assert plan == _plan("fortios", fortios_snapshot)
+    assert plan["plan_sha256"] == GOLDEN["fortios", None]
+
+
+@pytest.mark.parametrize("firmware", [None, "", b"unreadable"])
+def test_profile_operation_unknown_firmware(firmware):
+    from netops_admin.profiles import profile_operation
+
+    selected = profile_operation("fortios", "firewall address", firmware, "create")
+    assert selected.support()["status"] == "unknown"
+    assert selected.support()["device_version"] is None
+
+
+@pytest.mark.parametrize("firmware", ["garbage", "v?"])
+@pytest.mark.parametrize("platform", ["fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus",
+                                      "fabric_engine", "ruckus_zoneflex", "linux"])
+def test_profile_operation_unreadable_version_text(platform, firmware):
+    """An unreadable version string never raises. It is a mismatch, as firmware_support of 1.0.22 reports it for the
+    same profile (netops_core.tested: only a missing or non-text version is unknown)."""
+    from netops_admin.profiles import firmware_support, load_profiles, profile_operation
+
+    table = sorted(table for name, table in load_profiles() if name == platform)[0]
+    selected = profile_operation(platform, table, firmware, "update")
+    support = selected.support()
+    assert support == firmware_support(selected.profile, firmware)
+    assert support["status"] == "untested" and support["device_version"] == firmware
+    assert selected.identity.version == firmware
+    assert selected.identity.build is None or selected.identity.build.value == "not_applicable"

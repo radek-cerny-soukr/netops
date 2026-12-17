@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from support.history_patch import patch_clock, patch_history_count, patch_utc_now  # noqa: F401
 from netops_helper import configuration
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_helper.history import store
@@ -509,7 +510,7 @@ def test_configuration_history_takes_the_shared_lock_and_budget(fortios_spec, en
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
 def test_configuration_replacement_is_part_of_the_global_budget(fortios_spec, env, disk, monkeypatch):
-    monkeypatch.setattr(configuration, "_HISTORY_COUNT", 3)
+    patch_history_count(monkeypatch, 3)
     for _ in range(3):
         assert _read(env)["structuredContent"]["history_retained"]
     saved = list(disk.config.rglob("*.json"))
@@ -613,14 +614,14 @@ def test_unreadable_backups_that_block_retention_are_named(fortios_spec, env, di
     assert first["history_retained"]
     saved, = disk.config.rglob("*.json")
     saved.write_bytes(b"{}")  # unreadable now, as after an upgrade that changed the redaction profile
-    monkeypatch.setattr(configuration, "_HISTORY_COUNT", 1)
+    patch_history_count(monkeypatch, 1)
     blocked = _read(env)["structuredContent"]
     assert blocked["ok"] and blocked["history_retained"] is False
     assert blocked["history_reason"] == "history_retention_blocked"
     assert blocked["history_unavailable_count"] == 1
     assert list(disk.config.rglob("*.json")) == [saved]
     # A store refusal names its reason too.
-    monkeypatch.setattr(configuration, "_HISTORY_COUNT", 16)
+    patch_history_count(monkeypatch, 16)
     disk.size["free"] = store.FREE_MINIMUM_BYTES
     refused = _read(env)["structuredContent"]
     assert refused["history_retained"] is False and refused["history_reason"] == "history_capacity"

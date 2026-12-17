@@ -8,6 +8,7 @@ import statistics
 import time
 from typing import Any
 
+from .. import plugin_host
 from ..history import changes, kinds, store
 from ..normalization import normalize_mac, normalize_port
 from . import oui
@@ -342,8 +343,8 @@ def _collect(row, sources, clients, budget, as_of, since, cancelled, deadline, s
         source = Source(label, reason)
         sources.append(source)
         if step in steps:
-            if scope.platform == "fortinet" and label["kind"] == "mac" and not label.get("managed_switch"):
-                source.scope_gap = "physical_ports_unmeasured"
+            if scope.platform == "fortinet":
+                source.scope_gap = plugin_host.plugin_call("clients.scope_gap", "fortinet", dict(label=label))
             _load(source, reader, as_of, since, cancelled, deadline, clients)
         elif reason is None:
             source.reason = "policy_scope"

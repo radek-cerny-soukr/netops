@@ -66,7 +66,7 @@ def test_a_broken_pin_is_refused_with_the_shape_it_expects(pin):
         checked_pin(pin)
     assert "host_key_fingerprint must hold the sha256 host key fingerprint" in str(caught.value)
     assert PREFIX in str(caught.value)
-    assert repr(pin) in str(caught.value)
+    assert str(caught.value).endswith("got " + type(pin).__name__)
 
 
 def test_fingerprint_is_base64_sha256_of_the_decoded_blob_without_padding():

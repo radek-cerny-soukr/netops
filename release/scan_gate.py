@@ -3,10 +3,14 @@ import argparse
 import json
 import re
 import sys
+import tarfile
+import zlib
 from datetime import date, datetime, timezone
+from http.client import HTTPException
 from urllib.parse import urlparse
 
-from assessment_check import DIGEST, PLATFORM, binding_problem, load_assessments, same_fix_versions
+from assessment_check import (DIGEST, PLATFORM, assessed_apks, binding_problem, finding_identity,
+                              load_assessments, same_fix_versions, written_assessment)
 
 BLOCKING = {"Critical", "High"}
 SEVERITIES = {"Critical", "High", "Medium", "Low", "Negligible", "Unknown"}
@@ -72,7 +76,7 @@ def scan_image(report):
     return None
 
 
-def evaluate(report, now, assessments=()):
+def evaluate(report, now, assessments=(), *, platform=None, apk_index=None):
     if not isinstance(report, dict) or not isinstance(report.get("matches"), list):
         return {"status": "unknown", "reason": "report has no matches list"}
     built = db_built(report)
@@ -84,9 +88,6 @@ def evaluate(report, now, assessments=()):
         return {"status": "unknown", "reason": "database build time is not ISO 8601: " + built}
     if age > MAX_DB_AGE_HOURS or age < -1:
         return {"status": "unknown", "reason": "database age %.1f h is outside 0..%d h" % (age, MAX_DB_AGE_HOURS)}
-
-    def finding_identity(item):
-        return tuple(item.get(k) for k in ("id", "package", "version", "type"))
 
     def unavailable_fix(assessment):
         if not isinstance(assessment, dict):
@@ -108,12 +109,10 @@ def evaluate(report, now, assessments=()):
                 and valid_url
                 and isinstance(versions, list) and bool(versions)
                 and all(isinstance(v, str) and v.strip() for v in versions)
-                and assessment.get("exploitable") is False
-                and isinstance(assessment.get("reasoning"), str) and assessment["reasoning"].strip()
-                and isinstance(assessment.get("evidence"), str) and assessment["evidence"].strip())
+                and written_assessment(assessment))
 
     unavailable = {finding_identity(a): a["fix_unavailable_versions"]
-                   for a in assessments if unavailable_fix(a)}
+                   for a in assessments if unavailable_fix(a) and a.get("type") != "apk"}
     fixable, unfixed, counts = [], [], {}
     for match in report["matches"]:
         vuln = match.get("vulnerability", {})
@@ -126,12 +125,33 @@ def evaluate(report, now, assessments=()):
         entry = {"id": vuln.get("id"), "severity": severity, "package": artifact.get("name"),
                  "version": artifact.get("version"), "type": artifact.get("type"),
                  "fix_state": fix.get("state"), "fix_versions": fix.get("versions", [])}
-        (fixable if severity in BLOCKING and fix.get("state") == "fixed"
-         and not same_fix_versions(unavailable.get(finding_identity(entry)), entry["fix_versions"])
-         else unfixed).append(entry)
+        dated_exception = severity == "High" and same_fix_versions(
+            unavailable.get(finding_identity(entry)), entry["fix_versions"])
+        if severity in BLOCKING and fix.get("state") == "fixed" and not dated_exception:
+            fixable.append(entry)
+        else:
+            unfixed.append(entry)
+    assessed = []
+    index_info = {}
+    image = scan_image(report)
+    approved = assessed_apks(assessments, platform) if image and image["platform"] == platform else set()
+    candidates = [entry for entry in fixable
+                  if entry["severity"] == "High" and finding_identity(entry) in approved]
+    if candidates:
+        from apk_index import missing_fix, read_index
+        try:
+            packages, index_info = read_index(platform, apk_index, report.get("distro"))
+        except (OSError, EOFError, HTTPException, ValueError, tarfile.TarError, zlib.error) as error:
+            index_info = {"error": type(error).__name__}
+        else:
+            assessed = [entry for entry in candidates if missing_fix(packages, entry)]
+            fixable = [entry for entry in fixable if entry not in assessed]
     sort_key = lambda e: (e["severity"], e["id"] or "", e["package"] or "")
     result = {"database_built": built, "database_age_hours": round(age, 1), "counts": counts,
-              "fixable_blocking": sorted(fixable, key=sort_key), "assessment_required": sorted(unfixed, key=sort_key)}
+              "fixable_blocking": sorted(fixable, key=sort_key), "assessment_required": sorted(unfixed, key=sort_key),
+              "fix_unavailable_assessed": sorted(assessed, key=sort_key)}
+    if index_info:
+        result["apk_index"] = index_info
     if fixable:
         result["status"] = "fail"
     elif unfixed:
@@ -148,12 +168,18 @@ def markdown(name, result):
         return "\n".join(lines) + "\n"
     lines.append("Database built %s (%s h old); counts %s" % (
         result["database_built"], result["database_age_hours"], json.dumps(result["counts"], sort_keys=True)))
+    if index := result.get("apk_index"):
+        if "error" in index:
+            lines.append("APKINDEX verification failed: " + index["error"])
+        else:
+            lines.append("APKINDEX {repository} ({source}), {downloaded_at}, SHA-256 `{sha256}`".format(**index))
     for title, key in (("Fixable High/Critical (blocks)", "fixable_blocking"),
+                       ("Fix not published for this architecture (assessed)", "fix_unavailable_assessed"),
                        ("Every other finding, any severity (written assessment required before release)", "assessment_required")):
         if result[key]:
             lines += ["", title, "", "| ID | Severity | Package | Version | Fix |", "|---|---|---|---|---|"]
             lines += ["| %s | %s | %s | %s | %s |" % (e["id"], e["severity"], e["package"], e["version"],
-                                                     ", ".join(e["fix_versions"]) or e["fix_state"])
+                                                     ", ".join(map(str, e["fix_versions"] or [])) or e["fix_state"])
                       for e in result[key]]
     return "\n".join(lines) + "\n"
 
@@ -164,6 +190,7 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--summary")
+    parser.add_argument("--apk-index", help="Use a local APKINDEX.tar.gz for offline testing")
     parser.add_argument("--assessments", help="Optional release asset; repository assessments take precedence")
     args = parser.parse_args()
     report = None
@@ -180,7 +207,8 @@ def main():
                 image.update(verified)
             assessments = load_assessments(args.assessments, image=image)
             applicable = [item for item in assessments if binding_problem(item, image) is None]
-            result = evaluate(report, datetime.now(timezone.utc), applicable)
+            result = evaluate(report, datetime.now(timezone.utc), applicable,
+                              platform=args.name, apk_index=args.apk_index)
     except (OSError, ValueError) as error:
         result = {"status": "unknown", "reason": "%s: %s" % (type(error).__name__, error)}
     result["name"] = args.name

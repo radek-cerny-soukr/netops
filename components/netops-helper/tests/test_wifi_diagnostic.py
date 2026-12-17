@@ -8,6 +8,7 @@ import json
 import pytest
 
 from netops_helper import engine, wifi_parse, wifi_policy, wifi_rest as r, triage_wifi as t
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.proxy import Proxy, ToolArgumentsError
 from test_wifi_rest import auth, fixture
 from test_triage_wifi import outputs, NOW, CLIENT, AP2
@@ -64,7 +65,7 @@ def test_identity_hostname_exact_casefold_and_unknown(monkeypatch):
     def get(a,path):
         key='device_query' if path==r.DEVICES else 'monitor_wifi_'+path.rsplit('/',1)[-1]
         return fixture(key)
-    monkeypatch.setattr(r,'get',get)
+    patch_get(monkeypatch, get)
     answer=engine.wifi_clients(auth(),name='tabletexample')
     client=answer['records'][0]
     assert (client['hostname'],client['os'],client['vendor'],client['device_type'])==('TabletExample','iPadOS','Apple','Tablet')
@@ -136,7 +137,7 @@ def test_rogue_relevance_overlap_band_signal_and_dedup(monkeypatch):
         if path.endswith('client'): doc['results'][0]['wtp_id']='name-2'
         if path.endswith('rogue_ap'): doc['results'].append(copy.deepcopy(doc['results'][0]))
         return doc
-    monkeypatch.setattr(r,'get',get)
+    patch_get(monkeypatch, get)
     result=engine.wifi_rogue(auth(),mac='00:00:5e:00:53:81')
     assert len(result['rogue'])==1 and result['rogue'][0]['deduplicated_bssid']
     assert result['counts']['rogue']['total']==3 and result['counts']['rogue']['unique_bssid']==1
@@ -149,9 +150,9 @@ def test_rogue_relevance_overlap_band_signal_and_dedup(monkeypatch):
                 for observer in row.get('detected_by_wtp',[]):
                     if observer.get('serial')=='name-2': observer['signal_strength']=-90
         return doc
-    monkeypatch.setattr(r,'get',weak_at_selected_ap)
+    patch_get(monkeypatch, weak_at_selected_ap)
     assert not engine.wifi_rogue(auth(),mac='00:00:5e:00:53:81')['rogue']
-    monkeypatch.setattr(r,'get',get)
+    patch_get(monkeypatch, get)
     full=engine.wifi_rogue(auth(),full=True)
     assert len(full['rogue'])==2 and 'observations' in full['rogue'][0]
 
@@ -296,16 +297,16 @@ def test_selector_error_names_all_three_choices_and_name_is_client_supplied(monk
     assert exc.value.data['field'] == 'mac/ip/name'
     def get(a, path):
         return fixture('device_query' if path == r.DEVICES else 'monitor_wifi_'+path.rsplit('/',1)[-1])
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     assert engine.wifi_clients(auth(), name='TabletExample')['identity_trust'] == 'client_supplied'
 
 
 def test_engine_identity_failure_preserves_fixed_failure_fields(monkeypatch):
     def get(a, path):
         if path == r.DEVICES:
-            raise r.RestError('authorization_failed', 'fixed', http_status=403)
+            raise PluginRestError('authorization_failed', 'fixed', http_status=403)
         return fixture('monitor_wifi_'+path.rsplit('/',1)[-1])
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     missing = engine.wifi_clients(auth(), name='TabletExample')['identity_missing']
     assert missing == {'step': 'device_identity', 'reason': 'rest_unavailable', 'error_code': 'authorization_failed',
                        'http_status': 403, 'failed_step': r.DEVICES}
@@ -339,7 +340,7 @@ def test_full_and_summary_do_not_duplicate_ap_or_hashes():
 def test_client_public_response_uses_one_ap_label_and_one_phy_unit(monkeypatch):
     def get(a, path):
         return fixture('device_query' if path == r.DEVICES else 'monitor_wifi_'+path.rsplit('/',1)[-1])
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     row = engine.wifi_clients(auth())['records'][0]
     assert row['ap'] and 'ap_name' not in row
     assert 'rx_rate_bps' not in row and 'tx_rate_bps' not in row
@@ -375,9 +376,9 @@ def test_triage_neighbor_finding_requires_scoped_spectral_relevance(changes, exp
 def test_rogue_preserves_context_read_failures(monkeypatch, code, status, endpoint):
     def get(a, path):
         if path == r.MONITOR + endpoint:
-            raise r.RestError(code, 'fixed', http_status=status)
+            raise PluginRestError(code, 'fixed', http_status=status)
         return fixture('monitor_wifi_'+path.rsplit('/',1)[-1])
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     result = engine.wifi_rogue(auth())
     context = result['relevance']
     assert result['ok'] and context['status'] == 'context_read_failed'
@@ -402,7 +403,7 @@ def test_unknown_own_width_retains_exact_primary_and_reports_incomplete_overlap(
         if path.endswith('/client'):
             doc['results'][0]['wtp_id'] = 'name-2'
         return doc
-    monkeypatch.setattr(r, 'get', get)
+    patch_get(monkeypatch, get)
     result = engine.wifi_rogue(auth(), mac='00:00:5e:00:53:81')
     assert result['relevance']['status'] == result['relevance']['overlap'] == 'width_unknown'
     assert result['rogue']

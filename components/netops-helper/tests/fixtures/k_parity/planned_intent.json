@@ -1,0 +1,202 @@
+{
+  "INTENT": {
+    "checks": [
+      {
+        "actual": [
+          "GigabitEthernet0/1",
+          "GigabitEthernet0/2"
+        ],
+        "expected": {
+          "active_members": [
+            "Gi0/1",
+            "Gi0/2"
+          ],
+          "name": "Po1"
+        },
+        "kind": "lag",
+        "status": "pass",
+        "target": "sw1"
+      },
+      {
+        "expected": {
+          "active_members": [
+            "Gi0/1"
+          ],
+          "name": "Po2"
+        },
+        "kind": "lag",
+        "reason": "observation_missing_or_ambiguous",
+        "status": "incomplete",
+        "target": "sw1"
+      },
+      {
+        "actual": null,
+        "expected": {
+          "active_members": [
+            "Gi0/1"
+          ],
+          "name": "Po9"
+        },
+        "kind": "lag",
+        "reason": "lag_absent",
+        "status": "fail",
+        "target": "sw1"
+      },
+      {
+        "actual": "tagged",
+        "expected": {
+          "membership": "tagged",
+          "port": "Gi0/1",
+          "vlan_id": 10
+        },
+        "firmware_support": {
+          "state": "tested"
+        },
+        "kind": "vlan",
+        "status": "pass",
+        "target": "sw1"
+      },
+      {
+        "actual": "tagged",
+        "expected": {
+          "membership": "untagged",
+          "port": "Gi0/2",
+          "vlan_id": 10
+        },
+        "kind": "vlan",
+        "status": "fail",
+        "target": "sw1"
+      },
+      {
+        "actual": 7.5,
+        "expected": {
+          "max_w": 15.4,
+          "min_w": 2.0,
+          "port": "Gi0/1"
+        },
+        "kind": "poe",
+        "status": "pass",
+        "target": "sw1"
+      },
+      {
+        "actual": [
+          "port1"
+        ],
+        "expected": {
+          "active_members": [
+            "port1",
+            "port2"
+          ],
+          "managed_switch": "S1",
+          "name": "agg_x"
+        },
+        "kind": "lag",
+        "status": "fail",
+        "target": "fg1"
+      },
+      {
+        "actual": "untagged",
+        "expected": {
+          "managed_switch": "S1",
+          "membership": "tagged",
+          "port": "port1",
+          "vlan_id": 20
+        },
+        "kind": "vlan",
+        "status": "fail",
+        "target": "fg1"
+      },
+      {
+        "expected": {
+          "managed_switch": "S1",
+          "max_w": 3,
+          "min_w": 1,
+          "port": "port2"
+        },
+        "kind": "poe",
+        "read_status": "timeout",
+        "reason": "read_incomplete",
+        "status": "incomplete",
+        "target": "fg1"
+      }
+    ],
+    "plan": "p",
+    "status": "incomplete"
+  },
+  "READS": [
+    [
+      "sw1",
+      "lag",
+      null,
+      null
+    ],
+    [
+      "sw1",
+      "port_vlan",
+      "Gi0/1",
+      null
+    ],
+    [
+      "sw1",
+      "port_vlan",
+      "Gi0/2",
+      null
+    ],
+    [
+      "sw1",
+      "poe_port",
+      "Gi0/1",
+      null
+    ],
+    [
+      "fg1",
+      "lag",
+      "agg_x",
+      "S1"
+    ],
+    [
+      "fg1",
+      "port_vlan",
+      "port1",
+      "S1"
+    ],
+    [
+      "fg1",
+      "poe_port",
+      "port2",
+      "S1"
+    ]
+  ],
+  "FIRMWARE": {
+    "STATUS_BAD": {
+      "device_version": null,
+      "message": "the FortiOS version of the device could not be read; tested versions: 8.0.2 build0251.",
+      "model": null,
+      "platform": "FortiOS",
+      "status": "unknown",
+      "tested_versions": [
+        "8.0.2 build0251"
+      ]
+    },
+    "STATUS_OK": {
+      "device_version": "8.0.2 build0251",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "tested",
+      "tested_versions": [
+        "8.0.2 build0251"
+      ]
+    },
+    "STATUS_OLD": {
+      "device_version": "7.4.1 build2463",
+      "message": null,
+      "model": null,
+      "platform": "FortiOS",
+      "status": "untested",
+      "tested_versions": [
+        "8.0.2 build0251"
+      ]
+    }
+  }
+}

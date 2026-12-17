@@ -1,5 +1,64 @@
 # NetOps changelog
 
+## 1.0.24 - 2026-12-17
+
+### Added
+
+- Helper adds `extender_list` to `read_query_catalog` for FortiGate. Enable it explicitly to list configured FortiExtender serial numbers for `extender_firmware` without exposing configuration. The query takes no parameters. [Helper tools](components/netops-helper/docs/tools.md)
+
+### Changed
+
+- The amd64 image now pins `busybox`, `busybox-binsh` and `ssl_client` to `1.37.0-r35` and `sqlite-libs` to `3.54.1-r1`, while the arm64 image retains `1.37.0-r32` and `3.54.1-r0` because Alpine 3.24 does not yet publish newer revisions for aarch64.
+
+- When a VLAN tag change on ExtremeXOS would affect a protected port, Admin now returns `port_protected` instead of `unspecified_refusal`.
+
+- Each release during the transition to a modular monolith requires a clean installation, so [transfer data](docs/transfer.md) by exporting it from the stopped previous version and importing it into the empty new installation before its first start.
+
+### Fixed
+
+- Helper `config_diff` reports `config_snapshot_incomparable` when FortiOS snapshots differ in section, firmware or capture profile. Choose two compatible snapshots to compare them.
+
+- NetOps 1.0.24 directs operators to export from 1.0.23 when it encounters an older state volume.
+
+- Auditor applies SARIF device filters to platform aliases when writing and merging reports, including omission of the FortiADC snapshot digest.
+- Auditor reports generic plugin failures during rule engine calls as check errors.
+
+- Helper now returns a timestamp format hint for an invalid `as_of` in `client_inventory` instead of raising `KeyError`.
+
+- FortiOS SNMP community deletion now checks the existing community for endpoint impact without trying to read its deleted state.
+
+- Helper now returns masked text when a malformed or partial JSON response contains an invalid escape in a quoted value. Previously, redaction could raise a JSON decoding error.
+
+- Helper preserves numbers, booleans and null after a masked Bearer value in compact JSON.
+
+- Helper’s network overview now reports failed FortiADC commands in SSH sequences and gives the correct reason for refusals even when SSH reports success.
+
+- The health bootstrap process profile no longer fails a sample in which the exited health process is still a zombie in the final namespace inventory. The collector repeats the inventory after at most three 20 ms waits within the 200 ms snapshot budget and accepts the exit only after the process is reaped (pidfd hang-up or missing `/proc/<pid>`). A zombie that is not reaped in time still fails the sample. The assessment and its digest are unchanged.
+
+### Security
+
+- Admin now binds the approval hash for FortiOS profile changes, including batches and undo, to the observed FortiGate model because earlier releases accepted the confirmation on a different model running the same firmware build. Pending FortiOS previews created before the upgrade must be regenerated.
+
+- In the strict view of derived tools such as `wifi_triage`, a short user name (two or three characters, also a purely numeric one such as a room number) hidden in an event body is now also hidden when a finding of the Helper quotes it as a whole word; earlier releases left it readable.
+
+- Helper's `wifi_triage` no longer quotes the `last-failure` text of an access point in its hypothesis; the hypothesis states only that the access point reports a previous failure.
+
+- Error messages now omit raw device output and configuration values, and Helper preserves JSON strings ending in an empty token assignment. On all platforms, Admin verification now reports the type of each mismatched attribute value in `differences` and the length of strings and collections. It omits the values themselves.
+
+- Helper redaction now masks `Authorization` and `Proxy-Authorization` headers after the scheme and `Cookie` and `Set-Cookie` headers as a whole (only standard `Set-Cookie` attributes at the end stay), which hides credentials that earlier releases left fully or partly readable and now also hides public parameters such as `realm`, `nonce` and cookie names.
+
+- Helper masks the password of an encrypted FortiOS configuration backup or restore in embedded scripts for every transfer protocol; the password after a TFTP server (`execute backup config tftp <file> <server> <password>`), a second FTP or SFTP password and a USB backup password were left readable.
+
+- The Auditor completeness check no longer puts a configuration text of the wrong type, such as a raw SSH export, into its error message; the message names only the type.
+
+- Helper's network overview no longer lets an adapter carry free values in the entries it reports as missing, so such a value cannot reach the output unmasked; an entry with a key other than its field, reason and the frame's own metadata, or with a value of the wrong type in one of them (for example text where `omitted_count` or `retry_after_seconds` expects a number), makes that device row unparsed.
+
+### Release and testing
+
+- Signing requires an amd64 transfer from the immediately preceding release pinned in the reviewed transfer order and an API change declaration for the release pair.
+
+- The signing tool's `-CheckOnly` now decides the vulnerability row like the vulnerability gate: a High finding passes when the Alpine index for its architecture carries no fix and a written assessment names that architecture (the gate result records the HTTPS index and its SHA-256), a Critical finding never passes, and a dated release exception covers neither Critical nor APK findings.
+
 ## 1.0.23 - 2026-12-15
 
 ### Upgrade

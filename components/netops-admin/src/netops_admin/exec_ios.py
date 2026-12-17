@@ -41,7 +41,7 @@ from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_
 from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
 from netops_admin.errors import Rejected
-from netops_admin.exec_fortios import PromptSpec
+from netops_admin.fortinet_execution import PromptSpec
 
 # the safeguard is watched on the monotonic clock of Admin, not on the device clock (execute.py: TIMER_WATCH)
 TIMER_WATCH = True

@@ -175,7 +175,7 @@ def test_policy_requires_both_matching_platform_and_enabled_status(tool, args, p
 
 
 def test_ftp_listing_budget_accumulates_over_multiple_chunks(monkeypatch):
-    monkeypatch.setattr(engine, "_FTP_LIST_MAX_BYTES", 9)
+    monkeypatch.setattr(engine.transport_probe, "_FTP_LIST_MAX_BYTES", 9)
     class Peer:
         def __init__(self):
             self.chunks = iter([b"abcdef", b"ghijkl", b""])

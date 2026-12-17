@@ -31,7 +31,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from conftest import FORTIOS_STATUS
-from netops_helper import endpoint_worker, engine, locate, wifi_rest as r
+from netops_helper import endpoint_worker, engine, locate, locate_wifi, wifi_rest as r
+from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
+from netops_helper.auth import TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
 from test_engine_contracts import _context
 
@@ -115,9 +117,9 @@ def fgt_outputs():
             commands['arp_table'].command: (FIXTURES / 'fortios_80f_802_wifi_system_arp.txt').read_text()}
 
 
-def contexts(rest=True, fgt_limit=40):
+def contexts(rest=True, fgt_limit=40, platform='fortinet'):
     """Synthetic enrolment contexts in the exact injected form, decoded by the real worker decode."""
-    fgt = dict(alias='fgt', host=FGT_HOST, ssh_platform='fortinet', enabled_queries=['arp_table'],
+    fgt = dict(alias='fgt', host=FGT_HOST, ssh_platform=platform, enabled_queries=['arp_table'],
                device_types=['firewall'], fortios_output_standard_verified=True, locate_read_limit=fgt_limit,
                egress={'addresses': [FGT_HOST], 'tcp_ports': [22, 443], 'udp_ports': [], 'tcp_port_ranges': [],
                        'udp_port_ranges': [], 'allow_icmp': False, 'allow_dns': False, 'tls_server_names': []})
@@ -156,7 +158,7 @@ class Rest:
         monkeypatch.setattr(r.socket, 'create_connection', connect)
         monkeypatch.setattr(r.http.client, 'HTTPSConnection', lambda *a, **k: Connection(self))
         if self.clock is not None:
-            monkeypatch.setattr(r, 'time', SimpleNamespace(monotonic=self.clock.monotonic))
+            patch_transport(monkeypatch, 'time', SimpleNamespace(monotonic=self.clock.monotonic))
         return self
 
 
@@ -188,7 +190,7 @@ class Connection:
 def audit(monkeypatch):
     events = []
     monkeypatch.setattr(engine, 'record', lambda event, **fields: events.append((event, fields)))
-    r._rates.clear()
+    clear_rates()
     return events
 
 
@@ -237,6 +239,13 @@ def test_unparsed_station_row_keeps_a_found_client_incomplete(monkeypatch, audit
     assert wireless['ap_location']['verdict'] == 'located'
     assert wireless['ap_port'] == {'vantage': 'sw1', 'port': 'GigabitEthernet0/3', 'vlan_id': 10,
                                    'role': 'edge_behind_ap'}
+
+
+@pytest.mark.parametrize('platform', ['fortinet', 'fortios', 'FortiOS'])
+def test_controller_selection_uses_normalized_inventory_platform(platform):
+    auth = TargetAuth.decode('fgt', json.loads(contexts(platform=platform))['fgt'])
+    assert auth.ssh_platform == 'fortinet'
+    assert locate_wifi.controllers([auth]) == [auth]
 
 
 def test_real_decode_keeps_the_rest_material_the_new_branch_needs():

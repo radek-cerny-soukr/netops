@@ -211,6 +211,44 @@ class ReleasedApi(unittest.TestCase):
         # the comparison itself is the gate: every change of the tree against 1.0.22 must be declared for 1.0.22 -> 1.0.23
         self.assertEqual(api_gate(before, after, "1.0.22", "1.0.23", tree), [])
 
+    def test_1024_declaration_loads(self):
+        path = ROOT / "release/acceptance/api-changes-1.0.23-1.0.24.json"
+        _, problems, _ = load_api_changes(path, {"FROM_VERSION": "1.0.23", "TO_VERSION": "1.0.24"})
+        self.assertEqual(problems, [])
+
+    def test_catalogue_response_pins_paths_and_values_including_slots(self):
+        catalog = api_compare.catalog_snapshot(Tree(ROOT))
+        before = json.loads(json.dumps(catalog))
+        slot = "/query_metadata/fortinet/interface_details/parameters/interface/kind"
+        before["query_metadata"]["fortinet"]["interface_details"]["parameters"]["interface"]["kind"] = "changed"
+        change, rows = api_compare.catalog_change(before, catalog, {})
+        self.assertIn("changed " + slot, change["parts"])
+        self.assertTrue(any(status == "FAIL" and slot in message for status, message in rows))
+        value = catalog["query_metadata"]["fortinet"]["interface_details"]["parameters"]["interface"]["kind"]
+        digest = hashlib.sha256(json.dumps(value).encode()).hexdigest()
+        for sha, expected in (("0" * 64, value), (digest, "changed"), (digest, value)):
+            with self.subTest(sha=sha, expected=expected):
+                entry = {"changed_keys": {slot: {"sha256": sha, "value": expected}}}
+                declaration = {("read_query_catalog", "response"): [entry]}
+                _, rows = api_compare.catalog_change(before, catalog, declaration)
+                failures = [message for status, message in rows if status == "FAIL"]
+                self.assertEqual(failures, [] if (sha, expected) == (digest, value) else
+                                 ["read_query_catalog value differs from declaration at " + slot])
+
+    def test_catalogue_rejects_unfulfilled_changes_and_keeps_import_path_stable(self):
+        entry = {"added_keys": {"/new": {}}, "changed_keys": {"/total": {}}, "removed_keys": ["/old"]}
+        declaration = {("read_query_catalog", "response"): [entry]}
+        catalog = {"total": 1, "old": []}
+        _, rows = api_compare.catalog_change(catalog, catalog, declaration)
+        self.assertCountEqual(rows, [
+            ("FAIL", "read_query_catalog has no declared added change at /new"),
+            ("FAIL", "read_query_catalog has no declared changed change at /total"),
+            ("FAIL", "read_query_catalog has no declared removed change at /old"),
+        ])
+        paths = sys.path.copy()
+        api_compare.catalog_change(catalog, catalog, declaration)
+        self.assertEqual(sys.path, paths)
+
     def test_1021_declaration_loads(self):
         path = "release/acceptance/api-changes-1.0.20-1.0.21.json"
         entries, problems, _ = load_api_changes(ROOT / path, {"FROM_VERSION": "1.0.20", "TO_VERSION": "1.0.21"})
@@ -298,8 +336,79 @@ class SourceTree(unittest.TestCase):
     def changes(self):
         return {c["object"]: (c["kind"], c["parts"]) for c in api_compare.compare(self.base, api_compare.snapshot(Tree(self.repo)))}
 
+    def static_command(self):
+        # The small source fixture only includes the modules needed for static API extraction.
+        return [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--no-check-catalog"]
+
     def test_unchanged_tree(self):
         self.assertEqual(self.changes(), {})
+
+    def test_snapshot_with_previous_fingerprints_requires_regeneration(self):
+        path = self.repo / "previous.json"
+        path.write_text(json.dumps({**self.base, "schema": "netops-api-source/2"}))
+        args = [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-snapshot", str(path)]
+        result = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("--write-snapshot", result.stdout)
+        self.assertIn("netops-api-source/3", result.stdout)
+
+    def test_source_comparison_checks_catalogue_by_default(self):
+        for path in (api_compare.CORE, api_compare.HELPER, "src/netops"):
+            shutil.copytree(ROOT / path, self.repo / path, dirs_exist_ok=True)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "complete source tree")
+        path = self.repo / "changes.json"
+        path.write_text(json.dumps({"changes": [{"tool": "read_query_catalog", "kind": "response",
+                                                "removed_keys": ["/queries/fortinet/interface_details"]}]}))
+        args = [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "HEAD",
+                "--declaration", str(path), "--enforce"]
+        result = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL read_query_catalog has no declared removed change", result.stdout)
+        skipped = subprocess.run(args + ["--no-check-catalog"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(skipped.returncode, 0, skipped.stdout + skipped.stderr)
+        self.assertIn("WARN read_query_catalog", skipped.stdout)
+        path.write_text(json.dumps({"changes": []}))
+        self.edit(api_compare.CORE + "/plugins/ft/read/query_catalog/fortinet.py",
+                  'Slot("interfaces", "fortios_interface")', 'Slot("interfaces", "fortios_physical_interface")')
+        result = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL read_query_catalog changed /query_metadata/fortinet/interface_details/"
+                      "parameters/interface/kind is not declared", result.stdout)
+
+    def test_same_timeout_moved_from_registry_to_core_has_no_api_diff(self):
+        server = self.repo / api_compare.SERVERS[0][1]
+        source = server.read_text(encoding="utf-8")
+        self.assertIn("tools.DEFAULT_TIMEOUT_SECONDS", source)
+        self.edit(api_compare.SERVERS[0][1], "from netops_core import tools",
+                  "from netops_core import tools\nfrom . import registry")
+        server.write_text(server.read_text(encoding="utf-8").replace(
+            "tools.DEFAULT_TIMEOUT_SECONDS", "registry.DEFAULT_TIMEOUT_SECONDS"), encoding="utf-8")
+        registry = self.repo / api_compare.HELPER / "registry.py"
+        registry.write_text("DEFAULT_TIMEOUT_SECONDS = 45\n")
+        before = api_compare.snapshot(Tree(self.repo))
+        tools = self.repo / api_compare.CORE / "tools.py"
+        tools.parent.mkdir(parents=True)
+        registry.rename(tools)
+        server.write_text(source, encoding="utf-8")
+        self.assertEqual(api_compare.compare(before, api_compare.snapshot(Tree(self.repo))), [])
+
+    def test_moved_helper_constants_are_compared_by_definition(self):
+        core = "components/netops-core/src/netops_core/tools.py"
+        (self.repo / core).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / core, self.repo / core)
+        config = Path(core).parent / "config/__init__.py"
+        (self.repo / config).parent.mkdir()
+        shutil.copyfile(ROOT / config, self.repo / config)
+        before = api_compare.snapshot(Tree(self.repo))
+        self.edit(core, "DEFAULT_TIMEOUT_SECONDS = 45", "DEFAULT_TIMEOUT_SECONDS = 46")
+        changes = api_compare.compare(before, api_compare.snapshot(Tree(self.repo)))
+        self.assertEqual({row["object"] for row in changes}, {"history_capture", "topology"})
+        self.assertTrue(any(status == "FAIL" for status, _ in api_compare.check_declaration(changes, {}, "empty")))
+        self.edit(core, "DEFAULT_TIMEOUT_SECONDS = 46", "DEFAULT_TIMEOUT_SECONDS = 45")
+        self.edit(config, "MAX_INVENTORY_GROUPS = 8", "MAX_INVENTORY_GROUPS = 9")
+        self.assertIn("network_overview", {row["object"] for row in api_compare.compare(
+            before, api_compare.snapshot(Tree(self.repo)))})
 
     def test_docstring_description_and_new_parameter(self):
         self.edit(api_compare.SERVERS[0][1], '"""Return internal Helper capabilities without contacting a device."""',
@@ -345,8 +454,8 @@ class SourceTree(unittest.TestCase):
         self.assertEqual(len(prompts), 5)
         self.assertEqual({changes[name][0] for name in prompts}, {"removed"})
         self.assertEqual(changes["mcp:registration:gateway"], ("definition", ["definition"]))
-        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13",
-                               "--enforce"], capture_output=True, text=True, timeout=120)
+        proc = subprocess.run(self.static_command() + ["--from-ref", "v1.0.13", "--enforce"],
+                              capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertIn("api_compare: REMOVED prompt:everything_slow", proc.stdout)
         self.assertIn("api_compare=FAIL", proc.stdout)
@@ -473,7 +582,7 @@ class SourceTree(unittest.TestCase):
             'reason_codes=["enrollment_required"]', 'reason_codes=["enrollment_needed"]'), encoding="utf-8")
         self.assertEqual(self.changes(), {"reason:enrollment_required": ("removed", []),
                                           "reason:enrollment_needed": ("added", [])})
-        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13"],
+        proc = subprocess.run(self.static_command() + ["--from-ref", "v1.0.13"],
                               capture_output=True, text=True, timeout=120)
         self.assertIn("api_compare: REMOVED reason:enrollment_required; documentation: docs/guide.md:5", proc.stdout)
         self.assertIn("api_compare: INFO reason code enrollment_required removed; review the documentation that names "
@@ -508,7 +617,7 @@ class SourceTree(unittest.TestCase):
         self.edit(api_compare.SERVERS[0][1], 'def helper_status(disclosure: Disclosure = "strict") ->',
                   'def helper_status(disclosure: Disclosure = "strict", verbose: bool = False) ->')
         output = self.repo / "result.json"
-        args = [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13", "--output", str(output)]
+        args = self.static_command() + ["--from-ref", "v1.0.13", "--output", str(output)]
         proc = subprocess.run(args, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("api_compare: DEFINITION helper_status parameters(+verbose); documentation: docs/guide.md:1", proc.stdout)
@@ -527,6 +636,80 @@ class SourceTree(unittest.TestCase):
         proc = subprocess.run(args + ["--enforce"], capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("api_compare=PASS", proc.stdout)
+
+    def test_pending_release_checks_the_declaration_before_the_version_bump(self):
+        self.edit("pyproject.toml", "1.0.13", "1.0.23")
+        self.git("commit", "-qam", "release")
+        (self.repo / "CHANGELOG.md").write_text("## 1.0.24 - TODO(release-date)\n")
+        args = self.static_command() + ["--from-ref", "HEAD", "--enforce"]
+        missing = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+        self.assertIn("api-changes-1.0.23-1.0.24.json", missing.stdout)
+        declaration = self.repo / "release/acceptance/api-changes-1.0.23-1.0.24.json"
+        declaration.parent.mkdir(parents=True)
+        declaration.write_text(json.dumps({"from": "1.0.23", "to": "1.0.24", "changes": []}))
+        output = self.repo / "api.json"
+        valid = subprocess.run(args + ["--write-snapshot", str(output)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        self.assertEqual(json.loads(output.read_text())["version"], "1.0.24")
+
+    def test_next_release_requires_its_own_canonical_declaration(self):
+        self.edit("pyproject.toml", "1.0.13", "1.0.24")
+        self.git("commit", "-qam", "previous release")
+        self.git("tag", "v1.0.24")
+        self.edit("pyproject.toml", "1.0.24", "1.0.25")
+        args = self.static_command() + ["--enforce"]
+        path = self.repo / "release/acceptance/api-changes-1.0.24-1.0.25.json"
+        path.parent.mkdir(parents=True)
+        missing = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+        self.assertIn(path.name, missing.stdout)
+        path.write_text(json.dumps({"from": "1.0.24", "to": "1.0.25", "changes": []}))
+        valid = subprocess.run(args, capture_output=True, text=True, timeout=120)
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        copy = self.repo / "copy.json"
+        shutil.copyfile(path, copy)
+        self.edit(path, "1.0.24", "1.0.23")
+        for extra in ([], ["--declaration", str(copy)]):
+            proc = subprocess.run(args + extra, capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn(path.name, proc.stdout)
+
+    def test_1024_breaking_change_needs_declaration_and_current_changelog(self):
+        self.edit("pyproject.toml", "1.0.13", "1.0.23")
+        self.git("commit", "-qam", "previous release")
+        self.git("tag", "v1.0.23")
+        self.edit("pyproject.toml", "1.0.23", "1.0.24")
+        path = self.repo / "release/acceptance/api-changes-1.0.23-1.0.24.json"
+        path.parent.mkdir(parents=True)
+        document = {"from": "1.0.23", "to": "1.0.24", "changes": []}
+        path.write_text(json.dumps(document))
+        changelog = self.repo / "CHANGELOG.md"
+        changelog.write_text("## 1.0.24 - 2026-12-15\nOther changes.\n## 1.0.23 - 2026-12-14\nhelper_status\n")
+
+        def verify(rc, message, *extra):
+            proc = subprocess.run(self.static_command() + ["--enforce", *extra],
+                                  capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, rc, proc.stdout + proc.stderr)
+            self.assertIn(message, proc.stdout)
+
+        verify(0, "api_compare=PASS")
+        self.edit(api_compare.SERVERS[0][1], 'def helper_status(disclosure: Disclosure = "strict") ->',
+                  'def helper_status() ->')
+        verify(1, "helper_status definition is not declared")
+        document["changes"].append({"tool": "helper_status", "kind": "definition", "breaking": True,
+                                    "removed_keys": ["/inputSchema/properties/disclosure"],
+                                    "reason": "Remove the disclosure parameter."})
+        path.write_text(json.dumps(document))
+        verify(1, "CHANGELOG.md")
+        self.edit("CHANGELOG.md", "Other changes.", "Remove disclosure from `helper_status`.")
+        verify(0, "api_compare=PASS")
+        copy = self.repo / "copy.json"
+        shutil.copyfile(path, copy)
+        verify(0, "api_compare=PASS", "--declaration", str(copy))
+        self.edit(path, "1.0.23", "1.0.22")
+        verify(1, "1.0.23")
+        verify(1, "1.0.23", "--declaration", str(copy))
 
     def test_cli_without_previous_tag_is_rc_2(self):
         self.git("tag", "-d", "v1.0.13")

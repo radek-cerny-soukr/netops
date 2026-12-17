@@ -1,7 +1,6 @@
 """Bounded FortiOS Wi-Fi GET transport. No URL, method or server filter comes from a caller."""
 from __future__ import annotations
 
-from collections import deque
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -21,6 +20,7 @@ import types
 import unicodedata
 from urllib.parse import quote, unquote
 
+from netops_core.read import rest_rate
 from netops_core.firmware_warnings import observe_fortios_api
 
 from .proxy_sanitize import sanitize_object
@@ -80,8 +80,6 @@ def _read_chunk_size(response):
         raise ValueError("invalid chunk size")
     return int(size, 16)
 
-_rate_lock = threading.Lock()
-_rates = {}
 
 
 class RestError(ValueError):
@@ -114,20 +112,8 @@ def checked_filters(ssid=None, ap=None, mac=None, name=None):
 
 
 def _rate(auth):
-    now = time.monotonic()
-    policy = auth.fortios_rest_rate_limit
-    with _rate_lock:
-        key = (auth.alias, auth.host)
-        # Drop inactive targets to keep long-running workers bounded.
-        for old in list(_rates):
-            if not _rates[old] or now - _rates[old][-1] >= 3600:
-                del _rates[old]
-        times = _rates.setdefault(key, deque())
-        while times and now - times[0] >= policy["window_seconds"]:
-            times.popleft()
-        if len(times) >= policy["requests"]:
-            raise RestError("rate_limited", "rate_limit: FortiOS REST target budget exhausted")
-        times.append(now)
+    if not rest_rate.admit((auth.alias, auth.host), auth.fortios_rest_rate_limit, time.monotonic()):
+        raise RestError("rate_limited", "rate_limit: FortiOS REST target budget exhausted")
 
 
 def _invalid_number(value):
