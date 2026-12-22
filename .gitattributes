@@ -1,3 +1,5 @@
 # The fingerprint of the strict disclosure tables (tests/test_extract_strict_allowlists.py) hashes their bytes:
 # check them out with LF on every platform and under any core.autocrlf.
 components/netops-core/src/netops_core/disclosure_strict/tables/*.py text eol=lf
+components/netops-core/src/netops_core/plugins/ft/disclosure/tables/*.py text eol=lf
+components/netops-core/src/netops_core/plugins/xt/disclosure/tables/*.py text eol=lf

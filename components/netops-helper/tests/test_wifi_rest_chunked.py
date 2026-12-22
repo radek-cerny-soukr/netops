@@ -4,13 +4,15 @@ Only TLS and the socket are replaced (a socketpair); http.client, the chunk-size
 reader and the JSON/sanitiser path of `wifi_rest.get` are the production code.
 Python's own reader accepts `+61` and `6_1` through int(..., 16); wifi_rest must not.
 """
+from netops_helper.engine import _wifi_services
 import json
 import socket
 import threading
 
 import pytest
 
-from netops_helper import engine, wifi_rest as r
+from netops_helper import engine
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_rest import CERT, auth, fixture
 
@@ -88,7 +90,7 @@ def arm(monkeypatch):
 def serve(arm):
     def call(wire, path=PATH):
         arm(wire)
-        return r.get(auth(), path)
+        return r.get(_wifi_services(auth()), path)
     return call
 
 
@@ -121,7 +123,7 @@ def test_valid_fortios_chunk_framing_passes(serve, variant):
 
 
 def test_valid_chunk_content_is_parsed_like_an_unchunked_response(serve):
-    records = r.parse(PATH, serve(_chunks(_body(), parts=3)))
+    records = r.parse(PATH, serve(_chunks(_body(), parts=3)), services=_wifi_services(None))
     assert records and records[0]["mac"] == "00:00:5e:00:53:81"
 
 

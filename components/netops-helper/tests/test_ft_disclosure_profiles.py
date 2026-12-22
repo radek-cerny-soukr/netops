@@ -146,3 +146,41 @@ def test_host_log_patterns():
     text = "set password ENC synthetic\r\nstatus: up"
     assert sanitize_forti.redact_operational_credentials(text, sanitize=LOG) == "set password ENC <REDACTED>\nstatus: up"
     assert sanitize_forti.redact_fortios_ipsec_keys("SK_ei: synthetic") == "SK_ei: <REDACTED>"
+
+
+# Synthetic secrets in the shapes of FortiOS and FortiADC output (configuration lines, ENC values, operational fields);
+# "{}" is replaced by a fresh random marker per line.
+FORTI_SECRETS = {
+    "fortios": ["set psksecret ENC {}", "set password ENC {}", 'set private-key "{}"', "api-token = {}",
+                "set auth-pwd {}"],
+    "fortiadc": ['set password "{}"', 'set key "{}"', "set secret ENC {}", "api_key: {}", "set passphrase {}"],
+}
+
+
+@pytest.mark.parametrize("platform", sorted(FORTI_SECRETS))
+def test_sanitize_forti_withholds_synthetic_fortios_and_fortiadc_secrets(platform):
+    """sanitize_forti.redact_operational_credentials with the Helper's sanitize service masks every synthetic secret of
+    the platform and keeps the other lines; the Helper's plugin_call of the platform runs that same function."""
+    from secrets import token_hex
+    from netops_helper import plugin_host
+
+    markers = [token_hex(12) for _ in FORTI_SECRETS[platform]]
+    lines = [shape.format(marker) for shape, marker in zip(FORTI_SECRETS[platform], markers)]
+    text = "\n".join(["status: up", *lines, "name: port1"]) + "\n"
+    masked = sanitize_forti.redact_operational_credentials(text, sanitize=plugin_host.host().sanitize)
+    assert [marker for marker in markers if marker in masked] == []
+    assert masked.splitlines()[0] == "status: up" and masked.splitlines()[-1] == "name: port1"
+    assert masked.count("<REDACTED>") == len(markers)
+    assert plugin_host.plugin_call("redact_operational_credentials", platform, {"text": text}) == masked
+
+
+def test_sanitize_forti_withholds_synthetic_fortios_ipsec_keys():
+    from secrets import token_hex
+    from netops_helper import plugin_host
+
+    keys = [token_hex(16) for _ in range(3)]
+    text = ("SK_ei: {}-{}\nesp=aes key=32 {}\nspi=0a1b2c3d\n".format(*keys))
+    masked = sanitize_forti.redact_fortios_ipsec_keys(text)
+    assert [key for key in keys if key in masked] == []
+    assert "spi=0a1b2c3d" in masked
+    assert plugin_host.plugin_call("redact_fortios_ipsec_keys", "fortios", {"text": text}) == masked

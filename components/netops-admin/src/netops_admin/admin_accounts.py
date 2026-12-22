@@ -4,8 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from netops_admin import plugin_host
-from netops_admin import audit, cisco_accounts, fortios, fortios_tab_admin
+from netops_admin import audit, cisco_accounts
 from netops_admin.errors import Rejected
+
+fortios = plugin_host.exports("fortios")
+fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,7 @@ def check_write_state(runtime, adapter, access, device, record, plan):
 
 def bind_plan(access, device, plan, observed, clock, monotonic):
     table, fields, untracked = _ft.bind_plan(access.query(fortios.QUERY_ADMINS), device, plan, observed)
-    fortios_tab_admin.path_prechecks(access, device, plan, table, plugin_host._service(clock), monotonic)
+    fortios_tab_admin.path_prechecks(plugin_host.as_api(access), device, plan, table, plugin_host._service(clock), monotonic)
     plan.update(fields)
     return untracked
 
@@ -107,7 +110,7 @@ def verify_fresh(access, device, plan, side, clock, monotonic, *, fail_check=Fal
         answer = access.fresh_fortios_query(fortios_tab_admin.readback_command(plan), check=check)
         _ft.verify_fresh(answer, plan, side)
     table = fortios._admin_table(access.query(fortios.QUERY_ADMINS))
-    return fortios_tab_admin.path_prechecks(access, device, plan, table, plugin_host._service(clock), monotonic, side=side)
+    return fortios_tab_admin.path_prechecks(plugin_host.as_api(access), device, plan, table, plugin_host._service(clock), monotonic, side=side)
 
 
 def _steps(record):

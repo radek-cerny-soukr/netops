@@ -12,6 +12,29 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "k_parity"
 
 
+def as_recorded(value, current, recorded):
+    """A current result in the naming of its 1.0.23 recording: the profile and platform fields that carry the current
+    profile name carry the recorded one (only the ID moved, xt-id; every other value is compared as it is)."""
+    if current == recorded:
+        return value
+    if isinstance(value, dict):
+        return {key: recorded if key in ("profile", "platform") and item == current else as_recorded(item, current,
+                                                                                                       recorded)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [as_recorded(item, current, recorded) for item in value]
+    if isinstance(value, tuple):
+        return tuple(as_recorded(item, current, recorded) for item in value)
+    return value
+
+
+def current_profile(name):
+    """The current Helper profile of a profile name recorded in 1.0.23 (extreme_exos -> exos since 1.0.25, xt-id): the
+    recordings stay byte for byte, the reader normalizes through the one platform table."""
+    from netops_core.platforms import HELPER_CATALOGS
+    return HELPER_CATALOGS.get(name, name) if isinstance(name, str) else name
+
+
 def load(name: str):
     return json.loads((FIXTURES / (name + ".json")).read_text(encoding="utf-8"))
 

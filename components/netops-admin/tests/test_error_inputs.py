@@ -1,13 +1,17 @@
 """Device rows and configuration values must not appear in refusal messages."""
 import pytest
 
-from netops_admin import (engine, eos, eos_access_profiles as access, eos_forwarding_profiles as forwarding,
-                          eos_maintenance, exec_junos, exos, fortios, fortios_redact, ios, ios_port_guard,
-                          junos, nxos)
+from netops_admin import (
+    engine, eos, eos_access_profiles as access, eos_forwarding_profiles as forwarding, eos_maintenance,
+    exec_junos, ios, ios_port_guard, junos, nxos,
+)
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from netops_core import plan_state
-from netops_core.plugins.ft.disclosure import fortios_redact as core_redact
-from netops_core.plugins.ft.plan import fortios as core_fortios
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_core.plugins.ft.plan import fortios
+
+exos = plugin_host.xt_layer("plan.exos")
 
 MARK = "ADMIN_INPUT_CANARY"
 
@@ -74,7 +78,7 @@ def test_unsupported_eos_lines(table):
     assert reasons and MARK not in str(reasons)
 
 
-@pytest.mark.parametrize("module", [fortios, core_fortios])
+@pytest.mark.parametrize("module", [pytest.param(engine.fortios, id="planning"), fortios])
 @pytest.mark.parametrize("field", ["tcp-portrange", "dst"])
 def test_fortios_reasons_omit_invalid_values(module, field):
     class EmptySnapshot:
@@ -87,13 +91,18 @@ def test_fortios_reasons_omit_invalid_values(module, field):
         reasons = module.service_prechecks(EmptySnapshot(), "service", {field: MARK})
         assert reasons and MARK not in str(reasons)
         return
-    with pytest.raises(Rejected if module is fortios else module.Rejected) as caught:
+    with pytest.raises(fortios.Rejected if module is fortios else Rejected) as caught:
         module.route6_prechecks(EmptySnapshot(), "1", {"dst": MARK}, None, {})
     assert MARK not in str(caught.value)
 
 
-@pytest.mark.parametrize("module, options", [(fortios_redact, {}), (core_redact, {"configuration": None})])
+@pytest.mark.parametrize("module, options", [
+    pytest.param(fortios_redact, {}, id="configured"),
+    (fortios_redact, {"configuration": None}),
+])
 def test_non_text_change_name_is_not_echoed(module, options):
+    if not options:
+        options = {"configuration": plugin_host.host().configuration}
     names = module.plan_refusal(None, None, {(MARK,): "value"}, **options)
     assert names and MARK not in str(names)
 

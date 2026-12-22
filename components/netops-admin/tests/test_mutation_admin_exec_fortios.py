@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import fortios
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 

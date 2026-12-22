@@ -1,4 +1,5 @@
 import asyncio
+from functools import partial
 from contextlib import nullcontext
 from dataclasses import replace
 import json
@@ -9,7 +10,21 @@ import pytest
 
 from support.shells import patch_shell
 from conftest import _target
-from netops_helper import adc_monitoring as m, engine, proxy, read_policy
+from netops_core.plugins.ft.read import adc_monitoring as m
+from netops_helper import engine, proxy, read_policy
+from netops_core.plugins.ft.disclosure.config_fortiadc import verify_identity
+from netops_core.plugins.ft.read.fortiadc_diagnostics import diagnose_refused
+from netops_helper.sanitize import _LOG_CLI_VALUE, _mask_log_values
+from netops_helper import plugin_host
+
+
+def redact_operational_credentials(text):
+    return plugin_host.plugin_call("redact_operational_credentials", "fortios", {"text": text})
+
+
+safe_text = m.build_safe_text(_LOG_CLI_VALUE, _mask_log_values, redact_operational_credentials)
+run = partial(m.run, safe_text=safe_text, verify_identity=verify_identity,
+              diagnose_refused=diagnose_refused)
 
 F = Path(__file__).parent / 'fixtures/fortiadc_adc_monitoring'
 STATUS = (F / 'status.out').read_text()
@@ -39,7 +54,7 @@ class Shell:
 
 
 def test_measured_disk_capacity_rotation_and_duplicate_mounts():
-    result = m.run(Shell(), 'disk_usage', 10)
+    result = run(Shell(), 'disk_usage', 10)
     assert result['state'] == 'data'
     disk = result['disk']
     assert disk['log_storage'] == [{'filesystem': '/dev/vdb1', 'size': '29.4G', 'used': '664.3M',
@@ -49,7 +64,7 @@ def test_measured_disk_capacity_rotation_and_duplicate_mounts():
 
 
 def test_measured_runtime_reports_unsynchronized_and_disabled_config():
-    result = m.run(Shell(), 'ntp_status', 10)
+    result = run(Shell(), 'ntp_status', 10)
     assert result['state'] == 'data'
     assert result['ntp']['ntpsync_configured'] is False
     assert result['ntp']['sync_status'] == 'unsynchronized'
@@ -62,7 +77,7 @@ def test_measured_runtime_reports_unsynchronized_and_disabled_config():
                                        (DF + 'unrecognized row\n', ROTATION), (DF, ''),
                                        (DF, ROTATION.replace('200', 'bad')), (DF + '--More--', ROTATION)])
 def test_incomplete_disk_is_not_complete(df, rotation):
-    assert m.run(Shell({m.COMMANDS['disk_usage'][0]: df, m.COMMANDS['disk_usage'][1]: rotation}),
+    assert run(Shell({m.COMMANDS['disk_usage'][0]: df, m.COMMANDS['disk_usage'][1]: rotation}),
                  'disk_usage', 10)['state'] == 'incomplete'
 
 
@@ -71,7 +86,7 @@ def test_incomplete_disk_is_not_complete(df, rotation):
                                          (NTP.replace('disable', 'enable'), STATUS),
                                          (NTP + '--More--', STATUS)])
 def test_missing_or_clipped_configuration_is_incomplete(config, status):
-    result = m.run(Shell({m.STATUS: status, m.COMMANDS['ntp_status'][0]: config}), 'ntp_status', 10)
+    result = run(Shell({m.STATUS: status, m.COMMANDS['ntp_status'][0]: config}), 'ntp_status', 10)
     assert result['state'] == 'incomplete'
     assert result['ntp']['sync_status'] in ('unsynchronized', 'unknown')
 
@@ -90,7 +105,7 @@ def test_documented_enabled_ntp_grammar_and_authentication_key_redaction():
  end
 end
 '''
-    result = m.run(Shell({m.COMMANDS['ntp_status'][0]: config}), 'ntp_status', 10)
+    result = run(Shell({m.COMMANDS['ntp_status'][0]: config}), 'ntp_status', 10)
     assert result['state'] == 'data'
     assert 'fixture-secret-value' not in json.dumps(result)
     assert result['ntp']['configured_servers'] == [{'id': '1', 'servers': ['time.example.test']}]
@@ -100,7 +115,7 @@ end
 
 @pytest.mark.parametrize('recipe', sorted(m.RECIPES))
 def test_device_refusal_never_exposes_measurement(recipe):
-    result = m.run(Shell({m.COMMANDS[recipe][0]: 'Command fail. Return code is -284 (CLI parsing error.)'}), recipe, 10)
+    result = run(Shell({m.COMMANDS[recipe][0]: 'Command fail. Return code is -284 (CLI parsing error.)'}), recipe, 10)
     assert result['state'] == 'device_refused'
     assert not {'disk', 'ntp'} & result.keys()
 
@@ -173,7 +188,7 @@ end
     assert peer in result['ntp']['configured_servers'][0]['servers']
     assert f'server {peer} key 1' in result['ntp']['server_status_lines']
     assert secret not in json.dumps(result)
-    assert m.safe_text(f' set key ENC "{secret}"\n') == ' set key ENC "<REDACTED>"\n'
+    assert safe_text(f' set key ENC "{secret}"\n') == ' set key ENC "<REDACTED>"\n'
 
 
 @pytest.mark.parametrize('label, value, masked', [
@@ -183,7 +198,7 @@ end
 ])
 def test_ntp_masks_inline_credentials_and_preserves_surrounding_fields(label, value, masked):
     prefix = f'server 192.0.2.1 key id: 7 {label}: '
-    assert m.safe_text(f'{prefix}{value} stratum: 2\n') == f'{prefix}{masked} stratum: 2\n'
+    assert safe_text(f'{prefix}{value} stratum: 2\n') == f'{prefix}{masked} stratum: 2\n'
 
 
 def test_engine_byte_limit_withholds_derived_measurement(wire_monitor):
@@ -196,7 +211,7 @@ def test_engine_byte_limit_withholds_derived_measurement(wire_monitor):
 def test_identity_mismatch_stops_before_diagnostic_commands():
     shell = Shell({m.STATUS: 'Version: FortiGate-VM64 v7.6.7,build3704,240101'})
     with pytest.raises(ValueError):
-        m.run(shell, 'disk_usage', 10)
+        run(shell, 'disk_usage', 10)
     assert shell.commands == [m.STATUS]
 
 
@@ -204,14 +219,14 @@ def test_identity_mismatch_stops_before_diagnostic_commands():
                                     'Command fail. Return code is -284 (CLI parsing error.)',
                                     RUNTIME + 'Command fail. Return code is -284 (CLI parsing error.)'])
 def test_missing_refused_or_truncated_runtime_does_not_infer_sync(runtime):
-    result = m.run(Shell({m.COMMANDS['ntp_status'][1]: runtime}), 'ntp_status', 10)
+    result = run(Shell({m.COMMANDS['ntp_status'][1]: runtime}), 'ntp_status', 10)
     assert result['state'] == 'incomplete'
     assert result['ntp']['sync_status'] == 'unknown'
     assert result['ntp']['offset_ms'] is None
 
 
 def test_positive_sync_marker_without_inventing_offset():
-    result = m.run(Shell({m.COMMANDS['ntp_status'][1]: RUNTIME.replace('synchronized: no', 'synchronized: yes')}), 'ntp_status', 10)
+    result = run(Shell({m.COMMANDS['ntp_status'][1]: RUNTIME.replace('synchronized: no', 'synchronized: yes')}), 'ntp_status', 10)
     assert result['ntp']['sync_status'] == 'synchronized'
     assert result['ntp']['offset_ms'] is None
 
@@ -261,7 +276,7 @@ def gate_tree(tmp_path_factory):
     root = tree / 'netops-helper'
     gate = _load_gate()
     assert gate._phase1_surface_errors(root) == []
-    monitor = root / 'src/netops_helper/adc_monitoring.py'
+    monitor = tree / 'netops-core/src/netops_core/plugins/ft/read/adc_monitoring.py'
     return gate, root, monitor, monitor.read_text()
 
 

@@ -2,8 +2,9 @@ from pathlib import Path
 
 import pytest
 
+import fortiadc_audit_fixture
 from fortiadc_audit_fixture import EXPORT
-from netops_admin import engine, execute
+from netops_admin import engine, execute, gate
 from netops_admin.fortinet_execution import exec_fortiadc
 from netops_admin import plugin_host
 
@@ -76,23 +77,35 @@ def test_another_readback_section_cannot_pass_as_health_check():
     assert refused.value.reason_codes == ["fortiadc_profile_unreadable"]
 
 
-def test_health_check_preview_reports_tested_firmware(tmp_path, monkeypatch):
-    table = "system health-check"
+@pytest.mark.parametrize("table,key,changes", [
+    ("load-balance real-server", "accept-rs", {"ip": "192.0.2.10"}),
+    ("system health-check", "new-tcp-check", {"type": "tcp", "port": 80}),
+])
+@pytest.mark.parametrize("version,build", [("7.6.7", "0676"), ("7.6.8", "0711"), ("7.6.8", "0700")])
+def test_create_preview_requires_a_tested_build(tmp_path, monkeypatch, table, key, changes, version, build):
     device = FakeADC()
+    # Derive the session and audit identities from the same captured build.
     capture = Capture()
+    device.status_text = capture.query("get system status").replace("v7.6.7,build0676", f"v{version},build{build}")
+    monkeypatch.setattr(fortiadc_audit_fixture, "IDENTITY", ("FortiADC-KVM", version, build))
     for channel in ("query", "check_query"):
         original = getattr(device, channel)
         monkeypatch.setattr(device, channel, lambda command, original=original: (
             capture.query(command) if command == f"show {table}" else original(command)
         ))
     runtime = make_runtime(tmp_path, device)
-    preview = execute.preview(runtime, "adc", request(
-        table=table, op="create", key="new-tcp-check", changes={"type": "tcp", "port": 80},
-    ))
+    with gate.use(gate.DEFAULT):
+        preview = execute.preview(runtime, "adc", request(table=table, op="create", key=key, changes=changes))
+    assert not device.applied_blocks
+    if build == "0700":
+        assert preview["result"] == "refused" and preview["reason_codes"] == ["firmware_not_verified"]
+        assert "plan_sha256" not in preview
+        return
     assert preview["result"] == "ready", preview
-    assert preview["firmware_support"]["device_version"] == "7.6.7 build0676"
+    assert preview["op"] == "create" and len(preview["plan_sha256"]) == 64
+    assert preview["firmware_support"]["device_version"] == f"{version} build{build}"
     assert preview["firmware_support"]["status"] == "tested"
-    assert preview["firmware_support"]["tested_versions"] == ["7.6.7 build0676"]
+    assert preview["firmware_support"]["tested_versions"] == ["7.6.7 build0676", "7.6.8 build0711"]
 
 
 def test_snmp_status_readback_tolerates_rotating_ciphertext():

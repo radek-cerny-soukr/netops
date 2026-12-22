@@ -288,6 +288,27 @@ def test_full_capture_unexpected_transport_error_withholds_exception_text(wire, 
     assert not configuration._SNAPSHOTS
 
 
+def test_fortiadc_missing_object_without_terminal_framing(wire, monkeypatch):
+    from pathlib import Path
+
+    # Replay the recorded diagnostic alone at the reader boundary, without the SSH prompts.
+    sample = (Path(__file__).parent / "fixtures/real/fortiadc"
+              / "fortiadc-kvm_7.6.7_adc_content_routing_20261117/cr-missing.out")
+    request, diagnostic, *_ = sample.read_text().splitlines()
+
+    def read(auth, platform, command, *, stdout_consumer=None):
+        if command == "get system status":
+            return 0, FORTIADC_STATUS
+        assert command == request
+        stdout_consumer((diagnostic + "\n").encode())
+        return 0, ""
+
+    monkeypatch.setattr(engine, "read_from_device", read)
+    _refused(lambda: engine.config_read(_fortiadc(), "fortiadc", request.removeprefix("show "), redaction="full"),
+             "configuration object not found" + WITHHELD)
+    assert not configuration._SNAPSHOTS
+
+
 def test_fortiadc_stream_that_ends_inside_pager_is_incomplete_after_successful_transport(wire, monkeypatch):
     def read(auth, platform, command, *, stdout_consumer=None):
         if command == "get system status":

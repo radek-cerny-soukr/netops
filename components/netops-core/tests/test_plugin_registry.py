@@ -40,7 +40,7 @@ def capabilities(*items):
 def test_startup_uses_packaged_list():
     source = Path(__file__).resolve().parents[1] / "src" / "netops_core"
     assert Path(registry.__file__).resolve() == source / "registry.py"
-    assert Registry(Role.HELPER).plugins == registry.PLUGINS
+    assert Registry(Role.HELPER).plugins == registry._fixed_list(Role.HELPER)
 
 
 @pytest.mark.parametrize("api", [2, True, 1.0])
@@ -259,23 +259,111 @@ def test_native_fortinet_is_registered_once():
         assert view.operations
 
 
-def test_core_definitions_have_one_owner():
-    """Compare complete top-level class/function ASTs, including private helpers."""
+def _free_names(node):
+    """Names read by a top-level definition that it does not bind itself.
+
+    Reads cover the body, default values, decorators and class bases. Parameters and every name stored, imported or
+    defined inside the definition (nested scopes included) count as local; the definition's own name is not free,
+    because in each module it is bound to that definition itself.
+    """
     import ast
 
-    root = Path(registry.__file__).parent
-    owners = {}
-    duplicates = []
+    read, bound = set(), {node.name}
+    for item in ast.walk(node):
+        if isinstance(item, ast.Name):
+            (read if isinstance(item.ctx, ast.Load) else bound).add(item.id)
+        elif isinstance(item, ast.arg):
+            bound.add(item.arg)
+        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and item is not node:
+            bound.add(item.name)
+        elif isinstance(item, ast.alias):
+            bound.add((item.asname or item.name).split(".")[0])
+        elif isinstance(item, ast.ExceptHandler) and item.name:
+            bound.add(item.name)
+    return read - bound
+
+
+def _definition_owners(root, package):
+    """Split top-level class/function definitions with the same ``ast.dump`` into duplicates and distinct ones.
+
+    Two definitions with the same AST are a duplicate only when every free name (``_free_names``) is bound to the
+    same object (``is``) in the imported modules of both; a builtin counts as the same binding in both. Definitions
+    without free names are compared by their AST alone. Returns ``(duplicates, distinct)``: ``duplicates`` lists
+    ``(name, owner, copy)`` and ``distinct`` lists ``(name, first, second, names bound differently)``.
+    """
+    import ast
+    import builtins
+    import importlib
+
+    missing = object()
+    groups = {}
     for path in sorted(root.rglob("*.py")):
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                key = ast.dump(node)
-                if key in owners:
-                    first = owners[key]
-                    duplicates.append((node.name, str(first.relative_to(root)), str(path.relative_to(root))))
-                else:
-                    owners[key] = path
+                groups.setdefault(ast.dump(node), []).append((path, node))
+
+    def module(path):
+        parts = path.relative_to(root).with_suffix("").parts
+        parts = parts[:-1] if parts[-1] == "__init__" else parts
+        return importlib.import_module(".".join((package,) + parts))
+
+    def binding(found, name):
+        return getattr(found, name, getattr(builtins, name, missing))
+
+    duplicates, distinct = [], []
+    for definitions in groups.values():
+        owners = []
+        for path, node in definitions:
+            names = sorted(_free_names(node))
+            found = module(path) if names and len(definitions) > 1 else None
+            for owner_path, owner in owners:
+                differ = [name for name in names if binding(owner, name) is not binding(found, name)]
+                if not differ:
+                    duplicates.append((node.name, str(owner_path.relative_to(root)), str(path.relative_to(root))))
+                    break
+                distinct.append((node.name, str(owner_path.relative_to(root)), str(path.relative_to(root)), differ))
+            else:
+                owners.append((path, found))
+    return duplicates, distinct
+
+
+def test_core_definitions_have_one_owner():
+    """A top-level class/function of the Core package has one owner.
+
+    A duplicate is a pair of definitions with the same complete ``ast.dump`` (private helpers included) whose free
+    names - names read in the body, default values, decorators or class bases that are neither parameters nor
+    local - are bound to the same objects (``is``) in the imported modules of both definitions; builtins count as
+    the same binding. Definitions without free names are compared by AST alone. The same AST reading module
+    globals with other values (for example a module-specific reason code) behaves differently and is not a copy.
+    """
+    duplicates, _ = _definition_owners(Path(registry.__file__).parent, registry.__package__)
     assert not duplicates, duplicates
+
+
+def test_definition_owner_compares_ast_and_free_name_bindings(tmp_path, monkeypatch):
+    import sys
+
+    package = "owner_probe_%s" % tmp_path.name.replace("-", "_")
+    (tmp_path / package).mkdir()
+    (tmp_path / package / "__init__.py").write_text("")
+    shared = (
+        "from os import sep\n"
+        "def joined(left, right):\n    return left + sep + right\n"
+        "def code(message, value=CODE):\n    return value, message\n"
+        "def pure(value):\n    return value\n"
+    )
+    (tmp_path / package / "first.py").write_text("CODE = 'first_scope'\n" + shared)
+    (tmp_path / package / "second.py").write_text("CODE = 'second_scope'\n" + shared)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        duplicates, distinct = _definition_owners(tmp_path / package, package)
+    finally:
+        for name in [name for name in sys.modules if name == package or name.startswith(package + ".")]:
+            del sys.modules[name]
+    # (a) same AST and same bindings, (c) same AST without free names: reported
+    assert sorted(duplicates) == [("joined", "first.py", "second.py"), ("pure", "first.py", "second.py")]
+    # (b) same AST, a module global with another value: not reported
+    assert distinct == [("code", "first.py", "second.py", ["CODE"])]
 
 
 def native(role, os, name, request=None, *, services=None, session=None):
@@ -323,7 +411,7 @@ def test_native_catalogues_and_explicit_handlers_are_exhaustive():
 
 def test_native_rule_catalogues_and_disclosure():
     from netops_core.disclosure_strict import markers, projection
-    from netops_core.disclosure_strict.grammars.forti import FortiGrammar
+    from netops_core.plugins.ft.disclosure.forti import FortiGrammar
     from netops_core.plugins.ft.audit import checks_fortios
     from netops_core.plugins.ft.disclosure import forti, log_fortios
 
@@ -341,9 +429,9 @@ def test_native_rule_catalogues_and_disclosure():
     for grammar in forti.GRAMMARS:
         assert isinstance(grammar, FortiGrammar)
         assert native(Role.HELPER, grammar.platform, "grammar") is grammar
-        assert grammar in projection.GRAMMARS
+        assert grammar in projection.default_grammars()
     assert native(Role.HELPER, "fortios", "log_grammar") is log_fortios.GRAMMAR
-    assert log_fortios.GRAMMAR in projection.GRAMMARS
+    assert log_fortios.GRAMMAR in projection.default_grammars()
     assert native(Role.ADMIN, "fortios", "markers") is markers.REGISTRY
 
 
@@ -367,7 +455,10 @@ def test_native_profiles_and_hooks_match_the_shipped_resources():
         assert document == expected
         profiles[key] = parse_profile(document)
         fortios_tables.check_profile(profiles[key])
-    assert len(profiles) == sum(cap.kind is CapabilityKind.PROFILE for (cap,) in view.operations.values())
+    fortinet = {system.name for plugin in view.plugins if plugin.id is Family.FORTINET for system in plugin.systems}
+    assert len(profiles) == 54 == sum(
+        cap.kind is CapabilityKind.PROFILE for op, (cap,) in view.operations.items() if op.os in fortinet
+    )
     assert len(set(fortios_tables.MODULES)) == len(fortios_tables.MODULES) == 11
     hooks = native(Role.ADMIN, "fortios", "tables.registry", {})
     assert set(hooks) == fortios_tables.PLANNED_TABLES | {"system admin"}
@@ -502,12 +593,11 @@ def test_snapshot_validation_cannot_be_replaced_by_a_request():
 
 
 def test_fortinet_grammar_scope_and_certificate_client():
-    from netops_core import fortiadc_https
     from netops_core.plugins.ft.disclosure import forti
     from netops_core.plugins.ft.identity import fortiadc_https as adc
 
     assert forti.REGISTRY.families == {"fortios": "forti", "fortiadc": "forti"}
-    assert adc.Management is fortiadc_https.Management
+    assert adc.Management.__module__ == adc.__name__
     assert callable(adc.Management.upload_certificate)
 
 
@@ -519,15 +609,18 @@ def test_health_check_exports():
 
 
 def test_transport_classifier_exports():
-    from netops_core import transport, transport_errors
+    from netops_core import transport
 
-    for name in ("_exception_chain", "_typed_cause", "_TRANSPORT_MARKERS", "_status"):
-        assert getattr(transport_errors, name) is getattr(transport, name)
+    error = TimeoutError()
+    assert list(transport._exception_chain(error)) == [error]
+    assert transport._typed_cause(error) == "timeout"
+    assert transport._TRANSPORT_MARKERS
+    assert transport._status("timeout") == "timeout"
 
 
 @pytest.mark.parametrize("first,second", [
-    ("disclosure.strict_projection", "disclosure_strict.grammars.fabric_engine"),
-    ("disclosure_strict.grammars.fabric_engine", "disclosure.strict_projection"),
+    ("disclosure.strict_projection", "plugins.xt.disclosure.grammar_fabric_engine"),
+    ("plugins.xt.disclosure.grammar_fabric_engine", "disclosure.strict_projection"),
 ])
 def test_strict_projection_and_fabric_grammar_import_independently(first, second):
     import subprocess

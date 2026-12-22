@@ -5,11 +5,14 @@ Since 1.0.12 an untested version or build is not refused: the read returns the d
 redaction stays fail-closed: a field outside that policy is hidden. Only an unreadable identity or another product
 is still refused before any configuration command.
 """
+from netops_helper import configuration as config_host
+from netops_core.api import UnsupportedConfigurationFirmware
 from dataclasses import replace
 import json
 from unittest import TestCase, mock
 
-from netops_helper import configuration as c, config_fortios, config_fortiadc, engine
+from netops_helper import configuration as c, engine
+from netops_core.plugins.ft.disclosure import config_fortios, config_fortiadc
 from test_config_block import enrolled
 from test_config_full_engine import STATUS as FG_STATUS, FW_CONFIG
 from test_config_fortiadc import STATUS as ADC_STATUS, config, live, profile_lines, READ
@@ -85,7 +88,7 @@ class UntestedFirmwareConfiguration(TestCase):
                 result = self.read('fortios', status)
                 self.assert_untested(result, 'fortios', version, build, policy)
                 self.assertEqual(result['firmware_support']['tested_versions'], ['7.6.8 build3744', '8.0.2 build0251'])
-                self.assertEqual(result['redaction_profile'], config_fortios._policy(policy).identifier)
+                self.assertEqual(result['redaction_profile'], config_fortios._policy(policy, policy_type=config_host.FullConfigPolicy).identifier)
                 self.assertIn('edit port1', result['untrusted_device_output'])
                 self.assertNotIn('fixture-password', json.dumps(result) + repr(c._SNAPSHOTS))
 
@@ -97,7 +100,7 @@ class UntestedFirmwareConfiguration(TestCase):
                 result = self.read('fortiadc', status)
                 self.assert_untested(result, 'fortiadc', version, build, '7.6.7')
                 self.assertEqual(result['firmware_support']['tested_versions'], ['FortiADC-KVM 7.6.7 build0676'])
-                self.assertEqual(result['redaction_profile'], config_fortiadc._policy().identifier)
+                self.assertEqual(result['redaction_profile'], config_fortiadc._policy(policy_type=config_host.FullConfigPolicy).identifier)
                 self.assertIsNone(result['firmware_support']['message'])
 
     def test_untested_fortiadc_model_is_reported_as_untested(self):
@@ -167,7 +170,7 @@ class UntestedFirmwareConfiguration(TestCase):
         self.assertEqual(config_fortiadc.policy_firmware(adc), '7.6.7')
         for adapter, status in ((config_fortios, 'Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)\n'),
                                 (config_fortiadc, FG_STATUS)):
-            with self.assertRaises(c.UnsupportedConfigurationFirmware):
+            with self.assertRaises(UnsupportedConfigurationFirmware):
                 adapter.verify_identity(status)
 
     def test_full_capture_enrollment_rejects_before_identity_read(self):

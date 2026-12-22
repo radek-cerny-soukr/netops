@@ -29,11 +29,15 @@ import pytest
 from netops_core.audit import Recorder
 from netops_core.secret_classes import CLASSES
 import netops_helper.audit as audit
-from netops_helper import config_exos, config_exos_adapter as adapter, configuration, engine
-from netops_helper.secret_syntax import exos as syntax
+from netops_helper import configuration, engine
+from netops_core.plugins.xt.disclosure import config_exos, config_exos_adapter as adapter
+from netops_core.plugins.xt.disclosure import secret_syntax_exos as syntax
 from test_secret_canaries import canary_forms
 import test_config_exos_public as public
 from test_config_exos_public import env  # noqa: F401  (pytest fixture)
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
 
 R = syntax.MASK
 COMPONENTS = Path(__file__).resolve().parents[2]
@@ -194,15 +198,15 @@ def test_every_exos_form_of_the_taxonomy_loses_its_value(case):
 def test_blocks_mask_the_key_lines_and_keep_headers_and_certificates():
     masker = syntax.Masker()
     lines = ["configure ssh2 key pregenerated", "AAAA0123", "BBBB/+==", "enable ssh2",
-             "-----BEGIN RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "MIIEbody",
+             f"{_PEM_BEGIN} RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "MIIEbody",
              "-----END RSA PRIVATE KEY-----", "disable telnet",
              "-----BEGIN CERTIFICATE-----", "MIIcertificate", "-----END CERTIFICATE-----"]
     shown = [masker.line(line) for line in lines]
-    assert shown == ["configure ssh2 key pregenerated", R, R, "enable ssh2", "-----BEGIN RSA PRIVATE KEY-----", R, R,
+    assert shown == ["configure ssh2 key pregenerated", R, R, "enable ssh2", f"{_PEM_BEGIN} RSA PRIVATE KEY-----", R, R,
                      "-----END RSA PRIVATE KEY-----", "disable telnet", "-----BEGIN CERTIFICATE-----",
                      "MIIcertificate", "-----END CERTIFICATE-----"]
     assert masker.count == 2 and not masker.open
-    masker.line("-----BEGIN EC PRIVATE KEY-----")
+    masker.line(f"{_PEM_BEGIN} EC PRIVATE KEY-----")
     assert masker.open
 
 

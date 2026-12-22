@@ -75,5 +75,10 @@ class SignTokenOutput(fixture.SignTool):
         self.assertNotIn("OVERALL: PASS", out)
 
 
+def load_tests(loader, tests, pattern):
+    # the same part (NETOPS_SIGN_TEST_PART) as test_sign_tool.py
+    return fixture.load_tests(loader, tests, pattern)
+
+
 if __name__ == "__main__":
     unittest.main()

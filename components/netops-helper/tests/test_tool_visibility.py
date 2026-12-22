@@ -19,9 +19,11 @@ from support.shells import patch_shell
 from conftest import _target
 from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
-from netops_helper import adc_monitoring, disclosure, engine, fortiadc_diagnostics, read_visibility, server
-from netops_helper import fortios_diagnostics as recipes
-from netops_helper import schema_read as reader
+from netops_core.plugins.ft.read import adc_monitoring
+from netops_helper import disclosure, engine, read_visibility, server
+from netops_core.plugins.ft.read import fortiadc_diagnostics
+from netops_core.plugins.ft.read import fortios_diagnostics as recipes
+from netops_core.plugins.ft.read import schema_read as reader
 from netops_helper import tool_visibility
 from netops_helper.plugin_host import read_catalogue
 from netops_helper.query_catalog.model import VISIBILITY_CLASSES

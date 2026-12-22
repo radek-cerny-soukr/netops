@@ -17,24 +17,29 @@ from netops_core.terminal_text import terminal_safe
 
 from .store import DEFAULT_DISCLOSURE
 
-# The fixed plugin list loads the audit modules during import. Preserve the
-# operator diagnostic if the FortiADC reader is missing from an installation.
+# The Auditor's part of the fixed plugin list loads the audit modules. Build it
+# here (the registry binds it on first use) to preserve the operator diagnostic
+# if the FortiADC reader is missing from an installation.
 _STARTUP_ERROR = None
 try:
     from . import platforms
+    from .plugin_host import native_registry
+
+    native_registry()
 except ImportError as error:
-    if error.name != "netops_core.plugins.ft.audit.fortiadc_audit" and not (
-        error.name == "netops_core.plugins.ft.audit" and "fortiadc_audit" in str(error)
+    module = (error.name or "").split(".")
+    if module[-2:] != ["audit", "fortiadc_audit"] and not (
+        module[-1] == "audit" and "fortiadc_audit" in str(error)
     ):
         raise
     _STARTUP_ERROR = "platform fortiadc needs its audit module, which is not installed"
 else:
     from . import (
-        collect, inventory, jsontext, l1_cli, l1_exos, l1_fortios,
+        collect, inventory, jsontext, l1_cli,
         l1_linux, l1_ruckus, management, sarif,
     )
     from .disclosure import requested_mode
-    from .plugin_host import capability, plugin_call
+    from .plugin_host import capability, plugin_call, xt_layer
     from .engine import NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required, load_catalog_digest
     from .findings import Finding, FingerprintError, checked_component
     from .inputs import InputError, read_regular
@@ -45,6 +50,10 @@ else:
     from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
 
     checks_fortiadc = capability("checks_fortiadc", "fortiadc")
+    # The Switch Engine (EXOS) parser of the Extreme plugin, through the registry.
+    l1_exos = xt_layer("audit.l1_exos")
+    # The FortiOS syntax (parser and its errors) of the Fortinet plugin, through the registry.
+    l1_fortios = capability("fortiadc_audit", "fortiadc").l1_fortios
     PLATFORMS = platforms.PLATFORMS
     PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError, l1_linux.ParseError,
                     l1_ruckus.ParseError, formats.ParseError)
@@ -127,11 +136,17 @@ class Failure(Exception):
     pass
 
 
+def _platform_argument(value):
+    return platforms.rules_key(value) or value
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="netops-auditor")
     commands = parser.add_subparsers(dest="command", required=True)
     audit = commands.add_parser("run")
-    audit.add_argument("--platform", required=True, choices=sorted(PLATFORMS))
+    # The public Auditor ID or an accepted alias; the command works with the rule-engine catalogue key.
+    audit.add_argument("--platform", required=True, type=_platform_argument, choices=sorted(PLATFORMS),
+                       metavar="{%s}" % ",".join(sorted(platforms.public_id(key) for key in PLATFORMS)))
     audit.add_argument("--tenant", required=True)
     audit.add_argument("--device", required=True)
     audit.add_argument("--config", required=True)
@@ -421,7 +436,7 @@ def _report(tenant, device, platform, digest: str, rules_version: str, findings,
     states = dict(result.states)
     report = {
         "tool": "netops-auditor",
-        "platform": platform,
+        "platform": platforms.public_id(platform),
         "tenant": tenant,
         "device": device,
         "snapshot_sha256": digest,

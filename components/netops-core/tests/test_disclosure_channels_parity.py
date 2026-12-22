@@ -266,7 +266,7 @@ def test_the_stored_views_match_the_helper(monkeypatch):
 
 def test_table_results_match_the_helper(monkeypatch):
     sources = [[{"query": query, "status": "ok", "text": SECRET}] for query in ("system_status", "no_such_query")]
-    for profile, source in itertools.product(("fortinet", "cisco_ios", "extreme_exos", None), sources):
+    for profile, source in itertools.product(("fortinet", "cisco_ios", "exos", None), sources):
         result = {"ok": True, "target": "fw-1", "table": "ports", "records": [SECRET], "sources": source,
                   "coverage": {"complete": True, "returned": 1, "text": SECRET}}
         classes = tool_visibility.switch_classes(profile, result)

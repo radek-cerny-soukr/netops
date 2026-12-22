@@ -15,8 +15,8 @@ from unittest import mock
 
 import pytest
 
-from netops_core.plugins.ft.read import triage_slb as plugin_rules
-from netops_helper import engine, triage_slb as rules
+from netops_helper import engine
+from netops_core.plugins.ft.read import triage_slb as rules
 from netops_helper import inventory, proxy
 
 SLB_LOAD = (
@@ -491,6 +491,21 @@ def test_other_identity_or_transport_failure_is_structured_and_reads_nothing_els
     assert "synthetic-secret" not in str(result)
 
 
+def test_another_product_kind_is_refused_through_the_plugin_as_before():
+    """A FortiADC target whose status names a FortiGate: the plugin refuses the identity (config.verify_identity
+    through plugin_call), the refusal reaches the Helper as its own class and triage_slb answers the structured
+    config_platform_not_supported result of 1.0.24, reading nothing else."""
+    device = Device(status="Version: FortiGate-VM64-KVM v7.6.7,build3704,release\n")
+    result = run(device)
+    assert device.calls == [("identity", "get system status")]
+    assert {key: result[key] for key in ("ok", "error_code", "failed_step", "error", "missing", "checked",
+                                         "findings", "verdict")} == {
+        "ok": False, "error_code": "config_platform_not_supported", "failed_step": "system_status",
+        "error": "triage_slb requires a FortiADC target; the device reports another product",
+        "missing": [{"step": "system_status", "reason": "unsupported", "error_code": "config_platform_not_supported"}],
+        "checked": [], "findings": [], "verdict": "incomplete"}
+
+
 @pytest.mark.parametrize("auth,virtual_server,vdom", [
     (Auth(), "VS_OTHER", "root"), (Auth(), VS, "other"), (Auth(config_access=()), VS, "root"),
     (SimpleNamespace(**{**vars(Auth), **vars(Auth()), "ssh_platform": "fortios"}), VS, "root"),
@@ -618,7 +633,7 @@ def test_down_followups_exclude_unenrolled_and_unread_addresses():
 
 def test_down_server_reads_are_bounded_and_repeated_servers_share_a_read(monkeypatch):
     # the chain is read by the plugin: its own limit is the one to lower
-    monkeypatch.setattr(plugin_rules, "MAX_REAL_SERVERS", 1)
+    monkeypatch.setattr(rules, "MAX_REAL_SERVERS", 1)
     result = run(Device(queries={"slb_vs_stat": vs_stat(("DOWN", "DOWN"))}))
     assert result["verdict"] == "incomplete"
     assert {"step": "real_server_config:RS_2", "reason": "truncated"} in result["missing"]
@@ -938,7 +953,7 @@ def test_unreadable_or_truncated_schedule_entries_keep_the_result_incomplete(sch
     assert result["chain"]["schedule"][1] == {"entry": "netops-173-sp-b", "schedule": None, "pool": None,
                                               "sources": [result["chain"]["schedule"][0]["sources"][0]]}
     assert ids(result) == ["F-POOL-BY-SCHEDULE"] and result["verdict"] == "incomplete"
-    monkeypatch.setattr(plugin_rules, "MAX_SCHEDULE_ENTRIES", 1)
+    monkeypatch.setattr(rules, "MAX_SCHEDULE_ENTRIES", 1)
     schedule_wire.views = schedule_views()
     schedule_wire.calls.clear()
     result = run_schedule(schedule_wire)

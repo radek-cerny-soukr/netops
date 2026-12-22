@@ -39,17 +39,20 @@ class Channel:
 
 
 def wire_messages(writes):
+    # Octet-counted frames "<n> <n bytes>" read by offset: slicing off every frame copied the remaining stream
+    # (quadratic in the length of the maximum record).
     pending = b"".join(writes)
-    result = []
-    while pending:
-        prefix, separator, rest = pending.partition(b" ")
-        if not separator or not re.fullmatch(rb"[1-9][0-9]*", prefix):
+    result, offset = [], 0
+    while offset < len(pending):
+        space = pending.find(b" ", offset)
+        prefix = pending[offset:space]
+        if space < 0 or not re.fullmatch(rb"[1-9][0-9]*", prefix):
             raise RuntimeError("APPARATUS_COUNT_GRAMMAR")
-        n = int(prefix)
-        if len(rest) < n:
+        n, start = int(prefix), space + 1
+        if len(pending) - start < n:
             raise RuntimeError("APPARATUS_TRUNCATED_FRAME")
-        result.append(rest[:n])
-        pending = rest[n:]
+        result.append(pending[start:start + n])
+        offset = start + n
     return result
 
 

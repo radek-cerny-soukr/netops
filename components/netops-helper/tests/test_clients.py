@@ -449,7 +449,8 @@ def test_ieee_oui_resource_and_locally_administered_bit():
 
 
 def fortiap_rest(history, monkeypatch, *, enabled=("system_status",)):
-    from netops_helper import proxy, wifi_rest
+    from netops_helper import proxy
+    from netops_core.plugins.ft.read import wifi_rest
 
     device = fortigate("gateway", 10, serials=(), enabled=enabled)
     device["helper"].update(fortios_rest_credential="monitor", fortios_rest_certificate_sha256="c" * 64)
@@ -475,7 +476,7 @@ def fortiap_rest(history, monkeypatch, *, enabled=("system_status",)):
 
 
 def test_fortiap_rest_vlan_and_scope_evidence(history, monkeypatch):
-    from netops_helper import wifi_rest
+    from netops_core.plugins.ft.read import wifi_rest
 
     get_calls = fortiap_rest(history, monkeypatch)
     response = capture(history, "wifi_clients")

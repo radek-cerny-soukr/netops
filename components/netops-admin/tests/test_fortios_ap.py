@@ -7,12 +7,14 @@ import pytest
 
 from conftest import WARN_MODES
 from fake_webhook import FakeFortiOSWebhook
-from netops_admin import engine, execute, fortios, fortios_ap, fortios_lease, fortios_tab_wifi, prediction
+from netops_admin import plugin_host
+from netops_admin import engine, execute, prediction
+from netops_core.plugins.ft.plan import fortios, fortios_ap, fortios_lease, fortios_tab_wifi
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.audit_projection import _project_event
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from test_execute import audit_lines, make_runtime
 from test_mcp_server import arguments, call, mcp_server
 
@@ -316,12 +318,14 @@ def test_proxy_radio_removes_last_vap_and_rest_inverse_accepts_empty_list(served
     profile = "FAP244K-default"
     body = arguments(table=fortios_tab_wifi.WTP_PROFILE, op="update", key=profile,
                      changes={"radio-3-vaps": None}, endpoint_impact=profile)
-    before = fortios_lease.config_digest(fortios.load(device.snapshot(), "8.0.2 build0251"))
+    before = fortios_lease.config_digest(fortios.load(device.snapshot(), "8.0.2 build0251",
+                                             requests=plugin_host.host().request))
     preview, result = approved(body)
     assert "unset vaps" in preview["commands"]
     assert result["result"] == "confirmed", result
     assert execute.undo(runtime, result["change_id"], "restore radio binding")["result"] == "confirmed"
-    assert fortios_lease.config_digest(fortios.load(device.snapshot(), "8.0.2 build0251")) == before
+    assert fortios_lease.config_digest(fortios.load(device.snapshot(), "8.0.2 build0251",
+                                           requests=plugin_host.host().request)) == before
     selected = find_profile("fortios", fortios_tab_wifi.WTP_PROFILE, "8.0.2 build0251")
     inverse = fortios.rest_inverse(selected, "update", profile, preview["commands"], "192.0.2.1")
     assert json.loads(inverse["body"]) == {"radio-3": {"vaps": []}}

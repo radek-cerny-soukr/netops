@@ -9,12 +9,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from netops_auditor import l1_fortios
+from netops_admin import plugin_host
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from fake_webhook import FakeFortiOSWebhook
 from test_execute import make_runtime
 from test_firewall_service_custom import FakeFortiOS, service
 
-from netops_admin import engine, execute, fortios, profiles
+from netops_admin import engine, execute, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
 
@@ -102,13 +104,15 @@ def test_fake_device_shows_like_the_capture(label, key, values):
 
 
 def test_each_range_is_quoted_on_its_own():
-    rendered = fortios.render_create(PROFILE, "svc-web", {"tcp-portrange": "80 443", "udp-portrange": "53"})
+    rendered = fortios.render_create(PROFILE, "svc-web", {"tcp-portrange": "80 443", "udp-portrange": "53"},
+                   requests=plugin_host.host().request)
     assert '        set tcp-portrange "80" "443"' in rendered
     assert '        set udp-portrange "53"' in rendered
 
 
 def test_protocol_is_written_before_its_attributes():
-    rendered = fortios.render_create(PROFILE, "svc-ping", {"protocol": "ICMP", "icmptype": "8", "icmpcode": "0"})
+    rendered = fortios.render_create(PROFILE, "svc-ping", {"protocol": "ICMP", "icmptype": "8", "icmpcode": "0"},
+                   requests=plugin_host.host().request)
     assert rendered == ["config firewall service custom", '    edit "svc-ping"', "        set protocol ICMP",
                         "        set icmpcode 0", "        set icmptype 8", "    next", "end"]
 

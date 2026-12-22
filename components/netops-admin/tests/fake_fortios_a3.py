@@ -19,7 +19,7 @@ import re
 from fake_fortios import quoted
 from fake_fortios_tables import FakeFortiOSTables, FakeFortiOSTablesWebhook, Table
 
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 ADDRESS6, GROUP6, ROUTE6 = "firewall address6", "firewall addrgrp6", "router static6"
 WAN1_IPV6 = "2001:db8:1::2/64"

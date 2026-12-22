@@ -15,6 +15,9 @@ ACCEPTANCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ACCEPTANCE))
 import device_read
 
+# The candidate tree: live_scenario refuses output inside it.
+REPOSITORY = ACCEPTANCE.parents[1]
+
 OLD, RC = "1.0.23", "1.0.24"
 SINGLE, PAIR = "example-standalone", "example-pair"
 SERIALS = ["FXE11F0000000001", "FXE11F0000000002"]
@@ -71,6 +74,7 @@ class Fixture:
     def __init__(self):
         self.calls = []
         self.previews = []
+        self.both = lambda step, payload: None
         self.mutate = lambda step, result: None
         self.parser = "physical"
         self.candidate_status = PAIR_STATUS
@@ -99,6 +103,7 @@ class Fixture:
             target = args.get("target", args.get("device"))
             self.calls.append((version, step, target, args.get("parameters", {}).get("serial")))
             payload = self.response(version, step, target, args)
+            self.both(step, payload)
             result = {"isError": False, "structuredContent": payload,
                       "content": [{"type": "text", "text": json.dumps(payload)}]}
             if version == RC:
@@ -137,10 +142,14 @@ class Fixture:
             if not undo:
                 assert {k: v for k, v in args.items() if k != "expected_plan_sha256"} == self.previews[0]
             return dict(record, result="confirmed", change_id=("2" if undo else "1") * 32,
+                        request_id="undo-" + args["change_id"] if undo else args["request_id"],
                         status="finished", differences=[], differences_total=0)
         if step == "config_read":
             key = self.previews[0]["key"]
             assert args["contains"] == key and args["section"] == "firewall address"
+            if any(call[1] == "admin_undo" for call in self.calls):
+                return dict(base, platform="fortios", section=args["section"], capture_complete=True,
+                            matched_lines=0, next_offset=None, redaction="full", untrusted_device_output="")
             return dict(base, platform="fortios", section=args["section"], capture_complete=True,
                         matched_lines=1, next_offset=None, redaction="full",
                         untrusted_device_output=f'edit "{key}"\n    set subnet 192.0.2.248 255.255.255.252\nnext\n')
@@ -196,12 +205,22 @@ class ReleaseProbe(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), {"version": OLD, "parser": "physical", "support": "tested"})
 
 
+def private_home(case):
+    """Temporary directory outside the candidate tree, checked by its real path before the scenario runs: the
+    output guard of live_scenario refuses the candidate tree, also when TMPDIR points into it (#23 N4)."""
+    for base in (tempfile.gettempdir(), "/tmp", "/var/tmp"):
+        real = Path(base).resolve()
+        if real.is_dir() and not real.is_relative_to(REPOSITORY):
+            tmp = tempfile.TemporaryDirectory(dir=real)
+            case.addCleanup(tmp.cleanup)
+            return Path(tmp.name)
+    case.fail("no temporary directory outside the candidate tree")
+
+
 class LiveScenario(unittest.TestCase):
     def setUp(self):
         self.transport = Fixture()
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        home = Path(tmp.name)
+        home = private_home(self)
         self.output = home / "results"
         token, delegate = home / "instance", home / "delegate"
         token.write_text(TOKEN)
@@ -238,6 +257,8 @@ class LiveScenario(unittest.TestCase):
 
     def test_serial_pass(self):
         protocol = self.scenario(ok=True)
+        self.assertEqual([s["evaluation"] for s in protocol["steps"] if s["step"] == "standalone.collect"],
+                         ["partial", "partial"])
         expected = []
         for v in (OLD, RC):
             expected.extend([(v, "system_status", SINGLE, None), (v, "switch_read", SINGLE, None),
@@ -248,13 +269,153 @@ class LiveScenario(unittest.TestCase):
             expected.extend((v, "extender_firmware", PAIR, s) for s in SERIALS)
             expected.extend([(v, "audit_collect", SINGLE, None), (v, "admin_preview", SINGLE, None)])
         expected.extend([(RC, "admin_apply", SINGLE, None), (RC, "config_read", SINGLE, None),
-                         (RC, "admin_undo_preview", None, None), (RC, "admin_undo", None, None)])
+                         (RC, "admin_undo_preview", None, None), (RC, "admin_undo", None, None),
+                         (RC, "config_read", SINGLE, None)])
+        self.assertEqual(protocol["restoration"], "readback_confirmed")
         self.assertEqual(self.transport.calls, expected)
         self.assertEqual(protocol["differences"], [])
         self.assertEqual(self.transport.previews[0], self.transport.previews[1])
 
     def change(self, name, mutate):
-        self.transport.mutate = lambda step, result: mutate(result["structuredContent"]) if step == name else None
+        def update(step, result):
+            if step == name:
+                mutate(result["structuredContent"])
+                result["content"][0]["text"] = json.dumps(result["structuredContent"])
+        self.transport.mutate = update
+
+    def change_both(self, name, mutate):
+        self.transport.both = lambda step, data: mutate(data) if step == name else None
+
+    def reject_both(self, name, expected, cases):
+        for index, mutate in enumerate(cases):
+            with self.subTest(case=index):
+                self.output = self.config.parent / f"case-{index}"
+                self.transport = Fixture()
+                self.change_both(name, mutate)
+                self.assertEqual(self.scenario()["failed"], [OLD + "/" + expected])
+
+    def test_conflicting_subnets(self):
+        other = "set subnet 192.0.2.0 255.255.255.0"
+        for first in (True, False):
+            with self.subTest(first=first):
+                self.output = self.config.parent / f"case-{first}"
+                self.transport = Fixture()
+
+                def conflict(data):
+                    lines = data["untrusted_device_output"].splitlines()
+                    if lines:
+                        lines.insert(1 if first else 2, other)
+                        data["untrusted_device_output"] = "\n".join(lines)
+                self.change("config_read", conflict)
+                protocol = self.scenario()
+                self.assertEqual(protocol["failed"], [RC + "/readback"])
+                self.assertEqual(protocol["restoration"], "readback_confirmed")
+
+    def test_ha_captured_cluster_and_operating_indexes(self):
+        capture = (REPOSITORY / "components/netops-auditor/tests/fixtures/fortiswitch"
+                   / "fg80f-ha-8.0.3/good/ro/002-get_system_ha_status.txt").read_text()
+        # The sanitized capture omits the role labels on the cluster rows.
+        for text in (capture, capture.replace("SSS00SSS00000001, SSS", "Primary : SSS00SSS00000001, SSS")
+                             .replace("SSS00SSS00000002, SSS", "Secondary : SSS00SSS00000002, SSS")):
+            with self.subTest(cluster_labels="Primary :" in text):
+                self.output = self.config.parent / ("labels" if "Primary :" in text else "original")
+                self.transport = Fixture()
+                self.change_both("ha_status", lambda p: p.update(untrusted_device_output=text))
+                self.scenario(ok=True)
+
+    def test_ha_invalid_members_and_headers(self):
+        invalid = [
+            HA.replace("Secondary: node02", "Secondary: node01"),
+            HA.replace("Secondary: node02", "Secondary: node03"),
+            HA.replace("Secondary:", "Primary: node01, HA operating index = 0\nSecondary:"),
+            HA + "Mode: Standalone\n",
+            HA + "number of member: 3\n",
+            HA + "HA Health Status: ERROR\n",
+            HA + "node03(updated 3 seconds ago): out-of-sync\n",
+            HA + "node01(updated 3 seconds ago): error\n",
+        ]
+        self.reject_both("ha_status", "pair.ha",
+                         [lambda p, text=text: p.update(untrusted_device_output=text) for text in invalid])
+
+    def test_multiple_current_modes(self):
+        self.reject_both("system_status", "standalone.status", [
+            lambda p: p.update(untrusted_device_output=p["untrusted_device_output"] + "Current HA mode: a-p, primary\n")
+        ])
+
+    def test_ha_repeated_statistics(self):
+        self.change_both("ha_status", lambda p: p.update(
+            untrusted_device_output=HA + "node01(updated 1 second ago):\nnode02(updated 2 seconds ago):\n"))
+        self.scenario(ok=True)
+
+    def test_invalid_coverage(self):
+        def complete(p):
+            p.update(evaluation_complete=True, coverage=dict(
+                complete=True, counts=dict(evaluated=8, not_evaluated=0), actionable_gaps=[]))
+
+        def invalid(change):
+            def update(p):
+                complete(p)
+                change(p["coverage"])
+            return update
+
+        self.reject_both("audit_collect", "standalone.collect", [
+            lambda p: p.update(evaluation_complete=True),
+            invalid(lambda c: c.update(actionable_gaps=[{"rule_id": "visibility"}])),
+            invalid(lambda c: c.update(inherent_gaps=[{"rule_id": "visibility"}])),
+            invalid(lambda c: c["counts"].update(not_evaluated=1)),
+            invalid(lambda c: c.update(rule_outcomes={"visibility": "not_evaluated"})),
+            invalid(lambda c: c.update(outcomes={"not_evaluated": 1})),
+            invalid(lambda c: c.update(complete=1)),
+            *[invalid(lambda c, v=v: c["counts"].update(evaluated=v)) for v in (-1, True, 1.5, "1")],
+        ])
+
+    def test_coverage_labels(self):
+        self.change_both("audit_collect", lambda p: p.update(evaluation_complete=True, coverage=dict(
+            complete=True, counts=dict(evaluated=8, not_evaluated=0), actionable_gaps=[], inherent_gaps=[])))
+        steps = self.scenario(ok=True)["steps"]
+        self.assertEqual([s["evaluation"] for s in steps if s["step"] == "standalone.collect"],
+                         ["complete", "complete"])
+
+    def test_invalid_interfaces(self):
+        def duplicate(p):
+            p["records"].append(dict(p["records"][0], name=" wan1 "))
+            p["coverage"]["parsed_records"] = 2
+        self.reject_both("switch_read", "standalone.interfaces", [
+            duplicate, lambda p: p["records"][0].update(name="  "),
+            lambda p: p["coverage"].update(parsed_records=True),
+            lambda p: p["coverage"].update(parsed_records=1.0),
+        ])
+
+    def test_distinct_interfaces_per_device(self):
+        def add(p):
+            p["records"].append(dict(p["records"][0], name="wan2"))
+            p["coverage"]["parsed_records"] = 2
+        self.change_both("switch_read", add)
+        self.scenario(ok=True)
+
+    def test_conflicting_text(self):
+        for index, text in enumerate(('{"ok": false}', 'error', 'extra', 'serial')):
+            with self.subTest(text=text):
+                self.output = self.config.parent / f"case-{index}"
+                self.transport = Fixture()
+
+                def conflict(step, result):
+                    if step == "extender_list":
+                        if text == "extra":
+                            result["content"].append(dict(type="text", text="error"))
+                        elif text == "serial":
+                            result["content"][0]["text"] = json.dumps(dict(
+                                result["structuredContent"], fortiextender_serials=[]))
+                        else:
+                            result["content"][0]["text"] = text
+                self.transport.mutate = conflict
+                self.assertEqual(self.scenario()["failed"], [RC + "/pair.list"])
+
+    def test_equivalent_text(self):
+        def format_text(step, result):
+            result["content"][0]["text"] = json.dumps(result["structuredContent"], sort_keys=True, indent=2)
+        self.transport.mutate = format_text
+        self.scenario(ok=True)
 
     def test_cluster_uptime_only(self):
         self.transport.candidate_status = PAIR_STATUS.replace("54 seconds", "58 seconds")
@@ -288,6 +449,41 @@ class LiveScenario(unittest.TestCase):
     def test_auditor_difference(self):
         self.change("audit_collect", lambda p: p["coverage"]["counts"].update(evaluated=7))
         self.scenario()
+
+    def test_approval_command_prefix(self):
+        normalize = runpy.run_path(str(ACCEPTANCE / "live-1.0.24/scenario.py"))["normalized"]
+        prefix = "docker compose exec netops netops admin approve "
+        preview = "a" * 32
+        approval = dict(preview_id=preview, approve_command=prefix + preview)
+        self.assertEqual(json.loads(normalize("standalone.plan", dict(approval=approval))),
+                         {"approval": {"approve_command": prefix}})
+        approval["approve_command"] = "wrong " + prefix + preview
+        with self.assertRaises(ValueError):
+            normalize("standalone.plan", dict(approval=approval))
+
+    def test_invalid_apply_id_never_reaches_undo(self):
+        self.change("admin_apply", lambda p: p.update(change_id="   "))
+        self.assertEqual(self.scenario()["restoration"], "unverified")
+        self.assertEqual(self.transport.calls[-1][1], "admin_apply")
+
+    def test_blank_undo_id_is_not_confirmation(self):
+        self.change("admin_undo", lambda p: p.update(change_id="   "))
+        self.assertEqual(self.scenario()["restoration"], "unverified")
+
+    def test_unrelated_undo_is_not_confirmation(self):
+        self.change("admin_undo", lambda p: p.update(request_id="undo-" + "3" * 32))
+        self.assertEqual(self.scenario()["restoration"], "unverified")
+
+    def test_incomplete_restoration_read_keeps_service_confirmation(self):
+        def incomplete(data):
+            if data["matched_lines"] == 0:
+                data["capture_complete"] = False
+        self.change("config_read", incomplete)
+        self.assertEqual(self.scenario()["restoration"], "service_confirmed")
+
+    def test_address_still_present_after_undo(self):
+        self.change("config_read", lambda p: p.update(matched_lines=1))
+        self.assertEqual(self.scenario()["restoration"], "service_confirmed")
 
     def test_approval_digest_mismatch(self):
         self.change("admin_preview", lambda p: p.update(plan_sha256="7" * 64))
@@ -331,11 +527,13 @@ class LiveScenario(unittest.TestCase):
     def test_readback_failure_still_undoes(self):
         self.change("config_read", lambda p: p.update(untrusted_device_output=""))
         self.scenario()
-        self.assertEqual(self.transport.calls[-1][1], "admin_undo")
+        self.assertEqual(self.transport.calls[-2][1], "admin_undo")
 
     def test_readback_with_context(self):
         def surrounding(data):
-            data["untrusted_device_output"] = ('    edit "previous"\n    next\n' +
+            if not data["matched_lines"]:
+                return
+            data["untrusted_device_output"] = ('    edit "previous"\n    set subnet 192.0.2.0 255.255.255.0\n    next\n' +
                                                data["untrusted_device_output"] + '    edit "following"\n')
         self.change("config_read", surrounding)
         self.scenario(ok=True)
@@ -346,12 +544,12 @@ class LiveScenario(unittest.TestCase):
                 "set subnet", 'next\nedit "following"\nset subnet')
         self.change("config_read", misplaced)
         self.scenario()
-        self.assertEqual(self.transport.calls[-1][1], "admin_undo")
+        self.assertEqual(self.transport.calls[-2][1], "admin_undo")
 
     def test_confirmed_with_differences_marks_apply_failed_and_undoes(self):
         self.change("admin_apply", lambda p: p.update(differences_total=1))
         protocol = self.scenario()
-        self.assertEqual(self.transport.calls[-1][1], "admin_undo")
+        self.assertEqual(self.transport.calls[-2][1], "admin_undo")
         self.assertIn("apply", [s["step"] for s in protocol["steps"] if s["status"] == "FAIL"])
 
     def test_unexpected_secret_field(self):
@@ -376,3 +574,24 @@ class LiveScenario(unittest.TestCase):
     def test_undo_must_confirm(self):
         self.change("admin_undo", lambda p: p.update(result="reverted"))
         self.scenario()
+
+    def test_temporary_directory_inside_the_candidate(self):
+        """#23 N4: TMPDIR inside the candidate tree does not change the result of the scenario tests."""
+        with patch.object(tempfile, "tempdir", str(REPOSITORY)):
+            self.setUp()
+        self.assertFalse(self.output.resolve().is_relative_to(REPOSITORY))
+        self.scenario(ok=True)
+
+    def test_output_inside_the_candidate_is_refused(self):
+        output = REPOSITORY / "scenario-output-must-not-exist"
+        log = io.StringIO()
+        with patch("sys.stdout", log), patch("sys.stderr", log):
+            rc = device_read.live_scenario(["--config", str(self.config), "--output", str(output)])
+        self.assertEqual(rc, 1)
+        self.assertFalse(output.exists())
+        self.assertIn("Invalid scenario output path.", log.getvalue())
+        self.assertEqual(self.transport.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

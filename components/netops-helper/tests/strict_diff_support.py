@@ -20,7 +20,7 @@ SKIPPED = ("version ", "set version ", "!", "#", "Current configuration", "Build
 # DERIVED: a statement the strict view hides, inserted after an anchor line of a real capture that has no hidden line
 # a test can change (the anonymized captures replaced most of them with opaque fixture lines).
 HIDDEN_LINES = {
-    "extreme_exos": ("configure vlan default delete ports all", "configure fixture-opaque-statement 1"),
+    "exos": ("configure vlan default delete ports all", "configure fixture-opaque-statement 1"),
     "cisco_nxos": ("hostname host01", "fixture-opaque-statement 1"),
     "arista_eos": ("hostname host01", "fixture-opaque-statement 1"),
     "juniper_junos_els": ("set version 26.2R1.7", "set system fixture-opaque-statement 1"),

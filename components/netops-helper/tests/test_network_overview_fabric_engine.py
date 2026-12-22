@@ -1,6 +1,6 @@
 """Fabric Engine overview over the real Helper bridge with a fake ACLI transport."""
 
-from netops_core import fabric_engine_ssh
+from netops_core.plugins.xt.identity import fabric_engine_ssh
 
 from test_fabric_engine_public import HOST_KEY, PIN, PLATFORM, VM, Wire
 from test_network_overview import setup  # noqa: F401

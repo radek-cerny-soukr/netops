@@ -3,59 +3,38 @@ from __future__ import annotations
 import datetime
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, replace
+from functools import cache
 import hashlib
 import json
 import re
 import secrets
 import time
 
-from netops_core import fabric_engine, firmware_warnings, tested
+from netops_core import api, firmware_warnings, tested
+from netops_core.host import role_callback
 from netops_core.session import SessionError
 from netops_core.target_lock import target_lock, TargetBusy, TargetLockError
 
-
+import netops_admin
 from netops_admin import plugin_host
 from netops_admin.plugin_host import as_api
-from netops_admin.fortinet_execution import (
-    adc_step, certificates, exec_fortiadc, exec_fortios, exec_schema_fortios,
-    fortiadc_admin_session_scope as adc_scope_adapter, fortiadc_counter_actions as adc_counters,
-    fortiadc_ha_action as adc_ha, fortiadc_healthcheck, fortiadc_maintenance as adc_maintenance, fortiadc_snmp,
-)
 from netops_admin import (
-    cisco_bgp_profiles, cisco_capture_profiles, cisco_maintenance, cisco_restore, cisco_routing, cisco_tracking_profiles, iosxe_wlc_profiles,
+    cisco_bgp_profiles, cisco_capture_profiles, cisco_routing, cisco_tracking_profiles, iosxe_wlc_profiles,
 )
 from netops_admin import endpoint_neighbors
-from netops_admin import (
-    audit, audit_gate, engine, enrollment, eos_l2, eos_save, eos_services,
-    exec_eos, exec_exos, exec_exos_acl, exec_ios, exos_save, exos_services,
-    exec_junos, exec_junos_srx, exec_nxos, exec_ruckus, fortiadc,
-    fortios, ios, ios_save, junos_aaa, junos_clear, junos_maintenance, prediction, schema_runtime,
-)
-from netops_admin import exos_aaa, exos_secrets
-from netops_admin import admin_accounts, eos_clear, eos_identity, eos_maintenance, eos_snmp_user, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_webfilter, fortios_tab_wifi, fortios_tables, nxos_clear, oneshot, port_guard, secret_object
-from netops_admin import fortios_write_scope, gate, public_output
-from netops_admin import exec_fabric_engine, fabric_engine_accounts, fabric_engine_enrollment
-from netops_admin import fabric_engine_execution, fabric_engine_save
+from netops_admin import engine, eos_save, eos_services, junos_aaa, junos_clear, junos_maintenance
+from netops_admin import eos_clear, eos_identity, nxos_clear, port_guard
+from netops_admin import gate
 from netops_admin.slots import RESULT_REMOVED, SECRET_CREATE, SECRET_KINDS, SECRET_REMOVE
-from netops_admin import cisco_accounts
-from netops_admin.schema_request import Transaction
 from netops_admin.blocking import (BLOCKING_REASONS, MCP_UNBLOCK_RESULTS, MCP_UNBLOCK_SIDE, blocks,
                                    unblock_digest)
-from netops_admin.access import (
-    AccessError, AuditSessionLost, SSHConnectionRefused, fortiadc_audit_rejected, fresh_ssh_readback, observed_model,
-    operation,
-)
-from netops_admin.config import SAFEGUARD_MAX_SECONDS, lab_device_enabled
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, BudgetExhausted, DeviceBusy, Rejected,
                                  SnapshotRejected, StateUnreadable, shown)
-from netops_admin.profiles import RUNTIME_TABLES, find_profile, firmware_support, load_profiles
-from netops_admin.request import Request, ProfileBatch, inverse_profile_changes, parse_request, profile_undo_request
-from netops_admin.state import Store
+
 
 EXPIRY_GRACE_SECONDS = 20
 EXPIRY_POLL_SECONDS = 10
 EXPIRY_WAIT_SLACK_SECONDS = 60
-EXPIRY_WAIT_LIMIT_SECONDS = SAFEGUARD_MAX_SECONDS + EXPIRY_GRACE_SECONDS + EXPIRY_WAIT_SLACK_SECONDS
 READ_FLOOR_SECONDS = 1.0
 # IOL-L2 XE enrollment took 219.3 s with a 180 s timer. Allow a full minute for completion and polling,
 # including a five-second window for the last SSH read.
@@ -70,21 +49,24 @@ IOS_ENROLLMENT_FINAL_READ_SECONDS = 5
 IOS_ENROLLMENT_TIMER_WAITS = 2
 IOS_ENROLLMENT_FORCED = "revert_timer_forced"
 UNDELIVERED = ("pending", "failed", "sending")
-meta = plugin_host.exports("meta")
-actions = plugin_host.exports("actions")
-gate_adapter = plugin_host.exports("gate")
-ft_batch = plugin_host.exports("batch")
-ft_clear = plugin_host.exports("clear")
-ft_undo = plugin_host.exports("undo")
-ft_recover = plugin_host.exports("recover")
-compensation = plugin_host.exports("compensation", "fortiadc")
-FT_ADAPTERS = {"fortios": exec_fortios, "fortiadc": exec_fortiadc, meta.SCHEMA_ADAPTER: exec_schema_fortios}
-ADAPTERS = {"exos": exec_exos, "eos": exec_eos, "ios": exec_ios, "iosxe": exec_ios, "nxos": exec_nxos,
-            "junos": exec_junos, "ruckus": exec_ruckus, **{platform: FT_ADAPTERS[platform] for platform in meta.FORTIOS_PLATFORMS}}
+
+
+@cache
+def _adapters():
+    from netops_admin import exec_eos, exec_ios, exec_junos, exec_nxos, exec_ruckus
+
+    ft = _ft_adapters()
+    return plugin_host.Adapters(
+        {"eos": exec_eos, "ios": exec_ios, "iosxe": exec_ios, "nxos": exec_nxos,
+         "junos": exec_junos, "ruckus": exec_ruckus,
+         **{platform: ft[platform] for platform in plugin_host.exports("meta").FORTIOS_PLATFORMS}},
+        exos=lambda: plugin_host.xt_layer("adapter.exec_exos"),
+    )
+
+
 FIRE_AT_FORMAT = "%Y-%m-%d %H:%M:%S"
 HOUR = 3600
 ANY_STATE = object()
-BatchUndoIdentity = meta.BatchUndoIdentity
 DAY = 86400
 REUSED_REQUEST = "request_id was already used for a different request"
 UNDO_DONE = ("undo of this change has already been performed; "
@@ -98,26 +80,14 @@ NO_UNDO_BOUNCE = "a port bounce returns the configuration to its state before th
 CYCLE_KINDS = ("poe-cycle", "port-bounce")
 FORTIOS_SYSLOG = "log syslogd setting"  # fortios_tab_services.SYSLOG, registered when the registry loads
 CLEAR_KIND = "exos-clear"
-OTHER_CLEAR_KINDS = {"exos": CLEAR_KIND, "junos": junos_clear.KIND, "nxos": nxos_clear.KIND,
-                     "eos": eos_clear.KIND, **dict.fromkeys(ios.PLATFORMS, "ios-clear")}
-CLEAR_KINDS = {**OTHER_CLEAR_KINDS, **meta.CLEAR_KINDS}
 CLEAR_RETURN = "irreversible"
-ADC_ACTION_KIND = meta.ADC_ACTION_KIND
 BGP_REFRESH_SENT = "BGP refresh request sent"
-SAVE_KINDS = {"eos": eos_save.KIND, "exos": exos_save.KIND, "nxos": engine.nxos.SAVE_KIND,
-              **dict.fromkeys(ios.PLATFORMS, ios_save.KIND)}
-# secret-remove is here only for undo_not_applicable; its execution and recover are secret_object's
 JUNOS_FAILOVER_KIND = "junos-cluster-failover"
-EOS_INDIVIDUAL_KINDS = {**eos_maintenance.KINDS, eos_snmp_user.TABLE: eos_snmp_user.KIND}
-IRREVERSIBLE_KINDS = (*OTHER_CLEAR_KINDS.values(), *meta.IRREVERSIBLE_KINDS, *SAVE_KINDS.values(),
-                      SECRET_REMOVE, JUNOS_FAILOVER_KIND, cisco_restore.TABLE, junos_maintenance.KIND)
 UNBLOCK_CHANGED = ("the block, its operation or the state read on the device differs from the approved"
                    " admin_unblock_preview; run a new preview and approve its unblock_sha256")
 MAX_UNBLOCK_REASON = 500
 # A preview ticket authorizes its hash once, within this time and while the device's journal is unchanged.
 PREVIEW_TICKET_SECONDS = 600
-ADC_ENC_PREVIEW = meta.ADC_ENC_PREVIEW
-ADC_ENC_COVERAGE = meta.ADC_ENC_COVERAGE
 PREVIEW_NOT_ISSUED = ("the hash is not the one of the last %s this server issued for the device, or"
                       " that preview was already presented, is older than %d seconds, or an operation or block of the"
                       " device changed since; run a new preview, show it to the person and use its hash")
@@ -171,6 +141,9 @@ def _redeem_preview(runtime, device_name: str, kind: str, subject: str, sha256: 
 class Runtime:
     def __init__(self, config, access_factory, notifier=None, sleep=time.sleep, monotonic=time.monotonic, *, require_export=True,
                  simulate_unmeasured_profiles=False, simulate_trust_check_login_failure=False):
+        from netops_admin import audit
+        from netops_admin.state import Store
+
         if type(require_export) is not bool:
             raise ValueError("require_export must be a boolean")
         if type(simulate_unmeasured_profiles) is not bool:
@@ -200,6 +173,8 @@ class Runtime:
 def _keyed(factory, store):
     """The key is opened for a FortiOS and a Ruckus access only (Ruckus: the HMAC tag of the SNMPv2 communities, E23):
     a lost or damaged key stops those operations with state_unreadable and leaves the other adapters alone."""
+    meta = plugin_host.exports("meta")
+
     if factory is None:
         return None
 
@@ -221,9 +196,21 @@ def _target_lock(device):
         raise Rejected([str(error)]) from None
 
 
+def _adapter_key(platform, table):
+    """Distinguish Switch Engine policy files from configuration operations."""
+    if platform == "exos":
+        acl = plugin_host.xt_layer("plan.exos_acl")
+        return "exec_exos_acl" if table == acl.POLICY else "exec_exos"
+    return platform
+
+
 def _adapter(platform: str, schema=False, table=None):
-    if platform == "exos" and table == engine.exos_acl.POLICY:
-        return exec_exos_acl
+    meta = plugin_host.exports("meta")
+    FT_ADAPTERS = _ft_adapters()
+    ADAPTERS = _adapters()
+
+    if _adapter_key(platform, table) == "exec_exos_acl":
+        return plugin_host.xt_layer("adapter.exec_exos_acl")
     if platform in ("ios", "iosxe") and table == "vlan":
         from netops_admin import exec_ios_vlan
         return exec_ios_vlan
@@ -234,7 +221,13 @@ def _adapter(platform: str, schema=False, table=None):
 
 
 def _snapshot(access, adapter, table):
-    text = access.snapshot()
+    from netops_admin import exec_ruckus
+    from netops_admin.fortinet_execution import exec_fortiadc
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
+    meta = plugin_host.exports("meta")
+
+    with plugin_host.converting() if isinstance(access, exec_exos_acl.FileAccess) else ExitStack():
+        text = access.snapshot()
     if adapter is exec_ruckus:
         return adapter.with_table(access, text, table)
     variant = meta.snapshot_variant("fortiadc" if adapter is exec_fortiadc else None, table)
@@ -245,7 +238,17 @@ def _snapshot(access, adapter, table):
     return text
 
 
+def _exos_prompt_spec(**fields):
+    """Keep the prompt bound to the same error reader as the Admin plan layer."""
+    from netops_admin.fortinet_execution import PromptSpec
+
+    return PromptSpec(error=engine.exos.cli_error, **fields)
+
+
 def _spec(record, *, compensation=False):
+    from netops_admin import exec_ruckus
+    schema_runtime = plugin_host.exports("schema_runtime")
+
     adapter = _adapter(record["plan"]["platform"], schema_runtime.is_plan(record["plan"]), record["plan"]["table"])
     if adapter is exec_ruckus and record["plan"]["table"] == engine.ruckus.ruckus_users.TABLE:
         operation = record["plan"]["op"]
@@ -263,6 +266,8 @@ def _spec(record, *, compensation=False):
 
 
 def _compensating_spec(record, access, *, compensation=False):
+    meta = plugin_host.exports("meta")
+
     base = _spec(record, compensation=compensation)
     return meta.compensating_spec(base, record, access)
 
@@ -291,6 +296,9 @@ def _error_detail(plan, exc, detail) -> str:
     line: ExtremeXOS through its dialect rules (exos_secrets.redact), every platform through the core redaction
     of the secret classes, control characters as "?", cut to FAILURE_DETAIL_LIMIT like a change_failed detail.
     Another exception keeps only ``detail`` (its text was not written for the journal)."""
+    from netops_admin.access import AccessError
+    exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
+
     from netops.redaction import redact as core_redact
 
     if not isinstance(exc, AccessError):
@@ -306,16 +314,17 @@ def _error_detail(plan, exc, detail) -> str:
 
 
 def _step(runtime, record, name, detail=None):
+    from netops_admin import audit
+
     record.setdefault("steps", []).append({"step": name, "at": audit.now_utc(), "detail": detail})
     runtime.store.save(record)
     runtime.audit.event("step", change_id=record["change_id"], device=record["device"], step=name, detail=detail)
 
 
-LOG_ACCESS_VERIFIED = meta.LOG_ACCESS_VERIFIED
-TOKEN_REVOKED = meta.TOKEN_REVOKED
-
-
 def _token_revocation(runtime, adapter, record, plan, removed):
+    from netops_admin.fortinet_execution import exec_fortios
+    meta = plugin_host.exports("meta")
+
     if adapter is exec_fortios:
         meta.token_revocation(plugin_host.host(), runtime, record, plan, removed)
 
@@ -330,6 +339,8 @@ def _start_batch_step(runtime, record, index):
 
 
 def export_state(config) -> tuple:
+    from netops_admin import audit
+
     return audit.export_state(config.export_status_file, config.limits, audit_file=config.audit_file,
                               require_audit_file=config.export_status_require_audit_file)
 
@@ -346,6 +357,8 @@ def _keep_model(runtime, record) -> None:
     """The model of an ExtremeXOS device (System Type of show switch) that this operation read, kept in the record:
     admin_status of the change in a later call names it in firmware_support like the reply of the apply or undo (4220
     and 5320 live tests: model null in every status)."""
+    from netops_admin.access import observed_model
+
     device = runtime.config.devices.get(record.get("device"))
     if getattr(device, "platform", None) != "exos" or record.get("device_model"):
         return
@@ -356,6 +369,8 @@ def _keep_model(runtime, record) -> None:
 
 def _finish(runtime, record, result, reason=None, differences=None, reason_code=None, *, verified_clear_config=False,
             reason_codes=None, reason_details=None, block=False, verified_measurement=False):
+    from netops_admin import audit, admin_accounts, cisco_accounts
+
     record["status"] = "finished"
     record["finished_at_epoch"] = time.time()
     record["result"] = result
@@ -420,6 +435,8 @@ def _note_notification(runtime, record, value) -> None:
 
 
 def _deliver_notification(runtime, record) -> None:
+    from netops_admin import public_output
+
     previous = record.get("notification")
     if previous in UNDELIVERED:
         _note_notification(runtime, record, "sending")
@@ -475,6 +492,8 @@ def status_record(runtime, record) -> dict:
 
 
 def refresh_delivery(runtime, record) -> dict:
+    from netops_admin import audit
+
     if record.get("status") != "finished" or record.get("audit_delivery") != "pending":
         return record
     state, _why = export_state(runtime.config)
@@ -642,6 +661,8 @@ def _restarted_end(adapter, device, record, requested, sent, answered) -> float:
 
 
 def _wait_for_expiry(runtime, adapter, access, record, due) -> None:
+    EXPIRY_WAIT_LIMIT_SECONDS = _expiry_wait_limit_seconds()
+
     if _watched(adapter):
         # the state of the timer decides: it is read again and again until it is no longer the own pending one,
         # limited on the monotonic clock of Admin (the longest timer plus grace and slack)
@@ -679,6 +700,9 @@ def _wait_for_proof(runtime, adapter, access, record, deadline) -> None:
 
 def _wait_for_ios_enrollment_expiry(runtime, access, record, due):
     """Return the timer deadline for readback, or report the last timer observation as a refusal."""
+    from netops_admin import exec_ios
+    from netops_admin.config import SAFEGUARD_MAX_SECONDS
+
     safeguard = record.get("safeguard") or {}
     minutes = safeguard.get("minutes")
     if (safeguard.get("verified") is not True or type(minutes) is not int
@@ -742,6 +766,8 @@ EXOS_SAVED, EXOS_RUNNING_ONLY = engine.EXOS_SAVE_MODES
 
 
 def _exos_save_mode(plan) -> str:
+    exec_exos = _adapters()["exos"]
+
     mode = plan.get(EXOS_SAVE_MODE)
     if mode is None:
         mode = EXOS_RUNNING_ONLY if plan["table"] in exec_exos.RUNNING_ONLY else EXOS_SAVED
@@ -751,13 +777,16 @@ def _exos_save_mode(plan) -> str:
 
 
 def _persist(runtime, adapter, access, record) -> bool:
+    from netops_admin import exec_ios, ios
+
     plan = record["plan"]
     if adapter is exec_ios and record.get("kind") in CYCLE_KINDS and plan["platform"] == "iosxe":
         # A cycle restores its saved baseline.
         return True
     xe_service = plan["platform"] == "iosxe" and any(
         step["table"] in ios.ios_services.TABLES for step in plan.get("batch_steps", (plan,)))
-    if xe_service or (adapter is exec_exos and _exos_save_mode(plan) == EXOS_RUNNING_ONLY):
+    adapter_key = _adapter_key(plan["platform"], plan["table"])
+    if xe_service or (adapter_key == "exec_exos" and _exos_save_mode(plan) == EXOS_RUNNING_ONLY):
         _step(runtime, record, "running_configuration_only")
         return True
     try:
@@ -767,10 +796,10 @@ def _persist(runtime, adapter, access, record) -> bool:
         return False
     if saved:
         _step(runtime, record, "configuration_saved")
-        if adapter is exec_exos:
+        if adapter_key == "exec_exos":
             # the automatic save after a confirmed change wrote the selected file as exos-save does: remember it for the
             # admin gate of a later exos-restore (best effort: a file without this record is gated at its restore)
-            from netops_admin import exos_restore
+            exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
             exos_restore.record_save(runtime, record.get("device"), access)
     return True
@@ -792,6 +821,8 @@ AUDIT_CLEAR = ("fortiadc.session-clear", "not-evaluated",
 
 
 def _ruckus_relay_update(adapter, plan):
+    from netops_admin import exec_ruckus
+
     return adapter is exec_ruckus and plan["table"] == engine.ruckus.RELAY_TABLE and plan["op"] == "update"
 
 
@@ -812,10 +843,17 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
 
     The inverse is written only when the planned object is not in its state before; the result is then judged by a
     fresh snapshot against the side before, as after an on-device return."""
+    from netops_admin import exec_ruckus
+    from netops_admin.access import AccessError, fresh_ssh_readback
+    from netops_admin.fortinet_execution import adc_step, exec_fortiadc
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
+    compensation = plugin_host.exports("compensation", "fortiadc")
+
     _step(runtime, record, "compensation_start", reason)
-    if adapter is exec_exos_acl:
+    if _adapter_key(plan["platform"], plan["table"]) == "exec_exos_acl":
         try:
-            access.recover_stage()
+            with plugin_host.converting():
+                access.recover_stage()
         except Rejected:
             _step(runtime, record, "compensation_stage_unverified")
             return _finish(runtime, record, "unknown", "policy staging cleanup unverified")
@@ -913,7 +951,9 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
             except Rejected as exc:
                 return _finish(runtime, record, "revert-failed", exc.reasons[0], verdict["differences"])
         try:
-            access.apply(inverse, _compensating_spec(record, access, compensation=True))
+            spec = _compensating_spec(record, access, compensation=True)
+            with plugin_host.converting() if isinstance(access, exec_exos_acl.FileAccess) else ExitStack():
+                access.apply(inverse, spec)
             inverse_written = True
             _step(runtime, record, "compensation_applied")
         except Exception as exc:
@@ -993,6 +1033,8 @@ def _keeps_safeguard(adapter) -> bool:
 
 
 def _exec_banner_lost(access, record, plan, text, verdict) -> bool:
+    from netops_admin import exec_ios
+
     return (plan["platform"] == "ios" and record.get("exec_banner_before") is True
             and verdict["object_matches"] and not verdict["rest_matches"]
             and not exec_ios.has_exec_banner(text, plan["firmware"])
@@ -1001,11 +1043,15 @@ def _exec_banner_lost(access, record, plan, text, verdict) -> bool:
 
 
 def _block_exec_banner_loss(runtime, record, verdict):
+    from netops_admin import exec_ios
+
     record["reason_codes"] = [exec_ios.EXEC_BANNER_LOST]
     return _finish(runtime, record, "unknown", exec_ios.EXEC_BANNER_LOST_REASON, verdict["differences"])
 
 
 def _snmp_notify_matches(access, plan, side):
+    from netops_admin import exec_ios
+
     vacm = engine.cisco_snmp_vacm
     if (plan["platform"], plan["table"]) != ("iosxe", vacm.GROUP):
         return True
@@ -1021,6 +1067,8 @@ def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_fo
     replace of the own saved file); None when the adapter could not prove it (the safeguard is not the own one or
     is still pending, or the object is not seen in its state before while the safeguard is still armed), then the
     caller waits for the expiry."""
+    from netops_admin import ios, admin_accounts
+
     _step(runtime, record, "revert_now_start", reason)
     keeps = _keeps_safeguard(adapter)
     try:
@@ -1085,13 +1133,22 @@ def _adopt_change_head(runtime, adapter, access, record, until) -> None:
 
 
 def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_failure="not persisted", failure=None):
+    from netops_admin import exec_ios, ios, admin_accounts
+    from netops_admin.access import SSHConnectionRefused, fresh_ssh_readback
+    from netops_admin.fortinet_execution import exec_fortios
+    schema_runtime = plugin_host.exports("schema_runtime")
+    fortios_ntp = plugin_host.exports("fortios_ntp")
+    fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+    ft_batch = plugin_host.exports("batch")
+
     if isinstance(failure, SSHConnectionRefused):
         failure = failure.rejection()
     if isinstance(failure, Rejected) and failure.reason_codes == [SSHConnectionRefused.default_code]:
         record["reason_codes"] = failure.reason_codes
         record["reason_details"] = failure.reason_details
     if fortios_ntp.applies(plan):
-        return fortios_ntp.settle(runtime, access, record, plan, runtime.config.devices[record["device"]], reason=reason)
+        return fortios_ntp.settle(runtime, plugin_host.as_api(access), record, plan, runtime.config.devices[record["device"]], reason=reason,
+                   host=plugin_host.host(), exec_fortios=plugin_host.capability("execution", "fortios"))
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
     if _compensating(adapter):
         return _compensate(runtime, adapter, access, record, plan, reason)
@@ -1144,9 +1201,9 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
             admin_accounts.validate_record(runtime, device, record, accounts, "before")
             admin_accounts.verify_fresh(access, device, plan, "before", adapter.clock, time.monotonic)
         if adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE and verdict["object_matches"]:
-            if fortios_tab_admin.api_checksum(access) != plan["api_checksum"]:
-                raise fortios_tab_admin.refuse("the timed return did not restore the API administrator checksum",
-                                              fortios_tab_admin.MANAGEMENT_READBACK)
+            if fortios_tab_admin.api_checksum(plugin_host.as_api(access)) != plan["api_checksum"]:
+                raise plugin_host.to_role(fortios_tab_admin.refuse("the timed return did not restore the API administrator checksum",
+                                              fortios_tab_admin.MANAGEMENT_READBACK))
         if verdict["object_matches"]:
             warnings = ft_batch.checked_policy_return(as_api(access), plan, verdict, host=plugin_host.host())
             if warnings:
@@ -1243,6 +1300,11 @@ def _block_accounts(runtime, device) -> None:
 
 
 def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> None:
+    from netops_admin.fortinet_execution import certificates
+    fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+    EOS_INDIVIDUAL_KINDS = _eos_individual_kinds()
+    IRREVERSIBLE_KINDS = _irreversible_kinds()
+
     if type(changes) is not int or not 1 <= changes <= 32:
         raise Rejected(["the transaction change count must be in 1..32"])
     limits, now = runtime.config.limits, runtime.store.budget_now()
@@ -1273,6 +1335,11 @@ def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> N
         raise BudgetExhausted(["the budget of changes for this day is exhausted"], reason_details=[{"code": "budget_exhausted", "budget": "global_day"}])
 
 
+def _counts_as_rejection(exc: Exception) -> bool:
+    """A busy device counts against the hourly limit. An exhausted budget never does."""
+    return isinstance(exc, (Rejected, api.Rejected)) and not isinstance(exc, BudgetExhausted)
+
+
 def _count_rejection(runtime) -> None:
     try:
         runtime.store.note_rejection(runtime.store.budget_now())
@@ -1281,6 +1348,9 @@ def _count_rejection(runtime) -> None:
 
 
 def _refuse_stale_ios_enrollment(runtime, device, previous):
+    from netops_admin import exec_ios
+    from netops_admin.access import AccessError, operation
+
     probes = [record for record in previous if record and record.get("kind") == "enrollment"
               and (record.get("safeguard") or {}).get("verified") is True
               and record.get("plan", {}).get("platform") == device.platform]
@@ -1302,7 +1372,8 @@ def _write_preflight(runtime, device, changes=1, *, ios_enrolling=False):
     records = runtime.store.records()
     _budgets(runtime, device, changes, records=records)
     if device.platform == "fortios":
-        from netops_admin import fortios_maintenance, fortios_restore
+        fortios_maintenance = plugin_host.exports("fortios_maintenance")
+        fortios_restore = plugin_host.exports("fortios_restore")
 
         fortios_maintenance.check_pending(runtime, device, records=records)
         fortios_restore.check_pending(runtime, device, records=records)
@@ -1331,6 +1402,8 @@ def _write_preflight(runtime, device, changes=1, *, ios_enrolling=False):
 
 
 def _check_accounts(runtime, adapter, access, device, text, *, preview=False, enrolling=False):
+    from netops_admin import admin_accounts
+
     try:
         accounts = admin_accounts.observe(runtime, adapter, access, device, text)
         admin_accounts.check_baseline(runtime, device, accounts, preview=preview)
@@ -1362,6 +1435,8 @@ FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
 
 @contextmanager
 def _fabric_engine_session(runtime, device):
+    from netops_admin.access import AccessError
+
     try:
         access = runtime.access_factory(device)
         with access.fabric_engine_shell() as writer, access.fabric_engine_shell(check=True) as checker:
@@ -1373,10 +1448,16 @@ def _fabric_engine_session(runtime, device):
 
 
 def _fabric_engine_status(shell):
+    exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+    fabric_engine = plugin_host.xt_layer("identity.fabric_engine")
+
     return exec_fabric_engine.countdown(fabric_engine_save.read(shell, fabric_engine.SOFTWARE))
 
 
 def _fabric_engine_audit_after(device, identity, before, text):
+    from netops_admin import audit_gate
+
     platform, policy = device.platform, device.audit_policy
     context = audit_gate.fabric_engine_snapshot(text, identity)
     coverage = audit_gate.evaluate(platform, text, policy, None, before, context=context)
@@ -1388,6 +1469,8 @@ def _fabric_engine_audit_after(device, identity, before, text):
 
 
 def _fabric_engine_audit(device, identity, baseline, predicted):
+    from netops_admin import audit_gate
+
     context = audit_gate.fabric_engine_snapshot(baseline, identity)
     before = audit_gate.baseline(device.platform, baseline, device.name, device.audit_policy, context=context)
     return before, _fabric_engine_audit_after(device, identity, before, predicted)
@@ -1395,6 +1478,11 @@ def _fabric_engine_audit(device, identity, baseline, predicted):
 
 def _fabric_engine_prepared(runtime, device, request, writer, checker, *, preview_only, original=None,
                             expected_plan=None):
+    from netops_admin import enrollment
+    from netops_admin.request import Request, ProfileBatch
+    fabric_engine_accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
     if not isinstance(request, Request) or isinstance(request, ProfileBatch):
         raise Rejected(["Fabric Engine requires a single profile request"], reason_codes=["action_unsupported"])
     if device.protected_device:
@@ -1418,9 +1506,11 @@ def _fabric_engine_prepared(runtime, device, request, writer, checker, *, previe
             raise Rejected(["Fabric Engine plan command limit exceeded"], reason_codes=["plan_commands"])
         if request.table == "vlan" and request.op == "delete":
             require_empty_fabric_engine_vlan(checker, request.key)
-        preview = change.preview()
+        with plugin_host.converting():
+            preview = change.preview()
         if not preview_only:
-            change.check_approval(configs, expected_plan)
+            with plugin_host.converting():
+                change.check_approval(configs, expected_plan)
         if isinstance(change.domain_plan, (fabric_engine_accounts.AccountPlan, fabric_engine_accounts.SnmpUserPlan)):
             preview.update(timer_minutes=None, safeguard="explicit-inverse")
         preview["commands"] = list(change.commands)
@@ -1428,13 +1518,17 @@ def _fabric_engine_prepared(runtime, device, request, writer, checker, *, previe
         if recovery_command is not None:
             preview["recovery_command"] = recovery_command
         audit_state = _fabric_engine_audit(device, proof.identity, configs.running_text, change.predicted_text)
+    with plugin_host.converting():
+        support = proof.firmware_support()
     return proof, change, dict(preview, platform=device.platform, firmware=proof.identity.version,
                                table=request.table, op=request.op, key=request.key,
-                               firmware_support=proof.firmware_support(), audit_coverage=audit_state[1]), audit_state
+                               firmware_support=support, audit_coverage=audit_state[1]), audit_state
 
 
 def _fabric_engine_start(runtime, device, request, plan, *, undo_of=None, kind=FABRIC_ENGINE_KIND,
                          paired=None, fingerprint=None, second=None):
+    from netops_admin import audit
+
     fingerprint = fingerprint or request.fingerprint()
     record = {
         "kind": kind, "change_id": secrets.token_hex(16),
@@ -1471,6 +1565,8 @@ def _fabric_engine_pair_start(runtime, devices, request, fingerprint, plan, pair
 
 
 def _fabric_engine_executor(runtime, device, writer, proof, record):
+    exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+
     def journal(transaction):
         record["fabric_engine_transaction"] = asdict(transaction)
         _step(runtime, record, "fabric_engine_" + transaction.phase, getattr(transaction, "reason", None))
@@ -1484,8 +1580,11 @@ def _fabric_engine_executor(runtime, device, writer, proof, record):
         return exec_fabric_engine.SaveRecord(**value)
 
     # Every caller holds the journal's device lock and the host-key target lock for this scope.
-    return exec_fabric_engine.Executor(writer, proof, load=load, journal=journal, exclusive=lambda: True,
-                                       confirm_margin_seconds=device.confirm_margin_seconds)
+    with plugin_host.converting():
+        return exec_fabric_engine.Executor(
+            writer, proof, load=role_callback(load), journal=role_callback(journal),
+            exclusive=role_callback(lambda: True), clock=role_callback(time.time),
+            confirm_margin_seconds=device.confirm_margin_seconds)
 
 
 def _fabric_engine_outcome(runtime, record, error=None):
@@ -1512,7 +1611,10 @@ def _fabric_engine_outcome(runtime, record, error=None):
 
 def _fabric_engine_run(runtime, device, writer, checker, proof, request, plan, change, audit_state,
                        verify=None, undo_of=None, credentials=None):
-    from . import fabric_engine_admin
+    from netops_admin import audit_gate
+    from netops_admin.access import AccessError
+
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     record, created = _fabric_engine_start(runtime, device, request, plan, undo_of=undo_of)
     if not created:
@@ -1527,11 +1629,14 @@ def _fabric_engine_run(runtime, device, writer, checker, proof, request, plan, c
     error = None
     try:
         if change is None:
-            executor.save(expected_plan_sha256=plan["plan_sha256"])
+            with plugin_host.converting():
+                executor.save(expected_plan_sha256=plan["plan_sha256"])
         else:
-            armed = executor.arm(change, expected_plan_sha256=change.plan_sha256)
+            with plugin_host.converting():
+                armed = executor.arm(change, expected_plan_sha256=change.plan_sha256)
             if armed.phase == "armed":
-                verified = executor.apply(armed, change, credentials=credentials)
+                with plugin_host.converting():
+                    verified = executor.apply(armed, change, credentials=credentials)
                 if verified.phase == "verified":
                     with ExitStack() as stack:
                         if getattr(change.domain_plan, "prompt_transition", None) is not None:
@@ -1539,7 +1644,8 @@ def _fabric_engine_run(runtime, device, writer, checker, proof, request, plan, c
                             checker.enable()
                         _fabric_engine_check(runtime, device, checker, proof, record, verified, verify, executor)
                     _step(runtime, record, "fabric_engine_audit_verified")
-                    executor.confirm(verified)
+                    with plugin_host.converting():
+                        executor.confirm(verified)
     except audit_gate.Incomplete as exc:
         error = Rejected(exc.reasons, reason_codes=["fabric_engine_audit_incomplete"])
     except Rejected as exc:
@@ -1558,6 +1664,8 @@ def _fabric_engine_run(runtime, device, writer, checker, proof, request, plan, c
 
 
 def _fabric_engine_account_baseline(shell, checker, transaction):
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
     configs = fabric_engine_save.snapshot(shell)
     if (configs.boot != tuple(transaction["boot"])
             or configs.running_sha256 != transaction["baseline"]
@@ -1567,7 +1675,10 @@ def _fabric_engine_account_baseline(shell, checker, transaction):
 
 
 def _fabric_engine_account_absent(runtime, device, record, reader, account, credentials):
-    from . import fabric_engine_admin
+    fabric_engine_accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     if isinstance(account, fabric_engine_accounts.SnmpUserPlan):
         current, others = fabric_engine_accounts.snmp_user_state(reader.run(account.readback_command), account.key)
@@ -1589,7 +1700,13 @@ def _fabric_engine_account_absent(runtime, device, record, reader, account, cred
 
 
 def _recover_fabric_engine_account(runtime, device, record, credentials=None):
-    from . import fabric_engine_admin
+    from netops_admin import enrollment
+    from netops_admin.access import AccessError
+    fabric_engine_accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
+    fabric_engine_execution = plugin_host.xt_layer("adapter.fabric_engine_execution")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     transaction = record["fabric_engine_transaction"]
     if transaction["phase"] in ("confirmed", "recovered"):
@@ -1634,7 +1751,13 @@ def _recover_fabric_engine_account(runtime, device, record, credentials=None):
 
 
 def _fabric_engine_account_run(runtime, device, writer, checker, proof, record, change, verify, credentials):
-    from . import fabric_engine_admin
+    from netops_admin.access import AccessError
+    fabric_engine_accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
+    fabric_engine_enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
+    fabric_engine_execution = plugin_host.xt_layer("adapter.fabric_engine_execution")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     account = change.domain_plan
     reader = fabric_engine_admin.account_reader(writer, checker, account)
@@ -1679,6 +1802,9 @@ def _fabric_engine_account_run(runtime, device, writer, checker, proof, record, 
 
 
 def _fabric_engine_check(runtime, device, checker, proof, record, verified, verify, executor):
+    fabric_engine_enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
     if fabric_engine_enrollment.identity(checker) != proof.identity:
         raise Rejected(["Independent Fabric Engine identity changed"], reason_codes=["fabric_engine_check_unverified"])
     running = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
@@ -1719,7 +1845,9 @@ def _require_fabric_engine_approval(expected_plan):
 
 
 def _fabric_engine_apply(runtime, device, request, expected_plan, *, original=None):
-    from . import fabric_engine_admin
+    fabric_engine_execution = plugin_host.xt_layer("adapter.fabric_engine_execution")
+
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     _require_fabric_engine_approval(expected_plan)
     with runtime.store.lock(device.name), _target_lock(device):
@@ -1740,7 +1868,7 @@ def _fabric_engine_apply(runtime, device, request, expected_plan, *, original=No
             if change is not None:
                 try:
                     credentials = fabric_engine_admin.credentials(change.domain_plan, change.reverse)
-                except fabric_engine_admin.l2.Refused as exc:
+                except fabric_engine_execution.Refused as exc:
                     raise Rejected(["Fabric Engine credentials are unavailable"], reason_codes=[exc.code]) from None
                 access = runtime.access_factory(device)
                 verify = lambda shell, running: fabric_engine_admin.admin_verify(shell, running, change,
@@ -1773,6 +1901,8 @@ def _fabric_engine_write_preflight(runtime, device):
 
 
 def _fabric_engine_undo_request(runtime, original, reason, endpoint_impact):
+    from netops_admin.request import parse_request
+
     if (original["status"] != "finished" or original["result"] != "confirmed"
             or "fabric_engine_inverse" not in original or original.get("undo_of")):
         raise Rejected(["Fabric Engine change has no approved inverse"], reason_codes=["undo_not_applicable"])
@@ -1805,7 +1935,7 @@ def _fabric_engine_undo_attempt(runtime, original, request):
 
 
 def _fabric_engine_console(console_verified_at):
-    from . import exos_maintenance
+    exos_maintenance = plugin_host.xt_layer("adapter.exos_maintenance")
 
     try:
         return exos_maintenance.console_checked(console_verified_at)
@@ -1821,7 +1951,13 @@ def _fabric_engine_recovery_pending(runtime, record, code):
 
 
 def _fabric_engine_restart(runtime, device, request, plan, writer, checker, proof, audit_state):
-    from . import fabric_engine_restore as restore, backup_fabric_engine as archive
+    from netops_admin.access import AccessError
+    fabric_engine_enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
+    exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
+    archive = plugin_host.xt_layer("adapter.backup_fabric_engine")
 
     fabric_engine_enrollment.require_write_firmware(proof.identity)
     candidate, original = plan["expected_boot"]
@@ -1831,7 +1967,9 @@ def _fabric_engine_restart(runtime, device, request, plan, writer, checker, proo
             or restore._running_sha256(running) != plan["running_sha256"]):
         raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
     access = runtime.access_factory(device)
-    if archive.read_startup(device, access.credential, candidate).metadata()["sha256"] != plan["candidate_sha256"]:
+    with plugin_host.converting():
+        candidate_sha256 = archive.read_startup(device, access.credential, candidate).metadata()["sha256"]
+    if candidate_sha256 != plan["candidate_sha256"]:
         raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
     boot_before = exec_fabric_engine.boot_time(checker)
     if _fabric_engine_status(writer) is not None or _fabric_engine_status(checker) is not None:
@@ -1861,7 +1999,12 @@ def _fabric_engine_restart(runtime, device, request, plan, writer, checker, proo
 
 
 def _recover_fabric_engine_restart(runtime, device, record):
-    from . import fabric_engine_restore as restore, backup_fabric_engine as archive
+    from netops_admin import enrollment
+    exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
+    archive = plugin_host.xt_layer("adapter.backup_fabric_engine")
 
     plan = record["plan"]
     with _fabric_engine_session(runtime, device) as (writer, checker):
@@ -1889,7 +2032,9 @@ def _recover_fabric_engine_restart(runtime, device, record):
             record.pop("reason_codes", None)
             _step(runtime, record, "fabric_engine_original_startup_verified")
             return _finish(runtime, record, "reverted" if requested else "rejected")
-        if (startup.metadata()["sha256"] != plan["candidate_sha256"]
+        with plugin_host.converting():
+            startup_sha256 = startup.metadata()["sha256"]
+        if (startup_sha256 != plan["candidate_sha256"]
                 or restore._running_sha256(running) != plan["candidate_running_sha256"]):
             return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_configuration_mismatch")
         record["audit_coverage"] = _fabric_engine_audit_after(device, proof.identity, record["audit_before"], text)
@@ -1900,7 +2045,11 @@ def _recover_fabric_engine_restart(runtime, device, record):
 
 def fabric_engine_restore(runtime, device, source, request, *, expected_plan=None, console_verified_at=None,
                           restart=False):
-    from . import fabric_engine_restore as restore
+    from netops_admin import enrollment
+    exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
 
     def vlan_absent(shell, vlan):
         answer = shell.run("show vlan basic " + vlan)
@@ -1952,8 +2101,12 @@ def fabric_engine_restore(runtime, device, source, request, *, expected_plan=Non
                 require_empty_fabric_engine_vlan(checker, vlan)
                 change = exec_fabric_engine.plan_change(proof, configs, staged.data, ("vlan delete " + vlan,),
                                                        timer_minutes=device.safeguard_seconds // 60)
-                public = dict(details, **change.preview(), table=request.table, key=request.key, op="restore",
-                              firmware=proof.identity.version, firmware_support=proof.firmware_support(),
+                with plugin_host.converting():
+                    preview = change.preview()
+                with plugin_host.converting():
+                    support = proof.firmware_support()
+                public = dict(details, **preview, table=request.table, key=request.key, op="restore",
+                              firmware=proof.identity.version, firmware_support=support,
                               save_required=True, console_verified_at=console_verified_at)
                 public["plan_sha256"] = approved_hash
                 return _fabric_engine_run(runtime, device, writer, checker, proof, request, public, change,
@@ -1962,7 +2115,7 @@ def fabric_engine_restore(runtime, device, source, request, *, expected_plan=Non
 
             guarded = restore.GuardedVlanRestore(proof.binding, device.safeguard_seconds // 60,
                                                  max(exec_fabric_engine._CANCEL_MARGIN, device.confirm_margin_seconds),
-                                                 activate, audit_restore)
+                                                 role_callback(activate), role_callback(audit_restore))
             maintenance = None
             if restart:
                 def audit_restart(current, staged):
@@ -1984,12 +2137,15 @@ def fabric_engine_restore(runtime, device, source, request, *, expected_plan=Non
                     return _fabric_engine_restart(runtime, device, request, plan, writer, checker, proof,
                                                   audit_restart(current, staged))
 
-                maintenance = restore.RestartRestore(proof.binding, activate_restart, audit_restart)
+                maintenance = restore.RestartRestore(
+                    proof.binding, role_callback(activate_restart), role_callback(audit_restart))
             return restore.run(device, access.credential, source, request.key, expected_plan_sha256=expected_plan,
                                guarded=guarded, restart=maintenance)
 
 
 def require_empty_fabric_engine_vlan(shell, vlan):
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
     result = shell.run("show vlan members " + vlan)
     if result.rc or not result.complete or result.prompt is None or result.prompt.mode != "privileged_exec":
         raise Rejected(["Fabric Engine VLAN membership could not be verified"],
@@ -2009,6 +2165,10 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
           changeset_owner=None, allow_lab=False) -> dict:
     # expected_plan_sha256 binds the apply to an approved preview; like expected_before it stays outside
     # Request.fingerprint so retries can locate their original operation.
+    from netops_admin.request import Request, ProfileBatch
+    Transaction = plugin_host.exports("schema_request").Transaction
+    actions = plugin_host.exports("actions")
+
     try:
         device = runtime.config.devices.get(device_name)
         actions.fortiadc_dos_clear(getattr(device, "platform", None), request)
@@ -2076,6 +2236,11 @@ def _apply_counted(runtime, device_name: str, request, expected_before=ANY_STATE
 
 
 def _opt_in(device, request, undo=False) -> None:
+    from netops_admin.request import ProfileBatch
+    fortios_write_scope = plugin_host.exports("fortios_write_scope")
+    Transaction = plugin_host.exports("schema_request").Transaction
+    actions = plugin_host.exports("actions")
+
     from netops_admin.config import OPT_IN_TABLES
     fortios_write_scope.require_request(getattr(device, "vdom", None), request)
     if isinstance(request, ProfileBatch):
@@ -2095,6 +2260,16 @@ def _opt_in(device, request, undo=False) -> None:
 
 def _action(device, request, action) -> None:
     """A table with an own operation (profile action) is changed only by that operation, never by apply."""
+    from netops_admin import cisco_maintenance, cisco_restore, ios, eos_maintenance, eos_snmp_user
+    from netops_admin.fortinet_execution import fortiadc_ha_action as adc_ha, fortiadc_maintenance as adc_maintenance
+    from netops_admin.request import ProfileBatch
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
+    fortios_ap = plugin_host.exports("fortios_ap")
+    Transaction = plugin_host.exports("schema_request").Transaction
+    actions = plugin_host.exports("actions")
+    SAVE_KINDS = _save_kinds()
+    EOS_INDIVIDUAL_KINDS = _eos_individual_kinds()
+
     if isinstance(request, Transaction):
         actions.transaction_action(device.platform, request, action)
         return
@@ -2199,7 +2374,7 @@ def _action(device, request, action) -> None:
             return
         raise Rejected(["save takes the startup-config key and table with empty changes"],
                        reason_codes=["action_unsupported"])
-    profile = load_profiles().get((device.platform, request.table))
+    profile = netops_admin.execute.load_profiles().get((device.platform, request.table))
     owner = None if profile is None else profile.action
     if device.platform == "exos" and (request.table, action) in (
             ("inline-power", "poe-cycle"), (engine.exos.BOUNCE_TABLE, "port-bounce")):
@@ -2224,13 +2399,19 @@ def _action(device, request, action) -> None:
 
 def _measured(runtime, device, request, *, allow_lab=False) -> bool:
     """Report whether this is a lab measurement; a profile without live verification is never refused."""
+    from netops_admin.request import ProfileBatch
+    Transaction = plugin_host.exports("schema_request").Transaction
+
     if isinstance(request, (Transaction, ProfileBatch)) or runtime.simulate_unmeasured_profiles:
         return False
     return _profile_measurement(runtime, device, request.table, allow_lab=allow_lab)
 
 
 def _profile_measurement(runtime, device, table, *, allow_lab=False) -> bool:
-    profile = load_profiles().get((device.platform, table))
+    from netops_admin import oneshot
+    from netops_admin.config import lab_device_enabled
+
+    profile = netops_admin.execute.load_profiles().get((device.platform, table))
     return bool(allow_lab and profile is not None and not profile.measured and not profile.action
                 and not oneshot.kind(profile, device.platform)
                 and lab_device_enabled(runtime.config.lab_measurement, device))
@@ -2276,10 +2457,11 @@ def _check_submission_owner(runtime, request_id):
                        reason_codes=["request_id_reused"])
 
 
-
 def _support_model(plan, device):
     """firmware_support of the reply; on ExtremeXOS the plan has no model (show version names none), so the reply takes
     the System Type that this operation read from show switch. The plan and its digest stay unchanged."""
+    from netops_admin.access import observed_model
+
     support = plan.get("firmware_support")
     if plan["platform"] == "exos" and isinstance(support, dict) and support.get("model") is None:
         model = observed_model(device.name)
@@ -2291,6 +2473,9 @@ def _refused_support(device, request) -> dict:
     """firmware_support of a refused ExtremeXOS preview: the support of the table's profile with the System Type that
     this preview read from show switch, like a ready preview (_support_model), when the preview read the model before
     the refusal; nothing when it did not. The refusal itself has no plan whose firmware_support it could name."""
+    from netops_admin.access import observed_model
+    from netops_admin.profiles import firmware_support
+
     table = getattr(request, "table", None)
     if getattr(device, "platform", None) != "exos" or not isinstance(table, str):
         return {}
@@ -2301,7 +2486,7 @@ def _refused_support(device, request) -> dict:
         # as engine.build_plan for a clear: the configured firmware against the measured clear builds
         support = tested.support("exos", device.firmware, engine.exos.CLEAR_FIRMWARE, function="this clear operation")
     else:
-        profile = load_profiles().get(("exos", table))
+        profile = netops_admin.execute.load_profiles().get(("exos", table))
         if profile is None:
             return {}
         version = firmware_warnings.observed_version(device.name)
@@ -2313,6 +2498,9 @@ def _refused_support(device, request) -> dict:
 
 
 def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
+    from netops_admin.request import Request, ProfileBatch
+    Transaction = plugin_host.exports("schema_request").Transaction
+
     ticket = (("save", request.fingerprint()) if getattr(request, "op", None) == "save" else None)
     try:
         device = runtime.config.devices.get(device_name)
@@ -2347,10 +2535,31 @@ def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
     return result
 
 
+def _preview_refusal(device, request, exc):
+    return {"result": "rejected", "device": device.name, "reasons": list(exc.reasons),
+            "reason_codes": list(exc.reason_codes), "reason_details": list(exc.reason_details),
+            **_refused_support(device, request)}
+
+
 def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo=False, action=None,
              undo_plan=None, ticket=None, plan_out=None, *, changeset=False, allow_lab=False):
     # ticket (kind, subject): the preview is issued for the bound MCP action; every such preview first
     # withdraws the earlier one of the device, and only a ready preview is issued
+    from netops_admin import cisco_maintenance, audit_gate, ios, secret_object
+    from netops_admin.fortinet_execution import (
+        exec_fortiadc, exec_fortios, fortiadc_admin_session_scope as adc_scope_adapter, fortiadc_counter_actions
+        as adc_counters,
+    )
+    from netops_admin.profiles import RUNTIME_TABLES
+    fortios = plugin_host.exports("fortios")
+    fortios_tab_webfilter = plugin_host.exports("fortios_tab_webfilter")
+    fortios_tab_wifi = plugin_host.exports("fortios_tab_wifi")
+    Transaction = plugin_host.exports("schema_request").Transaction
+    actions = plugin_host.exports("actions")
+    EOS_INDIVIDUAL_KINDS = _eos_individual_kinds()
+    ADC_ENC_PREVIEW = plugin_host.exports("meta").ADC_ENC_PREVIEW
+    ADC_ENC_COVERAGE = plugin_host.exports("meta").ADC_ENC_COVERAGE
+
     device = _target(runtime, device_name, request)
     _action(device, request, action)
     _opt_in(device, request, undo)
@@ -2382,9 +2591,7 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
             if isinstance(exc, secret_object.VaultValueInPlan):
                 runtime.audit.event("preview-rejected", device=device.name, platform=device.platform,
                                     table=request.table, op=request.op, reason_code=exc.default_code)
-            return ({"result": "rejected", "device": device.name, "reasons": list(exc.reasons), "reason_codes": list(exc.reason_codes), "reason_details": list(exc.reason_details),
-                     **_refused_support(device, request)},
-                    not isinstance(exc, BudgetExhausted))
+            return _preview_refusal(device, request, exc), not isinstance(exc, BudgetExhausted)
         if ticket is not None and not missing:
             _issue_preview(runtime, device.name, ticket[0], ticket[1], prepared[4]["plan_sha256"])
         if adc_scope and not missing:
@@ -2408,7 +2615,9 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
     action = plan.get("oneshot")
     warnings = []
     if plan["platform"] == "fortios" and plan["table"] == fortios_tab_webfilter.ENTRIES and plan["op"] == "create":
-        snapshot = fortios.load(prepared[1], plan["firmware"], vdom=plan.get("vdom"))
+        snapshot = fortios.load(prepared[1], plan["firmware"], vdom=plan.get("vdom"),
+                                requests=plugin_host.host().request)
+        snapshot = plugin_host.ConvertingObject(snapshot, plugin_host.to_role)
         warnings = fortios_tab_webfilter.preview_warnings(snapshot, plan["key"], plan["predicted"]["after"])
     return {
         "result": "rejected" if missing else ("preflight-only" if plan["op"] == cisco_maintenance.OP else "ready"),
@@ -2468,6 +2677,9 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
 
 
 def _clear_target(platform, request):
+    from netops_admin import ios
+    actions = plugin_host.exports("actions")
+
     if request.table == cisco_capture_profiles.EPC:
         return cisco_capture_profiles.capture_target(platform, request)
     target = actions.fortiadc_counters_target(platform, request)
@@ -2496,6 +2708,43 @@ def _clear_target(platform, request):
 def _prepared(runtime, device, adapter, request, expected_before, enrolling, stack, missing=None, undo=False,
               expected_plan=None, undo_plan=None, ticket=None, action=None, *, changeset=False, measurement=False,
               adc_scope=None, adc_action=None, wireless_details=None):
+    from netops_admin import (
+        cisco_maintenance, cisco_restore, audit_gate, enrollment, exec_eos, exec_ios, exec_junos, exec_nxos,
+        exec_ruckus, ios, ios_save, prediction, admin_accounts, eos_maintenance, eos_snmp_user, oneshot,
+        secret_object, cisco_accounts,
+    )
+    from netops_admin.access import (
+        AccessError, AuditSessionLost, SSHConnectionRefused, fortiadc_audit_rejected, operation,
+    )
+    from netops_admin.fortinet_execution import (
+        adc_step, exec_fortiadc, exec_fortios, fortiadc_admin_session_scope as adc_scope_adapter,
+        fortiadc_counter_actions as adc_counters, fortiadc_ha_action as adc_ha, fortiadc_healthcheck,
+        fortiadc_maintenance as adc_maintenance, fortiadc_snmp,
+    )
+    from netops_admin.profiles import RUNTIME_TABLES, find_profile
+    from netops_admin.request import ProfileBatch
+    acl = plugin_host.xt_layer("plan.exos_acl")
+    exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
+    exos_services = plugin_host.xt_layer("plan.exos_services")
+    exec_exos = _adapters()["exos"]
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
+    fortiadc = plugin_host.exports("fortiadc", "fortiadc")
+    fortios = plugin_host.exports("fortios")
+    schema_runtime = plugin_host.exports("schema_runtime")
+    fortios_ap = plugin_host.exports("fortios_ap")
+    fortios_lease = plugin_host.exports("fortios_lease")
+    fortios_redact = plugin_host.exports("fortios_redact")
+    fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+    fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+    fortios_tables = plugin_host.exports("fortios_tables")
+    Transaction = plugin_host.exports("schema_request").Transaction
+    ft_batch = plugin_host.exports("batch")
+    ft_undo = plugin_host.exports("undo")
+    BatchUndoIdentity = plugin_host.exports("meta").BatchUndoIdentity
+    EOS_INDIVIDUAL_KINDS = _eos_individual_kinds()
+
+    adapter_key = _adapter_key(device.platform, request.table)
     if undo_plan is not None:
         admin_accounts.require_device(device, undo_plan)
     config = runtime.config
@@ -2550,11 +2799,11 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     try:
         access = stack.enter_context(operation(runtime.access_factory(device)))
         if transaction:
-            access = schema_runtime.Access(access, device)
+            access = schema_runtime.Access(access, device, host=plugin_host.host())
         else:
             access = iosxe_wlc_profiles.channel_access(access, device, request.table, request.key)
-        if adapter is exec_exos_acl:
-            access = exec_exos_acl.wrap_access(access, request.key)
+        if adapter_key == "exec_exos_acl":
+            access = exec_exos_acl.wrap_access(as_api(access), request.key)
         if fos_clear:
             model, clear_firmware, hostname = adapter.clear_identity(access)
             if adapter.clear_identity(access, check=True) != (model, clear_firmware, hostname):
@@ -2576,7 +2825,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             else:
                 before_text = _snapshot(access, adapter, request.table)
             if adapter is exec_fortiadc and not adc_role_action:
-                ha_role = fortiadc.require_ha_write(access, preview=missing is not None)
+                ha_role = fortiadc.require_ha_write(plugin_host.as_api(access), preview=missing is not None)
                 if ha_role == "primary" and expected_plan is None and missing is None and not enrolling and not undo:
                     raise Rejected(["FortiADC HA apply requires the approved preview's plan_sha256"],
                                    reason_codes=["fortiadc_ha_preview_required"])
@@ -2601,10 +2850,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 reasons = []
             elif clear_target is not None and adapter is exec_junos:
                 reasons = adapter.prechecks(access, device, before_text, spec, clearing=True)
-            elif adapter is exec_exos and (saving or request.table in exec_exos.RUNNING_ONLY):
+            elif adapter_key == "exec_exos" and (saving or request.table in exec_exos.RUNNING_ONLY):
                 reasons = adapter.prechecks(access, device, before_text, spec, allow_unsaved=True)
             elif adapter is exec_ios and action in CYCLE_KINDS and oneshot.kind(
-                    load_profiles().get((device.platform, request.table)), device.platform):
+                    netops_admin.execute.load_profiles().get((device.platform, request.table)), device.platform):
                 reasons = adapter.prechecks(access, device, before_text, spec, port_action=True)
             elif xe_service:
                 reasons = adapter.prechecks(access, device, before_text, spec, allow_unsaved=True)
@@ -2615,7 +2864,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 reasons = adapter.prechecks(access, device, before_text, spec)
             if reasons:
                 raise Rejected(reasons)
-            ports = (adapter.ports(access, request.table, request.changes) if adapter is exec_exos
+            ports = (adapter.ports(access, request.table, request.changes) if adapter_key == "exec_exos"
                      else adapter.ports(access, request.table))
     except SSHConnectionRefused as exc:
         raise exc.rejection() from None
@@ -2637,7 +2886,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         if adapter is exec_junos and request.table in engine.junos.ADMIN_PROFILES and isinstance(
                 exc, (AccessError, TimeoutError)):
             exec_junos.admin_profile_read_failure(exc)
-        if adapter is exec_exos and request.table == "vlan" and isinstance(exc, (AccessError, OSError, EOFError)):
+        if adapter_key == "exec_exos" and request.table == "vlan" and isinstance(exc, (AccessError, OSError, EOFError)):
             raise StateUnreadable(["the Switch Engine VLAN preflight could not read the device"]) from None
         if adapter is exec_nxos and isinstance(exc, AccessError) and (
                 saving or request.table in engine.nxos.SERVICE_TABLES):
@@ -2692,9 +2941,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     elif clear_target is not None and adapter is exec_fortios and request.table == fortios.IPSEC_TUNNEL:
         observed = exec_fortios.prepare_ipsec(access, device, before_text, clear_target)
         plan = engine.build_clear_plan(device, before_text, request, clear_target, observed)
-    elif saving and adapter is exec_exos:
-        plan, denied, earlier_save_sha256 = exos_save.prepare(access, device, request, before_text, spec)
+    elif saving and adapter_key == "exec_exos":
+        plan, denied, earlier_save_sha256 = exos_save.prepare(as_api(access), device, request, before_text, spec)
         if denied is not None:
+            denied = plugin_host.to_role(denied)
             if missing is None:
                 raise denied
             missing.append(denied)
@@ -2775,7 +3025,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                     != cisco_accounts.target_tag(runtime, undo_plan, before_text)):
                 raise Rejected(["the original Cisco account identity changed"], reason_codes=["undo_identity_mismatch"])
     elif transaction:
-        plan = schema_runtime.build(device, request, before_text, enrolling=enrolling)
+        plan = schema_runtime.build(device, request, before_text, enrolling=enrolling, host=plugin_host.host())
     elif batch:
         batch_options = {"baseline_text": before_text} if adapter is exec_junos else {}
         # a firewall policy a batch recreates keeps its UUID only when the device lets a user set it
@@ -2810,13 +3060,13 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                      and gate.modes(device.name)[gate.AXIS] == gate.ENFORCE),
                                  # the SysName of show switch: the name in effect on a switch with its factory name
                                  **({"exos_sysname": hostname}
-                                    if adapter is exec_exos and request.table == exos_services.NAME else {}),
+                                    if adapter_key == "exec_exos" and request.table == exos_services.NAME else {}),
                                  # the System Type of show switch when a port link configuration has no vsm module
                                  **({"exos_model": exec_exos.link_model(access, before_text)}
-                                    if adapter is exec_exos and request.table in exec_exos.exos_g44.TABLES else {}),
+                                    if adapter_key == "exec_exos" and request.table in exec_exos.exos_g44.TABLES else {}),
                                  # the System Type of show switch for a virtual router (create option by model)
                                  **({"exos_model": exec_exos.vr_model(access)}
-                                    if adapter is exec_exos and request.table == exec_exos.exos.exos_vlan_vr.VR
+                                    if adapter_key == "exec_exos" and request.table == exec_exos.exos.exos_vlan_vr.VR
                                     else {}),
                                  **({"trusthost_key": runtime.store.secret_tag_key()}
                                     if adapter is exec_fortios and request.table == fortios_tab_admin.TABLE else {}))
@@ -2831,7 +3081,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             secret_object.check_update(runtime, access, plan)
         elif plan.get("exos_secret"):
             # the vault values and the encrypted device values of the write are read once; the plan binds their tags
-            exos_secrets.bind(runtime, access, plan, before_text, find_profile("exos", plan["table"], plan["firmware"]))
+            exos_secrets.bind(runtime, plugin_host.as_api(access), plan, before_text,
+                              find_profile("exos", plan["table"], plan["firmware"]))
         if adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE and undo_plan is not None:
             if undo_plan.get("api_checksum") is None:
                 raise Rejected(["the original API administrator operation has no starting checksum"],
@@ -2887,7 +3138,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         if endpoint_neighbors.approved_switch(plan):
             if adapter is exec_nxos and exec_nxos.timer_seconds(device) < exec_nxos.switch_bounce_budget(device):
                 raise Rejected([exec_nxos.SWITCH_MARGIN_REASON], reason_codes=[exec_nxos.SWITCH_MARGIN_CODE])
-        if changeset and adapter is exec_exos and plan["table"] == "vlan" and plan["op"] == "create" and not undo:
+        if changeset and adapter_key == "exec_exos" and plan["table"] == "vlan" and plan["op"] == "create" and not undo:
             exec_exos.changeset_vlan_ports(access, plan, before_text)
         if admin_accounts.is_plan(plan):
             other_admins = admin_accounts.bind_plan(access, device, plan, accounts, adapter.clock, time.monotonic)
@@ -2934,7 +3185,9 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             # record edited by hand) cannot prove that the current object is the one it created
             raise Rejected(["the original operation has no verified object identity"],
                            reason_codes=["undo_identity_mismatch"])
-        snapshot = fortios.load(before_text, plan["firmware"], vdom=plan.get("vdom"))
+        snapshot = fortios.load(before_text, plan["firmware"], vdom=plan.get("vdom"),
+                                requests=plugin_host.host().request)
+        snapshot = plugin_host.ConvertingObject(snapshot, plugin_host.to_role)
         entry = (snapshot.entries(plan["table"]) or {}).get(plan["key"])
         if entry is None or fortios.object_uuid(entry.value("uuid")) != uuid:
             raise Rejected(["the object identity differs from the original creation"],
@@ -2969,7 +3222,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                            **({"reason_codes": ["undo_identity_mismatch"]} if scoped else {}))
     if undo_plan and "exos_acl_file_sha256" in plan:
         if plan["exos_acl_file_sha256"] != undo_plan.get("exos_acl_file_sha256"):
-            engine.exos_acl.unsafe("Switch Engine policy file changed since the original attachment operation")
+            acl.unsafe("Switch Engine policy file changed since the original attachment operation")
     if device.platform == "exos" and action in CYCLE_KINDS and not plan.get("oneshot"):
         plan["cycle_action"] = action
     if device.platform == "exos" and plan["op"] != "save" and "batch_steps" not in plan:
@@ -3049,8 +3302,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             predicted_findings = []
         elif transaction:
             audit_before, _before_coverage = schema_runtime.audit_snapshot(plan, audit_text, policy, None,
-                                                                           audit_gate.BASELINE)
-            predicted_findings, coverage = schema_runtime.after_audit(plan, audit_before, predicted_text, policy)
+                                                                           audit_gate.BASELINE,
+                                                 engine=plugin_host.native("schema.engine"))
+            predicted_findings, coverage = schema_runtime.after_audit(plan, audit_before, predicted_text, policy,
+                                               engine=plugin_host.native("schema.engine"))
         else:
             audit_before = audit_gate.baseline(device.platform, prediction.audited(audit_text, plan), device.name, policy)
             if undo_plan and admin_accounts.exact_undo(plan, undo_plan):
@@ -3061,7 +3316,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 audit_before.update({key: item for key, item in restored.items()
                                      if item[0] == "fortios.mgmt.admin-no-trusthost"
                                      and tuple(item) == tuple(historical.get(key, ()))})
-            if (undo_plan and adapter is exec_exos and plan["table"] == exos_services.SYSLOG
+            if (undo_plan and adapter_key == "exec_exos" and plan["table"] == exos_services.SYSLOG
                     and undo_plan["op"] == "create" and plan["op"] == "delete"
                     and plan["rest_sha256"] == undo_plan["rest_sha256"]):
                 # An exact return to the approved pre-create state may restore the finding that the creation removed.
@@ -3101,7 +3356,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         if raw_text is not None:
             # a message of the gate over the raw text names no value the boundary hides
             forbidden = getattr(access, "fortios_redaction_values", ())
-            exc.reasons = [fortios_redact.scrub(reason, raw_text, forbidden=forbidden) for reason in exc.reasons]
+            exc.reasons = [fortios_redact.scrub(reason, raw_text, forbidden=forbidden,
+                               configuration=plugin_host.host().configuration) for reason in exc.reasons]
         raise
     except Exception as exc:
         raise Rejected(["the auditor could not evaluate the snapshot before the change (%s)"
@@ -3130,8 +3386,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                         % (role, type(exc).__name__)]) from None
     before = engine.check_view(plan, plan["predicted"]["before"])
     if seen != before:
-        if adapter is exec_exos and plan["table"] == exec_exos.exos_g44.STP_BINDING:
-            exec_exos.exos_g44.binding_refuse("the check account's STPD port membership differs from the configuration")
+        if adapter_key == "exec_exos" and plan["table"] == exec_exos.exos_g44.STP_BINDING:
+            engine.exos_g44.binding_refuse("the check account's STPD port membership differs from the configuration")
         raise Rejected(["the %s account sees the object in another state than the snapshot" % role])
     if secret_edit:
         observed, targeted = secret_object.read_target(access.query_status, plan)
@@ -3186,6 +3442,7 @@ def gate_plan(device, plan, kind, *, preview, digest, support=None, operation=No
 
     A refused preview raises gate.Refused with the plan (firmware_support and commands for information, no
     plan_sha256); a refused apply raises Rejected before any write."""
+
     if gate.classification(kind) == gate.NOT_GATED:
         return None
     if operation is not None and (plan["table"], plan["op"], plan["firmware"], plan["device"]) != (
@@ -3206,6 +3463,8 @@ def gate_plan(device, plan, kind, *, preview, digest, support=None, operation=No
 
 
 def _gate(device, plan, kind, *, preview, operation=None):
+    schema_runtime = plugin_host.exports("schema_runtime")
+
     return gate_plan(device, plan, kind, preview=preview, support=_gate_support(plan, kind), operation=operation,
                      digest=schema_runtime.digest if kind == gate.SCHEMA else engine.plan_digest)
 
@@ -3215,7 +3474,7 @@ def gate_refused(device, exc) -> dict:
     plan = exc.plan
     support = _support_model(plan, device) if "firmware_support" in plan else _gate_support(plan, gate.SCHEMA)
     if device.platform in engine.FORTINET:
-        return gate_adapter.refused_reply(device.name, exc, support)
+        return plugin_host.exports("gate").refused_reply(device.name, exc, support)
     return {
         "result": "refused", "device": device.name, "reasons": list(exc.reasons),
         "reason_codes": list(exc.reason_codes), "reason_details": list(exc.reason_details),
@@ -3236,6 +3495,9 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
     preview and apply, so its preview's plan_sha256 is the one apply computes while nothing changed.
     Only undo (it replays a recorded operation) and the operator enrollment self-test are exempt.
     The check runs before the request journal and before any device connection."""
+    from netops_admin.request import ProfileBatch
+    Transaction = plugin_host.exports("schema_request").Transaction
+
     if expected_plan is not None or undo or enrolling:
         return
     if request.op == "save":
@@ -3244,7 +3506,7 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
         reason = "snmp_vacm_preview_required"
     elif device.platform == "fortios":
         composite = isinstance(request, (Transaction, ProfileBatch))
-        reason = gate_adapter.preview_reason(device.platform, request.table, composite) or "plan_changed"
+        reason = plugin_host.exports("gate").preview_reason(device.platform, request.table, composite) or "plan_changed"
     else:
         reason = "plan_changed"
     what = ("a profile batch" if isinstance(request, ProfileBatch) else "a schema transaction"
@@ -3254,6 +3516,28 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
 
 def _apply(runtime, device_name: str, request, expected_before, enrolling=False, undo=False, expected_plan=None,
            action=None, undo_plan=None, ticket=None, changeset_owner=None, *, allow_lab=False) -> dict:
+    from netops_admin import (
+        cisco_maintenance, cisco_restore, audit, audit_gate, enrollment, exec_ios, admin_accounts,
+        eos_maintenance, eos_snmp_user, secret_object,
+    )
+    from netops_admin.fortinet_execution import (
+        exec_fortiadc, exec_fortios, fortiadc_admin_session_scope as adc_scope_adapter, fortiadc_healthcheck,
+        fortiadc_maintenance as adc_maintenance,
+    )
+    from netops_admin.profiles import RUNTIME_TABLES, find_profile
+    from netops_admin.request import ProfileBatch
+    fortios = plugin_host.exports("fortios")
+    fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+    fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+    Transaction = plugin_host.exports("schema_request").Transaction
+    actions = plugin_host.exports("actions")
+    CLEAR_KINDS = _clear_kinds()
+    ADC_ACTION_KIND = plugin_host.exports("meta").ADC_ACTION_KIND
+    SAVE_KINDS = _save_kinds()
+    EOS_INDIVIDUAL_KINDS = _eos_individual_kinds()
+    ADC_ENC_PREVIEW = plugin_host.exports("meta").ADC_ENC_PREVIEW
+    ADC_ENC_COVERAGE = plugin_host.exports("meta").ADC_ENC_COVERAGE
+
     if changeset_owner is not None and expected_plan is None:
         raise Rejected(["A changeset operation requires its approved plan_sha256"], reason_codes=["plan_changed"])
     device = _target(runtime, device_name, request)
@@ -3317,8 +3601,10 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
         safeguarded = not irreversible and not scoped and not plan.get("oneshot") and not (secret_create or cisco_snmp or eos_kind)
         if safeguarded:
             plan["safeguard_id"] = change_id
-        if adapter is exec_exos_acl:
-            access.bind_plan(plan)
+        adapter_key = _adapter_key(plan["platform"], plan["table"])
+        if adapter_key == "exec_exos_acl":
+            with plugin_host.converting():
+                access.bind_plan(plan)
         clear_kind = (fortios.IPSEC_RECOVERY_KIND if plan["table"] == fortios.IPSEC_TUNNEL
                       else JUNOS_FAILOVER_KIND if plan["op"] == "failover"
                       else junos_maintenance.KIND if plan["op"] == "reboot" else CLEAR_KINDS.get(device.platform))
@@ -3412,7 +3698,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
         if saving:
             if adapter is exec_ios:
                 return _execute_ios_save(runtime, access, record)
-            save_operation = _execute_exos_save if adapter is exec_exos else _execute_save
+            save_operation = _execute_exos_save if adapter_key == "exec_exos" else _execute_save
             return save_operation(runtime, access, record)
         if eos_kind == eos_maintenance.BOOT_KIND:
             return eos_maintenance.execute_boot(runtime, access, record)
@@ -3447,6 +3733,8 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
 
 
 def _execute_cisco_checkpoint(runtime, access, record, device, request, adapter):
+    from netops_admin import cisco_restore
+
     plan = record["plan"]
     selected = cisco_restore.target(device.platform, request)
     spec = _spec(record)
@@ -3480,6 +3768,9 @@ def _execute_cisco_checkpoint(runtime, access, record, device, request, adapter)
 
 
 def _execute_ios_save(runtime, access, record):
+    from netops_admin import exec_ios, ios_save
+    from netops_admin.access import fresh_ssh_readback
+
     plan = record["plan"]
     try:
         if exec_ios.pending(access) is not None:
@@ -3507,6 +3798,9 @@ def _execute_ios_save(runtime, access, record):
 
 
 def _execute_save(runtime, access, record):
+    from netops_admin import exec_eos, exec_nxos
+    from netops_admin.access import fresh_ssh_readback
+
     plan = record["plan"]
     approved = plan["predicted"]["before"]
     nx_save = plan["platform"] == "nxos"
@@ -3551,12 +3845,15 @@ def _execute_save(runtime, access, record):
 
 
 def _execute_exos_save(runtime, access, record):
+    exec_exos = _adapters()["exos"]
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
+
     plan, spec = record["plan"], _spec(record)
     if record["foreign_sessions"] != 0:
         return _finish(runtime, record, "rejected", "Other Switch Engine sessions are present or unreadable",
                        reason_code="exos_save_sessions")
     try:
-        exos_save.prewrite(access, spec, plan)
+        exos_save.prewrite(as_api(access), spec, plan)
     except Rejected as exc:
         return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
     except Exception:
@@ -3567,7 +3864,7 @@ def _execute_exos_save(runtime, access, record):
         if not exec_exos.persist(access, spec):
             raise RuntimeError("save was not accepted")
         _step(runtime, record, "change_applied")
-        record["readback"] = exos_save.readback(access, spec, plan)
+        record["readback"] = exos_save.readback(as_api(access), spec, plan)
     except Rejected as exc:
         _step(runtime, record, "postcheck_failed", exc.reason_codes[0])
         return _finish(runtime, record, "unknown", exc.reasons[0])
@@ -3577,13 +3874,15 @@ def _execute_exos_save(runtime, access, record):
     _step(runtime, record, "postcheck_passed")
     # the saved file with the switch identity and the running build, for the admin gate of a later exos-restore
     # (best effort: a file without this record is gated at its restore)
-    from netops_admin import exos_restore
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     exos_restore.record_save(runtime, record["device"], access, plan["predicted"]["after"]["selected"])
     return _finish(runtime, record, "confirmed")
 
 
 def _cisco_bgp_prechecks(access, device, target, request, text):
+    from netops_admin import exec_ios, exec_nxos
+
     platform = device.platform
     snapshot = engine.adapter_for(platform).load(text, device.firmware)
     protected = device.protected or {}
@@ -3600,6 +3899,8 @@ def _cisco_bgp_prechecks(access, device, target, request, text):
 
 
 def _execute_cisco_bgp_refresh(runtime, access, record, target, request):
+    from netops_admin.access import fresh_ssh_readback
+
     plan = record["plan"]
     platform = plan["platform"]
     device = runtime.config.devices[plan["device"]]
@@ -3639,8 +3940,9 @@ def _execute_cisco_bgp_refresh(runtime, access, record, target, request):
     return _finish(runtime, record, "unknown", "BGP refresh dispatch with an unchanged session and configuration was not verified")
 
 
-
 def _execute_junos_reboot(runtime, access, record):
+    from netops_admin.access import AccessError
+
     plan = record["plan"]
     before = plan["predicted"]["before"]
     try:
@@ -3673,6 +3975,8 @@ def _execute_junos_reboot(runtime, access, record):
 
 
 def _verify_junos_reboot(runtime, device, record):
+    from netops_admin.access import AccessError, operation
+
     def unverified():
         return _finish(runtime, record, "unknown", "Junos post-reboot version, management or configuration is unverified",
                        reason_code=junos_maintenance.UNVERIFIED)
@@ -3709,6 +4013,15 @@ def _verify_junos_reboot(runtime, device, record):
 
 
 def _execute_clear(runtime, access, record, request) -> dict:
+    from netops_admin import exec_eos, exec_ios, exec_junos, exec_junos_srx, exec_nxos, ios
+    from netops_admin.access import AccessError, fresh_ssh_readback
+    from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios, fortiadc_counter_actions as adc_counters
+    exec_exos = _adapters()["exos"]
+    fortiadc = plugin_host.exports("fortiadc", "fortiadc")
+    fortios = plugin_host.exports("fortios")
+    fortios_ap = plugin_host.exports("fortios_ap")
+    ft_clear = plugin_host.exports("clear")
+
     plan = record["plan"]
     adc = plan["platform"] == "fortiadc"
     jun = plan["platform"] == "junos"
@@ -3759,7 +4072,8 @@ def _execute_clear(runtime, access, record, request) -> dict:
         try:
             readback = exec_fortios.recover_ipsec(access, spec, target, plan, runtime.sleep)
             record["readback"] = readback
-            after = fortios.load(access.snapshot(), plan["firmware"])
+            after = fortios.load(access.snapshot(), plan["firmware"], requests=plugin_host.host().request)
+            after = plugin_host.ConvertingObject(after, plugin_host.to_role)
         except Exception as exc:
             _step(runtime, record, "postcheck_failed", _error_detail(record.get("plan"), exc, type(exc).__name__))
             return _finish(runtime, record, "unknown", "IPsec recovery readback unavailable")
@@ -3784,7 +4098,7 @@ def _execute_clear(runtime, access, record, request) -> dict:
         access.line_guard = mark_sent
     try:
         if adc:
-            fortiadc.require_ha_write(access, plan.get("fortiadc_ha_role", "standalone"))
+            fortiadc.require_ha_write(plugin_host.as_api(access), plan.get("fortiadc_ha_role", "standalone"))
             exec_fortiadc.write_clear(access, spec, target, plan)
             accepted = 1
         elif plan["op"] == "failover":
@@ -3896,6 +4210,10 @@ def _execute_clear(runtime, access, record, request) -> dict:
 
 
 def _postcheck_observed(runtime, adapter, access, plan, device, due, *, created_uuid=None):
+    from netops_admin import exec_eos, exec_junos
+    from netops_admin.fortinet_execution import exec_fortios
+    ft_batch = plugin_host.exports("batch")
+
     if adapter is exec_fortios and plan["table"] in ft_batch.MANAGEMENT_TABLES:
         state = ft_batch.management_readback(as_api(access), plan, due, device, host=plugin_host.host())
         if plan["table"] == ft_batch.API_TABLE:
@@ -3996,6 +4314,8 @@ def _batch_write(runtime, adapter, access, record, plan, device, spec, due, undo
 
 
 def _batch_return(runtime, adapter, access, record, plan, device, spec, due, steps):
+    from netops_admin.fortinet_execution import exec_fortios
+
     reason = "profile batch step failed"
     try:
         for index in range(len(steps), 0, -1):
@@ -4039,13 +4359,31 @@ def _batch_return(runtime, adapter, access, record, plan, device, spec, due, ste
 
 def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_scope=None,
              approval_issued_at=None) -> dict:
+    from netops_admin import (
+        audit_gate, exec_eos, exec_junos, exec_nxos, ios, prediction, admin_accounts, oneshot, secret_object,
+        cisco_accounts,
+    )
+    from netops_admin.access import AccessError, fresh_ssh_readback
+    from netops_admin.fortinet_execution import exec_fortios
+    aaa = plugin_host.xt_layer("plan.exos_aaa")
+    exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
+    exec_exos = _adapters()["exos"]
+    fortios = plugin_host.exports("fortios")
+    schema_runtime = plugin_host.exports("schema_runtime")
+    fortios_ntp = plugin_host.exports("fortios_ntp")
+    fortios_redact = plugin_host.exports("fortios_redact")
+    fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+    fortios_tables = plugin_host.exports("fortios_tables")
+    ft_batch = plugin_host.exports("batch")
+    LOG_ACCESS_VERIFIED = plugin_host.exports("meta").LOG_ACCESS_VERIFIED
+
     if plan.get("oneshot"):
         return oneshot.run(runtime, adapter, access, record, plan, device, approval_issued_at=approval_issued_at)
     change_id, spec = record["change_id"], _spec(record)
     cisco_identity_change = cisco_accounts.FIELD in plan
     if plan.get("exos_secret"):
         try:
-            spec = exos_secrets.spec(spec, access, plan)
+            spec = exos_secrets.spec(spec, plugin_host.as_api(access), plan)
         except Rejected as exc:
             return _finish(runtime, record, "rejected", exc.reasons[0], reason_codes=exc.reason_codes)
     if adapter is exec_nxos and record.get("kind") == "port-bounce":
@@ -4082,7 +4420,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     ntp_clock = None
     if fortios_ntp.applies(plan):
         try:
-            ntp_clock = fortios_ntp.safeguard(runtime, access, record, device)
+            ntp_clock = fortios_ntp.safeguard(runtime, plugin_host.as_api(access), record, device)
         except Rejected as exc:
             return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
     elif watched:
@@ -4212,8 +4550,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         from netops_admin import junos_cycle
         return junos_cycle.run(runtime, adapter, access, record, plan, device, due, requested)
     if record.get("kind") in CYCLE_KINDS and device.platform == "exos":
-        from netops_admin import exos_poe
-        return exos_poe.run(runtime, adapter, access, record, plan, device, due)
+        exos_poe = plugin_host.xt_layer("plan.exos_poe")
+        return exos_poe.run(runtime, adapter, as_api(access), record, plan, device, due)
     if record.get("kind") in CYCLE_KINDS and device.platform in ios.PLATFORMS:
         # port bounce and PoE cycle of an IOS or IOS XE port
         from netops_admin import ios_cycle
@@ -4236,7 +4574,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     def ntp_checkpoint(phase=None):
         if ntp_clock is None:
             return None
-        return fortios_ntp.clock_checkpoint(runtime, access, record, plan, device, ntp_clock, phase=phase)
+        return fortios_ntp.clock_checkpoint(runtime, plugin_host.as_api(access), record, plan, device, ntp_clock, phase=phase,
+                   host=plugin_host.host(), exec_fortios=plugin_host.capability("execution", "fortios"))
 
     completed = ntp_checkpoint("before-write")
     if completed is not None:
@@ -4372,7 +4711,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
                      if device.platform == "fortios" else None)
         audited = prediction.audited(raw_after or after_text, plan)
         if schema_runtime.is_plan(plan):
-            found, record["audit_coverage"] = schema_runtime.after_audit(plan, record["audit_before"], audited, policy)
+            found, record["audit_coverage"] = schema_runtime.after_audit(plan, record["audit_before"], audited, policy,
+                                                  engine=plugin_host.native("schema.engine"))
         else:
             record["audit_coverage"] = audit_gate.evaluate(device.platform, audited, policy, audit_gate.plan_tables(plan),
                                                            record["audit_before"])
@@ -4388,7 +4728,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         return _settle_after_expiry(runtime, access, record, plan, "audit unavailable", due)
     if found:
         forbidden = getattr(access, "fortios_redaction_values", ())
-        record["audit_findings"] = ([fortios_redact.scrub(item, raw_after, forbidden=forbidden)
+        record["audit_findings"] = ([fortios_redact.scrub(item, raw_after, forbidden=forbidden,
+                                         configuration=plugin_host.host().configuration)
                                      if isinstance(item, str) else item for item in found]
                                     if raw_after is not None else found)
         _step(runtime, record, "audit_failed", "%d new findings" % len(found))
@@ -4410,7 +4751,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             else:
                 seen = _postcheck_observed(runtime, adapter, access, check_plan, device, due, created_uuid=created_uuid)
             if api_admin:
-                api_after_checksum = fortios_tab_admin.verify_api_change(access, plan, api_events_before)
+                api_after_checksum = fortios_tab_admin.verify_api_change(plugin_host.as_api(access), plan, api_events_before)
             expected = engine.check_view(check_plan, check_plan["predicted"]["after"])
             new_identity = verdict.get("warnings", [])
             if new_identity:
@@ -4433,7 +4774,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     if completed is not None:
         return completed
     _step(runtime, record, "check_identity_passed")
-    if plan.get("platform") == "exos" and plan["table"] in exos_aaa.FRESH_LOGIN_TABLES:
+    if plan.get("platform") == "exos" and plan["table"] in aaa.FRESH_LOGIN_TABLES:
         # an account or AAA server change is confirmed only after new SSH logins of the write and check accounts
         # (and of a changed account itself) succeed; otherwise the timed safeguard returns the change
         try:
@@ -4527,9 +4868,9 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         if cisco_identity_change and not cisco_accounts.matches_after(runtime, adapter, access, device, record,
                                                                      plan, after_removal):
             raise Rejected(["the verified Cisco identity changed during confirmation"])
-        if api_admin and fortios_tab_admin.api_checksum(access) != api_after_checksum:
-            raise fortios_tab_admin.refuse("the API administrator checksum changed during safeguard removal",
-                                          fortios_tab_admin.MANAGEMENT_READBACK)
+        if api_admin and fortios_tab_admin.api_checksum(plugin_host.as_api(access)) != api_after_checksum:
+            raise plugin_host.to_role(fortios_tab_admin.refuse("the API administrator checksum changed during safeguard removal",
+                                          fortios_tab_admin.MANAGEMENT_READBACK))
         if trusthost:
             accounts = admin_accounts.observe(runtime, adapter, access, device, after_removal)
             admin_accounts.validate_record(runtime, device, record, accounts, "after")
@@ -4538,8 +4879,9 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     except Exception as exc:
         _step(runtime, record, "removal_check_failed", type(exc).__name__)
         if ntp_clock is not None:
-            return fortios_ntp.settle(runtime, access, record, plan, device,
-                                      reason="NTP state could not be verified after the safeguard was removed")
+            return fortios_ntp.settle(runtime, plugin_host.as_api(access), record, plan, device,
+                                      reason="NTP state could not be verified after the safeguard was removed",
+                       host=plugin_host.host(), exec_fortios=plugin_host.capability("execution", "fortios"))
         return _finish(runtime, record, "unknown", "final check unavailable")
     completed = ntp_checkpoint("after-confirm")
     if completed is not None:
@@ -4548,8 +4890,9 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             or removed.get("fortios_object_uuid") != created_uuid):
         _step(runtime, record, "removal_check_failed", "%d differences" % len(removed["differences"]))
         if ntp_clock is not None:
-            return fortios_ntp.settle(runtime, access, record, plan, device,
-                                      reason="NTP state differs after the safeguard was removed")
+            return fortios_ntp.settle(runtime, plugin_host.as_api(access), record, plan, device,
+                                      reason="NTP state differs after the safeguard was removed",
+                       host=plugin_host.host(), exec_fortios=plugin_host.capability("execution", "fortios"))
         if not (trusthost or cisco_identity_change) and _returned(plan, text, access=access, record=record):
             return _finish(runtime, record, "reverted", _returned_reason(adapter))
         return _finish(runtime, record, "unknown", "foreign change after the safeguard was removed",
@@ -4558,7 +4901,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         record["warnings"] = new_identity
     if api_admin:
         record["api_after_checksum"] = api_after_checksum
-    if adapter is exec_exos and plan["table"] in exec_exos.SEPARATE_SAVE:
+    if _adapter_key(plan["platform"], plan["table"]) == "exec_exos" and plan["table"] in exec_exos.SEPARATE_SAVE:
         # A whole-device EXOS save has no condition binding it to the snapshot.
         # Check the last observable running state and leave persistence to its own approved plan.
         try:
@@ -4587,6 +4930,13 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
 def _execute_compensating(runtime, adapter, access, record, plan, device, undo=False, *, adc_scope=None) -> dict:
     """The change on a platform without an on-device timer (FortiADC): written, read back by the write and the check
     account and confirmed; any failure after the write is returned by the inverse in this run (_compensate)."""
+    from netops_admin import exec_ruckus
+    from netops_admin.fortinet_execution import (
+        adc_step, exec_fortiadc, fortiadc_admin_session_scope as adc_scope_adapter,
+    )
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
+    ft_undo = plugin_host.exports("undo")
+
     adc_postwrite = None
 
     def compensate(reason, *, adc_snmp_create_checked=False):
@@ -4617,7 +4967,9 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
                 _step(runtime, record, "snmp_credentials_unverified", detail)
             return _finish(runtime, record, "rejected", reason, reason_code=code)
     try:
-        access.apply(plan["commands"], _compensating_spec(record, access))
+        spec = _compensating_spec(record, access)
+        with plugin_host.converting() if isinstance(access, exec_exos_acl.FileAccess) else ExitStack():
+            access.apply(plan["commands"], spec)
         _step(runtime, record, "change_applied")
     except Exception as exc:
         _step(runtime, record, "change_failed", _change_failure(plan, exc))
@@ -4709,6 +5061,8 @@ def _returned_reason(adapter) -> str:
 
 
 def _returned(plan, text, *, access=None, record=None) -> bool:
+    ft_batch = plugin_host.exports("batch")
+
     try:
         verdict = engine.verify(plan, text, expect="before")
         if verdict["result"] != "match":
@@ -4736,6 +5090,13 @@ def _stored_plan(runtime, record) -> dict:
 
 
 def undo_request(record, reason: str, *, endpoint_impact=None):
+    from netops_admin import cisco_restore, ios_save, eos_maintenance, eos_snmp_user, cisco_accounts
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
+    schema_runtime = plugin_host.exports("schema_runtime")
+    fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+    ft_undo = plugin_host.exports("undo")
+    IRREVERSIBLE_KINDS = _irreversible_kinds()
+
     if record is not None and record.get("kind") in (FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND):
         raise Rejected(["Fabric Engine operations without a registered inverse need a separate restore or save plan"],
                        reason_codes=["undo_not_applicable"])
@@ -4791,9 +5152,9 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
             plan.get("platform") == "ruckus" and plan["table"] in engine.ruckus.radio.TABLES):
         raise Rejected(["undo endpoint_impact applies to Ruckus WLAN tuning and roaming"])
     if schema_runtime.is_plan(plan):
-        return schema_runtime.undo_request(record, reason)
+        return schema_runtime.undo_request(record, reason, host=plugin_host.host())
     if record.get("kind") == fortios_scoped_actions.QUARANTINE_KIND:
-        return fortios_scoped_actions.undo_request(record, plan, reason)
+        return fortios_scoped_actions.undo_request(record, plan, reason, request=plugin_host.host().request)
     if "batch_steps" in plan:
         request, identity = ft_undo.batch_undo_request(plugin_host.host(), record, plan, reason,
                                                        plugin_host._service(_profile_undo))
@@ -4811,6 +5172,11 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
 
 
 def _profile_undo(record, plan, reason, *, endpoint_impact=None):
+    from netops_admin.profiles import find_profile
+    from netops_admin.request import inverse_profile_changes, profile_undo_request
+    aaa = plugin_host.xt_layer("plan.exos_aaa")
+    ft_undo = plugin_host.exports("undo")
+
     if plan["firmware"] is None:
         raise Rejected(["the plan of the operation names no firmware"])
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
@@ -4834,7 +5200,7 @@ def _profile_undo(record, plan, reason, *, endpoint_impact=None):
     if plan.get("exos_secret"):
         # the undo names the vault entries of the original write (an account password rotates back, a deleted
         # account returns with the password its delete proved); a secret object of another table goes by delete
-        changes.update(exos_aaa.undo_refs(plan))
+        changes.update(aaa.undo_refs(plan))
     if plan["platform"] == "ruckus":
         if op == "create" and plan["table"] == engine.ruckus.TABLE:
             engine.ruckus.restoration_security(before)
@@ -4860,21 +5226,36 @@ def _profile_undo(record, plan, reason, *, endpoint_impact=None):
     return request, after
 
 
+def _undo_original(runtime, change_id: str) -> dict:
+    from netops_admin.state import CHANGE_NAME
+
+    if not isinstance(change_id, str) or not CHANGE_NAME.fullmatch(change_id):
+        raise Rejected(["change_id must be 32 lowercase hexadecimal characters"], reason_codes=["invalid_change_id"])
+    original = runtime.store.operation(change_id)
+    if original is None:
+        raise Rejected(["only a confirmed operation can be undone"], reason_codes=["unknown_change_id"])
+    return original
+
+
 def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, changeset_owner=None, allow_lab=False,
          endpoint_impact=None) -> dict:
     # expected_plan_sha256 (MCP admin_undo) binds the undo to the plan_sha256 of the approved
     # admin_undo_preview: a fresh undo plan that differs is refused with plan_changed before any write.
     # the hash is accepted only as the one of the last undo preview issued for this change, once, fresh and
     # for the unchanged journal of the device; the operator command admin undo passes no hash and needs none
-    original = runtime.store.operation(change_id)
-    if original is not None and original.get("kind") == FABRIC_ENGINE_PAIR_KIND:
-        from . import fabric_engine_pair
+    from netops_admin import secret_object
+    from netops_admin.fortinet_execution import certificates
+    ft_undo = plugin_host.exports("undo")
+
+    original = _undo_original(runtime, change_id)
+    if original.get("kind") == FABRIC_ENGINE_PAIR_KIND:
+        fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
         if changeset_owner is not None:
             raise Rejected(["Fabric Engine pair undo requires its own approval"], reason_codes=["action_unsupported"])
         return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact,
                                        apply=True, expected=expected_plan_sha256)
-    if original is not None and original.get("kind") == ZONEFLEX_KIND:
+    if original.get("kind") == ZONEFLEX_KIND:
         from . import zoneflex_execution
 
         try:
@@ -4887,7 +5268,7 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
         except Rejected:
             _count_rejection(runtime)
             raise
-    if original is not None and original.get("kind") == FABRIC_ENGINE_KIND:
+    if original.get("kind") == FABRIC_ENGINE_KIND:
         try:
             if changeset_owner is not None:
                 raise Rejected(["Fabric Engine undo requires standalone approval"], reason_codes=["action_unsupported"])
@@ -4900,7 +5281,7 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             if exc.reasons == [REUSED_REQUEST]:
                 raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
             raise
-    if original is not None and original.get("kind") == "linux-guarded":
+    if original.get("kind") == "linux-guarded":
         from netops_admin import linux_admin
 
         try:
@@ -4915,7 +5296,7 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             if exc.reasons == [REUSED_REQUEST]:
                 raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
             raise
-    if original is not None and original.get("kind") == SECRET_CREATE:
+    if original.get("kind") == SECRET_CREATE:
         if original["plan"]["table"] == engine.cisco_snmp_profile.USER:
             _count_rejection(runtime)
             raise Rejected(["the SNMP user has no independent credential identity for automatic undo"],
@@ -4930,7 +5311,7 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             _count_rejection(runtime)
             raise
     stored = (_stored_plan(runtime, original)
-              if original is not None and original.get("kind") not in (
+              if original.get("kind") not in (
                   *CYCLE_KINDS, certificates.KIND, FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND)
               and original.get("status") == "finished" and original.get("result") == "confirmed"
               else None)
@@ -4962,12 +5343,15 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
 
     issue (MCP admin_undo_preview with mcp_undo enabled): a ready preview is recorded as the one whose plan_sha256
     admin_undo accepts."""
-    original = runtime.store.operation(change_id)
-    if original is not None and original.get("kind") == FABRIC_ENGINE_PAIR_KIND:
-        from . import fabric_engine_pair
+    from netops_admin import secret_object
+    from netops_admin.fortinet_execution import certificates
+
+    original = _undo_original(runtime, change_id)
+    if original.get("kind") == FABRIC_ENGINE_PAIR_KIND:
+        fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
         return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact, issue=issue)
-    if original is not None and original.get("kind") == "linux-guarded":
+    if original.get("kind") == "linux-guarded":
         from netops_admin import linux_admin
 
         try:
@@ -4980,7 +5364,7 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
         except Rejected:
             _count_rejection(runtime)
             raise
-    if original is not None and original.get("kind") == ZONEFLEX_KIND:
+    if original.get("kind") == ZONEFLEX_KIND:
         from . import zoneflex_execution
 
         try:
@@ -4991,7 +5375,7 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
         except Rejected:
             _count_rejection(runtime)
             raise
-    if original is not None and original.get("kind") == FABRIC_ENGINE_KIND:
+    if original.get("kind") == FABRIC_ENGINE_KIND:
         try:
             device, request = _fabric_engine_undo_request(runtime, original, reason, endpoint_impact)
             with runtime.store.lock(device.name), _target_lock(device):
@@ -5010,7 +5394,7 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
         except Rejected:
             _count_rejection(runtime)
             raise
-    if original is not None and original.get("kind") == SECRET_CREATE:
+    if original.get("kind") == SECRET_CREATE:
         if original["plan"]["table"] == engine.cisco_snmp_profile.USER:
             _count_rejection(runtime)
             raise Rejected(["the SNMP user has no independent credential identity for automatic undo"],
@@ -5028,7 +5412,7 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
     try:
         request, expected = undo_request(original, reason, endpoint_impact=endpoint_impact)
         stored = (_stored_plan(runtime, original)
-                  if original is not None and original.get("kind") not in (*CYCLE_KINDS, certificates.KIND)
+                  if original.get("kind") not in (*CYCLE_KINDS, certificates.KIND)
                   and original.get("status") == "finished" and original.get("result") == "confirmed"
                   else None)
         result, refused = _preview(runtime, original["device"], request, expected_before=expected, undo=True,
@@ -5053,6 +5437,8 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
 
 
 def _recover_capture(runtime, device, record, steps):
+    from netops_admin.access import AccessError, operation
+
     try:
         plan = _stored_plan(runtime, record)
         target = cisco_capture_profiles.capture_from_plan(plan)
@@ -5070,7 +5456,11 @@ def _recover_capture(runtime, device, record, steps):
 
 
 def _recover_fabric_engine(runtime, device, record):
-    from . import fabric_engine_admin
+    from netops_admin import enrollment
+    exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     if record.get("fabric_engine_transaction", {}).get("mode") == "account":
         return _recover_fabric_engine_account(runtime, device, record)
@@ -5097,17 +5487,35 @@ def _recover_fabric_engine(runtime, device, record):
             inverse = record.get("fabric_engine_inverse")
             verify = None
             if table in fabric_engine_admin.ACCOUNT_TYPES and inverse is not None:
-                verify = lambda: fabric_engine_admin.verify_account_recovery(
-                    checker, table, inverse, reverse=bool(record.get("undo_of")))
-            executor.observe_recovery(transaction, verify=verify)
+                @role_callback
+                def verify():
+                    return fabric_engine_admin.verify_account_recovery(
+                        checker, table, inverse, reverse=bool(record.get("undo_of")))
+            with plugin_host.converting():
+                executor.observe_recovery(transaction, verify=verify)
     except Rejected as exc:
         return _fabric_engine_outcome(runtime, record, exc)
     return _fabric_engine_outcome(runtime, record)
 
 
 def recover(runtime, device_name: str) -> list:
-    from netops_admin import fortios_maintenance
-    from . import fabric_engine_pair
+    from netops_admin import (
+        exec_nxos, exec_ruckus, admin_accounts, eos_maintenance, eos_snmp_user, oneshot, secret_object,
+        cisco_accounts,
+    )
+    from netops_admin.access import AccessError, operation
+    from netops_admin.fortinet_execution import adc_step, certificates, exec_fortiadc, exec_fortios
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
+    schema_runtime = plugin_host.exports("schema_runtime")
+    fortios_ntp = plugin_host.exports("fortios_ntp")
+    fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+    ft_batch = plugin_host.exports("batch")
+    ft_recover = plugin_host.exports("recover")
+    EOS_INDIVIDUAL_KINDS = _eos_individual_kinds()
+    IRREVERSIBLE_KINDS = _irreversible_kinds()
+
+    fortios_maintenance = plugin_host.exports("fortios_maintenance")
+    fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
     device = runtime.config.devices.get(device_name)
     if device is None:
@@ -5160,12 +5568,12 @@ def recover(runtime, device_name: str) -> list:
                 settled.append(_verify_junos_reboot(runtime, device, record))
                 continue
             if record.get("kind") == fortios_maintenance.KIND:
-                settled.append(fortios_maintenance.recover(runtime, record))
+                settled.append(fortios_maintenance.recover(plugin_host.resources("fortios-maintenance", "fortios", record["device"]), runtime, record))
                 continue
             if record.get("kind") == "fortios-restore":
-                from netops_admin import fortios_restore
+                fortios_restore = plugin_host.exports("fortios_restore")
 
-                settled.append(fortios_restore.recover(runtime, record))
+                settled.append(fortios_restore.recover(plugin_host.resources("fortios-restore", "fortios", record["device"]), runtime, record))
                 continue
             if record.get("kind") in EOS_INDIVIDUAL_KINDS.values():
                 _stored_plan(runtime, record)
@@ -5231,14 +5639,16 @@ def recover(runtime, device_name: str) -> list:
                 try:
                     access = stack.enter_context(operation(runtime.access_factory(device)))
                     if schema_runtime.is_plan(plan):
-                        access = schema_runtime.Access(access, device)
+                        access = schema_runtime.Access(access, device, host=plugin_host.host())
                     else:
                         access = iosxe_wlc_profiles.channel_access(access, device, plan["table"], plan["key"])
-                    if adapter is exec_exos_acl:
-                        access = exec_exos_acl.wrap_access(access, plan["key"])
-                        access.bind_plan(plan)
+                    if _adapter_key(plan["platform"], plan["table"]) == "exec_exos_acl":
+                        access = exec_exos_acl.wrap_access(as_api(access), plan["key"])
+                        with plugin_host.converting():
+                            access.bind_plan(plan)
                         if any(step["step"] == "change_start" for step in record["steps"]):
-                            access.recover_stage()
+                            with plugin_host.converting():
+                                access.recover_stage()
                 except Exception as exc:
                     _step(runtime, record, "recovery_access_failed", type(exc).__name__)
                     if _ruckus_relay_update(adapter, plan) and "change_start" in steps and "confirm_start" not in steps:
@@ -5251,8 +5661,9 @@ def recover(runtime, device_name: str) -> list:
                         settled.append(_finish(runtime, record, "rejected", "interrupted before any mutation",
                                                reason_code="interrupted_before_mutation"))
                     else:
-                        settled.append(fortios_ntp.settle(runtime, access, record, plan, device,
-                                                          reason="NTP operation interrupted"))
+                        settled.append(fortios_ntp.settle(runtime, plugin_host.as_api(access), record, plan, device,
+                                                          reason="NTP operation interrupted",
+                                           host=plugin_host.host(), exec_fortios=plugin_host.capability("execution", "fortios")))
                     continue
                 if admin_accounts.is_plan(plan):
                     settled.append(admin_accounts.recover(runtime, device, adapter, access, record, plan,
@@ -5290,8 +5701,8 @@ def recover(runtime, device_name: str) -> list:
                         step.get("step") == "confirm_start" for step in record.get("steps", [])) and not unverified:
                     # the cycle may be done although its safeguard is installed: confirmed only on fresh proof; after
                     # an unverified confirmation the safeguard returns the port as for any interrupted change
-                    from netops_admin import exos_poe
-                    settled.append(exos_poe.recover_installed(runtime, adapter, access, record, plan, device))
+                    exos_poe = plugin_host.xt_layer("plan.exos_poe")
+                    settled.append(exos_poe.recover_installed(runtime, adapter, as_api(access), record, plan, device))
                     continue
                 eos_cycle_operation = device.platform == "eos" and record.get("kind") in CYCLE_KINDS
                 if eos_cycle_operation:
@@ -5438,6 +5849,9 @@ def recover(runtime, device_name: str) -> list:
 
 
 def _recover_ruckus_relay_compensation(runtime, device, record):
+    from netops_admin import exec_ruckus
+    from netops_admin.access import operation
+
     plan = _stored_plan(runtime, record)
     _step(runtime, record, "recovery_start")
     with ExitStack() as stack:
@@ -5455,6 +5869,9 @@ def _recover_ruckus_relay_compensation(runtime, device, record):
 
 
 def _recover_adc_compensation(runtime, device, record):
+    from netops_admin.access import operation
+    from netops_admin.fortinet_execution import exec_fortiadc
+
     plan = _stored_plan(runtime, record)
     _step(runtime, record, "recovery_start")
     try:
@@ -5467,12 +5884,18 @@ def _recover_adc_compensation(runtime, device, record):
 
 
 def _unverified_safeguard(runtime, device_name: str):
+    ft_recover = plugin_host.exports("recover")
+
     blocked = runtime.store.blocked(device_name)
     record = None if blocked is None else runtime.store.operation(blocked["change_id"])
     return ft_recover.unverified_safeguard(record)
 
 
 def _remove_unverified_safeguard(runtime, device, record) -> dict:
+    from netops_admin import admin_accounts
+    from netops_admin.access import operation
+    schema_runtime = plugin_host.exports("schema_runtime")
+
     plan = _stored_plan(runtime, record)
     admin_accounts.require_device(device, plan)
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
@@ -5480,7 +5903,7 @@ def _remove_unverified_safeguard(runtime, device, record) -> dict:
     try:
         with operation(runtime.access_factory(device)) as access:
             if schema_runtime.is_plan(plan):
-                access = schema_runtime.Access(access, device)
+                access = schema_runtime.Access(access, device, host=plugin_host.host())
             removed = adapter.remove_remaining(access, record, _spec(record))
     except Exception as exc:
         _step(runtime, record, "recovery_access_failed", type(exc).__name__)
@@ -5532,6 +5955,15 @@ def _unblock_check(runtime, device):
     device exactly on the after side of its plan, the check account reads the same object state, no safeguard is
     left and the administrator accounts equal the baseline. Nothing is written.
     A revert-failed operation, a schema transaction and the state before stay the operator commands."""
+    from netops_admin import eos_l2, exec_junos, admin_accounts, oneshot
+    from netops_admin.access import operation
+    from netops_admin.fortinet_execution import exec_fortios
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
+    schema_runtime = plugin_host.exports("schema_runtime")
+    fortios_ntp = plugin_host.exports("fortios_ntp")
+    fortios_write_scope = plugin_host.exports("fortios_write_scope")
+    ft_recover = plugin_host.exports("recover")
+
     blocked = runtime.store.blocked(device.name)
     if blocked is None:
         return None
@@ -5570,10 +6002,11 @@ def _unblock_check(runtime, device):
         with operation(runtime.access_factory(device)) as access:
             access = iosxe_wlc_profiles.channel_access(access, device, plan["table"], plan["key"])
             if schema_runtime.is_plan(plan):
-                access = schema_runtime.Access(access, device)
-            if adapter is exec_exos_acl:
-                access = exec_exos_acl.wrap_access(access, plan["key"])
-                access.bind_plan(plan)
+                access = schema_runtime.Access(access, device, host=plugin_host.host())
+            if _adapter_key(plan["platform"], plan["table"]) == "exec_exos_acl":
+                access = exec_exos_acl.wrap_access(as_api(access), plan["key"])
+                with plugin_host.converting():
+                    access.bind_plan(plan)
             text = _snapshot(access, adapter, plan["table"])
             accounts = admin_accounts.observe(runtime, adapter, access, device, text)
             leftovers = adapter.leftovers(access)
@@ -5621,6 +6054,8 @@ def _unblock_check(runtime, device):
 
 
 def _unblock_answer(device, checked) -> dict:
+    from netops_admin import public_output
+
     blocked, record, side, state, digest = checked
     plan = record["plan"]
     return {
@@ -5716,3 +6151,152 @@ def _waived(runtime, change_id: str) -> bool:
 
     runtime.store.update(change_id, waive)
     return bool(changed)
+
+
+def run_maintenance(runtime, device_name, action, request=None, *, expected_plan_sha256=None, change_id=None):
+    from copy import copy
+
+    fortios_maintenance = plugin_host.exports("fortios_maintenance")
+    # The plugin also opens the peer through the runtime during verification.
+    current = copy(runtime)
+    current.access_factory = plugin_host._service(runtime.access_factory)
+    call = fortios_maintenance.MaintenanceRequest(current, action, request, expected_plan_sha256, change_id)
+    return plugin_host.plugin_call("fortios-maintenance", "fortios", call, target=device_name)
+
+
+@cache
+def _expiry_wait_limit_seconds():
+    from netops_admin.config import SAFEGUARD_MAX_SECONDS
+
+    return SAFEGUARD_MAX_SECONDS + EXPIRY_GRACE_SECONDS + EXPIRY_WAIT_SLACK_SECONDS
+
+
+@cache
+def _ft_adapters():
+    from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios, exec_schema_fortios
+    meta = plugin_host.exports("meta")
+
+    return {"fortios": exec_fortios, "fortiadc": exec_fortiadc, meta.SCHEMA_ADAPTER: exec_schema_fortios}
+
+
+@cache
+def _other_clear_kinds():
+    from netops_admin import ios
+
+    return {"exos": CLEAR_KIND, "junos": junos_clear.KIND, "nxos": nxos_clear.KIND,
+            "eos": eos_clear.KIND, **dict.fromkeys(ios.PLATFORMS, "ios-clear")}
+
+
+@cache
+def _clear_kinds():
+    meta = plugin_host.exports("meta")
+    OTHER_CLEAR_KINDS = _other_clear_kinds()
+
+    return {**OTHER_CLEAR_KINDS, **meta.CLEAR_KINDS}
+
+
+@cache
+def _save_kinds():
+    from netops_admin import ios, ios_save
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
+
+    return {"eos": eos_save.KIND, "exos": exos_save.KIND, "nxos": engine.nxos.SAVE_KIND,
+            **dict.fromkeys(ios.PLATFORMS, ios_save.KIND)}
+
+
+@cache
+def _eos_individual_kinds():
+    from netops_admin import eos_maintenance, eos_snmp_user
+
+    return {**eos_maintenance.KINDS, eos_snmp_user.TABLE: eos_snmp_user.KIND}
+
+
+@cache
+def _irreversible_kinds():
+    from netops_admin import cisco_restore
+    meta = plugin_host.exports("meta")
+    OTHER_CLEAR_KINDS = _other_clear_kinds()
+    SAVE_KINDS = _save_kinds()
+
+    # secret-remove is here only for undo_not_applicable; its execution and recover are secret_object's
+    return (*OTHER_CLEAR_KINDS.values(), *meta.IRREVERSIBLE_KINDS, *SAVE_KINDS.values(),
+            SECRET_REMOVE, JUNOS_FAILOVER_KIND, cisco_restore.TABLE, junos_maintenance.KIND)
+
+
+def __getattr__(name):
+    """Resolve the module attributes used by other Admin entry points only on demand."""
+    if name == "load_profiles":
+        from netops_admin.profiles import load_profiles
+        return load_profiles
+    if name == "operation":
+        from netops_admin.access import operation
+        return operation
+    if name == "Store":
+        from netops_admin.state import Store
+        return Store
+    if name == "adc_step":
+        from netops_admin.fortinet_execution import adc_step
+        return adc_step
+    if name == "audit":
+        from netops_admin import audit
+        return audit
+    if name == "audit_gate":
+        from netops_admin import audit_gate
+        return audit_gate
+    if name == "exec_fortiadc":
+        from netops_admin.fortinet_execution import exec_fortiadc
+        return exec_fortiadc
+    if name == "exec_fortios":
+        from netops_admin.fortinet_execution import exec_fortios
+        return exec_fortios
+    if name == "exec_nxos":
+        from netops_admin import exec_nxos
+        return exec_nxos
+    if name == "exec_schema_fortios":
+        from netops_admin.fortinet_execution import exec_schema_fortios
+        return exec_schema_fortios
+    if name == "fresh_ssh_readback":
+        from netops_admin.access import fresh_ssh_readback
+        return fresh_ssh_readback
+    if name == "secret_object":
+        from netops_admin import secret_object
+        return secret_object
+    if name == "aaa":
+        return plugin_host.xt_layer("plan.exos_aaa")
+    if name == "acl":
+        return plugin_host.xt_layer("plan.exos_acl")
+    if name == "exos_services":
+        return plugin_host.xt_layer("plan.exos_services")
+    if name == "exec_exos":
+        return _adapters()["exos"]
+    if name == "exec_exos_acl":
+        return plugin_host.xt_layer("adapter.exec_exos_acl")
+    if name == "exos_save":
+        return plugin_host.xt_layer("adapter.exos_save")
+    if name == "fabric_engine_execution":
+        return plugin_host.xt_layer("adapter.fabric_engine_execution")
+    if name == "fortios_tables":
+        return plugin_host.exports("fortios_tables")
+    if name == "EXPIRY_WAIT_LIMIT_SECONDS":
+        return _expiry_wait_limit_seconds()
+    if name == "actions":
+        return plugin_host.exports("actions")
+    if name == "FT_ADAPTERS":
+        return _ft_adapters()
+    if name == "OTHER_CLEAR_KINDS":
+        return _other_clear_kinds()
+    if name == "CLEAR_KINDS":
+        return _clear_kinds()
+    if name == "ADC_ACTION_KIND":
+        return plugin_host.exports("meta").ADC_ACTION_KIND
+    if name == "SAVE_KINDS":
+        return _save_kinds()
+    if name == "EOS_INDIVIDUAL_KINDS":
+        return _eos_individual_kinds()
+    if name == "IRREVERSIBLE_KINDS":
+        return _irreversible_kinds()
+    if name == "ADC_ENC_PREVIEW":
+        return plugin_host.exports("meta").ADC_ENC_PREVIEW
+    if name == "ADAPTERS":
+        return _adapters()
+    raise AttributeError(name)

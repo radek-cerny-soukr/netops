@@ -49,10 +49,10 @@ class CollectError(Exception):
 
 def bind_collection(collect: ModuleType) -> None:
     """Bind the services from the collection side, keeping the read-only server independent of it."""
-    from . import platforms
+    from . import disclosure, platforms
 
     global _host
-    modules = dict(collect=collect, platforms=platforms)
+    modules = dict(collect=collect, disclosure=disclosure, platforms=platforms)
     _host = SimpleNamespace(**{name: bind_group(protocol, modules[name])
                                for name, protocol in get_type_hints(AuditorHost).items()})
 
@@ -75,6 +75,14 @@ def registry() -> Registry:
     from .legacy import start
 
     return start()
+
+
+def xt_layer(name: str) -> ModuleType:
+    """A layer module of the Extreme plugin (P/xt) through the Core registry (`registry.layer`); the role never
+    imports the plugin. `name` is relative to the plugin, e.g. "identity.fabric_engine"."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.EXTREME, name)
 
 
 def _refused(platform: object) -> Exception:

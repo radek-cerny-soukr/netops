@@ -1,4 +1,4 @@
-from netops_core import fortios
+from netops_core.plugins.ft.identity import fortios
 from netops_core.schema import Library, config_instances
 
 

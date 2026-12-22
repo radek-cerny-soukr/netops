@@ -27,7 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 with patch.object(sys, "path", [str(Path(HERE).resolve().parents[1] / "tests"), *sys.path]):
     from acceptance_fixture import (ARCHIVE, COUNT_CASES, FIXTURE, FROM_VERSION, RUN, TARGETS,
-                                    NEXT_VERSION, SCOPED_VERSION, install_cases, scope_cases, transfer, transfer_tree)
+                                    NEXT_VERSION, SCOPED_VERSION, install_cases, scope_cases, scoped_sample, transfer,
+                                    transfer_tree)
 
 TOOL = os.path.join(HERE, "..", "netops-release-sign.ps1")
 PWSH = os.environ.get("NETOPS_PWSH_IMAGE",
@@ -215,6 +216,7 @@ class SignTool(unittest.TestCase):
         return cls.container
 
     def setUp(self):
+        self.release_type = "major"
         self.dir = self.enterContext(tempfile.TemporaryDirectory(prefix="sign-", dir=self.data))
         os.chmod(self.dir, 0o755)
         self.registry = Registry()
@@ -346,15 +348,18 @@ class SignTool(unittest.TestCase):
                 stream.write(content)
         args = ["-CandidateDir", self.dir, "-SourceDir", str(sourcedir), "-Cosign", str(cosign),
                 "-Registry", "http://127.0.0.1:%d" % self.registry.port, *extra]
+        if self.release_type is not None:
+            args.extend(["-ReleaseType", self.release_type])
         if check_only:
             args.append("-CheckOnly")
-        command = ["pwsh", "-NoProfile", "-File", str(toolcopy), *args]
+        # -NonInteractive as in release.yml: a prompt would wait on the stdin of docker exec -i.
+        command = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(toolcopy), *args]
         if culture is not None:
             paths = {"-CandidateDir", "-SourceDir", "-Cosign"}
             quoted = ["'" + arg.replace("'", "''") + "'" if prior in paths else arg
                       for prior, arg in zip(("", *args), args)]
             tool_path = str(toolcopy).replace("'", "''")
-            command = ["pwsh", "-NoProfile", "-Command",
+            command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
                        "[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('%s'); "
                        "$probe = [DateTimeOffset]::MinValue; "
                        "'CULTURE ' + [Threading.Thread]::CurrentThread.CurrentCulture.Name; "
@@ -497,6 +502,52 @@ class SignTool(unittest.TestCase):
         self.assertIn("-CheckOnly", out)
         self.assertEqual(self.cosign_log, [])
         self.assertFalse(Path(self.dir, BUNDLE).exists())
+
+    def test_release_type_required(self):
+        for value in (None, "patch"):
+            with self.subTest(value=value):
+                self.release_type = value
+                rc, out = self.run_tool()
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("ReleaseType", out)
+                # Like release.yml: a missing mandatory parameter fails at once instead of waiting for input.
+                self.assertNotIn("Supply values for the following parameters", out)
+
+    def test_release_type_minor(self):
+        self.release_type = "minor"
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        del self.reports["actions-arm64-syslog"]
+        self.assert_refused("actions-arm64-syslog")
+
+    def test_release_type_minor_acceptance_set(self):
+        global V
+        saved = V
+        try:
+            self.tree_version = V = NEXT_VERSION
+            fields, reports = scoped_sample(COMMIT, self.index_digest, self.digests, [], V)
+            major_only = LOCAL_ENGINE_ROWS + ["codex-cli-e2e", "claude-code-e2e"]
+            self.reports = {row: default_report(row) for row in ROWS
+                            if row.startswith("actions-") or row == "code-review"}
+            self.reports.update((row, report) for row, report in reports.items() if row not in major_only)
+            self.patches["acceptance"] = lambda data, _: data.update(fields)
+            self.patches["manifest"] = lambda data, _: data.update(release_type="minor")
+            self.assertEqual(len(self.reports), 15)
+            self.release_type = "minor"
+            rc, out = self.run_tool()
+            self.assertEqual(rc, 0, out)
+            self.assertIn("OVERALL: PASS", out)
+            self.release_type = "major"
+            out = self.assert_refused("OVERALL: FAIL")
+            for row in major_only:
+                self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+missing scope report" % re.escape(row))
+            del self.reports["actions-arm64-syslog"]
+            for value in ("minor", "major"):
+                self.release_type = value
+                out = self.assert_refused("OVERALL: FAIL")
+                self.assertRegex(out, r"(?m)^acceptance actions-arm64-syslog\s+FAIL\s+missing scope report")
+        finally:
+            V = saved
 
     def test_complete_candidate_passes(self):
         self.reports = {r: v for r, v in self.reports.items()}
@@ -734,6 +785,7 @@ foreach ($statement in $ast.EndBlock.Statements) {
     . ([scriptblock]::Create($statement.Extent.Text))
 }
 $SourceDir = '/tool/source'
+$ReleaseType = 'major'
 $Repository = 'radek-cerny-soukr/netops'
 $manifest = Read-Json '/snap/netops-1.0.22-manifest.json'
 $listed = Read-Sums '/snap' '/snap/netops-1.0.22-SHA256SUMS'
@@ -2131,6 +2183,29 @@ def _suite_tests(suite):
             yield test
 
 
+PART = "NETOPS_SIGN_TEST_PART"
+
+
+def partition():
+    """Part K of N from NETOPS_SIGN_TEST_PART ("K/N", 1 <= K <= N); unset or empty: the whole module (1/1).
+
+    The CI legs sign-1 and sign-2 each run one part on their own runner; together the parts run every test once."""
+    value = os.environ.get(PART, "")
+    if not value:
+        return 1, 1
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", value)
+    if not match or int(match[1]) > int(match[2]):
+        raise ValueError("%s must be K/N with 1 <= K <= N, found %r" % (PART, value))
+    return int(match[1]), int(match[2])
+
+
+def load_tests(loader, tests, pattern):
+    """Every N-th test of the sorted test IDs, starting at the K-th; used by unittest.main and _parallel_main."""
+    part, parts = partition()
+    ordered = sorted(_suite_tests(tests), key=lambda test: test.id())
+    return unittest.TestSuite(test for index, test in enumerate(ordered) if index % parts == part - 1)
+
+
 def _parallel_main(workers):
     started = time.monotonic()
     discovered = list(_suite_tests(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])))
@@ -2173,6 +2248,10 @@ if __name__ == "__main__":
     requested = os.environ.get("NETOPS_SIGN_TEST_WORKERS", "1")
     if requested not in ("1", "2", "3", "4"):
         raise SystemExit("NETOPS_SIGN_TEST_WORKERS must be 1, 2, 3 or 4")
+    try:
+        partition()
+    except ValueError as error:
+        raise SystemExit(str(error))
     if len(sys.argv) > 1 or requested == "1":
         unittest.main()
     else:

@@ -17,12 +17,13 @@ from fake_fortios_a3 import ADDRESS6, GROUP6, ROUTE6, FakeFortiOSA3
 from test_fortios_a3_ipv6 import runtime_for as a3_runtime_for  # noqa: F401 (fixture of the A3 simulator)
 from test_fortios_tables_registry import ask, audit_events, runtime_for, ssh_sessions  # noqa: F401 (fixture)
 
-from netops_admin import execute, fortios_path_profiles as sdwan, fortios_tab_admin, fortios_tables, profiles
-from netops_admin.fortios_tab_snmp import COMMUNITY, SNMP_USER, SYSINFO
-from netops_admin.fortios_tab_users import GROUP as USER_GROUP, LOCAL
-from netops_admin.fortios_tab_vpn import PHASE1
-from netops_admin.fortios_tab_webfilter import ENTRIES
-from netops_admin.fortios_tab_wifi import WTP, WTP_PROFILE
+from netops_admin import execute, profiles
+from netops_core.plugins.ft.plan import fortios_path_profiles as sdwan, fortios_tab_admin, fortios_tables
+from netops_core.plugins.ft.plan.fortios_tab_snmp import COMMUNITY, SNMP_USER, SYSINFO
+from netops_core.plugins.ft.plan.fortios_tab_users import GROUP as USER_GROUP, LOCAL
+from netops_core.plugins.ft.plan.fortios_tab_vpn import PHASE1
+from netops_core.plugins.ft.plan.fortios_tab_webfilter import ENTRIES
+from netops_core.plugins.ft.plan.fortios_tab_wifi import WTP, WTP_PROFILE
 from netops_admin.errors import Rejected
 
 SERVICE, OBJECT = "fortios_service_preview_required", "fortios_object_preview_required"

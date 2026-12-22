@@ -3,8 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_exos, l1_exos, l1_fortios, management
+from netops_auditor import management
+from netops_auditor.plugin_host import xt_layer
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import load_catalog, run
+
+checks_exos = xt_layer("audit.checks_exos")
+l1_exos = xt_layer("audit.l1_exos")
+management_exos = xt_layer("audit.management_exos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 CASES = [(platform, name) for platform, rules in management.RULES.items() for name in rules]
@@ -55,10 +62,10 @@ def test_disabled_server_is_not_reported_as_active_reservation_conflict():
 
 
 def test_port_range_and_stack_range_expansion_is_bounded():
-    assert management.ports("1,3-5,2:1-2:3") == {"1", "3", "4", "5", "2:1", "2:2", "2:3"}
+    assert management_exos.ports("1,3-5,2:1-2:3") == {"1", "3", "4", "5", "2:1", "2:2", "2:3"}
     for bad in ("all", "1-999999", "2:1-3:2", "5-2", "0", "1;reboot"):
         with pytest.raises(management.PolicyError):
-            management.ports(bad)
+            management_exos.ports(bad)
 
 
 def test_missing_policy_and_missing_snapshot_are_reported():

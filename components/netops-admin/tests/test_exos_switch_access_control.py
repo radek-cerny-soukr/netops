@@ -6,11 +6,13 @@ import pytest
 
 from conftest import request_bytes
 from fake_exos import FakeExos
-from netops_admin import engine, execute, exos, prediction
+from netops_admin import engine, execute, prediction, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from test_execute_exos import make_runtime
+
+exos = plugin_host.xt_layer("plan.exos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_access_control"
 VLAN = "netops-switch-access-control"

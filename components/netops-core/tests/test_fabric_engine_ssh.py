@@ -4,9 +4,10 @@ import tempfile
 
 import pytest
 
-from netops_core import fabric_engine as fe, hostkey
-from netops_core import fabric_engine_ssh as transport
-from netops_core.fabric_engine_config import Context, parse_config
+from netops_core import hostkey
+from netops_core.plugins.xt.identity import fabric_engine as fe
+from netops_core.plugins.xt.identity import fabric_engine_ssh as transport
+from netops_core.plugins.xt.identity.fabric_engine_config import Context, parse_config
 from netops_core.firmware_warnings import firmware_result
 from netops_core.session import SessionError
 from test_fabric_engine import capture

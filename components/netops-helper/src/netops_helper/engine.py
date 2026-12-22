@@ -69,7 +69,7 @@ from netops_core.read.config_read import (
 )
 
 from . import junos_poe, junos_redundancy, plugin_host
-from . import derived_visibility, fortiadc_diagnostics, progress
+from . import derived_visibility, progress
 from .audit import AuditPostOperationError, AuditPreflightError, record
 from .auth import (
     LEGACY_SSH_PROFILES, AuthenticationContextError, EgressScopeError,
@@ -90,7 +90,6 @@ from .query_catalog.cisco import (
     NXOS_OVERLAY_QUERIES,
     NXOS_LOG_HISTORY,
 )
-from .query_catalog.extreme import LOG_HISTORY as EXOS_LOG_HISTORY
 from .query_catalog.junos import (
     CONFIG_COMMANDS as JUNOS_CONFIG_COMMANDS, CONFIG_READ_QUERIES as JUNOS_CONFIG_READS,
     FILTER_BINDING_QUERY, JUNOS_PLATFORM_QUERIES, JUNOS_SECURITY_QUERIES,
@@ -99,7 +98,6 @@ from .query_catalog.junos import (
 )
 from netops_core.read.policy import normalize_platform
 from .query_catalog import READ_QUERIES
-from . import fortios_vdom
 from . import login_pseudonyms, normalization
 from .device_logs import is_log_query
 from .ruckus_profile import REDACTION_VERSION as RUCKUS_REDACTION_VERSION, uses_scoped_ssh_redaction
@@ -118,7 +116,6 @@ from . import triage_health as health_rules
 from .triage_health import SENSORS_QUERY, crash_log as crash_log_summarize, \
     hardware_sensors as hardware_sensors_summarize
 from .switch_mlag_eos import payload as mlag_eos_payload
-from .switch_mlag_exos import payload as mlag_exos_payload
 from .switch_vpc import summarize as vpc_summarize
 
 
@@ -129,7 +126,7 @@ _TRANSPORT_PTY = transport_lanes.TRANSPORT_PTY
 _SSH_TRANSPORTS = {
     "linux": _TRANSPORT_EXEC,
     "fortinet": _TRANSPORT_EXEC,
-    "extreme_exos": _TRANSPORT_EXEC,
+    "exos": _TRANSPORT_EXEC,
     "fabric_engine": _TRANSPORT_PTY,
     "cisco_ios": _TRANSPORT_EXEC,
     "cisco_xe": _TRANSPORT_EXEC,
@@ -330,7 +327,7 @@ def host_key_line(
     target = _resolve_target_ipv4(auth)[0] if address is None else address
     effective_platform = auth.ssh_platform if platform is None else platform
     if effective_platform in _IDENTITY_PLATFORMS or effective_platform == "fortios" or (
-            effective_platform == "extreme_exos" and getattr(auth, "host_key", None)):
+            effective_platform == "exos" and getattr(auth, "host_key", None)):
         # An enrolled ExtremeXOS host_key is used without a scan: ssh-keyscan asks one key type per connection, and
         # a switch with only an RSA host key logs every other type as a failed key exchange (measured on X435-8P-4S).
         return core_hostkey.pinned_line(target, auth.port, auth.host_key_fingerprint, getattr(auth, "host_key", None))
@@ -465,7 +462,7 @@ def _exec_command(
             stream_options["separate_client_log"] = True
     try:
         with ExitStack() as command_stack:
-            planned_exec = _PLANNED_EXOS_EXEC.get() if platform == "extreme_exos" else None
+            planned_exec = _PLANNED_EXOS_EXEC.get() if platform == "exos" else None
             budget = _OVERVIEW_BUDGET.get()
             new_connection = planned_exec is None or "session" not in planned_exec
             if planned_exec is None:
@@ -611,7 +608,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
         # Junos writes the trace header and diagnostics to stderr.
         stderr = result.stderr.decode("utf-8", "replace")
         text = stderr.rstrip("\r\n") + "\n" + text if text else stderr
-    if platform in {"cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"} and result.stderr:
+    if platform in {"cisco_ios", "cisco_xe", "cisco_nxos", "exos"} and result.stderr:
         # Keep recognized refusals for redaction and classification. Other stderr stays private.
         stderr = result.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
         device_stderr = core_prompt.cleaned(stderr, platform)
@@ -879,7 +876,7 @@ def read_from_device(
     auth: TargetAuth, platform: str, command: str, *, stdout_consumer=None, prompt=False,
 ) -> tuple[int | None, str]:
     normalized = normalize_platform(platform)
-    if stdout_consumer is not None and (normalized not in ('fortinet', 'fortiadc', 'extreme_exos', 'cisco_ios', 'cisco_xe',
+    if stdout_consumer is not None and (normalized not in ('fortinet', 'fortiadc', 'exos', 'cisco_ios', 'cisco_xe',
                                                            'cisco_nxos', 'arista_eos', 'juniper_junos',
                                                            'juniper_junos_els')
                                         or not callable(stdout_consumer)
@@ -933,7 +930,7 @@ _CLI_REFUSALS = {
     "fortiadc": re.compile(
         r"(?m)^[ \t]*Command fail\. Return code is [+-]?[0-9]+ \((?:[^()\r\n]+|\(null\))\)[ \t]*\r?$"
     ),
-    "extreme_exos": re.compile(
+    "exos": re.compile(
         r"(?mi)^[ \t]*(?:This user does not have permissions for this command\."
         r"|Error:[ \t]+Permission denied\.?"
         r"|Method is not implemented on this platform\."
@@ -1021,7 +1018,7 @@ def _exos_warning_model(auth: TargetAuth, read) -> None:
     if support is None or support["status"] == core_tested.TESTED or firmware_warnings.observed_model(auth.alias):
         return
     try:
-        read(auth, "extreme_exos", READ_QUERIES["extreme_exos"]["switch"].command)
+        read(auth, "exos", READ_QUERIES["exos"]["switch"].command)
     except Exception:
         pass
 
@@ -1050,16 +1047,17 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
                 holder = _READ_SCOPE.get()
                 if holder is not None:
                     version = identity["os_version"]
-                    if platform == "extreme_exos":
+                    if platform == "exos":
                         version = firmware_warnings.exos_version(status.replace("\r", "")) or version
                     holder["device_identity"] = core_platforms.device_identity(platform, version, identity.get("model"))
                 if platform in {"cisco_nxos", "cisco_ios", "cisco_xe"} and holder is not None:
                     holder["product_identity"] = identity
-                if platform == "extreme_exos" and holder is not None and holder.get("exos_log_history"):
+                if platform == "exos" and holder is not None and holder.get("exos_log_history"):
                     holder["exos_log_identity"] = (identity, status)
                     holder["exos_log_firmware"] = health_rules.exos_firmware(
-                        identity, status, EXOS_LOG_HISTORY, health_rules.EXOS_LOG_TESTED)
-                if platform == "extreme_exos" and holder is not None and holder.get("exos_model"):
+                        identity, status, plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY,
+                        health_rules.EXOS_LOG_TESTED)
+                if platform == "exos" and holder is not None and holder.get("exos_model"):
                     _exos_warning_model(auth, read)
             except normalization.IdentityError as exc:
                 raise _ProductIdentityError(platform, rc, exc.reason) from None
@@ -1103,10 +1101,10 @@ def _exos_log_evidence(auth: TargetAuth, command: str, parse):
     # Isolate optional reads from the primary capture's stderr and keep only parsed timestamps.
     with _scope_capture() as holder:
         try:
-            rc, output = read_from_device(auth, "extreme_exos", command)
+            rc, output = read_from_device(auth, "exos", command)
         except Exception:
             return None
-        state = normalization.output_status(output, rc=rc, profile="extreme_exos", command=command,
+        state = normalization.output_status(output, rc=rc, profile="exos", command=command,
                                             truncated=len(output.encode("utf-8")) > _SSH_CAPTURE_MAX_BYTES)
         if rc != 0 or state != "ok" or holder.get("unexpected_stderr"):
             return None
@@ -1131,23 +1129,24 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
             holder["xe_log_clock"] = _triage_read(auth, platform, "clock")
         if holder is not None and (source := holder.get("exos_log_history")):
             holder["exos_log_clock"] = _exos_log_evidence(
-                auth, READ_QUERIES["extreme_exos"]["switch"].command, health_rules.exos_log_clock)
+                auth, READ_QUERIES["exos"]["switch"].command, plugin_host.xt_layer("read.log_exos").exos_log_clock)
             # show version names no model; the System Type of this show switch completes the firmware support
             # (the Switch Engine builds of universal hardware are tested per model).
             log_identity, version_text = holder.pop("exos_log_identity", (None, None))
             if log_identity is not None and log_identity.get("model") is None and (
                     model := firmware_warnings.observed_model(auth.alias)) is not None:
                 holder["exos_log_firmware"] = health_rules.exos_firmware(
-                    {**log_identity, "model": model}, version_text, EXOS_LOG_HISTORY, health_rules.EXOS_LOG_TESTED)
+                    {**log_identity, "model": model}, version_text,
+                    plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY, health_rules.EXOS_LOG_TESTED)
             rc, output = read_from_device(auth, platform, command)
             if rc == 0 and not _cli_refused(platform, output, command=command):
                 # Read retention after the selected window, so an older row still retained is evidence
                 # for the earlier capture. The validated source selects one of two fixed reads.
                 retained_command = {
-                    "memory-buffer": READ_QUERIES["extreme_exos"]["log_messages"].command,
+                    "memory-buffer": READ_QUERIES["exos"]["log_messages"].command,
                     "nvram": "show log messages nvram",
                 }[source]
-                holder["exos_log_oldest"] = _exos_log_evidence(auth, retained_command, health_rules.exos_log_oldest)
+                holder["exos_log_oldest"] = _exos_log_evidence(auth, retained_command, plugin_host.xt_layer("read.log_exos").exos_log_oldest)
             return rc, output
         return ((rc, status) if command == identity_command else
                 read_from_device(auth, platform, command, **({"prompt": True} if prompt else {})))
@@ -1161,18 +1160,19 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
         unverified_commands=_vdom_unverified_operational_commands())
 
 
-# The catalogue commands a per-VDOM administrator is refused (fortios_vdom.VDOM_ADMIN_REFUSED_QUERIES): their data
+# The catalogue commands a per-VDOM administrator is refused: their data
 # is not limited to its VDOM. Decided by the command, because the context read runs catalogue commands.
 @cache
 def _vdom_admin_refused_commands():
     catalogue = READ_QUERIES["fortinet"]
-    return frozenset(catalogue[query].command for query in fortios_vdom.VDOM_ADMIN_REFUSED_QUERIES
-                     if query in catalogue)
+    queries = plugin_host.capability("fortios_vdom.VDOM_ADMIN_REFUSED_QUERIES", "fortinet", services=())
+    return frozenset(catalogue[query].command for query in queries if query in catalogue)
 
 
 @cache
 def _vdom_unverified_operational_commands():
-    return frozenset(READ_QUERIES["fortinet"][query].command for query in fortios_vdom.OWNER_UNVERIFIED_READS)
+    queries = plugin_host.capability("fortios_vdom.OWNER_UNVERIFIED_READS", "fortinet", services=())
+    return frozenset(READ_QUERIES["fortinet"][query].command for query in queries)
 
 
 def _mark_read_attempt():
@@ -1316,24 +1316,30 @@ def _probe_recorded(ssh_platform, recipe):
 
 
 @cache
+def _fortios_probe_target():
+    """The FortiOS probe parser of the plugin, resolved only when `_probe_recorded` admits a Fortinet probe."""
+    return plugin_host.capability("proxy.family", "fortios").diagnostics(plugin_host.host()).probe_target
+
+
+@cache
 def _audit_rules() -> audit_fields_core.AuditRules:
     from .read_policy import read_query_definition
 
-    from . import fortios_diagnostics, wifi_rest
+    rules = plugin_host.read_catalogue()
 
     def recipe_known(value, ssh_platform):
         if value in {"ping", "traceroute", "sniffer", "sessions", "flow", "nslookup", "http_probe",
                      "health_check_verify", "logs"}:
             return True
         return ssh_platform == "fortiadc" and (
-            value in fortiadc_diagnostics.RECIPES or value in fortiadc_diagnostics.STATE_RECIPES
-            or value in {"disk_usage", "ntp_status", "admin_sessions", fortiadc_diagnostics.PACKET_CAPTURE})
+            value in rules.adc_log_recipes or value in rules.adc_state_recipes
+            or value in {"disk_usage", "ntp_status", "admin_sessions", rules.packet_capture})
 
     return audit_fields_core.AuditRules(
         normalize_platform=lambda value: normalize_platform(value),
         query_known=lambda platform, query: read_query_definition(platform, query, catalogue=READ_QUERIES) is not None,
-        recipe_known=recipe_known, probe_target=fortios_diagnostics.probe_target,
-        wireless_paths=wifi_rest.PATHS, wireless_log=wifi_rest.WIRELESS_LOG, log_mac=wifi_rest._log_mac,
+        recipe_known=recipe_known, probe_target=lambda address: _fortios_probe_target()(address),
+        wireless_paths=rules.wireless_paths, wireless_log=rules.wireless_log, log_mac=rules.log_mac,
         transport_error_codes=_TRANSPORT_ERROR_CODES, digest_text=lambda text: digest_text(text),
         probe_recorded=_probe_recorded)
 
@@ -1493,10 +1499,9 @@ def _ssh_read_state(
     _check_planned_source(normalized, query, parameters)
     inventory = _read_inventory(auth) if inventory is None else inventory
     if normalized == "fabric_engine":
-        from .query_catalog.fabric_engine import SNAPSHOT_QUERIES
-
-        if query in SNAPSHOT_QUERIES and (auth.account_role != "admin-bounded"
-                                           or "read" not in auth.read_inventory.get("config_access", ())):
+        catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
+        if query in catalog.SNAPSHOT_QUERIES and (auth.account_role != "admin-bounded"
+                                                   or "read" not in auth.read_inventory.get("config_access", ())):
             raise PolicyScopeError("Fabric Engine snapshots require admin-bounded config_access read")
     if normalized in JUNOS_PROFILES and query in JUNOS_CONFIG_READS:
         if "read" not in auth.read_inventory.get("config_access", ()):
@@ -1786,12 +1791,12 @@ def _ssh_read_page(
     xe_probe = normalized == "cisco_xe" and query in IOS_XE_PROBE_QUERIES
     xe_log = normalized in {"cisco_ios", "cisco_xe"} and query == XE_LOG_HISTORY
     ios_warnings = normalized in {"cisco_ios", "cisco_xe"} and query == "log_warnings"
-    exos_log = normalized == "extreme_exos" and query == EXOS_LOG_HISTORY
-    exos_buffer_log = normalized == "extreme_exos" and query in _EXOS_LOG_QUERIES
+    exos_log = normalized == "exos" and query == plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY
+    exos_buffer_log = normalized == "exos" and query in _EXOS_LOG_QUERIES
     xe_detail = normalized in {"cisco_ios", "cisco_xe"} and query in health_rules.XE_DETAIL_KEYS
     xe_logs_or_details = xe_log or xe_detail
     ios_management = normalized in {"cisco_ios", "cisco_xe"} and query in IOS_MANAGEMENT_QUERIES
-    exos_management = normalized == "extreme_exos" and query in {"management", "snmp_targets"}
+    exos_management = normalized == "exos" and query in {"management", "snmp_targets"}
     management_complete = False
     ios_management_refusal = None
     xe_source_privileged = False
@@ -1839,7 +1844,7 @@ def _ssh_read_page(
                     holder["xe_log_history"] = True
                 if exos_log:
                     holder["exos_log_history"] = parameters["source"]
-                elif normalized == "extreme_exos" and query != "switch":
+                elif normalized == "exos" and query != "switch":
                     holder["exos_model"] = True
                 if xe_detail:
                     holder["xe_detail"] = True
@@ -1924,7 +1929,7 @@ def _ssh_read_page(
                         identity_response = holder.get("junos_identity")
                     elif normalized == "cisco_ios" and query == "etherchannel_load_balance":
                         identity_response = holder.get("product_identity")
-        except fortios_vdom.VdomRefused as exc:
+        except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as exc:
             return {
                 "ok": False, "target": auth.alias, "platform": normalized,
                 "query": query, "transport": transport,
@@ -1955,7 +1960,7 @@ def _ssh_read_page(
             if exos_log and status == "truncated":
                 status = "incomplete"
             failure = _read_failure(exc, auth)
-            if (normalized == "extreme_exos" and query in _EXOS_TRACEROUTE_QUERIES
+            if (normalized == "exos" and query in _EXOS_TRACEROUTE_QUERIES
                     and failure["error_code"] == "timeout"):
                 failure["error"] = _EXOS_TRACEROUTE_TIMEOUT
             return {
@@ -1996,9 +2001,10 @@ def _ssh_read_page(
         if (holder.get("junos_simulated") and not holder.get("unexpected_stderr")
                 and junos_redundancy.simulation_refused(query, rc, output)):
             labels["status"] = "not_applicable"
-        if normalized == "extreme_exos" and query in {"radius", "tacacs", "accounts", "netlogin", "netlogin_port", "management", "snmp_targets"}:
-            from .exos_services import service_output
-            output, management_complete = service_output(output)
+        if normalized == "exos" and query in {"radius", "tacacs", "accounts", "netlogin", "netlogin_port", "management", "snmp_targets"}:
+            from .sanitize import _mask_log_values
+            output, management_complete = plugin_host.xt_layer("read.read_exos_services").service_output(
+                output, mask_log_values=_mask_log_values)
         if normalized == "ruckus_unleashed" and not device_log:
             from .sanitize import redact_ruckus_secrets, ruckus_config_allowlist
             secrets = _redaction_secret_forms(auth)
@@ -2120,7 +2126,7 @@ def _ssh_read_page(
             ruckus_wifi = _ruckus_wifi_payload(auth, query, cleaned)
         try:
             cleaned = _fortiswitch_configuration_output(normalized, query, parameters, cleaned, read_scope)
-        except fortios_vdom.VdomRefused as exc:
+        except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as exc:
             return {
                 "ok": False, "target": auth.alias, "platform": normalized,
                 "query": query, "transport": transport, "rc": rc,
@@ -2167,7 +2173,7 @@ def _ssh_read_page(
                     "error_code": "permission_denied" if denied else "device_cli_error",
                     "error": "The Switch Engine log read was refused or failed",
                 }
-            cleaned, coverage = health_rules.exos_log_history(
+            cleaned, coverage = plugin_host.xt_layer("read.log_exos").exos_log_history(
                 cleaned, parameters, exos_state,
                 clock=holder.get("exos_log_clock"), oldest=holder.get("exos_log_oldest"))
             labels.update(log_history=coverage, status=coverage["status"])
@@ -2210,11 +2216,11 @@ def _ssh_read_page(
     junos_unavailable = junos_els_redundancy and labels.get("status") == "not_applicable"
     # These EXOS protocol reads return exactly one newline with status 250 when there is no state.
     exos_empty_250 = (
-        normalized == "extreme_exos" and rc == 250 and cleaned == "\n"
+        normalized == "exos" and rc == 250 and cleaned == "\n"
         and query in _EXOS_BLANK_STATUS_250_QUERIES and empty_allowed
     )
     exos_success_250 = exos_empty_250 or normalization.exos_exit_250(normalized, rc, cleaned, command=command)
-    exos_250_error = normalized == "extreme_exos" and rc == 250 and not empty_output and not exos_success_250
+    exos_250_error = normalized == "exos" and rc == 250 and not empty_output and not exos_success_250
     forwarding_failed = (normalized == "cisco_nxos" and query == "forwarding_ipv4_route"
                          and (rc not in (0, None) or re.search(r"(?m)^\s*Cmd exec error\.[ \t]*$", cleaned)))
     partial_forwarding = forwarding_failed and not refused and re.search(r"(?m)^IPv4 routes for table ", cleaned)
@@ -2442,9 +2448,15 @@ def _ssh_read_page(
         diagnostic = ios_xe_qfp_diagnostic(query, cleaned, capture_state,
                                           full_page=not offset and page["next_offset"] is None)
         qfp_payload = {"normalized": diagnostic, "complete": diagnostic["coverage"]["complete"]}
-    from . import eos_chassis, exos_stack
+    from . import eos_chassis, tables
+    exos_stack = plugin_host.xt_layer("read.exos_stack")
+    # The stack parsers of the read layer scan with the Helper's line scanner and MAC normalization.
+    exos_parsers = {
+        name: partial(parser, scan=tables.scan,
+                      **({"normalize_mac": normalization.normalize_mac} if parser is not exos_stack.slots else {}))
+        for name, parser in exos_stack.PARSERS.items()}
     chassis_parsers = {
-        "arista_eos": eos_chassis.PARSERS, "extreme_exos": exos_stack.PARSERS,
+        "arista_eos": eos_chassis.PARSERS, "exos": exos_parsers,
         "juniper_junos": junos_redundancy.PARSERS, "juniper_junos_els": junos_redundancy.PARSERS,
     }
     chassis_payload = {}
@@ -2486,7 +2498,7 @@ def _ssh_read_page(
         **(_eos_health_routing_payload(query, cleaned, parameters, capture_state, page,
                                        eos_log_metadata[1] if eos_log_metadata else 0)
            if normalized == "arista_eos" else {}),
-        **mlag_exos_payload(normalized, query, cleaned, capture_state),
+        **plugin_host.xt_layer("read.switch_mlag_exos").payload(normalized, query, cleaned, capture_state),
         **(_ruckus_wifi_payload(auth, query, cleaned)
            if ruckus_wifi is None and normalized == "ruckus_unleashed" and query in wifi_parse.RUCKUS_PARSERS else {}),
         **_nxos_ports_read(normalized, query, cleaned, parameters, capture_state, rc, verified_device),
@@ -2891,9 +2903,10 @@ def _adc_certificate_inventory(auth, platform, query, parameters, offset, max_by
 
 def _fabric_engine_capture(auth, query, command, parameters):
     """Use one pinned ACLI session with device identity and same-account capability evidence."""
-    from netops_core import fabric_engine, fabric_engine_ssh
-    from . import fabric_engine_reads
-    from .query_catalog.fabric_engine import SNAPSHOT_QUERIES
+    fabric_engine = plugin_host.xt_layer("identity.fabric_engine")
+    fabric_engine_ssh = plugin_host.xt_layer("identity.fabric_engine_ssh")
+    fabric_engine_reads = plugin_host.xt_layer("read.fabric_engine_reads")
+    catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
 
     profile = fabric_engine.PLATFORM
     envelope = normalization.response_envelope(profile, "incomplete", [], identity_coverage=False)
@@ -2948,7 +2961,8 @@ def _fabric_engine_capture(auth, query, command, parameters):
             elif query == "version":
                 safe, projection = fabric_engine_reads.project("version", description, version_status)
                 text, rc = _redact_output(safe, auth), version.rc
-                _, _, coverage, state = fabric_engine_reads.analyze(query, text, version_status, {}, projection)
+                _, _, coverage, state = fabric_engine_reads.analyze(query, text, version_status, {}, projection,
+                                                                   normalize_mac=normalization.normalize_mac)
                 envelope.update(status=state, coverage=coverage)
             else:
                 attempted = "enable"
@@ -2974,7 +2988,7 @@ def _fabric_engine_capture(auth, query, command, parameters):
                 elif auth.account_role == "read-only" and capabilities.role not in {"ro", None}:
                     envelope.update(status="permission_denied")
                     envelope["warnings"].append("enrolled_read_only_role_mismatch")
-                elif query in SNAPSHOT_QUERIES and (capabilities.security_mode != "classic"
+                elif query in catalog.SNAPSHOT_QUERIES and (capabilities.security_mode != "classic"
                                                     or capabilities.role not in {"rw", "rwa"}):
                     envelope["warnings"].append("snapshot_role_or_mode_unverified")
                 elif capabilities.role is None:
@@ -2987,7 +3001,8 @@ def _fabric_engine_capture(auth, query, command, parameters):
                             if is_log_query(profile, query) else _redact_output(safe, auth))
                     if len(text.encode("utf-8")) > _SSH_CAPTURE_MAX_BYTES:
                         text, state = "", "truncated"
-                    rows, unknown, coverage, state = fabric_engine_reads.analyze(query, text, state, parameters, projection)
+                    rows, unknown, coverage, state = fabric_engine_reads.analyze(
+                        query, text, state, parameters, projection, normalize_mac=normalization.normalize_mac)
                     envelope.update(status=state, coverage=coverage)
                     evidence(query, command, answer, text, state)
                     if capabilities.security_mode == "unknown":
@@ -3284,7 +3299,7 @@ def ssh_read(
                                                                   command=READ_QUERIES[result["platform"]][query].command.format_map(parameters or {}))
             if result.get("error_code") == "empty":
                 state = "empty"
-            elif (state == "transport_error" and result["platform"] == "extreme_exos" and not result["ok"]
+            elif (state == "transport_error" and result["platform"] == "exos" and not result["ok"]
                   and result.get("error_code") == "device_cli_error" and body.strip()):
                 # EXOS answered and refused the command (rc 250, `Error: ...`); the transport worked.
                 # Same status as the other CLI refusals that are no permission or unsupported command.
@@ -3299,7 +3314,7 @@ def ssh_read(
             warnings=([result["reason"]] if result.get("reason") else []) + exit_warnings,
             identity_coverage=query == "version",
         )
-        if result["ok"] and state == "empty" and result["platform"] in {"cisco_ios", "cisco_xe", "extreme_exos"}:
+        if result["ok"] and state == "empty" and result["platform"] in {"cisco_ios", "cisco_xe", "exos"}:
             result["normalized"]["records"] = []
     elif exit_warnings:
         result["normalized"]["warnings"].extend(exit_warnings)
@@ -3502,8 +3517,10 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
     membership = _membership_commands(auth, normalized, query, None) if fortios and not sequence else ()
     if fortios and _triage_plan("admin_refused", holder=holder, found=found, query=query, membership=membership,
                                 refused_commands=_vdom_admin_refused_commands()):
+        advice = plugin_host.capability("fortios_vdom.ADVICE", "fortinet", services=())
+        code = plugin_host.capability("fortios_vdom.VDOM_ADMIN_GLOBAL", "fortinet", services=())
         return _triage_plan("vdom_admin_refusal", normalized=normalized, query=query, found=found,
-                            global_read=global_read, error=fortios_vdom.ADVICE[fortios_vdom.VDOM_ADMIN_GLOBAL])
+                            global_read=global_read, error=advice[code])
 
     def commands():
         return render_read_sequence(normalized, query, parameters, _read_inventory(auth))[1]
@@ -3524,7 +3541,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
             rc, output = _sequence_read(auth, normalized, commands())
         else:
             rc, output = read_from_device(auth, normalized, command)
-    except (fortios_vdom.VdomRefused if fortios else ()) as refused:
+    except (plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) if fortios else ()) as refused:
         return _triage_plan("refused_result", refused=refused, holder=holder, found=found,
                             normalized=normalized, query=query, global_read=global_read)
     except Exception as exc:
@@ -3545,7 +3562,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
     # The overview adapter may recognize an exact, measured device answer (feature absent or not
     # configured) in a refused capture; other triage results keep reporting only the reason.
     answer_text = {"text": cleaned} if _OVERVIEW_BUDGET.get() is not None else {}
-    if normalized in JUNOS_PROFILES or normalized in {"cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"}:
+    if normalized in JUNOS_PROFILES or normalized in {"cisco_ios", "cisco_xe", "cisco_nxos", "exos"}:
         state = normalization.output_status(cleaned, rc=rc, profile=normalized, command=command)
         if state in {"permission_denied", "truncated", "unsupported"}:
             return {"ok": False, "platform": normalized, "query": query, "rc": rc, "reason": state,
@@ -3560,8 +3577,12 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
         if normalized == "fortiadc" and _fortiadc_diagnose_refused(command, cleaned):
             return {"ok": False, "platform": normalized, "query": query, "rc": rc, "reason": "permission_denied",
                     "error_code": "permission_denied", "detail": "diagnose_not_permitted"}
-        if (normalized == "fortiadc" and auth.account_role == "read-only"
-                and fortiadc_diagnostics.interface_exec_refusal(command, cleaned) is not None):
+        if normalized == "fortiadc" and auth.account_role == "read-only":
+            with plugin_host.converting():
+                exec_refused = plugin_host.read_catalogue().adc_interface_exec_refusal(command, cleaned) is not None
+        else:
+            exec_refused = False
+        if exec_refused:
             return {"ok": False, "platform": normalized, "query": query, "rc": rc,
                     "reason": "permission_denied", "error_code": "permission_denied"}
         if fortios:
@@ -3639,7 +3660,7 @@ def _triage_vantage(auth: TargetAuth, tool: str) -> dict[str, Any]:
         tool += "_ruckus"
     if tool == "triage_health" and auth.ssh_platform in {"cisco_ios", "cisco_xe", "cisco_nxos"}:
         tool += "_" + auth.ssh_platform.removeprefix("cisco_")
-    if tool == "triage_health" and auth.ssh_platform == "extreme_exos":
+    if tool == "triage_health" and auth.ssh_platform == "exos":
         tool += "_exos"
     kind, sees, does_not_see = _TRIAGE_VANTAGE[tool]
     if auth.ssh_platform in JUNOS_PROFILES:
@@ -3706,13 +3727,13 @@ def triage_health(auth: TargetAuth) -> dict[str, Any]:
 
         result = triage.run_ruckus(read_ruckus, lambda: datetime.now(timezone.utc), auth.enabled_queries)
         return {"target": auth.alias, "vantage": _triage_vantage(auth, "triage_health"), **result}
-    if auth.ssh_platform in {"cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"}:
+    if auth.ssh_platform in {"cisco_ios", "cisco_xe", "cisco_nxos", "exos"}:
         profile = auth.ssh_platform
         queries = {
             "cisco_ios": triage.IOS_HEALTH_QUERIES,
             "cisco_xe": triage.XE_HEALTH_QUERIES,
             "cisco_nxos": triage.NXOS_HEALTH_QUERIES,
-            "extreme_exos": triage.EXOS_HEALTH_QUERIES,
+            "exos": triage.EXOS_HEALTH_QUERIES,
         }[profile]
         check_ha = profile == "cisco_xe" and any(query in auth.enabled_queries for query in triage.C9800_HA_QUERIES)
         steps = progress.Steps("triage_health", total=len(queries) + (len(triage.C9800_HA_QUERIES) if check_ha else 0))
@@ -3728,7 +3749,7 @@ def triage_health(auth: TargetAuth) -> dict[str, Any]:
         clock = lambda: datetime.now(timezone.utc)
         if profile == "cisco_nxos":
             run = lambda read: triage.run_nxos(read, clock)
-        elif profile == "extreme_exos":
+        elif profile == "exos":
             run = lambda read: triage.run_exos(read, clock)
         else:
             run = lambda read: triage.run_ios_health(profile, read, clock, check_c9800_ha=check_ha)
@@ -3964,23 +3985,19 @@ def _overview_redact(value, auth=None, *, secrets=()):
 
 
 def _overview_rest_document(auth, monitor, budget):
-    from . import fortigate_tables, inventory, wifi_common, wifi_rest
+    from . import inventory, wifi_common
     from .proxy_sanitize import sanitize_object
 
     services = plugin_host.capability("triage_plan.RestServices", "fortinet")(
         auth=auth, checked_rest_port=inventory.checked_rest_port, checked_tls_ca=inventory._checked_tls_ca,
         unique_object=unique_object, sanitize_object=sanitize_object,
         observe_fortios_api=firmware_warnings.observe_fortios_api, phy_band=wifi_common.phy_band,
-        policy_hits=fortigate_tables.policy_hits, event_record=wifi_parse.event_record,
+        policy_hits=_wifi_services(auth).policy_hits, event_record=wifi_parse.event_record,
         undated_event=wifi_parse.UndatedEvent)
-    refused = plugin_host.capability("triage_plan.RestError", "fortinet")
-    try:
-        return plugin_host.plugin_call("triage_plan.overview_rest_document", "fortinet",
-                                       dict(monitor=monitor, budget=budget,
-                                            redact=lambda value: _overview_redact(value, auth)),
-                                       services=services, target=auth.alias)
-    except refused as exc:
-        raise wifi_rest.RestError(exc.code, str(exc), http_status=exc.http_status) from exc
+    return plugin_host.plugin_call("triage_plan.overview_rest_document", "fortinet",
+                                   dict(monitor=monitor, budget=budget,
+                                        redact=lambda value: _overview_redact(value, auth)),
+                                   services=services, target=auth.alias)
 
 
 def _overview_identity(auth, read):
@@ -4082,8 +4099,8 @@ def _wifi_clients_result(auth, ssid=None, ap=None, mac=None, ip=None, name=None,
 
 def _wifi_station_sample(auth):
     """Additional triage snapshots use only the station endpoint."""
-    from .wifi_rest import MONITOR
-    result = _wifi_rest_result(auth, (("records", MONITOR + "client"),))
+    rules = plugin_host.read_catalogue()
+    result = _wifi_rest_result(auth, (("records", rules.monitor + "client"),))
     for row in result.get("records", []):
         row["captured_at"] = row["fetched_at"] = result["sources"][0]["fetched_at"]
     return result
@@ -4112,22 +4129,21 @@ def wifi_clients(auth: TargetAuth, ssid: str | None = None, ap: str | None = Non
 @_audit_device_call
 def wifi_aps_live(auth: TargetAuth, summary: bool = False, limit: int = 100,
                   offset: int = 0, max_bytes: int = 16_000) -> dict[str, Any]:
-    from .wifi_rest import MONITOR, ap_overview
+    rules = plugin_host.read_catalogue()
     from . import switch_pages
     switch_pages.validate(limit, offset, max_bytes)
-    result = _wifi_rest_result(auth, (("records", MONITOR + "managed_ap"), ("summary", MONITOR + "ap_status")))
+    result = _wifi_rest_result(auth, (("records", rules.monitor + "managed_ap"), ("summary", rules.monitor + "ap_status")))
     if result.get("ok"):
         from datetime import datetime, timezone
-        from .wifi_rest import real_radio
         now = datetime.now(timezone.utc)
         for access in result["records"]:
-            access["radio"] = [r for r in access.get("radio", []) if real_radio(r)]
+            access["radio"] = [r for r in access.get("radio", []) if rules.real_radio(r)]
             for radio in access["radio"]:
                 stamp = radio.get("channel_utilization_timestamp")
                 radio["measurement_age_seconds"] = None
                 radio["channel_utilization_age_seconds"] = max(0, int((now - datetime.fromisoformat(stamp)).total_seconds())) if stamp else None
     if summary is True and result.get("ok"):
-        result["records"] = [ap_overview(row) for row in result["records"]]
+        result["records"] = [rules.ap_overview(row) for row in result["records"]]
         result["view"] = "summary"
     return switch_pages.page(result, limit=limit, offset=offset, max_bytes=max_bytes)
 
@@ -4232,7 +4248,7 @@ def schema_read(
     auth: TargetAuth, path: str, view: str, vdom: str | None,
     owners: list[str] | None, offset: int, max_bytes: int, content_sha256: str | None = None,
 ) -> dict[str, Any]:
-    from . import configuration, plugin_host, schema_read as reader
+    from . import configuration, plugin_host
     ops = plugin_host.capability("schema_operation.SchemaOps", "fortinet")(
         ssh_cache_key=_ssh_cache_key, secret_forms=_redaction_secret_forms, schema_page=_schema_page,
         redact_report=_redact_schema_report, transport_cause=_transport_cause, transport_failure=_transport_failure,
@@ -4243,13 +4259,13 @@ def schema_read(
         expired_refusal=lambda: _pagination_refused(_SCHEMA_SNAPSHOT_EXPIRED), capture_limit=_SSH_CAPTURE_MAX_BYTES)
     return plugin_host.plugin_call("schema_operation.schema_read", "fortinet", dict(
         auth=auth, path=path, view=view, vdom=vdom, owners=owners, offset=offset, max_bytes=max_bytes,
-        content_sha256=content_sha256, reader=reader, ops=ops))
+        content_sha256=content_sha256, ops=ops))
 
 
 def _schema_continuation_key(auth: TargetAuth, arguments: dict[str, Any]) -> tuple[Any, ...]:
-    from . import plugin_host, schema_read as reader
+    from . import plugin_host
     return plugin_host.plugin_call("schema_operation.schema_continuation_key", "fortinet", dict(
-        auth=auth, arguments=arguments, reader=reader, ssh_cache_key=_ssh_cache_key))
+        auth=auth, arguments=arguments, ssh_cache_key=_ssh_cache_key))
 
 
 _SSH_SNAPSHOT_UNNAMED = (
@@ -4773,7 +4789,7 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
         if section != 'all' or include_all is not True or redaction != 'full' or include_defaults:
             raise ValueError('Unleashed requires section all, include_all true, redaction full and include_defaults false')
         return _ruckus_config_read(auth, snapshot_id, offset, limit, view, persist=persist)
-    if platform == 'extreme_exos':
+    if platform == 'exos':
         return _exos_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction,
                                  include_defaults, view, persist=persist)
     if platform in ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos', 'juniper_junos_els'):
@@ -4901,7 +4917,7 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
 def _exos_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
                       *, persist=False):
     """ExtremeXOS configuration read with the adapter's fixed read command, through the accepted config_exos consumer (one admitted option set)."""
-    from . import config_exos_adapter as adapter
+    adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
     try:
         return _exos_capture(auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
                              persist=persist)
@@ -4945,7 +4961,7 @@ def _identity_refused():
 
 def _exos_identity(auth, *, include_switch=False):
     """Exactly two protected exec identity reads; anything inconclusive withholds before the capture."""
-    from . import config_exos_adapter as adapter
+    adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
     outputs = []
     for command in adapter.IDENTITY_COMMANDS:
         try:
@@ -4969,7 +4985,7 @@ def _exos_identity(auth, *, include_switch=False):
 
 
 def _exos_dirty(auth, hostname):
-    platform = 'extreme_exos'
+    platform = 'exos'
     address = _resolve_target_ipv4(auth)[0]
     known_hosts_line = host_key_line(auth, address, platform)
     anchor = (hostname + '.').encode('ascii')
@@ -4990,9 +5006,9 @@ def _exos_dirty(auth, hostname):
 
 
 def _exos_live_diff(auth, base, offset, secret_offset):
-    from netops_core import exos_config
+    adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
 
-    from . import config_exos_adapter as adapter
+    exos_config = plugin_host.xt_layer("identity.exos_config")
 
     if offset or secret_offset:
         raise ValueError('a live configuration comparison does not have continuation pages')
@@ -5006,7 +5022,7 @@ def _exos_live_diff(auth, base, offset, secret_offset):
     except ValueError:
         return {'ok': False, 'target': auth.alias, 'platform': adapter.PLATFORM,
                 'comparison_complete': False, 'reason': 'saved_configuration_unverified'}
-    # the counted form (netops_core.exos_config.counted_body): the one-shot answer without | count is empty above about
+    # the counted form (identity.exos_config.counted_body): the one-shot answer without | count is empty above about
     # 8 KB although the files differ (X440-G2), so only an answer with its matching Total lines counts, and any other
     # answer is difference_unverified, never no difference
     command = exos_config.counted_comparison_command(saved)
@@ -5133,7 +5149,9 @@ def _junos_live_diff(auth, platform, base, other, offset, limit, secret_offset):
 
 def _exos_capture(auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
                   *, persist=False):
-    from . import configuration, config_exos, config_exos_adapter as adapter
+    from . import configuration
+    config_exos = plugin_host.xt_layer("disclosure.config_exos")
+    adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
     platform = adapter.PLATFORM
     command = adapter.read_command(section, include_all, include_defaults, redaction)
     configuration.page_arguments(offset, limit)
@@ -5157,7 +5175,8 @@ def _exos_capture(auth, section, include_all, snapshot_id, offset, limit, redact
                 raise ValueError('a nonzero page offset requires an existing snapshot')
             stored_backup = False
             firmware, metadata = _exos_identity(auth)
-            capture = config_exos.StreamRedactor(forbidden, section, limits=auth.configuration_limits)
+            capture = config_exos.StreamRedactor(forbidden, section, limits=auth.configuration_limits,
+                                                 budget=configuration._budget)
             try:
                 try:
                     rc, raw = read_from_device(auth, platform, command,
@@ -5416,7 +5435,7 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
 
 # config_diff platforms: the requested name -> the snapshot platform. The Fortinet names are the plugin's single table
 # (`P/read/config_read.DIFF_PLATFORMS`); EXOS and the IOS family compare only snapshots of their exact config_read profile.
-_OTHER_DIFF_PLATFORMS = ('extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
+_OTHER_DIFF_PLATFORMS = ('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
                          'juniper_junos', 'juniper_junos_els')
 
 
@@ -5439,7 +5458,7 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-_MARKER_DIFF_PLATFORMS = frozenset(('extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
+_MARKER_DIFF_PLATFORMS = frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
                                      'juniper_junos', 'juniper_junos_els'))
 
 
@@ -5497,8 +5516,8 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
     if stored == 'ruckus_unleashed' and base_snapshot == 'baseline':
         raise ValueError('Unleashed does not support approved baselines. '
                          'Supply two compatible snapshot IDs, including IDs of retained backups.')
-    if stored == 'extreme_exos':
-        from . import config_exos_adapter as adapter
+    if stored == 'exos':
+        adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
         if adapter.live_comparison(base_snapshot, other_snapshot):
             return _exos_live_diff(auth, base_snapshot, offset, secret_offset)
     if stored in ('juniper_junos', 'juniper_junos_els'):
@@ -5604,7 +5623,7 @@ def _adc_step_permitted(auth: TargetAuth, arguments: dict[str, Any]) -> bool:
 
 @_audit_device_call
 def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dict[str, Any]:
-    from . import config_fortiadc, configuration, triage_slb as rules
+    from . import configuration
     if auth.ssh_platform != "fortiadc":
         raise ValueError("unsupported_platform: triage_slb requires a FortiADC target")
     inventory = auth.read_inventory
@@ -5639,9 +5658,10 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
                                     "The identity read was refused; check the account permissions")
         derived_visibility.record("fortiadc", "system_status", status)
         try:
-            found, identity = config_fortiadc.verify_identity(status)
+            found, identity = plugin_host.plugin_call("config.verify_identity", "fortiadc", dict(status=status))
             # Another model or build is triaged with firmware_support "untested" and a warning.
-            support = config_fortiadc.firmware_support(found, "triage_slb")
+            with plugin_host.converting():
+                support = plugin_host.read_catalogue().adc_firmware_support(found, "triage_slb")
         except configuration.UnsupportedConfigurationFirmware:
             # Only another product kind is refused here, never a model or build.
             return identity_failure("config_platform_not_supported", "unsupported",
@@ -5692,7 +5712,7 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
             return None
         try:
             value = parser(result["untrusted_device_output"])
-        except rules.TriageParseError:
+        except plugin_host.capability("triage_slb.TriageParseError", "fortiadc"):
             miss(step, "unparsed")
             return None
         executed.add(step)
@@ -5715,7 +5735,8 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
             if transport_miss(step, result):
                 return None
             code = result.get("error_code")
-            miss(step, code if code in rules.MISSING_REASONS else _triage_failure(result.get("error", "")),
+            reasons = plugin_host.capability("triage_slb.MISSING_REASONS", "fortiadc")
+            miss(step, code if code in reasons else _triage_failure(result.get("error", "")),
                  code if isinstance(code, str) else None)
             return None
         sources[step] = {"call": "ssh_read", "query": query, "content_sha256": result["content_sha256"],
@@ -5728,17 +5749,17 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
             return None
         try:
             value = parser(result["untrusted_device_output"])
-        except rules.TriageParseError:
+        except plugin_host.capability("triage_slb.TriageParseError", "fortiadc"):
             miss(step, "unparsed")
             return None
         executed.add(step)
         return value
 
-    from . import plugin_host
     chain, required = plugin_host.plugin_call("triage_slb.read_chain", "fortiadc", dict(
         virtual_server=virtual_server, vdom=vdom, inventory=inventory, config_step=config_step,
         query_step=query_step, miss=miss, sources=sources))
-    findings, hypotheses, next_steps = rules.evaluate(chain, sources, auth.alias)
+    findings, hypotheses, next_steps = plugin_host.plugin_call(
+        "triage_slb", "fortiadc", dict(chain=chain, sources=sources, target=auth.alias))
     next_steps = [step for step in next_steps if _adc_step_permitted(auth, step["arguments"])]
     checked = sorted(executed)
     return {
@@ -5747,7 +5768,7 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
         "virtual_server": virtual_server, "vdom": vdom, "chain": chain,
         "findings": findings, "hypotheses": hypotheses, "next_steps": next_steps,
         "missing": missing, "checked": checked,
-        "verdict": rules.verdict(findings, missing, executed, required),
+        "verdict": plugin_host.capability("triage_slb.verdict", "fortiadc")(findings, missing, executed, required),
         **_firmware_fields(support),
     }
 
@@ -5792,7 +5813,7 @@ def _planned_ft(name, **request):
 @_audit_device_call
 def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, parameters=None) -> dict[str, Any]:
     """One authorized, identity-checked catalogue read, redacted before parsing."""
-    from . import fortigate_tables, tables
+    from . import tables
     from .read_policy import is_private_table_query
     profile, command, _ = _ssh_read_state(auth, platform, query, parameters)
     if profile == "fabric_engine":
@@ -5812,7 +5833,7 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
                 holder['ios_security_read'] = True
             try:
                 rc, output = _verified_read(auth, profile, command)
-            except fortios_vdom.VdomRefused as exc:
+            except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as exc:
                 return _vdom_refused_table(profile, table, query, exc)
         if profile in {'cisco_ios', 'cisco_xe', 'cisco_nxos'} and query in {'boot_variables', 'boot_switch'}:
             from .cisco_system_state import redact_boot_urls
@@ -5822,7 +5843,7 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
             return tables.parse(profile, table, query, '', status='truncated')
         try:
             cleaned = _fortiswitch_configuration_output(profile, query, parameters, cleaned, holder, table=table)
-        except fortios_vdom.VdomRefused as exc:
+        except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as exc:
             return _vdom_refused_table(profile, table, query, exc)
         if profile == 'fortiadc' and _fortiadc_diagnose_refused(command, cleaned):
             result = tables.parse(profile, table, query, '', status='permission_denied')
@@ -5838,14 +5859,14 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
                 result['warnings'].append(verdict)
                 return dict(result, error_code=verdict)
             if verdict == 'vdom_membership_unverified':
-                return _vdom_refused_table(profile, table, query,
-                                           fortios_vdom.VdomRefused(verdict, holder.get('scope') or {}))
-        if profile == 'extreme_exos' and query in tables.EXOS_ROUTING_QUERIES.values():
+                refused = plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=())
+                return _vdom_refused_table(profile, table, query, refused(verdict, holder.get('scope') or {}))
+        if profile == 'exos' and query in tables.EXOS_ROUTING_QUERIES.values():
             if holder.get('unexpected_stderr'):
                 state = 'unparsed'
             elif query == 'ospf_neighbors' and rc == 250 and cleaned == '\n':
                 state = 'empty'
-        if profile == 'extreme_exos' and query == 'lag_summary' and state == 'empty':
+        if profile == 'exos' and query == 'lag_summary' and state == 'empty':
             # A valid empty EXOS sharing table has a zero-group footer.
             state = 'unparsed'
         refused = _cli_refused(profile, cleaned)
@@ -5854,7 +5875,7 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
         if refused and state == 'ok':
             state = 'permission_denied'
         if profile == 'fortinet' and query == 'local_switch_vlans' and state == 'ok':
-            companion = fortigate_tables.LOCAL_SWITCH_INTERFACE_COMMAND
+            companion = plugin_host.read_catalogue().family.LOCAL_SWITCH_INTERFACE_COMMAND
             with _scope_capture():
                 interface_rc, interface_output = _verified_read(auth, profile, companion)
             interface_output = _redact_output(interface_output, auth)
@@ -5952,8 +5973,9 @@ def _read_planned_ssh(auth, arguments):
         result = _planned_ft("disabled_vdom_result", result=result, found=scope.get("scope"))
     _record_planned_scope(profile, query, arguments.get("parameters"), result)
     if profile == "fortinet" and (membership := _planned_ft("membership_record", result=result)) is not None:
-        _check_planned_source(profile, fortios_vdom.MEMBERSHIP_QUERY, {})
-        _record_planned_scope(profile, fortios_vdom.MEMBERSHIP_QUERY, {}, membership)
+        membership_query = plugin_host.capability("fortios_vdom.MEMBERSHIP_QUERY", "fortinet", services=())
+        _check_planned_source(profile, membership_query, {})
+        _record_planned_scope(profile, membership_query, {}, membership)
     return result
 
 
@@ -6013,7 +6035,7 @@ def read_planned_step(auth: TargetAuth, spec, cancelled, deadline):
         budget = _OVERVIEW_BUDGET.get()
         if budget is None:
             budget = stack.enter_context(planned_reads(auth, cancelled, deadline))
-        if auth.ssh_platform == "extreme_exos":
+        if auth.ssh_platform == "exos":
             token = _PLANNED_EXOS_EXEC.set({"stack": stack, "credential": DeviceCredential(auth)})
             stack.callback(_PLANNED_EXOS_EXEC.reset, token)
         return _execute_planned_read(auth, spec, budget)
@@ -6086,7 +6108,7 @@ def _switch_table_data(auth: TargetAuth, table: str, vlan_id: str | None = None,
         if result["status"] == "ok" and not result["records"]:
             result["status"] = "empty"
         return {"target": auth.alias, **result}
-    from . import fortigate_tables, fortiswitch_ports, port_errors, switch_managed
+    from . import port_errors
     from .clients.capture import read_leases
 
     services = SimpleNamespace(
@@ -6095,8 +6117,11 @@ def _switch_table_data(auth: TargetAuth, table: str, vlan_id: str | None = None,
         port_errors=SimpleNamespace(SUMMARY_MODES=port_errors.SUMMARY_MODES, key=port_errors._key,
                                     decode_baseline=port_errors.decode_baseline, shape=port_errors.shape,
                                     read=port_errors.read),
-        read_queries=READ_QUERIES, read_mac=fortigate_tables.read_mac, read_leases=read_leases,
-        read_vlan=fortiswitch_ports.read_vlan, supported_tables=switch_managed.supported_tables)
+        read_queries=READ_QUERIES, read_leases=read_leases,
+        read_mac=lambda auth, read: plugin_host.plugin_call("table.gate.read_mac", "fortinet", dict(auth=auth, read=read)),
+        read_vlan=lambda auth, parameters, read: plugin_host.plugin_call(
+            "fortiswitch_ports.read_vlan", "fortinet", dict(auth=auth, parameters=parameters, read=read)),
+        supported_tables=lambda: plugin_host.plugin_call("table.supported", "fortinet", {}))
     try:
         return core_sources.switch_table_data(auth, table, vlan_id, mac, ip, interface, managed_switch,
                                               baseline, summary, vr, vrf, address_family, s=services)
@@ -6115,7 +6140,7 @@ def _table_preflight(s, ask):
 
 
 def _table_claim(s, ask, read):
-    if ask.profile == 'extreme_exos' and ask.table == 'dhcp_binding':
+    if ask.profile == 'exos' and ask.table == 'dhcp_binding':
         return s.read_leases(ask.auth, ask.interface, lambda slots: read(ask.query, ask.table, slots))
 
 
@@ -6124,7 +6149,7 @@ def _table_join_early(s, ask, result, read):
             and result['records'] and 'reset_reason' in ask.auth.enabled_queries):
         from .cisco_system_state import add_reset_history
         return add_reset_history(result, read('reset_reason', 'supervisor_reset_history'))
-    if ask.table == 'interface' and ask.profile == 'extreme_exos':
+    if ask.table == 'interface' and ask.profile == 'exos':
         return s.port_vlan.join_interfaces(ask.auth, result, read)
 
 
@@ -6195,7 +6220,7 @@ def check_intent(plan_name, plans, read_switch):
 
 
 # The identity supplement that prints the host name where `show version` does not (EXOS sysName).
-_HOSTNAME_SUPPLEMENTS = {"extreme_exos": "switch", "arista_eos": "hostname"}
+_HOSTNAME_SUPPLEMENTS = {"exos": "switch", "arista_eos": "hostname"}
 
 
 def _locate_firmware(profile, status):
@@ -6203,12 +6228,13 @@ def _locate_firmware(profile, status):
 
     if profile == 'fortinet':
         return _planned_ft("locate_firmware", status=status)
-    if profile == 'extreme_exos':
+    if profile == 'exos':
         try:
             version = normalization.parse_identity(profile, status)['os_version']
         except normalization.IdentityError:
             version = None
-        return tested.support('Switch Engine', version, ('33.6.1.14', '33.7.1.6'), function='endpoint location')
+        return tested.support(core_platforms.display_name(profile), version, ('33.6.1.14', '33.7.1.6'),
+                              function='endpoint location')
     return None
 
 
@@ -6257,7 +6283,7 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
     def device(auth, profile, command, holder=None):
         with budget.lanes:
             charge_read(auth)
-            if holder is not None and fortios_vdom.contextual(holder.get('scope')):
+            if holder is not None and plugin_host.capability("fortios_vdom.contextual", "fortinet", services=())(holder.get('scope')):
                 # Multi-VDOM FortiOS: one counted read inside the verified context of the session VDOM.
                 rc, output, index, extras = _vdom_context_read(auth, profile, holder['scope']['vdom'], (command,),
                                                                extra=holder.get('extra', ()))
@@ -6268,9 +6294,8 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
     def read(auth, table, query, parameters, ip):
         profile = auth.ssh_platform
         if table == 'port_vlan' and profile == 'fortinet':
-            from . import fortiswitch_ports
-            return fortiswitch_ports.read_vlan(auth, parameters,
-                lambda q, t, p: locate_endpoint_read(auth, profile, q, t, p))
+            return plugin_host.plugin_call("fortiswitch_ports.read_vlan", "fortinet", dict(
+                auth=auth, parameters=parameters, read=lambda q, t, p: locate_endpoint_read(auth, profile, q, t, p)))
         if table == 'port_vlan':
             return port_vlan.read(auth, lambda q, t: locate_endpoint_read(auth, profile, q, t, None))
         if query is None:
@@ -6323,7 +6348,7 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
             if support:
                 result['firmware_support'] = support
             return _vdom_scoped_table(auth, result, holder, profile, table, query, command, cleaned)
-        except fortios_vdom.VdomRefused as exc:
+        except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as exc:
             return _vdom_refused_table(profile, table, query, exc)
         except locate.LimitReached:
             raise
@@ -6608,7 +6633,7 @@ def triage_port(auth: TargetAuth, interface: str, domain: str = 's0') -> dict[st
 
         return {'target': auth.alias, 'platform': platform, **triage.run_junos(interface, read_raw)}
 
-    if auth.ssh_platform != 'extreme_exos':
+    if auth.ssh_platform != 'exos':
         raise ValueError('unsupported_platform: triage_port supports Extreme Switch Engine (EXOS), EOS, Junos ELS and IOS/IOS XE')
     # Validate both selectors and inventory before the first transport call.
     _ssh_read_state(auth, auth.ssh_platform, 'stp_port_detail', {'interface': interface, 'domain': domain})

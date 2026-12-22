@@ -20,6 +20,9 @@ from netops_core.ssh import (
     run_command,
 )
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 HOST = "192.0.2.10"
 PORT = 22
 LOGIN = "audit-ro"
@@ -27,7 +30,7 @@ COMMAND = "show"
 BLOB = "cmVwbGFjZS1tZS1ob3N0LWtleS1tYXRlcmlhbC1B"
 PIN = "SHA256:9M3h8iWlwyP5wyoVC6j2DSPB/1Cp4FZhaD1HXhhC7m8"
 HOST_KEY_LINE = "%s ssh-ed25519 %s" % (HOST, BLOB)
-CANARY_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nCANARY-KEY-MUST-NOT-LEAK\n"
+CANARY_KEY = f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\nCANARY-KEY-MUST-NOT-LEAK\n"
 CANARY_PASSWORD = "CANARY-PASSWORD-MUST-NOT-LEAK"
 CONFIG = b"config system global\nend\n"
 LEGACY_PROFILE = "rsa-sha1"

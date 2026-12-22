@@ -44,13 +44,19 @@ def _session_source(tmp_path, relative):
     ("show running-config | no-more", "show running-config verbose | no-more"),
 ])
 def test_fabric_snapshot_gate_requires_exact_redacted_queries(tmp_path, old, new):
-    source, original = _session_source(tmp_path, "query_catalog/fabric_engine.py")
+    # The catalogue is in the Extreme plugin (P/xt read layer), next to this role's component directory.
+    root = tmp_path / "netops-helper"
+    _session_source(root, "read_policy.py")
+    relative = "netops-core/src/netops_core/plugins/xt/read/query_catalog/catalog_fabric_engine.py"
+    source, original = tmp_path / relative, (ROOT.parent / relative).read_text()
+    source.parent.mkdir(parents=True)
+    source.write_text(original)
     gate = _load_gate()
-    pattern = "query_catalog/fabric_engine.py: show running-config"
-    assert not any(pattern in error for error in gate._phase1_surface_errors(tmp_path))
+    pattern = "query_catalog/catalog_fabric_engine.py: show running-config"
+    assert not any(pattern in error for error in gate._phase1_surface_errors(root))
     assert old in original
     source.write_text(original.replace(old, new, 1))
-    assert any(pattern in error for error in gate._phase1_surface_errors(tmp_path))
+    assert any(pattern in error for error in gate._phase1_surface_errors(root))
 
 
 def test_cisco_projection_gate_only_accepts_the_fixed_commands(tmp_path):

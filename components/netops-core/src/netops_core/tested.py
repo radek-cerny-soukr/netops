@@ -21,30 +21,21 @@ release may still hold a message for an untested version; valid() reads them bac
 """
 from __future__ import annotations
 
+# Release tooling reads VERIFIED_FIRMWARE with runpy outside the package.
+if __package__:
+    from .api import PluginV1, TestedIdentity
+
 TESTED = "tested"
 UNTESTED = "untested"
 UNKNOWN = "unknown"
 STATUSES = (TESTED, UNTESTED, UNKNOWN)
 UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versions: %s."
 
-# Exact virtual-image and hardware identities for the Core ACLI evidence. Downstream
-# operations keep their own tested entries.
-FABRIC_ENGINE_CORE_BUILDS = (("5520-24T", "FEGNS3.9.3.1.0.GA"), ("5320-48T-8XE", "9.3.3.0.GA"),
-                             ("4220-12P-4X", "9.3.3.0.GA"))
 RUCKUS_ZONEFLEX_CORE_BUILDS = (("7055", "104.0.0.0.1347"),)
-# Universal hardware with the Switch Engine banner: the model as show switch prints it in System Type. show version
-# names no model, so firmware_warnings compares the build again once show switch has named the model.
-SWITCH_ENGINE_CORE_BUILDS = (("5320-48T-8XE-SwitchEngine", "33.7.1.6-patch1-32"),
-                             ("4220-12P-4X-SwitchEngine", "33.7.1.6-patch1-32"))
 
-
-# Exact firmware identities. ZoneFlex uses the qualified Core capture pending
-# its live rows in release/support-evidence.json.
-VERIFIED_FIRMWARE = {
-    "fortios": ("7.6.8 build3744", "7.6.9 build3752", "8.0.2 build0251", "8.0.3 build0253"),
-    "fortiadc": ("7.6.7 build0676",),
-    "exos": ("33.6.1.14", "33.7.1.6", "33.7.1.6-patch1-11") + SWITCH_ENGINE_CORE_BUILDS,
-    "fabric_engine": FABRIC_ENGINE_CORE_BUILDS,
+# Exact firmware identities of the adapted families. ZoneFlex uses the qualified Core capture pending
+# its live rows in release/support-evidence.json. Native plugins declare theirs (PluginV1.identities).
+_ADAPTED_FIRMWARE = {
     "cisco_ios": ("15.9(3)M12", "15.2(20200924:215240)"),
     "cisco_xe": ("17.18.2",),
     "cisco_nxos": ("9.3(12)",),
@@ -54,6 +45,59 @@ VERIFIED_FIRMWARE = {
     "ruckus_unleashed": ("200.15.6.212 build 27",),
     "ruckus_zoneflex": RUCKUS_ZONEFLEX_CORE_BUILDS,
 }
+
+
+def _connection_firmware(rows) -> dict:
+    """Connection evidence (rows without a function) per OS in declaration order: a build or a (model, build)."""
+    firmware: dict = {}
+    for row in rows:
+        if row.function is None:
+            firmware[row.os] = (*firmware.get(row.os, ()), row.build if row.model is None else (row.model, row.build))
+    return firmware
+
+
+def _declared() -> tuple:
+    """The tested identities of the native plugins of the fixed list (podpora-api, read through the registry)."""
+    from .registry import tested_identities
+
+    return tested_identities()
+
+
+# VERIFIED_FIRMWARE: the connection evidence of every OS, the native plugin declarations first (release order),
+# then the adapted families.
+if __package__:
+    def __getattr__(name: str):
+        if name == "VERIFIED_FIRMWARE":
+            return _verified()
+        # Existing model-specific readers use the same connection rows as the registry.
+        if name == "FABRIC_ENGINE_CORE_BUILDS":
+            return _model_builds("fabric_engine")
+        if name == "SWITCH_ENGINE_CORE_BUILDS":
+            return _model_builds("exos")
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+else:
+    # Release tooling runs this file with runpy outside the package: it reads the plugin declarations as data.
+    import runpy as _runpy
+    from pathlib import Path as _Path
+
+    VERIFIED_FIRMWARE = {}
+    for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/tested_builds.py")):
+        VERIFIED_FIRMWARE.update(_runpy.run_path(str(_path))["CONNECTION"])
+    VERIFIED_FIRMWARE.update(_ADAPTED_FIRMWARE)
+
+
+def _model_builds(os: str) -> tuple:
+    return tuple((row.model, row.build) for row in identities(os) if row.model is not None)
+
+
+def _verified() -> dict:
+    """One dict per process, built on first use (callers and tests may change it in place)."""
+    found = globals().get("VERIFIED_FIRMWARE")
+    if found is None:
+        found = globals()["VERIFIED_FIRMWARE"] = {**_connection_firmware(_declared()), **_ADAPTED_FIRMWARE}
+    return found
+
+
 WARNING_CODES = {UNTESTED: "firmware_untested", UNKNOWN: "firmware_version_unknown"}
 
 
@@ -65,8 +109,7 @@ def device_firmware(platform: str, version: str | None, model: str | None = None
     The IOS, IOS XE and NX-OS evidence is keyed by the software release, so a
     model printed by those devices is descriptive only.
     """
-    entries = VERIFIED_FIRMWARE.get(platform)
-    return support(platform, version, entries, model=model) if entries else None
+    return identity_support(platform, version, model)
 
 
 def _entry(item):
@@ -79,8 +122,31 @@ def _entry(item):
     raise ValueError("a tested version is a non-empty string or a (model, version) pair")
 
 
-def _shown(model, version) -> str:
-    return version if model is None else "%s %s" % (model, version)
+def _identities(os, entries, function):
+    for entry in entries:
+        model, build = _entry(entry)
+        yield TestedIdentity(os, build, model, function)
+
+
+def identities(os: str, function: str | None = None, *, plugin: PluginV1 | None = None) -> tuple[TestedIdentity, ...]:
+    """Return one exact scope in declaration order. Pass the caller's role-local plugin if available.
+
+    Without a plugin, a named function reads the declarations of the native plugins of the fixed list (registry).
+    Adapted families and plugins without declarations use Core connection evidence.
+    A named function never inherits connection evidence.
+    """
+    if plugin is not None and not plugin.id.adapted and plugin.identities:
+        return tuple(row for row in plugin.identities if row.os == os and row.function == function)
+    if function is not None:
+        return tuple(row for row in _declared() if row.os == os and row.function == function)
+    return tuple(_identities(os, _verified().get(os, ()), None))
+
+
+def identity_support(os: str, build: str | None, model: str | None = None, function: str | None = None,
+                     *, plugin: PluginV1 | None = None) -> dict | None:
+    """Return None when the scope has no evidence, otherwise compare the exact device identity."""
+    entries = identities(os, function, plugin=plugin)
+    return _compare(os, build, model, entries) if entries else None
 
 
 def support(platform: str, device_version, tested, *, model=None, function: str = "this function") -> dict:
@@ -91,15 +157,18 @@ def support(platform: str, device_version, tested, *, model=None, function: str 
     list names models. A model is compared only for the entries that name one. function is kept for the callers;
     no message names it.
     """
-    entries = [_entry(item) for item in tested]
+    entries = tuple(_identities(platform, tested, None))
     if not entries:
         raise ValueError("a function needs at least one tested version")
-    shown = [_shown(*item) for item in entries]
+    return _compare(platform, device_version, model, entries)
+
+
+def _compare(platform, device_version, model, entries: tuple[TestedIdentity, ...]) -> dict:
+    shown = [row.build if row.model is None else f"{row.model} {row.build}" for row in entries]
     if not isinstance(device_version, str) or not device_version:
         return {"status": UNKNOWN, "platform": platform, "device_version": None, "model": model,
                 "tested_versions": shown, "message": UNKNOWN_MESSAGE % (platform, ", ".join(shown))}
-    matched = any(version == device_version and (listed is None or listed == model)
-                  for listed, version in entries)
+    matched = any(row.build == device_version and (row.model is None or row.model == model) for row in entries)
     return {"status": TESTED if matched else UNTESTED, "platform": platform, "device_version": device_version,
             "model": model, "tested_versions": shown, "message": None}
 

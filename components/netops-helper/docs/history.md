@@ -29,7 +29,7 @@ A unit is never built from several calls. Only the default VRF/VR is read (on Fo
 
 Without `kinds`, the default kinds are captured, which is every kind except `route4`, `route6`, `lag`, `port_vlan`,
 `dhcp`, `user_devices`, `wifi_clients`, `poe` and `redundancy`. Name the others explicitly. `default` expands to the default kinds, for example
-`--kinds default,lag,port_vlan`. An unknown kind refuses the whole call before any read.
+`--kinds default,lag,port_vlan`. An unknown kind refuses the whole call before any read, also when the inventory is empty or the filters select no target. An empty `--kinds` value or an empty item (`--kinds ""`, `mac,,arp`) is refused before any call; omit `--kinds` for the default kinds. `--kinds` is refused with `--kind config`.
 
 History checks each kind for the target profile. For most table kinds the check uses the same request dispatcher
 as `switch_read`. History checks profile support directly for `user_devices` and `wifi_clients`. For `dhcp` it
@@ -120,7 +120,9 @@ Arguments: `since` (required), `until`, the shared selection, `kinds`, `limit` (
 `max_bytes` (1,000–48,000, default 16,000) and `selection_sha256`. `since` is an RFC 3339 UTC time or a relative age
 of `1`–`9999` minutes, hours or days (`m`, `h`, `d`). `until` defaults to now. The window is at most 90 days
 (exactly 90 days is accepted). A time that does not exist in the calendar (`2025-02-30T12:00:00Z`), `until` after
-now (without tolerance) and `since` not before `until` are argument errors. The tool charges no rate-limit slot and
+now (without tolerance) and `since` not before `until` are argument errors. Seconds are 00 to 59; 60 and 61 are
+refused as an argument error. Returned times (`since_at`, `as_of`) are RFC 3339 UTC with microseconds and a four-digit
+year, also before 1970 (for example `1969-12-31T23:59:59.500000Z`). The tool charges no rate-limit slot and
 reads no device.
 
 For every unit in the window (`since_at`, `as_of`]:
@@ -175,7 +177,8 @@ For `counters`, a change compares only the error counters. Bytes always move and
 `link_speed_bps` in both samples, `utilization_pct` separately for receive (`rx`) and transmit (`tx`). A counter
 that went down is `not_comparable` with `counter_reset`. A port missing in one sample is `sample_missing` with
 `missing: from|to`; a failed attempt in between or an interval over twice the median is `sample_missing` with
-`missing: gap` and no values. Nothing is extrapolated. Unmeasured counters stay `null`, never zero. A port is
+`missing: gap` and no values. A counters read with conflicting rows is stored as a `partial` snapshot (reason
+`incomplete`) and starts no trend. Nothing is extrapolated. Unmeasured counters stay `null`, never zero. A port is
 listed when an error counter or its traffic moved, a counter was reset, the port is missing on one side, or an
 error counter differs across a gap; quiet ports stay out. Every gap is visible regardless: the unit's own series
 (`port: null`) lists each pair of samples with a missing sample between them. The Switch Engine parser has no byte counters, so
@@ -241,19 +244,75 @@ volume; the readable ones can stay.
 
 Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory. On upgrade, capture can take ownership of an empty, singly linked, regular root:root lock (0600) directly under the private gateway directory. Supply its exact path with `--lock-file`. Prepare other locks for UID 51000 yourself.
 
-For `--kind config`, each JSON unit reports `status` as `ok`, `incomplete` (a backup was retained with limited visibility) or `failed`. A complete run exits 0. A partial run, even one with only limited backups, exits 2. An empty selection also counts as incomplete. A run in which every selected unit failed exits 1.
+For `--kind config`, each JSON unit reports `status` as `ok`, `incomplete` (a backup was retained with limited visibility) or `failed`. A backup counts only when the reply names the requested target, `ok: true` and a `cfg_` snapshot ID; otherwise the unit fails with `invalid_response` or `unconfirmed_write`. A backup that another run holds (`capture_busy`) is tried once more after the wait the Helper names (0 to 120 seconds; any other wait is `invalid_response`).
 
 `netops capture` calls the public endpoint. Two runs of the same kind never overlap: each run holds an exclusive
 lock (`--lock-file`, default `$XDG_RUNTIME_DIR/netops-capture-<kind>-<uid>.lock`, else in the temporary
 directory), and a second run ends at once as `failed` with `capture_running` without calling the Helper.
+
+The lock is a file lock: it only stops runs that open the same file. Two paths that look the same in different
+containers are not the same file when they are on different mounts. Choose the lock file by where the runs start:
+
+- **Processes on one host** (systemd timer, cron, manual runs as the same user): the default file
+  `netops-capture-<kind>-<uid>.lock` in `$XDG_RUNTIME_DIR` or the temporary directory is shared by every run of that
+  kind and user. Keep the default, or pass the same `--lock-file` when the runs use different users or environments.
+- **One container**: runs started with `docker compose exec` in the same running container share its `/tmp`, so the
+  default file covers them. It does not cover a run in any other container.
+- **Several separate containers** (for example `docker compose run --rm`, which starts a new container with its own
+  `/tmp` for every run, or timers of several containers): the default file is private to each container, so two runs
+  can hold "the lock" at the same time. Pass `--lock-file` with a file on a volume that every participating
+  container mounts, and use the same file in all of them. Name it by instance and kind, for example
+  `--lock-file /var/lib/netops/gateway/capture-<instance>-<kind>.lock` on the instance's state volume
+  (`netops-state` in `compose.yaml`): every state run of that instance uses `capture-<instance>-state.lock`, every
+  configuration run `capture-<instance>-config.lock`. Another instance or the other kind has its own file and runs
+  concurrently. A bind mount of a host directory works the same way when every container mounts the same host
+  directory; the same path inside the container backed by different volumes or directories gives separate locks.
+
+```sh
+# Every container that captures state for the instance "netops" uses the same file on the state volume
+# (<ca> and <token>: the gateway user's private copies described above).
+docker compose run --rm netops capture --kind state --endpoint https://netops.example:8443/mcp \
+  --ca <ca> --token-file <token> --lock-file /var/lib/netops/gateway/capture-netops-state.lock
+```
 
 `--kind state` follows every page of the selection. A unit counts only with a stored `ok`/`empty` snapshot; a
 `required` missing unit and an unverified group selection make the run incomplete. Units pending with
 `read_limit`, `timeout` or `rate_limited` (wait at most 120 seconds) are continued by their exact target, kind and
 serial in rounds: a unit pending again (for example `rate_limited` after a `read_limit` continuation) goes to the
 next round, at most 64 continuation calls and 600 seconds of waiting per run (`retry_limit` beyond); units already
-captured keep their result. A target that the Helper reports as `failed` or `partial` makes the run incomplete even
-when every unit it lists was stored. Exit status: 0 complete, 2 incomplete, 1 failed.
+captured keep their result.
+
+The JSON result of a state run has these members:
+
+- `units`: one entry per unit with `target`, `kind`, `managed_switch` (FortiLink), `status` (`ok`, `empty`,
+  `partial` or `failed`), `snapshot_id`, `reason` and `trend`. `trend: true` means a complete (`ok` or `empty`)
+  snapshot that `history_changes` can use as a sample. A `partial` unit has a stored snapshot that is not a trend
+  sample. A `failed` unit may still name the snapshot ID of its failed attempt. A unit reported as stored without a
+  snapshot ID is `failed` with `unconfirmed_write`.
+- `targets`: targets that did not complete although no listed unit says why: `partial` or `failed` with the Helper's
+  reason, `no_units`, or `target_missing` for an explicit `--target` that no page returned.
+- `issues`: `group_unverified`, `page_limit`, and the reason a run stopped early: `page_refused` (the gateway or the
+  Helper reported that the call did not run or failed), `effect_unknown` (the call may have stored snapshots: the
+  connection was lost after the request was sent, the gateway answered with an error without
+  `operation_may_have_completed: false`, or the reply could not be read) or `invalid_response` (the reply does not
+  match the request: a target outside the selection or the cursor, a kind or managed switch that was not requested,
+  a malformed or repeated snapshot ID, a cursor that does not follow the page, a negative or non-integer wait, or a
+  member of the wrong type).
+- `position`: `pages` confirmed, `next_after` (the cursor after the last confirmed page) and `complete` (every page
+  of the selection was confirmed).
+
+A run never repeats a call blindly. It repeats a call once only when the gateway reported that the call did not run
+and allowed an automatic retry (`server_busy`). After any other failed call, the run keeps the units of the
+confirmed pages, does not continue pending units and ends. Snapshots of a call with an unknown effect, if any, appear
+in `history_changes`; the next timer run captures the selection again.
+
+Exit status (both kinds):
+
+| Exit | `status` | Meaning |
+|---|---|---|
+| 0 | `complete` | every unit is stored with a complete snapshot (`ok`/`empty`, for configuration `ok`), every target completed, every page was confirmed |
+| 2 | `incomplete` | at least one unit stored data (a snapshot with status `ok`, `empty`, `partial` or, for configuration, `incomplete`); the rest is listed with its reason. An empty selection without an issue is also `incomplete` |
+| 1 | `failed` | no unit stored data: the run could not start (`capture_running`, `lock_unavailable`, `gateway_unavailable`), the first page was lost or refused, or every unit failed |
 
 A systemd recipe for the host (the timer starts no second run while the service is still active; the lock also
 covers manual runs and cron):

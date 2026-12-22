@@ -18,7 +18,8 @@ import tracemalloc
 import pytest
 
 from netops_core import config_compare
-from netops_helper import config_exos, configuration
+from netops_helper import configuration
+from netops_core.plugins.xt.disclosure import config_exos
 from netops_helper.config_buffers import ChangedRecords, ContentBuilder, HiddenRecords
 from netops_helper.configuration import ConfigurationRefusedError
 
@@ -259,7 +260,7 @@ def test_exos_exact_refusal_answer_before_any_configuration_is_a_refusal(data):
     _exos_refused(data)
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 def test_exos_refusal_text_inside_a_quoted_value_keeps_the_snapshot(env):
     config = family._edit(env['spec']['config'], 'disable ports 12',
                           'disable ports 12\nconfigure snmp sysLocation "first\n' + EXOS_REFUSAL + 'last"')
@@ -273,7 +274,7 @@ def test_exos_refusal_text_inside_a_quoted_value_keeps_the_snapshot(env):
 # test_live_scenarios_178.test_exos_read_only_capture_refusal_is_device_refused (same fixture, inputs and asserts).
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 def test_exos_nonzero_exit_status_with_a_suffixed_text_is_still_device_refused(env):
     # The parser no longer takes the suffixed text as the refusal; the device exit status 254 still refuses.
     env['wire'].config_rc = 254

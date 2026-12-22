@@ -1,4 +1,4 @@
-"""The modules of the role whose code moved to the Fortinet plugin are shims (`plugin_host.shim`)."""
+"""Fortinet capabilities used directly by the Helper and the generic shim contract."""
 import subprocess
 import sys
 
@@ -7,7 +7,7 @@ import pytest
 from netops_helper import plugin_host
 from netops_helper.history import kinds  # noqa: F401  (the registry import chain must be complete first)
 
-SHIMS = {
+CAPABILITIES = {
     "fortios_vdom": ("fortinet", ["VdomRefused", "MEMBERSHIP_QUERY", "MEMBERSHIP_READS", "GLOBAL_CONTEXT", "scope",
                                   "require", "contextual", "label", "context_index", "VDOM_ADMIN_GLOBAL", "DATA_SCOPES"]),
     "fortios_bgp_paths": ("fortinet", ["QUERIES", "summarize"]),
@@ -16,42 +16,37 @@ SHIMS = {
 }
 
 
-@pytest.mark.parametrize("module", SHIMS)
-def test_a_shim_has_no_code_of_its_own(module):
-    import importlib
-    shim = importlib.import_module(f"netops_helper.{module}")
-    source = open(shim.__file__, encoding="utf-8").read()
-    assert len(source.splitlines()) < 15 and "__getattr__ = plugin_host.shim(" in source
+@pytest.mark.parametrize("module", CAPABILITIES)
+def test_registered_names_match_plugin(module):
+    from importlib import import_module
 
-
-@pytest.mark.parametrize("module", SHIMS)
-def test_a_shim_gives_every_name_the_module_had(module):
-    import importlib
-    shim = importlib.import_module(f"netops_helper.{module}")
-    for name in SHIMS[module][1]:
-        assert getattr(shim, name) is not None, name
-        assert name in vars(shim)  # kept in the namespace: the plugin is asked once per name
+    implementation = import_module(f"netops_core.plugins.ft.read.{module}")
+    platform, names = CAPABILITIES[module]
+    for name in names:
+        assert plugin_host.capability(f"{module}.{name}", platform) is getattr(implementation, name)
 
 
 def test_a_name_that_never_existed_is_an_attribute_error():
-    from netops_helper import fortios_vdom
+    lookup = plugin_host.shim({}, "sample", "fortinet")
     with pytest.raises(AttributeError):
-        fortios_vdom.never_existed
-    assert not hasattr(fortios_vdom, "__wrapped__")
+        lookup("never_existed")
+    with pytest.raises(AttributeError):
+        lookup("__wrapped__")
 
 
 def test_the_exception_of_the_plugin_is_the_one_the_role_catches():
-    from netops_helper import fortios_vdom
+    from netops_core.plugins.ft.read import fortios_vdom
     with pytest.raises(fortios_vdom.VdomRefused) as refused:
-        fortios_vdom.scope("Version: nothing about the VDOM")
+        plugin_host.plugin_call("vdom.scope", "fortinet", dict(status="Version: nothing about the VDOM"))
     assert refused.value.code == "vdom_unverified"
-    # The same class is raised inside the plugin and caught by the role's modules that import the shim.
-    from netops_helper import engine
-    assert engine.fortios_vdom.VdomRefused is fortios_vdom.VdomRefused
+    assert plugin_host.capability("fortios_vdom.VdomRefused", "fortinet") is fortios_vdom.VdomRefused
 
 
-def test_a_function_runs_in_the_converting_block(monkeypatch):
-    from netops_helper import fortios_vdom
+def test_capability_selects_in_the_converting_block_and_returns_the_bare_plugin_function(monkeypatch):
+    """plugin_host.capability selects the operation inside converting(); what it returns is the plugin function
+    itself, which runs outside the block (its caller converts with converting() where it needs to)."""
+    from netops_core.plugins.ft.read import fortios_vdom
+
     seen = []
     original = plugin_host.converting
 
@@ -60,14 +55,15 @@ def test_a_function_runs_in_the_converting_block(monkeypatch):
         return original()
 
     monkeypatch.setattr(plugin_host, "converting", converting)
-    assert fortios_vdom.label(None) == {}
-    assert seen
+    label = plugin_host.capability("fortios_vdom.label", "fortinet")
+    assert seen == [True]
+    assert label is fortios_vdom.label
+    assert label(None) == {}
+    assert seen == [True]
 
 
-@pytest.mark.parametrize("module", ["fortios_vdom", "fortios_bgp_paths", "switch_mclag", "triage_slb", "engine", "proxy", "server",
-                                    "overview.fortinet", "fortilink_tables"])
+@pytest.mark.parametrize("module", ["engine", "proxy", "server", "overview.fortinet", "tables"])
 def test_the_modules_import_in_a_fresh_process(module):
-    # A shim is read when a name is used, never while a module of the role is still being imported.
     done = subprocess.run([sys.executable, "-B", "-c", f"import netops_helper.{module}"], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-2000:]
 

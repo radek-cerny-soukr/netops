@@ -1,4 +1,5 @@
 """Visibility, scope proof and redaction of a live FortiADC read (U1-5, U1-6, U1-7, U1-8)."""
+from netops_helper import configuration as config_host
 import dataclasses
 import hashlib
 import json
@@ -11,7 +12,8 @@ from netops_core.session import fortinet_session
 
 import fortiadc_fake as fake
 from support.fortinet import checks_fortiadc, fortiadc_audit
-from netops_auditor import cli, collect, engine, l1_fortios, mcp_server, sarif
+from netops_auditor import cli, collect, engine, mcp_server, sarif
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import evaluate, load_catalog
 
 STATUS = fake.status_body()
@@ -367,11 +369,12 @@ def test_review_scope_refuses_merged_administrator_reference(tmp_path, capsys, m
 def test_review_fortiadc_secret_names_keep_structure_and_normalize_values(section, field):
     pytest.importorskip("netops_helper")
     from live import fortiadc_measure
-    from netops_helper import config_fortiadc, configuration
+    from netops_core.plugins.ft.disclosure import config_fortiadc
+    from netops_helper import configuration
 
     before = f"config {section}\nset {field} SyntheticCredentialOne\n" + "end\n" * (1 + section.count("\n"))
     after = before.replace("SyntheticCredentialOne", "SyntheticCredentialTwo")
-    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
     content, hidden, count = configuration.redact(before, (), "all", policy=policy)
     public = content.page(0, content.total)[0]
     assert public == before.replace("SyntheticCredentialOne", "<REDACTED:credential#1>").replace("\nset ", "\n    set ")
@@ -382,7 +385,8 @@ def test_review_fortiadc_secret_names_keep_structure_and_normalize_values(sectio
 def test_review_fortiadc_reference_fields_remain_public():
     pytest.importorskip("netops_helper")
     from live import fortiadc_measure
-    from netops_helper import config_fortiadc, configuration
+    from netops_core.plugins.ft.disclosure import config_fortiadc
+    from netops_helper import configuration
 
     before = (
         "config router ospf\nconfig ospf-interface\n"
@@ -399,7 +403,7 @@ def test_review_fortiadc_reference_fields_remain_public():
         'config load-balance persistence\n    set cookie-custom-attr-value "SameSite=Strict"\nend\n'
         "config system health-check\n    set password-type user-password\nend\n"
     )
-    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
     content, hidden, count = configuration.redact(before, (), "all", policy=policy)
     assert content.page(0, content.total)[0] == before
     assert not len(hidden) and count == 0
@@ -410,7 +414,8 @@ def test_review_fortiadc_reference_fields_remain_public():
 def test_review_fortiadc_rewrite_masks_only_credential_header_values(name_first):
     pytest.importorskip("netops_helper")
     from live import fortiadc_measure
-    from netops_helper import config_fortiadc, configuration
+    from netops_core.plugins.ft.disclosure import config_fortiadc
+    from netops_helper import configuration
 
     lines = ["    set header-name Authorization\n", '    set header-value "Bearer SyntheticCredentialOne"\n']
     if not name_first:
@@ -421,7 +426,7 @@ def test_review_fortiadc_rewrite_masks_only_credential_header_values(name_first)
         + 'edit inline\n    set header-value "X-Branch: BranchEast"\nnext\nend\n'
     )
     after = before.replace("SyntheticCredentialOne", "SyntheticCredentialTwo")
-    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
     content, hidden, count = configuration.redact(before, (), "all", policy=policy)
     assert content.page(0, content.total)[0] == before.replace("SyntheticCredentialOne", "<REDACTED:credential#1>")
     assert not len(hidden) and count == 1

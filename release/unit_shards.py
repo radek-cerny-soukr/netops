@@ -62,15 +62,13 @@ import sys
 ROOT = Path(globals().get("__file__", "unit_shards.py")).resolve().parents[1]
 TESTS = ROOT / "tests" / "v1"
 
-# Seconds per module in the step "Run the installed product unit tests" of a CI unit job (4 vCPU
-# runner, PARALLEL processes): an internal estimate for the scheduler, derived from development timings
-# of single modules on a workstation scaled to the amd64 CI runs 48558188419 and 48628930418; the timing
-# output is not archived, so the weights are planning values, not measurements.
-# The two split modules keep an estimate of the CI duration of the whole module (a tree without parts).
-# Their parts (SPLIT_MODULES) are scheduled in the parallel phase, which runs up to four test containers per shard
-# on the CI runner.
-# The --check estimates cover the test step. Checkout, image preparation, selftest and upload
-# take additional job time.
+# Estimated seconds per unit with four containers on a four-CPU runner. The original development
+# timings were scaled to amd64 runs 48558188419 and 48628930418. Refresh whole modules from the
+# four remeasured shards where the estimate differed by at least 3 s. The scale is 1.08 (median
+# CI test step 242.5 s in runs 50603619512 and 50603619972, about 225 s locally).
+# The two whole-module estimates still cover older trees without the split marker.
+# --check includes the first shard's extra CI steps when scheduling the split corpus.
+# Checkout, image preparation and upload are additional costs common to all shards.
 # A module without a weight gets DEFAULT_WEIGHT; --check refuses weights of modules that no longer exist.
 REDACTION_FLOOR = "test_redaction_1_0_6_floor"
 REDACTION_WINDOWS = "test_redaction_window_boundaries"
@@ -81,13 +79,13 @@ WEIGHTS = {
     "test_admission_negatives": 9.7,
     "test_admission_uvicorn": 4.2,
     "test_argument_items_contract": 2.8,
-    "test_argument_items_independent": 155.7,
+    "test_argument_items_independent": 44.3,
     "test_audit_admission_owner_parent": 1.4,
     "test_audit_cancellation": 4.2,
     "test_audit_contract_negatives": 4.2,
     "test_audit_file_order": 36.1,
     "test_audit_pending_truth": 9.7,
-    "test_audit_retention": 30.0,
+    "test_audit_retention": 42.4,
     "test_audit_shutdown": 20.8,
     "test_auditor_admin_gate_compatibility": 1.4,
     "test_auditor_ctrl_c_message": 2.8,
@@ -97,35 +95,38 @@ WEIGHTS = {
     "test_body_receive_deadline": 5.6,
     "test_bootstrap_directories": 1.4,
     "test_ca_and_audit_recovery": 12.5,
+    "test_capture_lock_processes": 21.6,
     "test_capture_operator": 1.0,
     "test_catalog_paging_block": 12.5,
     "test_cli_operation_scope": 2.8,
+    "test_cli_scope_switches": 2.1,
     "test_collect_inventory_guidance": 4.2,
-    "test_config_block": 36.1,
+    "test_config_block": 30.0,
     "test_config_embedded_cli": 1.4,
     "test_config_embedded_operational": 1.4,
     "test_config_embedded_operational_actual802": 1.4,
-    "test_config_embedded_operational_families": 1.4,
+    "test_config_embedded_operational_families": 5.4,
     "test_config_embedded_operational_get_aliases": 1.4,
-    "test_config_embedded_operational_shell": 1.4,
-    "test_config_export_integrity": 155.7,
-    "test_config_export_integrity_pages": 105.6,
+    "test_config_embedded_operational_shell": 5.4,
+    "test_config_export_integrity": 61.6,
+    "test_config_export_integrity_pages": 97.9,
     "test_config_filter_block": 16.7,
     "test_config_fortiadc": 5.6,
-    "test_config_fortios_visibility": 41.7,
+    "test_config_fortios_bom": 1.4,
+    "test_config_fortios_visibility": 24.9,
     "test_config_framed_stream_block": 4.2,
-    "test_config_full_engine": 125.1,
+    "test_config_full_engine": 47.5,
     "test_config_full_exceptions": 1.4,
-    "test_config_full_filter": 25.0,
-    "test_config_full_fortios": 1.4,
+    "test_config_full_filter": 10.5,
+    "test_config_full_fortios": 5.4,
     "test_config_full_redaction": 1.4,
-    "test_config_minimal_real_fortios": 72.3,
+    "test_config_minimal_real_fortios": 32.6,
     "test_config_semantic_redaction": 4.2,
-    "test_config_sibling_headers": 23.6,
+    "test_config_sibling_headers": 29.2,
     "test_config_unsupported_firmware": 11.1,
     "test_configuration_diagnostics": 5.6,
     "test_configure_exception_boundary": 2.8,
-    "test_configure_failure_origin": 4.2,
+    "test_configure_failure_origin": 7.6,
     "test_configure_guidance_boundary": 5.6,
     "test_diagnostic_block": 11.1,
     "test_diagnostic_precision": 5.6,
@@ -141,7 +142,7 @@ WEIGHTS = {
     "test_health_live_tail": 1.4,
     "test_health_queue_bytes": 1.4,
     "test_healthz": 5.6,
-    "test_helper_assigned_secrets": 52.8,
+    "test_helper_assigned_secrets": 48.6,
     "test_helper_pagination_null": 83.4,
     "test_helper_prompts": 2.8,
     "test_helper_redaction_contract": 50.0,
@@ -157,14 +158,14 @@ WEIGHTS = {
     "test_mcp_argument_guidance": 11.1,
     "test_network_overview_bridge": 6.9,
     "test_nul_rejection_syslog": 1.4,
-    "test_operator_failure_consistency": 4.2,
+    "test_operator_failure_consistency": 7.6,
     "test_operator_faults": 2.8,
     "test_parser_watchdog": 5.6,
     "test_partial_body_ownership": 2.8,
     "test_pending_truth_contract": 1.4,
     "test_port_ranges": 4.2,
     "test_probe_vantage": 2.8,
-    "test_progress_bridge": 1.4,
+    "test_progress_bridge": 6.5,
     "test_progress_delivery_failures": 2.8,
     "test_progress_stream": 11.1,
     "test_proxy_banner_classification": 1.4,
@@ -203,18 +204,18 @@ WEIGHTS = {
     "test_startup_rpc": 2.8,
     "test_state_at_rest": 9.0,
     "test_state_version": 2.8,
-    "test_switch_managed_bridge": 5.6,
+    "test_switch_managed_bridge": 8.6,
     "test_switch_read_audit_g2a": 2.8,
-    "test_syslog_completed_bytes_preserved": 27.8,
-    "test_syslog_parts": 58.4,
-    "test_syslog_reassemble_cli": 61.2,
+    "test_syslog_completed_bytes_preserved": 18.5,
+    "test_syslog_parts": 2.8,
+    "test_syslog_reassemble_cli": 41.7,
     "test_syslog_tls": 19.5,
     "test_tls_ca_guidance": 2.8,
     "test_triage_unreachable_bridge": 5.6,
     "test_webhook_safeguard_redaction": 1.4,
     "test_worker_configuration_guidance": 5.6,
     "test_worker_owned_transform": 1.4,
-    "test_worker_queue_deadline": 26.0,
+    "test_worker_queue_deadline": 34.6,
     "test_worker_snmp_get": 2.8,
 }
 DEFAULT_WEIGHT = 10.0
@@ -226,8 +227,11 @@ DEFAULT_WEIGHT = 10.0
 # timing budgets. The window boundaries are split by label and known-secret shift. The module reads its part
 # from PART_ENV and the number of parts from PARTS_ENV; without both it runs whole.
 SPLIT_MODULES = {
-    REDACTION_FLOOR: (48, 4892.8, 31.1),
-    REDACTION_WINDOWS: (4, 454.7, 18.2),
+    # Six ordinary parts took 50-63 s after sharing the response chain (median 56.5 s);
+    # allow 62 s including startup and another 10 s for the checks unique to part zero.
+    REDACTION_FLOOR: (48, 2688.0, 10.0),
+    # 104 s for a regular part, scaled like the whole modules.
+    REDACTION_WINDOWS: (4, 425.2, 18.2),
 }
 # Cost of every part beyond its share: container start, module import, regenerating a seeded corpus.
 SPLIT_OVERHEAD = 6.0
@@ -235,20 +239,21 @@ PART_ENV = "NETOPS_TEST_PART"
 PARTS_ENV = "NETOPS_TEST_PARTS"
 # A split module declares the support with this line (a tree without it keeps the module whole).
 SPLIT_MARKER = 'PART = "%s"' % PART_ENV
-# Modules with a wall-clock budget inside the test: under four concurrent test
-# containers test_admin_text_limits exceeded its 10 s parser budget on GitHub
-# (runs 45022462276 and 45022466018) although it passes alone.  Each runs in its
-# shard after the parallel part, alone; the budget itself is never changed and a
-# failure is not retried.  The single list of such modules: --check proves that
-# each of them is a test module and in the serial part of exactly one shard.
-SERIAL_MODULES = (
-    "test_admin_text_limits",
-)
+# Modules with a wall-clock budget inside the test that fails when other test containers compete for the CPU.
+# Each runs in its shard after the parallel part, alone; the budget itself is never changed and a failure is not
+# retried.  --check proves that each of them is a test module and in the serial part of exactly one shard.  Empty:
+# test_admin_text_limits ran here because of its 10 s wall-clock parser budget (exceeded under four containers on
+# GitHub, runs 45022462276 and 45022466018); since 1.0.14 its hard stop is 120 s of CPU time (ITIMER_PROF), which
+# competing containers do not consume, so running it alone only added its whole duration to its shard.
+SERIAL_MODULES = ()
 # Test processes per shard: the GitHub ubuntu-24.04 and ubuntu-24.04-arm runners have 4 vCPUs and the
 # unit jobs run xargs -P "$(nproc)".
 PARALLEL = 4
 # UNIT_SHARDS of ci.yml (amd64) and of the unit-arm64 job of candidate.yml (tests check all three).
 DEFAULT_SHARDS = 8
+# Only the first CI job runs the image selftest and replay before starting its four
+# containers (30 and 34 s combined in the two runs). Keep the same plan on arm64.
+FIRST_SHARD_SETUP = 32.0
 
 
 class ShardError(Exception):
@@ -336,7 +341,12 @@ def assign(names, shards, weights=None, parallel=None, serial=None):
     weight = lambda name: weights.get(name, DEFAULT_WEIGHT)
     plan = [[] for _ in range(shards)]
     slots = [[0.0] * parallel for _ in range(shards)]
-    running = [[0.0] * parallel for _ in range(shards)]
+    # Reserve time on every slot of the first job. Leave older unsplit trees
+    # (whose longest module must land on shard one) and unrelated partitions alone.
+    if (shards == DEFAULT_SHARDS and parallel == PARALLEL
+            and unit(REDACTION_FLOOR, 0, SPLIT_MODULES[REDACTION_FLOOR][0]) in names):
+        slots[0] = [FIRST_SHARD_SETUP] * parallel
+    running = [row.copy() for row in slots]
     alone = [[] for _ in range(shards)]
     for name in sorted(names, key=lambda item: (-weight(item), item)):
         shard, slot = min(((shard, slot) for shard in range(shards) for slot in range(parallel)),
@@ -445,6 +455,8 @@ def main(argv=None):
             errors, plan, loads = check(names, args.shards, weights, ignore_stale=args.ignore_stale_weights)
             for module, (count, _, _) in sorted(split.items()):
                 print("CI: %s split into %d parts" % (module, count))
+            if args.shards == DEFAULT_SHARDS and REDACTION_FLOOR in split:
+                print("CI: shard 1 estimate includes %.0f s for selftest and replay" % FIRST_SHARD_SETUP)
             if unweighted:
                 print("modules without a weight (%.0f s assumed): %s" % (DEFAULT_WEIGHT, ", ".join(unweighted)))
             for number, (members, load) in enumerate(zip(plan, loads), 1):

@@ -17,10 +17,12 @@ from enrollment_helpers import certify
 from fake_fortios import DeviceRefused, FakeFortiOS
 from test_fortios_tables_registry import approved, ask, runtime_for, undone  # noqa: F401
 
-from netops_admin import execute, fortios, fortios_path_profiles as sdwan, fortios_tables, profiles
+from netops_admin import plugin_host
+from netops_admin import execute, profiles
+from netops_core.plugins.ft.plan import fortios, fortios_path_profiles as sdwan, fortios_tables
 from netops_admin.errors import Rejected
 from netops_admin.prediction import fortios_text
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_sdwan"
 DEFAULT_SHOW = (FIXTURES / "sdwan-default.txt").read_text()
@@ -263,11 +265,11 @@ def test_a_rule_changes_status_and_member_order_with_exact_undo(run_sdwan):
 
 
 def test_the_rest_digest_keeps_the_sla_of_the_health_check():
-    snapshot = fortios.load(LabSdwan().snapshot(), "7.6.8 build3744")
+    snapshot = fortios.load(LabSdwan().snapshot(), "7.6.8 build3744", requests=plugin_host.host().request)
     changed = LabSdwan()
     sla = changed.sdwan.section("health-check").entries["Default_Gmail"].section("sla").entries["1"]
     sla.attrs["latency-threshold"] = l1_fortios.Attr(("300",), 0)
-    other = fortios.load(changed.snapshot(), "7.6.8 build3744")
+    other = fortios.load(changed.snapshot(), "7.6.8 build3744", requests=plugin_host.host().request)
     assert (snapshot.rest_digest(sdwan.HEALTH, "-:Default_Gmail")
             != other.rest_digest(sdwan.HEALTH, "-:Default_Gmail"))
 

@@ -9,6 +9,8 @@ from .host import AdminEngine
 PLAN_FORMAT = "netops-admin-plan/1"
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 SECURITY_MODES = "security_modes"
+# Marker shared by adapters to identify their own temporary safeguards during audit.
+SAFEGUARD_PREFIX = "netops-sg-"
 
 
 def adapter_for(platform: str, *, adapters):

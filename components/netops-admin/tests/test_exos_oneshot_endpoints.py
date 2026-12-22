@@ -6,10 +6,12 @@ from pathlib import Path
 import pytest
 
 from fake_exos import FakeExos, fixture, without_management_vr
-from netops_admin import exos_poe
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from oneshot_endpoint_replay import identity
 from test_exos_port_admin_poe import poe_runtime
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
 
 
 AP = fixture("x440__lldp-detail-ap.out")
@@ -283,7 +285,7 @@ def test_preview_refuses_an_unverified_virtual_router_inventory(tmp_path, monkey
 @pytest.mark.parametrize("cut", ["missing-row", "page-break"])
 def test_preview_refuses_a_truncated_vlan_list_without_vr_mgmt(tmp_path, monkeypatch, cut, neighbor):
     """A paged or cut show vlan that otherwise looks complete does not prove the absence of VR-Mgmt."""
-    from netops_admin import exos
+    from netops_core.plugins.xt.plan import exos
 
     device = x435_with(neighbor)
     check = device.check_query
@@ -324,7 +326,8 @@ def test_preview_refuses_a_truncated_vlan_list_without_vr_mgmt(tmp_path, monkeyp
     ("vm", {"VR-Control", "VR-Default", "VR-Mgmt"}),
 ])
 def test_captured_virtual_router_listings_remain_accepted(model, expected):
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     listing = fixture(f"{model}__virtual-routers.out")
     assert "Total System VRs" in listing and "Total User VRs" in listing
@@ -702,7 +705,8 @@ def test_missing_endpoint_impact_is_refused_before_the_management_path_check(tmp
 
 def test_vlan_list_counts_only_complete_rows():
     """legatus-20 finding 4: a row with only spaces after the VID is incomplete, so the list proves no absence."""
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     head = "Name            VID  Protocol Addr       Flags                         Proto  Ports  Virtual\n"
     row = "Default         1    ------------------------------------------   ANY    1 /12  VR-Default\n"
@@ -717,7 +721,8 @@ def test_vlan_list_counts_only_complete_rows():
 def test_vlan_list_with_crlf_line_ends_is_read_like_lf():
     """legatus-21 finding 6: an answer with CRLF line ends proves the same as with LF ends (VLAN_LIST_ROW and the
     Default row of the VR-Mgmt check accept a carriage return before the end of the line)."""
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     for name, measured in (("x435__show-vlan.out", fixture("x435__show-vlan.out")),
                            ("x440__show-vlan.out", (Path(__file__).parent / "fixtures/exos_switch_rest/x440__show-vlan.out")

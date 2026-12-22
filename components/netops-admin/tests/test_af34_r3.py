@@ -9,7 +9,8 @@ from test_af34_r2 import LOCAL_CHANGES, SNMP_CHANGES, _exception_texts
 from test_af34_secrets import GATEWAY, PHASE1_CHANGES, PSK, Crash, ask, created, everything, lab, steps  # noqa: F401
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import access, execute, fortios
+from netops_admin import access, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_core import session
 
 

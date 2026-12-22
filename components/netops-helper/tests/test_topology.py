@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from netops_helper import edp, engine, server, sources, tables
+from netops_helper import engine, plugin_host, server, sources, tables
 from netops_helper.auth import TargetAuth
 from netops_helper.history import store
 from netops_helper.topology import graph, snapshot_kind
@@ -17,6 +17,8 @@ from netops_helper.topology.collect import Evidence, Node
 from test_history_store import disk  # noqa: F401
 from test_network_overview import SECRET, device, setup  # noqa: F401
 from test_network_overview_fortinet import Device, capture, controller
+
+edp = plugin_host.xt_layer("read.edp")
 
 REAL = Path(__file__).parent / "fixtures/real"
 FORTI = REAL / "fortinet/fortigate80f_8.0.2_build0251"
@@ -419,7 +421,7 @@ def test_graph_aliases_do_not_pair_crossed_parallel_links_and_merge_protocols():
 @pytest.mark.parametrize("subtype, confirmed", [("ifName (5)", True), ("local (7)", False)])
 def test_exos_lldp_ifname_and_edp_implicit_slot_agree(subtype, confirmed):
     observed = "2026-11-25T09:00:00Z"
-    left, right = (Node(alias, "extreme_exos") for alias in ("left", "right"))
+    left, right = (Node(alias, "exos") for alias in ("left", "right"))
     for node, peer in ((left, "right"), (right, "left")):
         rows, unparsed = tables.exos_lldp(
             f'LLDP Port 4 detected 1 neighbor\n'

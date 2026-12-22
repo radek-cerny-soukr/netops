@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory = $true)][string]$CandidateDir,
     [Parameter(Mandatory = $true)][string]$SourceDir,
     [Parameter(Mandatory = $true)][string]$Cosign,
+    [Parameter(Mandatory = $true)][ValidateSet('minor','major', IgnoreCase = $false)][string]$ReleaseType,
     [string]$Repository = "radek-cerny-soukr/netops",
     [string]$Registry = "https://ghcr.io",
     [switch]$CheckOnly
@@ -20,30 +21,10 @@ $EngineRoles = @("core", "helper", "auditor", "admin")
 $EngineBlockingCounts = @("failed", "error", "skipped", "deselected", "xfailed")
 $AdminShards = 6
 $AdminShardKeys = @("architecture", "candidate_commit", "candidate_image", "counts", "module_count", "modules_sha256", "shard", "status")
-$RequiredChecks = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
-$SuiteChecks = [ordered]@{
-    blackbox = @("plain-http-refused", "system-trust-rejects", "hostname-verified", "legacy-tls-refused-TLSv1.1",
-                 "legacy-tls-refused-TLSv1", "auth-no-token", "auth-wrong-token", "auth-empty-token", "auth-token-in-query",
-                 "auth-token-in-query-access_token", "ca-name-constraints", "ca-pathlen-zero", "leaf-certificate", "mcp-initialize-and-list")
-    redteam = @("container-profile", "process-profile", "no-setuid-files", "token-not-leaked", "role-isolation",
-                "audit-redaction-and-escaping", "init-idempotent", "restart-keeps-identity", "token-rotation", "startup-stop")
-    failclosed = @("audit-fail-closed")
-    syslog = @("syslog-untrusted-receiver", "syslog-delivery")
-    device = @("device-configure", "device-read", "device-host-key-pin", "device-query-opt-in", "device-audit", "device-unenroll")
-    "token-output" = @("token-output-bytes")
-}
-$RequiredRows = @()
-foreach ($arch in $Arches) {
-    foreach ($suite in $SuiteChecks.Keys) {
-        $RequiredRows += "actions-$arch-$suite"
-        $RequiredChecks["actions-$arch-$suite"] = $SuiteChecks[$suite]
-    }
-}
 $BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate", "unauthenticated-401", "mcp-tools-list", "audit-without-token")
 $OptionalInstalls = @("blind-install-fedora-amd64", "blind-install-debian-arm64")
 $ReceiptSteps = @("freeze-tests", "text-review", "blind-install-rehearsal", "task-review", "collection-rehearsal", "live-scenario")
 $ProbeChecks = @("openssl-library", "site-packages-scan", "openssl-padlock-engine")
-$RequiredChecks["code-review"] = @("independent-review-of-diff", "no-critical-or-high-finding")
 $ClientRows = @("codex-cli-e2e", "claude-code-e2e")
 $KnownSeverities = @("Critical", "High", "Medium", "Low", "Negligible", "Unknown")
 $BlockingSeverities = @("High", "Critical")
@@ -1020,6 +1001,17 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         }
         $declared.Add($entry.row, $entry)
     }
+    $policy = Read-Json (Join-Path $SourceDir "release/acceptance-sets.json")
+    $set = $policy.sets.($policy.release_types.$ReleaseType)
+    $RequiredChecks = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+    $RequiredRows = @()
+    foreach ($arch in $Arches) {
+        foreach ($suite in $set.actions) {
+            $RequiredRows += "actions-$arch-$suite"
+            $RequiredChecks["actions-$arch-$suite"] = $policy.checks.$suite
+        }
+    }
+    $RequiredChecks["code-review"] = $policy.checks.'code-review'
     $migration = $TransferRow
     $origin = Get-TransferSource $version
     if ($version -ceq $ArchiveVersion) {
@@ -1039,7 +1031,8 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     if ($scoped) {
         $scope = Get-ManifestValue $acceptance @("scope")
         if (-not (Test-Scope $scope $commit)) { Add-Row "acceptance" "FAIL" "invalid scope for this commit"; return }
-        $InstallRows = @("blind-install-debian-amd64") + @($OptionalInstalls | Where-Object { $scope.steps -ccontains $_ })
+        $additional = @($OptionalInstalls | Where-Object { $scope.steps -ccontains $_ })
+        $InstallRows = @($set.rows | Where-Object { $_ -clike "blind-install-*" }) + $additional
         $receipts = @($ReceiptSteps | Where-Object { $scope.steps -ccontains $_ })
         foreach ($row in $receipts) { $RequiredChecks[$row] = @($row) }
         if ($scope.steps -ccontains "probe") {
@@ -1067,8 +1060,8 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     foreach ($row in @($declared.Keys | Where-Object { $_ -is [string] -and $_ -cmatch '\A(actions-[a-z0-9]+-engine|engine-[a-z0-9]+)-(core|helper|auditor|admin)\z' -and -not $engines.ContainsKey($_) } | Sort-Object)) {
         Add-Row ("acceptance " + $row) "FAIL" ("engine row of another release scheme than netops " + $version)
     }
-    $expected = $RequiredRows + $InstallRows + @("code-review") + $ClientRows + $additional + $receipts + @($migration) + @($engines.Keys | Sort-Object)
     if ($scoped) {
+        $expected = $RequiredRows + $set.rows + $additional + $receipts
         foreach ($row in $declared.Keys) {
             if ($expected -cnotcontains $row) { Add-Row "acceptance" "FAIL" "report outside declared scope"; return }
         }
@@ -1077,6 +1070,9 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
                 Add-Row "acceptance" "FAIL" "unlisted acceptance report"; return
             }
         }
+    }
+    else {
+        $expected = $RequiredRows + $InstallRows + @("code-review") + $ClientRows + @($migration) + @($engines.Keys | Sort-Object)
     }
     foreach ($row in $expected) {
         $label = "acceptance " + $row

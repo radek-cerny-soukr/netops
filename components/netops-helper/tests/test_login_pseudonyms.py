@@ -58,7 +58,7 @@ CASES = {
     "cisco_nxos": ("log_messages", FAILED_LOGIN / "cisco_nxos/nxos-login-excerpt.log", "b-user", MISSING,
                    ("netops-check",)),
     # user02 is the NetOps login; user01 has no account list without a saved configuration.
-    "extreme_exos": ("log_warnings", SWITCH_ENGINE / "4220-log-nvram-warning.out", "user02", "user01", ("user02",)),
+    "exos": ("log_warnings", SWITCH_ENGINE / "4220-log-nvram-warning.out", "user02", "user01", ("user02",)),
     # netops-ro failed and then logged in successfully in the same answer.
     "juniper_junos_els": ("log_messages", FAILED_LOGIN / "juniper_junos/messages.log", "b-user", MISSING,
                           ("netops-ro",)),
@@ -180,7 +180,7 @@ def _assert_strict_login_body_hidden(platform, standard, raw_name, alias):
             assert strict.endswith(LOG_BODY) and record.startswith(strict.removesuffix(LOG_BODY))
 
 
-@pytest.mark.parametrize("env,platform", [("extreme_exos", "exos"), ("juniper_junos_els", "juniper_junos_els")],
+@pytest.mark.parametrize("env,platform", [("exos", "exos"), ("juniper_junos_els", "juniper_junos_els")],
                          indirect=["env"])
 def test_strict_log_hides_failed_login_bodies_after_ssh_read(env, platform, root):  # noqa: F811
     query, _, _, missing, _ = CASES[env["platform"]]
@@ -219,35 +219,35 @@ def _switch_engine(env, monkeypatch):  # noqa: F811
     return (SWITCH_ENGINE_CONFIG / "4220-12P-4X__show-configuration.conf").read_text()
 
 
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_accounts_of_the_saved_configuration_stay_visible(env, root, history, monkeypatch):  # noqa: F811
     """Switch Engine 4220: the captured configuration has the accounts user01 and user02 of the captured log."""
     configuration = _switch_engine(env, monkeypatch)
-    source = CASES["extreme_exos"][1].read_text(encoding="utf-8")
+    source = CASES["exos"][1].read_text(encoding="utf-8")
     key = _key(root)
     assert key.user("user01") in _bridge_read(env, "log_warnings")
     env["wire"].config = configuration
-    _backup(env, "extreme_exos")
+    _backup(env, "exos")
     reads = len(env["wire"].calls)
     assert _bridge_read(env, "log_warnings") == source
     # The account list comes from the saved file: the log read sends no configuration command.
     commands = [command for _, command, _ in env["wire"].calls[reads:]]
-    assert READ_QUERIES["extreme_exos"]["log_warnings"].command in commands
+    assert READ_QUERIES["exos"]["log_warnings"].command in commands
     assert env["spec"]["command"] not in commands
 
 
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_a_new_saved_configuration_replaces_the_account_list(env, root, history, monkeypatch):  # noqa: F811
     configuration = _switch_engine(env, monkeypatch)
-    source = CASES["extreme_exos"][1].read_text(encoding="utf-8")
+    source = CASES["exos"][1].read_text(encoding="utf-8")
     key = _key(root)
     account = next(line for line in configuration.splitlines(keepends=True)
                    if line.startswith("create account admin user01 "))
     for config, expected in ((configuration, source),
                              # The account user01 was removed; user02 is still the NetOps login.
-                             (configuration.replace(account, ""), _expected("extreme_exos", source, key, "user01"))):
+                             (configuration.replace(account, ""), _expected("exos", source, key, "user01"))):
         env["wire"].config = config
-        _backup(env, "extreme_exos")
+        _backup(env, "exos")
         assert _bridge_read(env, "log_warnings") == expected
     assert key.user("user01") in expected and "user02" in expected
 

@@ -7,9 +7,13 @@ from subprocess import CompletedProcess
 import pytest
 from fastmcp import Client
 
-from netops_auditor import checks_exos, cli, engine, l1_exos, mcp_server, platforms
+from netops_auditor import cli, engine, mcp_server, platforms
+from netops_auditor.plugin_host import xt_layer
 from test_channel_events_on_failure import DEVICE, TENANT, stored, write_inventory, write_vault
 from test_multiplatform_collect import Transport, X440_SWITCH, EXOS_VERSION_ANSWER
+
+checks_exos = xt_layer("audit.checks_exos")
+l1_exos = xt_layer("audit.l1_exos")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 HELPER = FIXTURES.parents[2] / "netops-helper/tests/fixtures/real"

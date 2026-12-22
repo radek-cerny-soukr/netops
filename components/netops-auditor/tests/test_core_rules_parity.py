@@ -1,4 +1,4 @@
-"""Release 1.0.23 pins from components tree add81f08d5d379300d7de7bb520c2d64d24f209c."""
+"""Release 1.0.23 pins from components tree add81f08d5d379300d7de7bb520c2d64d24f209c, updated for EXOS in 1.0.25."""
 import hashlib
 import json
 from dataclasses import asdict
@@ -6,9 +6,13 @@ from dataclasses import asdict
 import pytest
 
 from support.fortinet import checks_fortiadc
-from netops_auditor import engine, l1_exos, l1_fortios, state
+from netops_auditor import engine, state
+from netops_auditor.plugin_host import xt_layer
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from test_cli import dirty_text
 from test_rule_status import EXOS_BASE
+
+l1_exos = xt_layer("audit.l1_exos")
 
 # Raw catalog bytes and canonical decoded rule definitions.
 CATALOGS = {
@@ -18,8 +22,11 @@ CATALOGS = {
                    "9b6c18c8019460cb91b4d73cab647a96dfa6546dc82f8559d8fe8198dacebb6c"),
     "cisco-nxos": ("aa436bbaad90d1427a02bb385bb7e0a726ce4e2c73f0aef5122ecf44e0c51b75",
                     "c8797df20ce0f4c28d1c231826da1f8fea2899b0beffe9eadaaaf7a0e49a969b"),
-    "exos": ("f3eb352159712839c37c44807ca0e43cbe56fe930eace13ec35d4a695e83d146",
-              "15007264914c6305a8379a7b8b9ef1d5f7e48cbd48519467ee742d86a3c09364"),
+    # Before the 1.0.25 Switch Engine reference update, raw and decoded respectively:
+    # f3eb352159712839c37c44807ca0e43cbe56fe930eace13ec35d4a695e83d146
+    # 15007264914c6305a8379a7b8b9ef1d5f7e48cbd48519467ee742d86a3c09364
+    "exos": ("a48befb22da1a18c6a87e4cddf5f0060cb3e0f644b0186a636ca1ae3d03f1937",
+              "f9e16c59f5fd2e624653e2844df7df2c695e797dc9ed12d8bfaad3c25023b8d0"),
     "fabric-engine": ("64b102b16ca5ee3869dcaf255bcc911836096efd4acf7e0bb2ca484c800371ab",
                        "23aef745a3537cb74ff09e6129d945710f37d7c2c48842736426190fcd344f05"),
     "fortiadc": ("8c12b28afb634c7f95ef936700c6de8adcc927ec8cb11575712ad6aa96b2fa63",

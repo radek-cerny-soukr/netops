@@ -261,6 +261,16 @@ class _Target:
         write_private(config, json.dumps(settings).encode(), UIDS["gateway"], replace=False)
 
 
+def platform_ids():
+    """The role functions that map a platform value of the payload to its canonical ID (one platforms table)."""
+    from netops_admin import import_state as admin
+    from netops_auditor import import_state as auditor
+    from netops_helper import export_state as helper
+
+    return {"helper": helper.platform, "auditor": auditor.platform, "auditor.catalog": auditor.catalog,
+            "admin": admin.platform}
+
+
 def apply_payload(payload: dict, *, check=False) -> ImportReport:
     """Apply schema-checked data from open_export, or perform only the in-memory preflight."""
     if os.geteuid() != 0:
@@ -270,7 +280,7 @@ def apply_payload(payload: dict, *, check=False) -> ImportReport:
             if init.initialized() or init.partial_state(strict=True):
                 raise ImportRefused(NOT_EMPTY)
             return transfer_import.apply_payload(payload, check_payload=check_payload, validate_gateway=_check_gateway,
-                                                 target=_Target(), check=check)
+                                                 target=_Target(), platform_ids=platform_ids(), check=check)
     except transfer_import.ImportRefused as error:
         raise ImportRefused(str(error)) from None
     except ImportRefused:
@@ -287,10 +297,10 @@ def apply_payload(payload: dict, *, check=False) -> ImportReport:
 
 
 def summary(header, payload, report, digest, *, check):
-    from netops_admin.import_state import enrollment_option
+    from netops_admin.import_state import changed_profiles, enrollment_option
 
     transfer_import.summary(header, payload, report, digest, check=check, enrollment_option=enrollment_option,
-                            key_path=state_key.key_path)
+                            key_path=state_key.key_path, changed_profiles=changed_profiles)
 
 
 def main(args) -> int:

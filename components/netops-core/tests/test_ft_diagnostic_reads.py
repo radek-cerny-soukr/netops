@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_core import api, failed_login, fortios, platforms, tested
+from netops_core import api, failed_login, platforms, tested
+from netops_core.plugins.ft.identity import fortios
 from netops_core.plugins.ft.disclosure import config_fortiadc
 from netops_core.plugins.ft.read import (
     diagnostic_reads as reads, fortiadc_catalogue as catalogue, fortiadc_diagnostics as adc,

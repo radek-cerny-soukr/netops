@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 import hashlib
+from http.client import HTTPMessage
 import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -10,7 +11,8 @@ import pytest
 
 from netops import worker
 from netops.files import write_private
-from netops_core import firmware_warnings, fortiadc_https, hostkey
+from netops_core import firmware_warnings, hostkey
+from netops_core.plugins.ft.identity import fortiadc_https
 from netops_core.audit import Recorder
 from netops_helper import audit, engine, proxy, server
 from test_fortinet_connection_count import replay
@@ -26,6 +28,8 @@ class Response:
         self.status = status
         self.data = json.dumps(payload).encode()
         self.length = len(self.data)
+        self.msg = HTTPMessage()
+        self.msg["Content-Length"] = str(self.length)
 
     def getheaders(self):
         return [("Set-Cookie", "last_access_time=12345; Path=/; HttpOnly")]
@@ -84,7 +88,7 @@ class Wire:
 
 @pytest.mark.parametrize("scenario", [
     "ok", "empty", "derived_backend", "denied", "count_mismatch", "bad_acme",
-    "identity_refused", "untested_https_firmware", "missing_https_firmware", "wrong_pin", "no_egress",
+    "identity_refused", "tested_https_firmware", "untested_https_firmware", "missing_https_firmware", "wrong_pin", "no_egress",
     "unverifiable_ssh_key", "invalid_https_identity",
 ])
 def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
@@ -109,7 +113,7 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
     install, verify = replay
     command = "get system certificate local"
     answers = {command: cli}
-    https_only = scenario in {"identity_refused", "untested_https_firmware",
+    https_only = scenario in {"identity_refused", "tested_https_firmware", "untested_https_firmware",
                               "missing_https_firmware", "invalid_https_identity"}
     observations = []
     if https_only:
@@ -123,6 +127,10 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
 
         monkeypatch.setattr(firmware_warnings, "observe", record)
     target = install("fortiadc", answers, prompt="LLLLLLLL-LLL $ ")
+    if scenario == "tested_https_firmware":
+        # Derived from the captured HTTPS identity by substituting the exact firmware pair.
+        info = fixture["platform/info"]["payload"]
+        info["firmwareVersion"] = info["firmwareVersion"].replace("v7.6.7,build0676", "v7.6.8,build0711")
     if scenario == "untested_https_firmware":
         info = fixture["platform/info"]["payload"]
         info["firmwareVersion"] = info["firmwareVersion"].replace("build0676", "build0677")
@@ -187,7 +195,8 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
             assert "fixture-invalid-firmware" not in str(response)
             assert https.commands[-1] == ("GET", "/api/user/logout") and https.sock is None
             return
-        version = "7.6.7 build0677" if scenario == "untested_https_firmware" else "7.6.7 build0676"
+        version = {"tested_https_firmware": "7.6.8 build0711",
+                   "untested_https_firmware": "7.6.7 build0677"}.get(scenario, "7.6.7 build0676")
         assert ("adc", "fortiadc", version, "FortiADC-KVM") in observations
         assert ("adc", "fortiadc") not in observations
         if scenario == "untested_https_firmware":

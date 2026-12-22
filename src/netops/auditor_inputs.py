@@ -12,7 +12,7 @@ from .diagnostics import OPERATION_SUFFIX
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 COMMANDS = ("import-snapshot", "import-policy")
 POLICY_PLATFORMS = (
-    "fortios", "fortiadc", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos", "fabric-engine", "linux",
+    "fortios", "fortiadc", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos", "fabric_engine", "linux",
     "ruckus", "fortiswitch",
 )
 
@@ -31,7 +31,10 @@ def _arguments(arguments):
     parser = _Parser(prog="netops auditor " + kind)
     parser.add_argument("--name", required=True)
     if kind == "import-policy":
-        parser.add_argument("--platform", required=True, choices=POLICY_PLATFORMS)
+        from netops_core.platforms import AUDITOR_IDS
+        # The former rule-engine catalogue key stays accepted as an input alias of the public Auditor ID.
+        parser.add_argument("--platform", required=True, type=lambda value: AUDITOR_IDS.get(value, value),
+                            choices=POLICY_PLATFORMS)
     else:
         parser.add_argument("--platform", choices=("linux", "ruckus"))
     return parser.parse_args(arguments[1:])
@@ -127,6 +130,10 @@ def _publish(directory, arguments, stream):
             text = data.decode("utf-8")
         except UnicodeError:
             raise ImportRefused("Auditor input must be valid UTF-8") from None
+        if not policy and options.platform is None:
+            # Inspect the text without changing the bytes published for file collection.
+            from netops_core.registry import snapshot_parser
+            text = snapshot_parser("fortios", "without_utf8_bom")(text)
         if not policy and options.platform == "ruckus":
             from netops_auditor import l1_ruckus
             try:

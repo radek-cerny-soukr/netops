@@ -15,7 +15,7 @@ from test_config import write
 from fake_fortios import FakeFortiOS
 from netops_admin import cli, execute, readiness
 from netops_admin.errors import Rejected
-from netops_admin.schema_request import parse as parse_schema_request
+from netops_core.plugins.ft.plan.schema_request import parse as parse_schema_request
 from netops_admin.state import Store
 
 

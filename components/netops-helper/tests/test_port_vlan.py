@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 
 from netops_helper import engine, locate, port_vlan, tables
-from conftest import _target
+from conftest import FIXTURE_NAMES, _target
 
 REAL = Path(__file__).parent / 'fixtures/real'
 
 
 def parsed(profile, directory, query=None, table='port_vlan'):
     query = query or port_vlan.BINDINGS[profile]
-    return tables.parse(profile, table, query, (REAL / profile / directory / (query + '.txt')).read_text())
+    return tables.parse(profile, table, query, (REAL / FIXTURE_NAMES.get(profile, profile) / directory / (query + '.txt')).read_text())
 
 
 @pytest.mark.parametrize('profile,directory,name', [
@@ -23,7 +23,7 @@ def parsed(profile, directory, query=None, table='port_vlan'):
     ('arista_eos', 'ceos_4.36.1F', 'Ethernet1'),
     ('arista_eos', 'ceos_4.36.1F_pty', 'Ethernet1'),
     ('juniper_junos_els', 'vjunosswitch_26.2R1.7', 'ge-0/0/0.0'),
-    ('extreme_exos', 'exosvm_33.6.1.14_pty', '1'),
+    ('exos', 'exosvm_33.6.1.14_pty', '1'),
 ])
 def test_real_trunks(profile, directory, name):
     result = parsed(profile, directory)
@@ -38,7 +38,7 @@ def test_real_trunks(profile, directory, name):
 
 @pytest.mark.parametrize('directory', sorted(p.name for p in (REAL / 'extreme_exos').iterdir()))
 def test_all_real_exos_vlan_detail(directory):
-    result = parsed('extreme_exos', directory)
+    result = parsed('exos', directory)
     assert result['status'] == 'ok' and not result['unparsed']
     assert result['records']
     assert not any(r['port'] == 'Mgmt-port' for r in result['records'])

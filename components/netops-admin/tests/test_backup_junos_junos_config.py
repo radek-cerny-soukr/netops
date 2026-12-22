@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -201,7 +202,10 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(backup_junos.hostkey, 'scan', lambda host, port, pin, timeout:
                         HOST + ' ssh-ed25519 Zml4dHVyZQ==')
     monkeypatch.setattr(backup_junos.ssh, 'run_command', device.run_command)
-    monkeypatch.setattr(backup_junos.session, 'Session', device.session)
+    # Only the module attribute of backup_junos: the shared netops_core.session.Session stays the real class, so a
+    # module imported later in the same process (a lazy import of the CLI) can still subclass it.
+    monkeypatch.setattr(backup_junos, 'session', SimpleNamespace(Session=device.session,
+                                                                 SessionError=core_session.SessionError))
     return destination, device
 
 

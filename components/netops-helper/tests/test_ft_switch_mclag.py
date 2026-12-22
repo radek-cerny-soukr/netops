@@ -4,7 +4,7 @@ import pytest
 
 from netops_core.plugins.ft.read import switch_mclag
 from netops_helper import engine
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.query_catalog.model import Slot
 import test_switch_mclag as samples
 

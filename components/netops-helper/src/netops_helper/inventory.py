@@ -74,8 +74,8 @@ EGRESS_POLICY_FIELDS = (
 ACCOUNT_ROLE = "read-only"
 ADMIN_BOUNDED_ROLE = "admin-bounded"
 CATALOGUE_ROLE_BOUNDARY = "catalogue"
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"})
-CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "extreme_exos"})
+ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "exos"})
+CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "exos"})
 INVENTORY_PLATFORM_NAMES = core.platforms.HELPER_INVENTORY
 CREDENTIAL_KINDS = ("password", "ssh-key")
 SNMP_CREDENTIAL_KIND = "snmpv3-authpriv"
@@ -657,11 +657,12 @@ def ios_management_read_only(queries, roots, read_inventory, snmp_credential):
 
 
 def fabric_engine_privileged_access(queries, roots, read_inventory, snmp_credential):
-    from .query_catalog.fabric_engine import PRIVILEGED_QUERIES, SNAPSHOT_QUERIES
+    from . import plugin_host
 
-    return (bool(queries) and set(queries) <= PRIVILEGED_QUERIES | {"version", "software"}
+    catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
+    return (bool(queries) and set(queries) <= catalog.PRIVILEGED_QUERIES | {"version", "software"}
             and not roots and snmp_credential is None
-            and (not set(queries) & SNAPSHOT_QUERIES or "read" in read_inventory.get("config_access", ()))
+            and (not set(queries) & catalog.SNAPSHOT_QUERIES or "read" in read_inventory.get("config_access", ()))
             and not any(value for name, value in read_inventory.items() if name != "config_access"))
 
 
@@ -849,12 +850,14 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
             if not ios_management_read_only(queries, roots, read_inventory, snmp_credential):
                 raise RoleError("%s: an IOS admin-bounded account is limited to supported diagnostic queries" % where)
     if platform == "fabric_engine":
-        from .query_catalog.fabric_engine import PRIVILEGED_QUERIES
+        from . import plugin_host
+
+        catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
         if entry.host_key is None:
             raise InventoryError("%s: Fabric Engine requires the enrolled SSH host public key" % where)
         if role == ADMIN_BOUNDED_ROLE and not fabric_engine_privileged_access(queries, roots, read_inventory, snmp_credential):
             raise RoleError("%s: Fabric Engine admin-bounded enrollment is limited to fixed privileged reads" % where)
-        if role == ACCOUNT_ROLE and set(queries) & PRIVILEGED_QUERIES:
+        if role == ACCOUNT_ROLE and set(queries) & catalog.PRIVILEGED_QUERIES:
             raise RoleError("%s: Fabric Engine privileged queries require an admin-bounded enrollment" % where)
     if platform == "ruckus_zoneflex":
         if entry.platform != platform or entry.host_key is None:

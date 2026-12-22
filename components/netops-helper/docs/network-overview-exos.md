@@ -2,7 +2,7 @@
 
 <a name="network-overview-extremexos"></a>
 
-The `extreme_exos` adapter of `network_overview` reads one switch through the Helper's HTTPS MCP endpoint. It uses only existing catalogue queries, each of which must be opted in for the target. It reads nothing from the configuration and resets no counters. The general contract, selection and missing reasons are described in [network-overview.md](network-overview.md) and [tools.md](tools.md).
+The `exos` adapter of `network_overview` reads one switch through the Helper's HTTPS MCP endpoint. It uses only existing catalogue queries, each of which must be opted in for the target. It reads nothing from the configuration and resets no counters. The general contract, selection and missing reasons are described in [network-overview.md](network-overview.md) and [tools.md](tools.md).
 
 For a switch enrolled with `helper.inventory_groups: ["lab-a"]` and `device_types: ["switch"]`, the request `{"inventory_groups":["lab-a"],"groups":["switch"]}` selects it together with any other enrolled switches in that group.
 

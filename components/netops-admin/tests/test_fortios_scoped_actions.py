@@ -12,10 +12,13 @@ import pytest
 
 from fake_fortios import FakeFortiOS
 from enrollment_helpers import certify
-from netops_admin import execute, fortios, fortios_redact, fortios_scoped_actions as actions
+from netops_admin import plugin_host
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortios, fortios_scoped_actions as actions
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
-from netops_admin.schema_request import Transaction
+from netops_core.plugins.ft.plan.schema_request import Transaction
 from test_execute import make_runtime
 from test_mcp_server import arguments, fastmcp, mcp_server
 from fastmcp.server import create_proxy
@@ -113,7 +116,7 @@ class ScopedFortiOS(FakeFortiOS):
 
     def query_status(self, command):
         answer = self.query(command)
-        return 0, fortios_redact.public_text(answer) if command.startswith("show ") else answer
+        return 0, fortios_redact.public_text(answer, configuration=plugin_host.host().configuration) if command.startswith("show ") else answer
 
     def check_query_status(self, command):
         if self.bad_readback and self.applied_blocks:

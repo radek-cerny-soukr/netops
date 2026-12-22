@@ -1,7 +1,8 @@
 import types
 import unittest
 
-from netops_helper import fortios_diagnostics, proxy
+from netops_core.plugins.ft.read import fortios_diagnostics
+from netops_helper import proxy
 
 EGRESS = {"allow_dns": True, "allow_icmp": True, "tcp_ports": [22], "tcp_port_ranges": [], "udp_ports": [], "udp_port_ranges": [],
           "tls_server_names": []}

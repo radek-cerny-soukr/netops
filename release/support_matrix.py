@@ -152,7 +152,7 @@ table_queries = {profile: {table: [query] if query else [] for table, query in b
                  for profile, bound in bindings.items()}
 for table, family in tables.EXOS_ROUTING_QUERIES:
     if query := tables.exos_routing_query(table, family):
-        table_queries["extreme_exos"].setdefault(table, []).append(query)
+        table_queries["exos"].setdefault(table, []).append(query)
 for profile, bound in tables.ROUTER_BINDINGS.items():
     for table, query in bound.items():
         table_queries[profile].setdefault(table, []).append(query)
@@ -364,16 +364,23 @@ def render_historical_firmware(data, link):
     return f"Historical evidence on {shown} is listed in [Role evidence by build]({link}#role-evidence-by-build)."
 
 
+def build_status(item):
+    if isinstance(item, dict) and item.get("previously_verified"):
+        return f"previously verified with {item['previously_verified']}"
+    return "historical" if is_historical_firmware(item) else "current"
+
+
 def render_role_section(data):
     """The role section of the support guide: the README role table and the evidence of each role per listed build."""
     found = role_evidence(data)
     historical = render_historical_firmware(data, "")
     lines = [f"## {ROLE_HEADING}", "",
              "This summary also appears in the [README platform summary](../README.md#supported-platforms).", "",
+             "> **Note** ExtremeXOS is the former name of Switch Engine (EXOS), and both names refer to the same `exos` family.", "",
              render_role_table(data), ""] + ([historical, ""] if historical else []) + [
              f"### {ROLE_EVIDENCE_HEADING}", "",
              "Each row gives the strongest recorded evidence for a role and build, the number of evidence records, "
-             "their dates, the NetOps releases they were recorded with and the build's current or historical status. "
+             "their dates, the NetOps releases they were recorded with and the build's verification status. "
              "The sections below give the scope and limits of each result. "
              "See [Core firmware checks](../release/support-details.md#core-firmware-checks) "
              "for the exact model and version strings used for connection warnings.", "",
@@ -388,9 +395,8 @@ def render_role_section(data):
                 dates = sorted(date for record in records for date in str(record.get("date", "")).split("/") if date)
                 releases = sorted({str(record.get("release")) for record in records}, key=_release_sort_key)
                 span = "–" if not dates else dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
-                build_status = "historical" if is_historical_firmware(item) else "current"
                 lines.append("| " + " | ".join([row["platform"], role, firmware_name(item), ROLE_STATUS_NAMES[status],
-                                               str(len(records)), span, ", ".join(releases) or "–", build_status]) + " |")
+                                               str(len(records)), span, ", ".join(releases) or "–", build_status(item)]) + " |")
     return "\n".join(lines)
 
 
@@ -581,7 +587,7 @@ def _status(row, product, qualified):
     if row["release"] == product:
         return "current release"
     if row["release"] == qualified:
-        return "previous release"
+        return "last verified release"
     return "historical"
 
 

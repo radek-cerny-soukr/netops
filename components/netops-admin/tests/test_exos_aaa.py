@@ -11,10 +11,16 @@ from pathlib import Path
 import pytest
 
 from fake_exos import FakeExos
-from netops_admin import engine, execute, exos, exos_aaa as aaa, exos_netlogin as netlogin, exos_secrets, profiles
+from netops_admin import engine, execute, profiles, plugin_host
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.errors import Rejected
 from test_execute_exos import request, steps
+
+netlogin = plugin_host.xt_layer("plan.exos_netlogin")
+
+aaa = plugin_host.xt_layer("plan.exos_aaa")
+exos = plugin_host.xt_layer("plan.exos")
+exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_aaa"
 VAULT = {"SVC_BACKUP_PW": "Pw-first.1234", "SVC_BACKUP_PW2": "Pw-second.5678", "RADIUS_LAB": "Rad1usSharedSecret42",
@@ -979,8 +985,8 @@ def test_profiles_and_the_secret_registry():
     loaded = profiles.load_profiles()
     for table in (*aaa.TABLES, *netlogin.TABLES):
         assert loaded[("exos", table)].table_scoped_key and loaded[("exos", table)].measured
-    from netops_admin import fortios_tables
-    fortios_tables.check_secret_profiles(loaded)
+    from netops_admin.profiles import check_secret_profiles
+    check_secret_profiles(loaded)
     account = loaded[("exos", "account")]
     assert account.attributes["password-ref"].writes == "password"
     assert account.attributes["password-ref"].alphabet == "exos-word"
@@ -1072,7 +1078,7 @@ def test_the_account_precheck_compares_names_without_case(managed, key):
     Admin and an account outside managed_accounts are refused in any letter case (the engine refuses a key that
     differs only in case from an object on the switch already; this guard does not depend on that)."""
     from types import SimpleNamespace
-    from netops_admin import exec_exos
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     device = SimpleNamespace(managed_accounts=managed, accounts=("admin", "netops-rw"))
     access = SimpleNamespace(credential=SimpleNamespace(login="netops-rw"),
                              check_credential=SimpleNamespace(login="netops-ro"))
@@ -1271,7 +1277,19 @@ def test_the_apply_precheck_not_the_preview_is_the_baseline(tmp_path, server, at
     assert preview["result"] == "ready", preview
     assert any("user %s" % at_preview.lower() in line for line in preview["prechecks"]), preview["prechecks"]
     transport.states["user"] = at_apply
+    attribute = exec_exos_module().PROTECTED_BEFORE
+    after_write_hook = transport.on_apply
+    baselines = []
+
+    def capture_baseline(transport, commands):
+        if _management_written(commands):
+            baselines.append(getattr(transport, attribute)["user"])
+        after_write_hook(transport, commands)
+
+    transport.on_apply = capture_baseline
     record = execute.apply(runtime, "sw", item, expected_plan_sha256=preview["plan_sha256"])
+    assert baselines == [at_apply.lower()]
+    assert not hasattr(transport, attribute)
     assert any("user %s" % at_apply.lower() in line for line in record["plan"]["prechecks"]), record["plan"]
     assert transport.states["user"] == after_write
     if confirmed:
@@ -1326,7 +1344,7 @@ def test_the_account_check_needs_a_complete_baseline():
 
 
 def exec_exos_module():
-    from netops_admin import exec_exos
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     return exec_exos
 
 
@@ -1357,7 +1375,7 @@ def test_fresh_logins_reads_the_protected_accounts_of_the_device_in_the_measured
     and admin and user are listed and enabled; a device account the switch does not list is reported, not refused;
     another listed account is not checked."""
     from types import SimpleNamespace
-    from netops_admin import exec_exos
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     plan = {"table": "tacacs-server", "key": "primary", "commands": [], "inverse": [],
             "predicted": {"before": None, "after": dict(SERVER, port="49")}}
 

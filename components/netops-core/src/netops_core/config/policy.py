@@ -10,6 +10,7 @@ from typing import Protocol
 
 from .. import security_modes as security_modes
 from ..inputs import InputError, read_regular
+from ..platforms import AUDITOR_RULES
 from ..port_protection import vlan_identifier
 
 MAX_POLICY_BYTES = 262144
@@ -73,6 +74,11 @@ def _networks(value):
         _require(net.version == 4, "only IPv4 policy networks are supported")
 
 
+def _platform_names(platform):
+    """The policy platform and its Auditor catalogue key, the former public ID (an accepted input alias)."""
+    return platform, AUDITOR_RULES.get(platform, platform)
+
+
 def validate_policy(data, adapter: PolicyAdapter):
     platform = adapter.platform
     _require(adapter.policy_fields is not None, "unsupported policy platform")
@@ -80,7 +86,7 @@ def validate_policy(data, adapter: PolicyAdapter):
     _require(set(data) <= {"version", "platform", "required_rules"} | adapter.policy_fields,
              "unknown policy fields")
     _require(type(data.get("version")) is int and data["version"] == 1, "policy version must be 1")
-    _require(data.get("platform") == platform, "policy platform mismatch")
+    _require(data.get("platform") in _platform_names(platform), "policy platform mismatch")
     required = data.get("required_rules", [])
     _require(_names(required) and set(required) <= (adapter.rules or frozenset()), "unknown required rules")
     adapter.validate_policy(data)
@@ -225,7 +231,7 @@ def load_audit_policy(path, adapter: PolicyAdapter):
     if not document or document.keys() == {"version", "platform"}:
         if document:
             _require(type(document["version"]) is int and document["version"] == 1, "policy version must be 1")
-            _require(document["platform"] == platform, "policy platform mismatch")
+            _require(document["platform"] in _platform_names(platform), "policy platform mismatch")
         policy = validate_policy(document, adapter) if document and adapter.rules is not None else None
         return policy, intent
     return validate_policy(document, adapter), intent

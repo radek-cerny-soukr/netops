@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import audit_gate, endpoint_neighbors, engine, eos, exec_eos, execute, fortios, oneshot, prediction
+from netops_admin import plugin_host
+from netops_admin import audit_gate, endpoint_neighbors, engine, eos, exec_eos, execute, oneshot, prediction
 from netops_admin.errors import Rejected
-from netops_admin.exos_poe import MARGIN_CODE, MARGIN_REASON, _refused, _wait_reads
 from netops_admin.request import parse_request
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
+fortios = plugin_host.exports("fortios")
 
 BOUNCE = "port-bounce"
 POE = "poe-cycle"
@@ -60,8 +63,8 @@ def cycle_seconds(action) -> int:
     """Off and on command and the safeguard removal, show running-config after each, the off wait, the pause and the on
     wait with all their reads: bounce 109 s, PoE cycle 169 s."""
     return (3 * WRITE_SECONDS + 2 * SNAPSHOT_SECONDS
-            + OFF_WAIT_SECONDS + _wait_reads(OFF_WAIT_SECONDS) * READ_SECONDS + HOLD_SECONDS
-            + on_wait(action) + _wait_reads(on_wait(action)) * READ_SECONDS)
+            + OFF_WAIT_SECONDS + exos_poe._wait_reads(OFF_WAIT_SECONDS) * READ_SECONDS + HOLD_SECONDS
+            + on_wait(action) + exos_poe._wait_reads(on_wait(action)) * READ_SECONDS)
 
 
 def request(action: str, device: str, port: str, reason: str, user_request: str, request_id: str,
@@ -292,7 +295,8 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
         step(runtime, record, "cycle_refused", margin)
         if deadline.left() <= 0:
             return settle(runtime, access, record, plan, TIME_LIMIT, timer_end)
-        return _refused(runtime, adapter, access, record, spec, MARGIN_REASON, MARGIN_CODE)
+        return exos_poe._refused(runtime, adapter, plugin_host.as_api(access), record, spec,
+                                 exos_poe.MARGIN_REASON, exos_poe.MARGIN_CODE)
     step(runtime, record, "margin_checked", margin)
     step(runtime, record, "change_start")
     try:

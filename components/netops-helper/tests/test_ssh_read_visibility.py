@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target
+from conftest import IDENTITY_FIXTURES, _target
 from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_core.platforms import normalize as core_platform
@@ -63,7 +63,7 @@ def _device(monkeypatch, profile, query, body):
     if profile == "fortinet":
         _fake(monkeypatch, body)
         return replace(_target(profile, query), read_inventory={})
-    identity = (FIXTURES / "identity" / (profile + ".txt")).read_text()
+    identity = (FIXTURES / "identity" / IDENTITY_FIXTURES.get(profile, profile + ".txt")).read_text()
     replies = {"show version": identity, READ_QUERIES[profile][query].command: body}
     monkeypatch.setattr(engine, "read_from_device", lambda _auth, _profile, command, **_: (0, replies[command]))
     monkeypatch.setattr(engine, "record", lambda *args, **fields: None)
@@ -249,7 +249,7 @@ def test_config_without_grammar_hides_every_line(monkeypatch):
 @pytest.mark.parametrize(("profile", "query", "kind"), [
     ("cisco_ios", "ipv4_access_lists", "config"), ("cisco_xe", "snmp_statistics", "config"),
     ("juniper_junos", "radius_servers", "config"), ("juniper_junos_els", "syslog_status", "config"),
-    ("extreme_exos", "accounts", "config"), ("ruckus_unleashed", "config_settings", "config_settings"),
+    ("exos", "accounts", "config"), ("ruckus_unleashed", "config_settings", "config_settings"),
     ("fabric_engine", "snapshot", "snapshot"), ("fabric_engine", "snapshot_vlan", "snapshot_vlan"),
     ("fabric_engine", "snmp", "config"),
 ])

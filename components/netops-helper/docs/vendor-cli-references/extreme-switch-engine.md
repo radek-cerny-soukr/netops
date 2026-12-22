@@ -33,7 +33,7 @@ A populated physical X440G2 33.7.1.6 sharing group with members was captured on 
 
 ## Identity and log history dates
 
-Helper identifies the `extreme_exos` profile from the `Image` line of `show version` and accepts both of its measured
+Helper identifies the `exos` profile from the `Image` line of `show version` and accepts both of its measured
 forms. EXOS-VM 33.6.1.14 and X435/X440-G2 with 33.7.1.6-patch1-11 print
 `Image : ExtremeXOS version <version> <build>`; the universal hardware models 5320-48T-8XE and 4220-12P-4X with
 33.7.1.6-patch1-32 print `Image : Extreme Networks Switch Engine version <version> <build>`. Both lines give the same

@@ -9,6 +9,7 @@ the Snapshot, the planning, rest_digest, rest_inverse, the safeguard rendering, 
 """
 from __future__ import annotations
 
+from netops_admin import plugin_host
 import itertools
 from dataclasses import replace
 
@@ -18,7 +19,8 @@ from fake_fortios_a2 import (FIXTURES, GROUP, ONETIME, RECURRING, SCHEDULE_GROUP
 from test_execute import request
 from test_fortios_tables_registry import audit_events, runtime_for, ssh_sessions  # noqa: F401 (fixture)
 
-from netops_admin import engine, execute, fortios, fortios_tab_policy, fortios_tables, profiles, readiness
+from netops_admin import engine, execute, profiles, readiness
+from netops_core.plugins.ft.plan import fortios, fortios_tab_policy, fortios_tables
 from netops_admin.errors import Rejected
 
 REQUESTS = itertools.count(1)
@@ -120,7 +122,8 @@ def test_the_a2_tables_are_registered_with_their_profiles():
 def test_the_captured_show_answers_parse_as_the_profiles_read_them():
     header = "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=netops-rw\n"
     snapshot = fortios.Snapshot(header + (FIXTURES / "service-group-show.txt").read_text()
-                                + (FIXTURES / "schedule-recurring-show.txt").read_text())
+                                + (FIXTURES / "schedule-recurring-show.txt").read_text(),
+                   requests=plugin_host.host().request)
     assert set(snapshot.entries(GROUP)) == {"Email Access", "Web Access", "Windows AD", "Exchange Server"}
     assert snapshot.entries(ONETIME) == {}  # show omits the empty table
     loaded = profiles.load_profiles()
@@ -278,7 +281,7 @@ def test_update_refuses_a_comment_undo_cannot_submit(runtime_for, tmp_path):
 
 
 def test_update_refuses_to_restore_an_inverted_schedule(runtime_for, tmp_path):
-    from netops_auditor import l1_fortios
+    from netops_core.plugins.ft.identity import fortios as l1_fortios
 
     capture = (FIXTURES / "probe-onetime-unquoted.txt").read_text()
     section = next(block.split("\nend", 1)[0] for block in capture.split("\nconfig " + ONETIME + "\n")

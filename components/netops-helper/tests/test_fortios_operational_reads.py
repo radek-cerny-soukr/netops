@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import _target
-from netops_helper import engine, fortios_monitoring, proxy
+from netops_core.plugins.ft.read import fortios_monitoring
+from netops_helper import engine, proxy
 from test_firewall_routing_fortigate_routing import _fake, _read
 
 
@@ -463,7 +464,6 @@ def test_sdwan_health_returns_configured_members_from_the_current_sample(monkeyp
 
 
 def test_fortios_scoped_sections_keep_platform_redaction_rules():
-    from netops_helper import proxy
 
     base = {"target": "gateway", "section": "system snmp user", "redaction": "full"}
     validate = proxy.Proxy._validate_tool_arguments

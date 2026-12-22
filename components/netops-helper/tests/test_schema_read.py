@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from netops_core.plugins.ft.read.bindings import _schema_reader
+from netops_helper import configuration as config_host
+from netops_helper import plugin_host
 from base64 import urlsafe_b64encode, b64encode
 from hashlib import sha256
 import importlib.util
@@ -17,7 +20,7 @@ from netops_core.schema import Library, SchemaError
 from netops_core.hostkey import fingerprint_of
 from netops_helper.auth import TargetAuth
 from netops_helper.inventory import InventoryError
-from netops_helper import schema_read as reader
+from netops_core.plugins.ft.read import schema_read as reader
 from netops_helper.proxy import Proxy, ToolArgumentsError, PolicyScopeError
 
 PIN=fingerprint_of(b64encode(b"schema-contract-host-key").decode())
@@ -60,17 +63,17 @@ def registry(directory):
 def test_registry_digest_pin_and_identity():
     with tempfile.TemporaryDirectory() as temporary:
         directory=Path(temporary);path,data=registry(directory)
-        library=reader.binding(auth(),path)
-        assert reader.verify_status(library,"Version: FortiGate-VM64-KVM v8.0.0,build0167,release\nCurrent virtual domain: root\n")=="root"
+        library=_schema_reader(plugin_host.host())["reader"].binding(auth(),path)
+        assert _schema_reader(plugin_host.host())["reader"].verify_status(library,"Version: FortiGate-VM64-KVM v8.0.0,build0167,release\nCurrent virtual domain: root\n")=="root"
         for status in ["Version: FortiGate-80F v8.0.0,build0167,release",
                        "Version: FortiGate-VM64-KVM v8.0.1,build0167,release",
                        "Version: FortiGate-VM64-KVM v8.0.0,build0168,release",
                        "unrecognized status","Version: FortiGate-VM64-KVM v8.0.0,build0167\n"*2]:
-            must_fail(reader.verify_status,library,status)
+            must_fail(_schema_reader(plugin_host.host())["reader"].verify_status,library,status)
         for field,value in [("sha256","0"*64),("host_key_fingerprint","replace-me"),("schema","../library.json")]:
             mutated=json.loads(json.dumps(data));mutated["targets"]["device-a"][field]=value
-            path.write_text(json.dumps(mutated));must_fail(reader.binding,auth(),path)
-        path.write_text('{"format":1,"format":1,"targets":{}}');must_fail(reader.binding,auth(),path)
+            path.write_text(json.dumps(mutated));must_fail(_schema_reader(plugin_host.host())["reader"].binding,auth(),path)
+        path.write_text('{"format":1,"format":1,"targets":{}}');must_fail(_schema_reader(plugin_host.host())["reader"].binding,auth(),path)
 
 
 def test_vdom_parent_keys_secrets_and_no_inferred_defaults():
@@ -115,7 +118,7 @@ def test_vdom_parent_keys_secrets_and_no_inferred_defaults():
 end
 """
     library=Library(document())
-    result=reader.snapshot(library,text,"firewall address","get","VD1",["one"],auth().secrets)
+    result=_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"firewall address","get","VD1",["one"],auth().secrets)
     assert len(result["objects"])==1
     rendered=json.dumps(result)
     assert all(value not in rendered for value in ("explicit-secret","not-an-auth-secret","VD2-value",
@@ -125,25 +128,25 @@ end
     assert "token-identifier" in rendered and "unknown-material" in rendered
     attributes=result["objects"][0]["attributes"]
     assert attributes["ciphertext"]==["ENC","<REDACTED>"] and attributes["psksecret"]==["<REDACTED>"]
-    result=reader.snapshot(library,text,"system sdwan health-check sla","show","VD1",["second","1"])
+    result=_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"system sdwan health-check sla","show","VD1",["second","1"])
     assert result["objects"][0]["attributes"]=={"latency-threshold":["20"]}
     assert result["objects"][0]["show"]=='set latency-threshold "20"'
-    assert len(reader.snapshot(library,text,"firewall address","get",None,[])["objects"])==2
+    assert len(_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"firewall address","get",None,[])["objects"])==2
     assert "no defaults inferred" in result["value_source"]
-    must_fail(reader.snapshot,library,"config firewall address\n","firewall address","get",None,[])
+    must_fail(_schema_reader(plugin_host.host())["reader"].snapshot,library,"config firewall address\n","firewall address","get",None,[])
 
 
 def test_unwrapped_snapshot_requires_live_vdom_and_cannot_claim_root():
     library=Library(document())
     text='config firewall address\n edit "one"\n set comment "local"\n next\nend\n'
-    must_fail(reader.snapshot,library,text,"firewall address","get",None,[])
-    must_fail(reader.snapshot,library,text,"firewall address","get","root",[],current_vdom="VD2")
-    report=reader.snapshot(library,text,"firewall address","get","VD2",[],current_vdom="VD2")
+    must_fail(_schema_reader(plugin_host.host())["reader"].snapshot,library,text,"firewall address","get",None,[])
+    must_fail(_schema_reader(plugin_host.host())["reader"].snapshot,library,text,"firewall address","get","root",[],current_vdom="VD2")
+    report=_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"firewall address","get","VD2",[],current_vdom="VD2")
     assert report["objects"][0]["vdom"]=="VD2"
     assert report["snapshot_scope"]=="current-vdom"
     status="Version: FortiGate-VM64-KVM v8.0.0,build0167,release\n"
     for body in [status,status+"Current virtual domain: root\n"*2,status+"Current virtual domain: \n"]:
-        must_fail(reader.verify_status,library,body)
+        must_fail(_schema_reader(plugin_host.host())["reader"].verify_status,library,body)
 
 
 def test_proxy_and_server_both_reject_unenrolled_paths_and_bad_selectors():
@@ -283,7 +286,7 @@ def test_engine_report_pages_form_a_structurally_redacted_json_document():
             for body,count in ((SECRET_DENSE,12),(large,300)):
                 with patch.object(engine,"read_from_device",lambda target,platform,command,**kwargs:(0,status if command=="get system status" else body)):
                     for view in ("get","show"):
-                        expected=reader.snapshot(reader.binding(auth(),path),body,"firewall address",view,None,[],auth().secrets,current_vdom="root")
+                        expected=_schema_reader(plugin_host.host())["reader"].snapshot(_schema_reader(plugin_host.host())["reader"].binding(auth(),path),body,"firewall address",view,None,[],auth().secrets,current_vdom="root")
                         encoded=engine._redact_schema_report(expected,auth()).encode()
                         for max_bytes in (1000,1777,16000,48000):
                             engine._SSH_PAGE_CACHE.clear()
@@ -318,7 +321,7 @@ def test_inline_table_keys_preserve_selection_and_redaction():
         "attrs":{"msg-type":{"type":"string","max_length":28},"buffer":{"type":"string"}}}
     library=Library(data)
     text='config global\n config system replacemsg auth "login page"\n set buffer "explicit-secret"\n end\n config system replacemsg auth "other"\n set buffer "visible"\n end\nend\n'
-    report=reader.snapshot(library,text,"system replacemsg auth","get",None,["login page"],("explicit-secret",),current_vdom="root")
+    report=_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"system replacemsg auth","get",None,["login page"],("explicit-secret",),current_vdom="root")
     assert len(report["objects"])==1
     item=report["objects"][0]
     assert item["vdom"]=="global" and item["owners"]==[["system replacemsg auth","login page"]]
@@ -341,9 +344,9 @@ def test_registry_refuses_malformed_reference_visibility_and_reads_without_infer
             library.write_text(json.dumps(value))
             path.write_text(json.dumps({"format":1,"targets":{"device-a":{"schema":"library.json",
                 "sha256":sha256(library.read_bytes()).hexdigest(),"host_key_fingerprint":PIN}}}))
-            return reader.binding(auth(),path)
+            return _schema_reader(plugin_host.host())["reader"].binding(auth(),path)
         text='config vdom\n edit "root"\n  config firewall address\n   edit "dyn"\n    set sdn "k8s"\n    set node-ip-only enable\n   next\n  end\n next\nend\n'
-        report=reader.snapshot(bind(data),text,"firewall address","get","root",[])
+        report=_schema_reader(plugin_host.host())["reader"].snapshot(bind(data),text,"firewall address","get","root",[])
         assert report["objects"][0]["attributes"]["node-ip-only"]==["enable"]
         attrs["node-ip-only"]["conditions"]["any_of"][0]["reference"]["contexts"]=[]
         must_fail(bind,data)
@@ -397,17 +400,47 @@ def test_a_secret_name_that_the_policy_lists_as_a_published_field_is_not_masked(
     library=Library(data)
     text=('config user group\n edit "guests"\n  set password auto-generate\n  set member "guest-1"\n next\nend\n'
           'config firewall address\n edit "one"\n  set password "KcW6SchemaSyntheticValueQv"\n next\nend\n')
-    group=reader.snapshot(library,text,"user group","get","root",[],current_vdom="root")
+    group=_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"user group","get","root",[],current_vdom="root")
     assert group["objects"][0]["attributes"]["password"]==["auto-generate"]
-    address=reader.snapshot(library,text,"firewall address","get","root",[],current_vdom="root")
+    address=_schema_reader(plugin_host.host())["reader"].snapshot(library,text,"firewall address","get","root",[],current_vdom="root")
     assert "KcW6SchemaSyntheticValueQv" not in json.dumps(address)
 
 
 def test_free_format_and_inline_header_fields_do_not_overlap_secret_names():
-    from netops_helper import config_fortiadc, config_fortios
+    from netops_core.plugins.ft.disclosure import config_fortiadc, config_fortios
 
-    policies = [config_fortios._policy(version) for version in config_fortios._BUILDS]
-    policies.append(config_fortiadc.policy_for(config_fortiadc.SUPPORTED))
+    policies = [config_fortios._policy(version, policy_type=config_host.FullConfigPolicy) for version in config_fortios._BUILDS]
+    policies.append(config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host))
     for policy in policies:
         listed = policy.unverified_fields | policy.inline_header_fields
         assert not {field for _, field in listed} & policy.secret_names, policy.identifier
+
+
+def test_schema_operation_projects_captured_switch_vlans(tmp_path, monkeypatch):
+    from netops_helper import engine
+
+    fixtures = Path(__file__).parent / "fixtures"
+    status = (fixtures / "fortios_80f_802_flow_status.txt").read_text()
+    body = (fixtures / "real/fortinet/fortigate80f_8.0.2_build0251/captures_20261110/vlan_config.txt").read_text()
+    section = "system interface"
+    data = dict(document(), hardware="FortiGate-80F", os_version="8.0.2", build="0251", config={
+        section: dict(kind="table", scope="vdom", available=True, attrs={"vlanid": {"type": "string"}})})
+    path, index = registry(tmp_path)
+    library = tmp_path / "library.json"
+    library.write_text(json.dumps(data))
+    index["targets"]["device-a"]["sha256"] = sha256(library.read_bytes()).hexdigest()
+    path.write_text(json.dumps(index))
+    monkeypatch.setenv("NETOPS_SCHEMA_REGISTRY", str(path))
+    commands = []
+
+    def read(target, platform, command, **options):
+        commands.append(command)
+        return 0, {"get system status": status, "show full-configuration": body}[command]
+
+    monkeypatch.setattr(engine, "read_from_device", read)
+    monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
+    page = engine.schema_read(auth([section]), section, "get", "root", ["voice"], 0, 16000)
+    assert commands == ["get system status", "show full-configuration"]
+    assert page["complete"] and page["ok"]
+    report = json.loads(page["untrusted_device_output"])
+    assert report["objects"] == [{"vdom": "root", "owners": [[section, "voice"]], "attributes": {"vlanid": ["4091"]}}]

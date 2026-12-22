@@ -56,12 +56,18 @@ def standard_hidden_values(text: str) -> str:
     return pattern.sub(lambda match: match.group(1) + "fixture-hidden-%d" % next(counter), text)
 
 
-def redact(platform, firmware, capture, kind, known):
-    from netops_helper import config_fortiadc, config_fortios, configuration
-    if platform == "fortios":
-        policy = config_fortios.policy_for(firmware, backup=kind == "backup")
+def redact(platform, firmware, capture, kind, known, release):
+    from netops_helper import configuration
+    if release == "1.0.17":
+        from netops_helper import config_fortiadc, config_fortios
+        services = {}
     else:
-        policy = config_fortiadc.policy_for(firmware)
+        from netops_core.plugins.ft.disclosure import config_fortiadc, config_fortios
+        services = {"configuration": configuration}
+    if platform == "fortios":
+        policy = config_fortios.policy_for(firmware, backup=kind == "backup", **services)
+    else:
+        policy = config_fortiadc.policy_for(firmware, **services)
     content, hidden, count = configuration.redact(capture, known, "all", policy=policy)
     return content.page(0, content.total)[0], count
 
@@ -82,7 +88,7 @@ def main():
         capture = (arguments.repo / path).read_text(encoding="utf-8")
         outputs = {}
         for kind in kinds:
-            text, count = redact(platform, firmware, capture, kind, known)
+            text, count = redact(platform, firmware, capture, kind, known, arguments.release)
             outputs[kind] = text
             if arguments.release == "standard" and kind != "config":
                 assert text == outputs["config"], "a standard backup differs from the read: " + name
@@ -96,7 +102,7 @@ def main():
         if platform == "fortiadc":
             derived = hidden_values(capture)
             assert derived != capture
-            text, count = redact(platform, firmware, derived, "config", known)
+            text, count = redact(platform, firmware, derived, "config", known, arguments.release)
             if arguments.release == "1.0.17":
                 assert text == outputs["config"], "1.0.17 shows a value it hid in the export"
             else:

@@ -31,11 +31,14 @@ _TAIL = 267
 
 
 class Normalizer:
-    def __init__(self, consumer, maximum):
+    def __init__(self, consumer, maximum, *, object_name=None, line_limit=None):
         if not callable(consumer) or type(maximum) is not int or maximum < 1:
             raise ValueError('invalid configuration normalizer')
         self.consumer, self.maximum = consumer, maximum
         self.raw_bytes, self.tail, self.closed = 0, b'', False
+        self.missing_line = None if object_name is None else f"Entry '{object_name}' is not found!".encode()
+        self.line_limit = line_limit or maximum
+        self.candidate = b''
 
     def feed(self, data):
         if self.closed or type(data) is not bytes:
@@ -44,6 +47,19 @@ class Normalizer:
         if self.raw_bytes > self.maximum:
             self.closed = True
             raise ConfigurationRedactionError('capture-limit-exceeded')
+        if self.missing_line is not None:
+            data = self.candidate + data
+            # Core strips the echo and the ADC transport restores both prompts. Buffer at most
+            # two prompts (host and context up to 128 bytes each) and one diagnostic.
+            if len(data) <= 640:
+                first, newline, _ = data.partition(b'\n')
+                if len(first) <= self.line_limit and (not newline or first.endswith(self.missing_line)):
+                    self.candidate = data
+                    return
+            self.missing_line, self.candidate = None, b''
+        self._feed_payload(data)
+
+    def _feed_payload(self, data):
         buffer, start, output = self.tail + data, 0, []
         for found in PAGER.finditer(buffer):
             output.append(buffer[start:found.start()])
@@ -63,10 +79,28 @@ class Normalizer:
             self.consumer(chunk)
 
     def finish(self):
+        """Return True only for a complete missing-object reply after successful transport."""
+        # A single TLS field can end at EOF. Apply the same pager handling as for a
+        # newline-terminated payload, without charging the buffered bytes twice.
+        if (not self.closed and self.candidate and b'\n' not in self.candidate
+                and not self.candidate.endswith(self.missing_line)):
+            data, self.candidate = self.candidate, b''
+            self._feed_payload(data)
         if self.closed or self.tail:
             self.closed = True
             raise ValueError('configuration output ends inside a pager prompt')
         self.closed = True
+        if not self.candidate:
+            return False
+        first, _, rest = self.candidate.partition(b'\n')
+        marker = first.removesuffix(self.missing_line)
+        if first == self.missing_line and rest in (b'', b'\n'):
+            return True
+        if (marker and first.endswith(self.missing_line) and marker.isascii()
+                and prompt.prefix(prompt.PLATFORM_FORTIADC).fullmatch(marker.decode('ascii'))
+                and rest in (marker + b'\n', b'\n' + marker + b'\n')):
+            return True
+        raise ConfigurationRedactionError('redaction-unverifiable', line=1)
 
 
 TLS_GET_FAMILY = 'load-balance client-ssl-profile'

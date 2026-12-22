@@ -316,12 +316,12 @@ class ModeCommand(StateCase):
         private(self.root / "helper" / "inventory.json", {"version": 2, "devices": [
             {"name": "ap", "platform": "ruckus_zoneflex"},
             {"name": "host", "platform": "linux"},
-            {"name": "fabric", "platform": "voss"},
+            {"name": "fabric", "platform": "fabric_engine"},
             {"name": "fw", "platform": "fortinet"},
             {"name": "fw-unknown", "platform": "fortios"},
         ]})
         private(self.root / "auditor" / "inventory.json", {"version": 2, "devices": [
-            {"name": "audit-sw", "platform": "extreme_exos"},
+            {"name": "audit-sw", "platform": "exos"},
             {"name": "adc-unknown", "platform": "fortiadc"},
         ]})
         private(self.root / "admin" / "config.json", {"devices": {

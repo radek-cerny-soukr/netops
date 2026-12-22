@@ -19,7 +19,7 @@
    "log_messages",
    "log_warnings"
   ],
-  "extreme_exos": [
+  "exos": [
    "log_configuration",
    "log_history",
    "log_messages",

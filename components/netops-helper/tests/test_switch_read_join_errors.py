@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target
+from conftest import IDENTITY_FIXTURES, _target
 from netops_core.audit import Recorder
 from netops_helper import audit as helper_audit, engine
 from netops_helper.query_catalog import READ_QUERIES
@@ -32,7 +32,7 @@ def device(tmp_path, monkeypatch):
     engine._SSH_PAGE_CACHE.clear()
 
     def use(profile, outputs, failing, error):
-        version = (FIXTURES / 'identity' / (profile + '.txt')).read_text()
+        version = (FIXTURES / 'identity' / IDENTITY_FIXTURES.get(profile, profile + '.txt')).read_text()
         commands = {READ_QUERIES[profile][query].command: body for query, body in outputs.items()}
         refused = READ_QUERIES[profile][failing].command
         calls = []
@@ -94,12 +94,12 @@ def test_ip_interface_route_join_failure_names_the_cause(device, error, status, 
 def test_interface_errors_failure_of_a_later_source_names_the_cause(device, error, status, code):
     use, events = device
     directory = REAL / 'exos/x435-8p-4s_33.7.1.6'
-    calls = use('extreme_exos', {'ports_rx_errors': (directory / 'ports_rx_errors.txt').read_text()},
+    calls = use('exos', {'ports_rx_errors': (directory / 'ports_rx_errors.txt').read_text()},
                 'ports_tx_errors', error)
-    auth = replace(_target('extreme_exos', 'ports_rx_errors'), enabled_queries=('ports_rx_errors', 'ports_tx_errors'))
+    auth = replace(_target('exos', 'ports_rx_errors'), enabled_queries=('ports_rx_errors', 'ports_tx_errors'))
     result = engine.switch_read(auth, 'interface_errors')
     assert result['records'] and len(result['sources']) >= 1
-    assert READ_QUERIES['extreme_exos']['ports_tx_errors'].command in calls
+    assert READ_QUERIES['exos']['ports_tx_errors'].command in calls
     _assert_named(result, events(), status, code)
 
 
@@ -107,8 +107,8 @@ def test_joins_that_succeed_carry_no_error_code(device):
     use, events = device
     directory = REAL / 'exos/x435-8p-4s_33.7.1.6'
     bodies = {q: (directory / (q + '.txt')).read_text() for q in ('ports_rx_errors', 'ports_tx_errors')}
-    use('extreme_exos', bodies, 'ports_configuration', ConnectionRefusedError)
-    auth = replace(_target('extreme_exos', 'ports_rx_errors'), enabled_queries=tuple(bodies))
+    use('exos', bodies, 'ports_configuration', ConnectionRefusedError)
+    auth = replace(_target('exos', 'ports_rx_errors'), enabled_queries=tuple(bodies))
     result = engine.switch_read(auth, 'interface_errors')
     assert result['ok'] is True and result['status'] == 'ok'
     assert 'error_code' not in result and 'error' not in result

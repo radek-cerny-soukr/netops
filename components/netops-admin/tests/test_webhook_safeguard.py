@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import json
 import time
 from dataclasses import replace
@@ -12,7 +13,8 @@ from test_access import Shell, device_access
 from test_firewall_policy import apply_approved
 from test_execute import make_runtime, request, steps
 
-from netops_admin import access, audit_gate, enrollment, engine, execute, fortios, plugin_host, profiles, readiness
+from netops_admin import access, audit_gate, enrollment, engine, execute, plugin_host, profiles, readiness
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 
@@ -330,38 +332,44 @@ def test_preflight_does_not_apply_to_cli_script_firmware(tmp_path):
 def test_rest_inverse_shapes_and_limits():
     policy_profile = profiles.find_profile("fortios", "firewall policy", "8.0.2 build0251")
     inverse = fortios.render_create(policy_profile, "7", {"srcintf": "port1 port3", "schedule": "always",
-                                                          "comments": 'say "hi"'})
+                                                          "comments": 'say "hi"'},
+                  requests=plugin_host.host().request)
     request_ = fortios.rest_inverse(policy_profile, "delete", "7", inverse, "192.0.2.1")
     assert request_["method"] == "post" and request_["uri"] == "192.0.2.1/api/v2/cmdb/firewall/policy"
     assert json.loads(request_["body"]) == {"policyid": 7, "srcintf": [{"name": "port1"}, {"name": "port3"}],
                                             "schedule": "always", "comments": 'say "hi"'}
-    update = fortios.render_update(policy_profile, "7", {"comments": "old"}, ["action", "name"])
+    update = fortios.render_update(policy_profile, "7", {"comments": "old"}, ["action", "name"],
+                 requests=plugin_host.host().request)
     request_ = fortios.rest_inverse(policy_profile, "update", "7", update, "192.0.2.1")
     assert request_["method"] == "put" and request_["uri"].endswith("/firewall/policy/7")
     assert json.loads(request_["body"]) == {"comments": "old", "action": "deny", "name": ""}
     address = profiles.find_profile("fortios", "firewall address", "8.0.2 build0251")
     request_ = fortios.rest_inverse(address, "create", "a b/c", fortios.render_delete(address, "a b/c"), "192.0.2.1")
     assert request_ == {"method": "delete", "uri": "192.0.2.1/api/v2/cmdb/firewall/address/a%20b%2Fc", "body": ""}
-    big = fortios.render_update(policy_profile, "7", {"comments": "x" * 1100}, [])
-    with pytest.raises(Rejected) as caught:
+    big = fortios.render_update(policy_profile, "7", {"comments": "x" * 1100}, [],
+              requests=plugin_host.host().request)
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios.rest_inverse(policy_profile, "update", "7", big, "192.0.2.1")
     assert "request body limit" in " ".join(caught.value.reasons)
     # a nested table is reached under its parent (paths read with GET on 7.6.8 and 8.0.2)
     dhcp = profiles.load_profiles()[("fortios", "system dhcp server/reserved-address")]
     assert fortios.rest_inverse(dhcp, "create", "3:2", fortios.render_delete(dhcp, "3:2"), "192.0.2.1") == {
         "method": "delete", "uri": "192.0.2.1/api/v2/cmdb/system.dhcp/server/3/reserved-address/2", "body": ""}
-    update = fortios.render_update(dhcp, "3:2", {"ip": "192.0.2.50"}, ["description"])
+    update = fortios.render_update(dhcp, "3:2", {"ip": "192.0.2.50"}, ["description"],
+                 requests=plugin_host.host().request)
     assert fortios.rest_inverse(dhcp, "update", "3:2", update, "192.0.2.1") == {
         "method": "put", "uri": "192.0.2.1/api/v2/cmdb/system.dhcp/server/3/reserved-address/2",
         "body": '{"description":"","ip":"192.0.2.50"}'}
-    recreate = fortios.render_create(dhcp, "3:2", {"ip": "192.0.2.50", "mac": "00:00:5e:00:53:02"})
+    recreate = fortios.render_create(dhcp, "3:2", {"ip": "192.0.2.50", "mac": "00:00:5e:00:53:02"},
+                   requests=plugin_host.host().request)
     assert fortios.rest_inverse(dhcp, "delete", "3:2", recreate, "192.0.2.1") == {
         "method": "post", "uri": "192.0.2.1/api/v2/cmdb/system.dhcp/server/3/reserved-address",
         "body": '{"id":2,"ip":"192.0.2.50","mac":"00:00:5e:00:53:02"}'}
     dns = profiles.load_profiles()[("fortios", "system dns-database/dns-entry")]
     assert fortios.rest_inverse(dns, "create", "netops-dhcp-dns.test:4", fortios.render_delete(dns, "netops-dhcp-dns.test:4"),
                                 "192.0.2.1")["uri"] == "192.0.2.1/api/v2/cmdb/system/dns-database/netops-dhcp-dns.test/dns-entry/4"
-    ttl = fortios.render_update(dns, "netops-dhcp-dns.test:4", {"ttl": "300"}, [])
+    ttl = fortios.render_update(dns, "netops-dhcp-dns.test:4", {"ttl": "300"}, [],
+              requests=plugin_host.host().request)
     assert fortios.rest_inverse(dns, "update", "netops-dhcp-dns.test:4", ttl, "192.0.2.1")["body"] == '{"ttl":300}'
 
 
@@ -515,7 +523,7 @@ def test_missing_api_key_fails_safely(tmp_path):
 def test_api_key_parsing():
     assert fortios.api_key("x\r\nNew API key: abc123\r\n\r\nNOTE: text\r\n") == "abc123"
     for text in ("", "New API key:\n", "New API key: a\nNew API key: b\n", "token abc123\n"):
-        with pytest.raises(Rejected) as caught:
+        with pytest.raises(plugin_api.Rejected) as caught:
             fortios.api_key(text)
         assert "abc" not in " ".join(caught.value.reasons)
 
@@ -747,11 +755,13 @@ def test_rest_inverse_of_a_service():
                                     "192.0.2.1")
     assert request_ == {"method": "delete", "uri": "192.0.2.1/api/v2/cmdb/firewall.service/custom/TCP-8443",
                         "body": ""}
-    update = fortios.render_update(profile, "TCP-8443", {"tcp-portrange": "8443"}, ["comment"])
+    update = fortios.render_update(profile, "TCP-8443", {"tcp-portrange": "8443"}, ["comment"],
+                 requests=plugin_host.host().request)
     request_ = fortios.rest_inverse(profile, "update", "TCP-8443", update, "192.0.2.1")
     assert request_["method"] == "put" and request_["uri"] == "192.0.2.1/api/v2/cmdb/firewall.service/custom/TCP-8443"
     assert json.loads(request_["body"]) == {"tcp-portrange": "8443", "comment": ""}
-    create = fortios.render_create(profile, "a b", {"udp-portrange": "53", "comment": 'say "hi"'})
+    create = fortios.render_create(profile, "a b", {"udp-portrange": "53", "comment": 'say "hi"'},
+                 requests=plugin_host.host().request)
     request_ = fortios.rest_inverse(profile, "delete", "a b", create, "192.0.2.1")
     assert request_["method"] == "post" and request_["uri"] == "192.0.2.1/api/v2/cmdb/firewall.service/custom"
     assert json.loads(request_["body"]) == {"name": "a b", "udp-portrange": "53", "comment": 'say "hi"'}

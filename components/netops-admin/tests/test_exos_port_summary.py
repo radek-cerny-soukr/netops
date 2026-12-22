@@ -5,7 +5,9 @@ import pytest
 from fake_exos import FakeExos, fixture
 from test_exos_port_admin_poe import poe_runtime
 
-from netops_admin import exos_poe
+from netops_admin import plugin_host
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
 
 
 PORT = "3"

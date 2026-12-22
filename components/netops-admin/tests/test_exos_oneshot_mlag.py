@@ -6,10 +6,11 @@ import re
 import pytest
 
 from fake_exos import FakeExos, HTTP_OFF_MODULE
-from netops_admin import exos_g44
-from netops_admin.errors import Rejected
+from netops_core import api, registry
 from test_exos_switch_vlan_admin import args, setup
 from test_mcp_server import call
+
+exos_g44 = registry.layer(api.Family.EXTREME, "plan.exos_g44")
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_oneshot_mlag"
@@ -138,7 +139,7 @@ def test_truncated_mlag_block_is_refused_by_parser(
     def record_parser_refusal(text):
         try:
             return parser(text)
-        except Rejected as exc:
+        except api.Rejected as exc:
             parser_reasons.extend(exc.reasons)
             raise
 

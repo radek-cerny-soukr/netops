@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 
-from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, gate, oneshot, prediction, privileges
+from netops_admin import audit_gate, engine, enrollment, execute, gate, oneshot, prediction, privileges
 from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, observed_model, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
 from netops_admin.errors import Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
 from netops_core import api, readiness as core
-from netops_admin import plugin_host
 
+from netops_admin import plugin_host
 from netops_core.disclosure_strict.reporting import disclosure_report
+
+fortiadc = plugin_host.exports("fortiadc", "fortiadc")
+fortios = plugin_host.exports("fortios")
 
 _ft = plugin_host.exports("readiness")
 
@@ -105,7 +108,7 @@ def _operations(platform, firmware, *, lab_measurement=False) -> dict:
 
         tables[junos_maintenance.TABLE] = "reboot (without a safeguard)"
     if platform == "fabric_engine":
-        from .fabric_engine_fabric import PAIR_PROFILES
+        PAIR_PROFILES = plugin_host.xt_layer("plan.fabric_engine_fabric").PAIR_PROFILES
         from .profiles import fabric_engine_domain
 
         for table in tables:
@@ -130,7 +133,8 @@ _listed_support = core._listed_support
 
 def _clear_versions(platform) -> dict:
     """The scoped clears whose plans carry the tested versions of their own module (engine clear plans)."""
-    from netops_admin import eos_clear, exos, ios, junos_clear, nxos_clear
+    from netops_admin import eos_clear, ios, junos_clear, nxos_clear
+    exos = plugin_host.xt_layer("plan.exos")
 
     if platform in ("fortios", "fortiadc"):
         return _ft._clear_versions(platform)
@@ -148,7 +152,7 @@ def gate_operations(platform, firmware, model=None) -> dict:
     a live measurement (PoE and the like), a key family without one (Junos IPv6 static routes), a one-shot action (port bounce, PoE cycle), the Switch Engine port admin
     state and a scoped clear. The doctor reports the gate of each next to the gate of each table. model is the System
     Type of an ExtremeXOS device (show switch): it selects the builds of universal hardware with live Admin evidence."""
-    from netops_admin import exos
+    exos = plugin_host.xt_layer("plan.exos")
 
     operations = {}
     for table, profile in _profiles(platform):
@@ -206,8 +210,9 @@ def oneshot_report(runtime, device, *, enrolling=False):
         with operation(access):
             reached, text = report.attempt("write account and host key", access.snapshot)
             if reached:
-                reached, snapshot = report.attempt("firmware", lambda: fortios.load(text, device.firmware),
-                                                   lambda value: value.firmware)
+                reached, snapshot = report.attempt(
+                    "firmware", lambda: fortios.load(text, device.firmware, requests=plugin_host.host().request),
+                    lambda value: value.firmware)
             if reached:
                 firmware = snapshot.firmware
                 adapter = execute._adapter("fortios")
@@ -259,8 +264,9 @@ def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
         return _zoneflex_doctor(runtime, device, report)
     adapter = execute._adapter(device.platform)
     if device.schema is not None:
-        from netops_admin import schema_runtime
-        firmware,operations=schema_runtime.doctor(runtime,device,report)
+        schema_runtime = plugin_host.exports("schema_runtime")
+        firmware,operations=schema_runtime.doctor(runtime,device,report,
+                                host=plugin_host.host(), engine=plugin_host.native("schema.engine"))
         result=_result(report,device,firmware)
         result["operations"]=operations
         result["firmware_support"]={}  # schema workflow: the library is bound to its exact build
@@ -279,7 +285,9 @@ def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
 
 
 def _fabric_engine_doctor(runtime, device, report):
-    from . import enrollment, fabric_engine_save
+    from . import enrollment
+
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
 
     def inspect():
         with execute._fabric_engine_session(runtime, device) as (writer, checker):
@@ -341,7 +349,8 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
             report.skip(*remote[1:])
         return _result(report, device, None)
     reached, snapshot = report.attempt(
-        "firmware", lambda: (fortios.load(text, device.firmware, vdom=device.vdom) if getattr(device, "vdom", None)
+        "firmware", lambda: (fortios.load(text, device.firmware, vdom=device.vdom, requests=plugin_host.host().request)
+                             if getattr(device, "vdom", None)
                              else engine.adapter_for(device.platform).load(text, device.firmware)),
         # The ExtremeXOS snapshot does not name the image: the value is the configured one, which device prechecks
         # compare with show version.
@@ -435,7 +444,7 @@ def _no_leftovers(adapter, access):
 
 def _prechecks(adapter, access, device, text):
     if device.platform == "fortiadc":
-        role = fortiadc.require_ha_write(access)
+        role = fortiadc.require_ha_write(plugin_host.as_api(access))
         return _ft._prechecks(role)
     reasons = adapter.prechecks(access, device, text, adapter.prompt_spec(adapter.hostname(access, text)))
     if reasons:

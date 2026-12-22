@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from netops_helper import wifi_rest
+from netops_core.plugins.ft.read import wifi_rest
 
 GUIDE = Path(__file__).resolve().parents[3] / "docs/fortios-wifi-rest.md"
 

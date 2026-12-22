@@ -6,8 +6,9 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_schema_runtime import setup, request, render
 from test_schema_plan import TEXT, op
-from netops_core import fortios
-from netops_admin import execute, schema_runtime, enrollment, plugin_host
+from netops_core.plugins.ft.identity import fortios
+from netops_admin import execute, enrollment, plugin_host
+from netops_core.plugins.ft.plan import schema_runtime
 from netops_admin.fortinet_execution import exec_schema_fortios
 from netops_admin.config import Config, DEFAULT_LIMITS
 from netops_admin.errors import Rejected
@@ -68,10 +69,10 @@ def runtime(tmp_path,monkeypatch):
     value=execute.Runtime(cfg,lambda _:fake,sleep=fake.advance)
     value.store.save_enrollment("lab",{"protocol":enrollment.PROTOCOL,
         "binding":enrollment.binding(device,"f" * 64,device.firmware,cfg)})
-    monkeypatch.setattr(schema_runtime,"Access",lambda base,_device:base)
+    monkeypatch.setattr(schema_runtime,"Access",lambda base,_device,*,host:base)
     monkeypatch.setattr(exec_schema_fortios,"accounts_check",lambda *_, **__:("f" * 64, "e" * 64, "fp"))
-    monkeypatch.setattr(schema_runtime,"audit_snapshot",lambda *_:({},{"fixture":True}))
-    monkeypatch.setattr(schema_runtime,"after_audit",lambda *_:([],{"fixture":True}))
+    monkeypatch.setattr(schema_runtime,"audit_snapshot",lambda *_,engine:({},{"fixture":True}))
+    monkeypatch.setattr(schema_runtime,"after_audit",lambda *_,engine:([],{"fixture":True}))
     return value,fake
 
 def test_generic_batch_apply_and_undo_use_journal_safeguards_and_weighted_budget(tmp_path,monkeypatch):
@@ -124,12 +125,14 @@ def test_missing_independent_read_after_mutation_fires_safeguard(tmp_path,monkey
 
 def test_incomplete_schema_audit_after_write_keeps_its_journal_step(tmp_path, monkeypatch):
     after_audit = schema_runtime.after_audit
+    audit_snapshot = schema_runtime.audit_snapshot
     value, fake = runtime(tmp_path, monkeypatch)
 
     # The small schema fixture lacks mandatory catalog coverage. Run the real
     # audit after the first write, leaving the predicted audit in the fixture.
     def enable_audit(device, lines):
         monkeypatch.setattr(schema_runtime, "after_audit", after_audit)
+        monkeypatch.setattr(schema_runtime, "audit_snapshot", audit_snapshot)
 
     fake.on_apply = enable_audit
     result = approved_apply(value, "lab", request([op()]))
@@ -145,7 +148,7 @@ def test_postchange_audit_failure_returns_configuration(tmp_path,monkeypatch):
     # the approved preview runs the predicted audit too; take its hash before arming the fault
     approved=preview_hash(value,"lab",request([op()]))
     calls=0
-    def audit(*_):
+    def audit(*_,engine):
         nonlocal calls
         calls+=1
         if calls==2:raise RuntimeError("audit unavailable")

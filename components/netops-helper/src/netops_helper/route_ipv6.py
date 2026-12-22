@@ -18,8 +18,8 @@ from netops_core import prompt as core_prompt
 
 # (profile, table, query) whose blank capture is not the recognized no-route answer.
 QUERIES = frozenset({('fortinet', 'route', 'ipv6_route_lookup'),
-                     ('extreme_exos', 'route', 'ipv6_route_table'),
-                     ('extreme_exos', 'route', 'ipv6_route_table_vr')} | {
+                     ('exos', 'route', 'ipv6_route_table'),
+                     ('exos', 'route', 'ipv6_route_table_vr')} | {
     ('arista_eos', 'route', query) for query in
     ('ipv6_route_table', 'ipv6_route_table_vrf', 'ipv6_route_lookup', 'ipv6_route_lookup_vrf')
 })

@@ -6,7 +6,9 @@ from functools import partial
 import pytest
 
 from netops_core.plugins.ft.read import fortiadc_diagnostics as diagnostics
-from netops_helper import config_fortiadc, fortiadc_diagnostics as original, fortios_diagnostics, read_policy
+from netops_core.plugins.ft.disclosure import config_fortiadc
+from netops_core.plugins.ft.read import fortios_diagnostics
+from netops_helper import read_policy
 from netops_helper.overview import fortiadc, model
 from overview_pins import check_pin
 from test_fortiadc_operational import STATUS, captured, enrollment
@@ -58,22 +60,21 @@ def test_overview_through_helper(monkeypatch, h5, empty):
 def test_traffic_group_detail(fixture, complete):
     text = captured(fixture)
     result = diagnostics.traffic_group_detail(text, complete=complete)
-    assert result == original.traffic_group_detail(text, complete=complete)
+    assert bool(result["records"]) == (complete and fixture.endswith("vendor"))
     assert result["complete"] is complete
 
 
 def test_window_and_inventory_refusals():
-    for validate in (original.validate, partial(diagnostics.validate, valid_log_stamp=fortios_diagnostics.valid_log_stamp)):
-        args = (original.RECIPE, "", "", 1, 5, 4000)
-        validate(*args, since="2024-02-29 12:00:00")
-        with pytest.raises(ValueError, match="requires valid"):
-            validate(*args, since="2023-02-29 12:00:00")
+    validate = partial(diagnostics.validate, valid_log_stamp=fortios_diagnostics.valid_log_stamp)
+    args = (diagnostics.RECIPE, "", "", 1, 5, 4000)
+    validate(*args, since="2024-02-29 12:00:00")
+    with pytest.raises(ValueError, match="requires valid"):
+        validate(*args, since="2023-02-29 12:00:00")
     auth = enrollment("packet_capture")
-    for authorize in (original.authorize_capture, partial(diagnostics.authorize_capture,
-                                                          enrolled_lookup=read_policy.enrolled_lookup)):
-        authorize(auth, "192.0.2.81", "port1")
-        with pytest.raises(ValueError, match="capture address is not enrolled"):
-            authorize(auth, "192.0.2.82", "port1")
+    authorize = partial(diagnostics.authorize_capture, enrolled_lookup=read_policy.enrolled_lookup)
+    authorize(auth, "192.0.2.81", "port1")
+    with pytest.raises(ValueError, match="capture address is not enrolled"):
+        authorize(auth, "192.0.2.82", "port1")
 
 
 def test_capture_command_and_refusal():
@@ -90,6 +91,5 @@ def test_capture_command_and_refusal():
     args = ("port1", "192.0.2.81", 1, 5)
     shell = Terminal()
     result = diagnostics.run_capture(shell, *args, verify_identity=config_fortiadc.verify_identity)
-    assert result == original.run_capture(Terminal(), *args)
     assert result["state"] == "permission_denied"
     assert shell.commands == ["get system status", "diagnose sniffer packet port1 'host 192.0.2.81' 4 1 a"]

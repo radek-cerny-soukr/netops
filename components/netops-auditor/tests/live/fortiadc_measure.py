@@ -12,6 +12,7 @@ T is a JSON file: {"address": ..., "port": 22, "host_key_fingerprint": "SHA256:.
 """
 from __future__ import annotations
 
+from netops_helper import configuration as config_host
 import argparse
 import json
 import re
@@ -21,7 +22,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from netops_core.session import SessionError, fortinet_session
-from netops_helper import config_fortiadc, configuration
+from netops_core.plugins.ft.disclosure import config_fortiadc
+from netops_helper import configuration
 
 from netops_auditor.plugin_host import capability
 from netops_core.plugins.ft.identity import fortios as l1_fortios
@@ -138,7 +140,7 @@ def _public_identity(identity):
 
 def normalized(text):
     """Digest the Helper's approved FortiADC redaction of complete logical values."""
-    content, _, _ = configuration.redact(text, (), "all", policy=config_fortiadc.policy_for(config_fortiadc.SUPPORTED))
+    content, _, _ = configuration.redact(text, (), "all", policy=config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host))
     return content.sha256
 
 

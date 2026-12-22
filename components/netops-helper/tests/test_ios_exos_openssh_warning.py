@@ -5,20 +5,20 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target
+from conftest import FIXTURE_NAMES, IDENTITY_FIXTURES, _target
 from netops_helper import engine
 from netops_helper.query_catalog import READ_QUERIES
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
 DOCS = FIXTURES / "docs/cisco_ios/ios-exos-openssh-warning"
-PLATFORMS = ("cisco_ios", "cisco_xe", "extreme_exos")
+PLATFORMS = ("cisco_ios", "cisco_xe", "exos")
 PQ_WARNING = (FIXTURES / "transport/openssh_pq_warning.stderr").read_bytes()
 HOST_KEY_WARNING = b"Warning: Permanently added '192.0.2.10' (ED25519) to the list of known hosts.\n"
 
 
 def ssh_read(monkeypatch, platform, query, stdout, *, stderr=b"", rc=0, version=None, table=None):
-    identity = (FIXTURES / "identity" / f"{platform}.txt").read_bytes()
+    identity = (FIXTURES / "identity" / IDENTITY_FIXTURES.get(platform, f"{platform}.txt")).read_bytes()
     if version is not None:
         # DERIVED from the IOS identity fixture. The model is deliberately left unchanged.
         identity = identity.replace(b"12.2(0.0.16)FX", version.encode())
@@ -43,7 +43,7 @@ def ssh_read(monkeypatch, platform, query, stdout, *, stderr=b"", rc=0, version=
 
 
 @pytest.mark.parametrize(("platform", "refusal"), [
-    ("extreme_exos", (FIXTURES / "real/platform_baseline_20261117/x440-show_configuration.out").read_bytes()),
+    ("exos", (FIXTURES / "real/platform_baseline_20261117/x440-show_configuration.out").read_bytes()),
     ("cisco_ios", b"% Invalid input detected at '^' marker.\n"),
     ("cisco_xe", b"% Authorization failed.\n"),
 ])
@@ -51,7 +51,7 @@ def ssh_read(monkeypatch, platform, query, stdout, *, stderr=b"", rc=0, version=
 def test_empty_allowed_refusal_on_stderr(wire, monkeypatch, platform, refusal, with_stdout):
     # DERIVED stream placement and rc from the review reproduction. The EXOS denial
     # text comes from a real RO capture. IOS notices use the shapes in test_refusal_semantics.
-    table = json.loads((FIXTURES / "tables" / f"{platform}.json").read_text())
+    table = json.loads((FIXTURES / "tables" / f"{FIXTURE_NAMES.get(platform, platform)}.json").read_text())
     stdout = table["mac_entry"].encode() if with_stdout else b""
     result = ssh_read(monkeypatch, platform, "mac_table", stdout, stderr=refusal + b"SSH diagnostic\n")
     assert result["rc"] == 0
@@ -93,9 +93,9 @@ def test_empty_allowed_fails_on_unknown_stderr(wire, monkeypatch, platform, stde
 @pytest.mark.parametrize("platform", PLATFORMS)
 @pytest.mark.parametrize("stderr", [PQ_WARNING, b"SSH diagnostic\n"], ids=["ssh-warning", "unknown"])
 def test_empty_normalized_table_checks_stderr(wire, monkeypatch, platform, stderr):
-    table = json.loads((FIXTURES / "tables" / f"{platform}.json").read_text())["mac_entry"]
+    table = json.loads((FIXTURES / "tables" / f"{FIXTURE_NAMES.get(platform, platform)}.json").read_text())["mac_entry"]
     # DERIVED from the corresponding platform capture by retaining only the MAC table headings.
-    header = "\n".join(table.splitlines()[:2 if platform == "extreme_exos" else 5]) + "\n"
+    header = "\n".join(table.splitlines()[:2 if platform == "exos" else 5]) + "\n"
     result = ssh_read(monkeypatch, platform, "mac_table", header.encode(), stderr=stderr, table="mac_entry")
     assert result["records"] == []
     if stderr == PQ_WARNING:

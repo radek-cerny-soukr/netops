@@ -4,7 +4,9 @@ from pathlib import Path
 import pytest
 
 from fake_fortios import DeviceRefused, quoted
-from netops_admin import engine, execute, fortios, profiles
+from netops_admin import plugin_host
+from netops_admin import engine, execute, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.config import _device
 from netops_admin.errors import Rejected
 from netops_admin.request import list_items
@@ -239,7 +241,8 @@ def test_policy_uses_measured_nat_and_security_profiles_and_reverses_update(tmp_
     commands = [line.strip().split()[1] for line in updated["plan"]["commands"] if line.strip().startswith("set ")]
     assert commands.index("nat") < commands.index("ippool") < commands.index("poolname")
     assert commands.index("utm-status") < commands.index("av-profile")
-    assert engine.observed_state(updated["plan"], fortios.shown_object(capture("policy"), POLICY, POLICY_ID)) == (
+    assert engine.observed_state(updated["plan"], fortios.shown_object(capture("policy"), POLICY, POLICY_ID,
+                                                      requests=plugin_host.host().request)) == (
         updated["plan"]["predicted"]["after"]
     )
     undone = undo(rt, device, updated)
@@ -321,7 +324,7 @@ def test_untested_nat_firmware_is_planned_and_retains_webhook_inverse():
         profile, "create", VIP_KEY, plan["inverse"], "https://192.0.2.1"
     )
     assert result == {"method": "delete", "uri": f"https://192.0.2.1/api/v2/cmdb/firewall/vip/{VIP_KEY}", "body": ""}
-    inverse = fortios.render_create(profile, VIP_KEY, values)
+    inverse = fortios.render_create(profile, VIP_KEY, values, requests=plugin_host.host().request)
     result = fortios.rest_inverse(profile, "delete", VIP_KEY, inverse, "https://192.0.2.1")
     assert '"mappedip":[{"range":"192.0.2.20"}]' in result["body"]
     assert '"extport":"43679"' in result["body"]
@@ -342,7 +345,8 @@ def test_policy_selector_modes_match_lab_cli_and_restore_ipv4(tmp_path, label):
             value = observed[name]
             changes[name] = list_items(field, value, "fortios") if field.type == "name-list" else value
     changed = approved(rt, device, ask("firewall-services-selectors", POLICY, POLICY_ID, "update", changes))
-    assert engine.observed_state(changed["plan"], fortios.shown_object(capture(label), POLICY, POLICY_ID)) == (
+    assert engine.observed_state(changed["plan"], fortios.shown_object(capture(label), POLICY, POLICY_ID,
+                                                      requests=plugin_host.host().request)) == (
         changed["plan"]["predicted"]["after"]
     )
     undo(rt, device, changed)

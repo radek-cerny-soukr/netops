@@ -347,7 +347,8 @@ def test_poe_cycle_powers_off_and_on_and_reports_the_powered_device(tmp_path, af
 
 
 def test_exos_poe_cycle_stays_refused_for_eos_through_its_own_module(tmp_path):
-    from netops_admin import exos_poe
+    from netops_admin import plugin_host
+    exos_poe = plugin_host.xt_layer("plan.exos_poe")
     device = FakeEos()
     assert codes(exos_poe.preview, make_runtime(tmp_path, device), "lab-ceos",
                  exos_poe.request("lab-ceos", "12", "r", "u", "eos-port-maintenance-exos-module")) == ["action_unsupported"]

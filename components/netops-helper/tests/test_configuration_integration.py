@@ -9,7 +9,7 @@ from netops_helper import config_buffers, configuration, plugin_host
 
 # H/configuration.py of 1.0.23, `LINE_DIFF_PLATFORMS` and the Fortinet constants.
 RELEASED_LINE_DIFF_PLATFORMS = frozenset((
-    'extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
+    'exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
     'fortios', 'fortiadc', 'ruckus_unleashed', 'juniper_junos', 'juniper_junos_els'))
 RELEASED_SNMP_COMMUNITY_PATHS = frozenset((
     ('system snmp community',), ('switch-controller snmp-community',),

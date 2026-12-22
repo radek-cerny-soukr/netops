@@ -44,7 +44,7 @@ def main(argv: list[str]) -> int:
     label, tree, root, out = argv[0], Path(argv[1]), Path(argv[2]), Path(argv[3])
     sys.path[:0] = [str(tree / "src"), str(tree / "components/netops-core/src"),
                     str(tree / "components/netops-helper/src")]
-    from netops_helper import config_fabric_engine_adapter as adapter
+    from netops_core.plugins.xt.disclosure import config_fabric_engine_adapter as adapter
 
     print("adapter:", adapter.__file__)
     out.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,930 @@
+{
+  "certificate_inventory": {
+    "kind": "Query",
+    "values": {
+      "command": "get system certificate local",
+      "slots": [],
+      "description": "Inventory local, intermediate CA and CA certificates, expiry and SSL references from pinned FortiADC HTTPS, with ACME status from SSH.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "system_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get system status",
+      "slots": [],
+      "description": "Show FortiADC version, system identity, and operating status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "system_performance": {
+    "kind": "Query",
+    "values": {
+      "command": "get system performance",
+      "slots": [],
+      "description": "Show CPU usage, memory usage, system load, and uptime.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "vm_license": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose system vm",
+      "slots": [],
+      "description": "Show VM license validity, registration status, and licensed CPU and memory resources.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "interface_state": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink interface list {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fortiadc_interface",
+          false
+        ]
+      ],
+      "description": "Show state, MTU, and packet, error, and drop counters of one enrolled interface; empty output means no interface state returned.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fortiadc_interface"
+      }
+    }
+  },
+  "interface_list": {
+    "kind": "Query",
+    "values": {
+      "command": "get system interface",
+      "slots": [],
+      "description": "Show every configured interface with type, VDOM, IPv4 and IPv6 address, administrative status and allowed management access; it shows neither link state nor speed (nic_detail_all).",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "interface_state_all": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink interface list",
+      "slots": [],
+      "description": "Show the kernel state of every interface, including VLAN, aggregate and virtual-server ports: MTU and the up and run flags; it shows neither addresses nor speed.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "nic_detail_all": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware get deviceinfo nic-detail",
+      "slots": [],
+      "description": "Show the driver, link speed, duplex, detected link, and receive and transmit counters of every physical network interface; over this read the per-port values are in the 'Settings for <port>' blocks, and the 'Interface: <port>' lines with the counters follow after all of them.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "interface_summary": {
+    "kind": "SequenceQuery",
+    "values": {
+      "command": "get system interface; diagnose hardware get deviceinfo nic-detail",
+      "slots": [],
+      "description": "Join configured IPv4, IPv6 and administrative status with detected link and speed in Mb/s by interface name. Missing source data is reported explicitly.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque",
+      "commands": [
+        "get system interface",
+        "diagnose hardware get deviceinfo nic-detail"
+      ]
+    },
+    "contract": {}
+  },
+  "interface_counters": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink device",
+      "slots": [],
+      "description": "Show receive and transmit byte, packet, error, and drop counters of all interfaces.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "routing_table": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info routing-table all",
+      "slots": [],
+      "description": "Show all routing table entries.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "arp_table": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink neighbor list",
+      "slots": [],
+      "description": "Show the IPv4 neighbor (ARP) table with hardware addresses and interfaces.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipv6_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink neighbor6 list",
+      "slots": [],
+      "description": "Show IPv6 Neighbor Discovery entries with age, link-layer address and interface.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "firewall_timeouts": {
+    "kind": "Query",
+    "values": {
+      "command": "get firewall global",
+      "slots": [],
+      "description": "Show global firewall session timeouts.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "tls_handshake_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "execute ssl-handshake-n-record-statistics show virtual-server {virtual_server}",
+      "slots": [
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ]
+      ],
+      "description": "Show successful and failed TLS handshake and record counters of one enrolled virtual server.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      }
+    }
+  },
+  "tls_session_reuse": {
+    "kind": "Query",
+    "values": {
+      "command": "execute ssl-client-side-session-statistics show virtual-server {virtual_server}",
+      "slots": [
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ]
+      ],
+      "description": "Show TLS session ID and session ticket reuse counters of one enrolled virtual server.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      }
+    }
+  },
+  "dos_access_limit": {
+    "kind": "Query",
+    "values": {
+      "command": "execute dos get dos-access-limit {virtual_server}",
+      "slots": [
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ]
+      ],
+      "description": "Show the HTTP access-limit block-period count of one enrolled virtual server; empty output means no counter returned, not zero.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      }
+    }
+  },
+  "dos_conn_limit": {
+    "kind": "Query",
+    "values": {
+      "command": "execute dos get dos-conn-limit {virtual_server}",
+      "slots": [
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ]
+      ],
+      "description": "Show the HTTP connection-flood block-period count of one enrolled virtual server; empty output means no counter returned, not zero.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      }
+    }
+  },
+  "dos_req_limit": {
+    "kind": "Query",
+    "values": {
+      "command": "execute dos get dos-req-limit {virtual_server}",
+      "slots": [
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ]
+      ],
+      "description": "Show the HTTP request-flood block-period count of one enrolled virtual server; empty output means no counter returned, not zero.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      }
+    }
+  },
+  "slb_load": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose server-load-balance slb_load",
+      "slots": [],
+      "description": "Show virtual servers with the status and weight of their real-server pool members.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "waf_signature_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get security waf-signature-status",
+      "slots": [],
+      "description": "Show the installed WAF signature version and its update status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "slb_vs_stat": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose server-load-balance vs_stat vdom {vdom} vs {virtual_server}",
+      "slots": [
+        [
+          "vdom",
+          "adc_vdoms",
+          "fortiadc_vdom",
+          false
+        ],
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ]
+      ],
+      "description": "Show availability, connections, requests, RTT and throughput of one enrolled virtual server and the health state of all members of its real-server pool.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vdom": {
+        "inventory": "adc_vdoms",
+        "kind": "fortiadc_vdom"
+      },
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      }
+    }
+  },
+  "slb_vs_overview": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose server-load-balance vs_stat vdom {vdom}",
+      "slots": [
+        [
+          "vdom",
+          "adc_vdoms",
+          "fortiadc_vdom",
+          false
+        ]
+      ],
+      "description": "Show availability, connections, RTT and throughput for every virtual server in one enrolled VDOM.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vdom": {
+        "inventory": "adc_vdoms",
+        "kind": "fortiadc_vdom"
+      }
+    }
+  },
+  "slb_rs_stat": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose server-load-balance vs_stat vdom {vdom} vs {virtual_server} rs {real_server}",
+      "slots": [
+        [
+          "vdom",
+          "adc_vdoms",
+          "fortiadc_vdom",
+          false
+        ],
+        [
+          "virtual_server",
+          "adc_virtual_servers",
+          "fortiadc_virtual_server",
+          false
+        ],
+        [
+          "real_server",
+          null,
+          "fortiadc_member_id",
+          false
+        ]
+      ],
+      "description": "Show connections, throughput and RTT of one numeric pool member ID of an enrolled virtual server.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vdom": {
+        "inventory": "adc_vdoms",
+        "kind": "fortiadc_vdom"
+      },
+      "virtual_server": {
+        "inventory": "adc_virtual_servers",
+        "kind": "fortiadc_virtual_server"
+      },
+      "real_server": {
+        "inventory": null,
+        "kind": "fortiadc_member_id"
+      }
+    }
+  },
+  "cpu_info": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware get sysinfo cpu",
+      "slots": [],
+      "description": "Show the per-processor CPU model, flags, and cache details as listed in the Linux cpuinfo format.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "slb_sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose server-load-balance session list",
+      "slots": [],
+      "description": "Show active load-balancer sessions with client, virtual-server, local, and real-server address and port, protocol, service, state, byte counters, expiry, and virtual-server and real-server names.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "persistence_sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose server-load-balance persistence list",
+      "slots": [],
+      "description": "Show persistence entries with client, virtual-server, local, and real-server address and port, protocol, service, expiry, and virtual-server and real-server names.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "nic_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware get deviceinfo nic-detail {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fortiadc_interface",
+          false
+        ]
+      ],
+      "description": "Show the driver, firmware, bus, link settings and speed, and receive and transmit counters of one enrolled network interface.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fortiadc_interface"
+      }
+    }
+  },
+  "waf_block_ip": {
+    "kind": "Query",
+    "values": {
+      "command": "execute waf block-ip list",
+      "slots": [],
+      "description": "Show IP addresses blocked by the WAF with the virtual server name and expiry.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "log_list_traffic": {
+    "kind": "Query",
+    "values": {
+      "command": "execute log list-type tlog",
+      "slots": [],
+      "description": "Show the traffic log files by name with their size or count and last-modified time.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "log_list_attack": {
+    "kind": "Query",
+    "values": {
+      "command": "execute log list-type alog",
+      "slots": [],
+      "description": "Show the attack log files by name with their size or count and last-modified time.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "autoupdate_contract": {
+    "kind": "Query",
+    "values": {
+      "command": "execute autoupdate contract",
+      "slots": [],
+      "description": "Show the licensed update service contracts with serial number, contract expiry per service, support level, and support type descriptions.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "system_date": {
+    "kind": "Query",
+    "values": {
+      "command": "execute date",
+      "slots": [],
+      "description": "Read the current system date and time to check the appliance clock against log and certificate timestamps.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "log_files": {
+    "kind": "Query",
+    "values": {
+      "command": "execute log list-type all",
+      "slots": [],
+      "description": "List event, traffic, and security log files by type for presence, size, and timestamp review; this does not report remaining disk capacity.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "lldp_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose lldprx neighbor summary",
+      "slots": [],
+      "description": "Summarize directly connected LLDP neighbors by port, MAC/chassis, and system identity to diagnose cabling and topology issues.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "bgp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp summary",
+      "slots": [],
+      "description": "Show BGP neighbor state, uptime, and received-prefix counts for routing-session diagnosis.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "bgp_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp neighbors",
+      "slots": [],
+      "description": "Show detailed BGP neighbor state, timers, capabilities, and message counters for session troubleshooting.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ospf_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info ospf neighbor",
+      "slots": [],
+      "description": "Show OSPF neighbor relationships to diagnose adjacency state on deployments using OSPF.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ha_standby_status": {
+    "kind": "Query",
+    "values": {
+      "command": "execute ha force failover-standby status",
+      "slots": [],
+      "description": "Show whether forced HA failover standby is set on this node; this read does not change the HA role.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ha_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get system ha-status",
+      "slots": [],
+      "description": "Show HA mode, state, configuration sync, node and peer details, and monitor status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "traffic_group_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get system traffic-group-status brief",
+      "slots": [],
+      "description": "Show each traffic group's current and next device node; the brief view omits floating IP addresses. The FortiADC 7.6.7 Administration Guide (p. 246) describes traffic groups for the HA mode active-active-VRRP and names a predefined traffic group default; empty output means the device reports no traffic group. This was measured in active-passive mode (both roles) and in standalone mode, each time with an empty config system traffic-group section in the configuration. In active-active-VRRP empty output was not measured: check it against ha_status and the traffic group configuration.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "traffic_group_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "get system traffic-group-status detail",
+      "slots": [],
+      "description": "Show traffic-group node assignments, preemption and floating IP addresses. On standalone, empty output means the device reports no traffic-group records.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "llb_policy": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose llb policy list",
+      "slots": [],
+      "description": "Show link-load-balancing policy diagnostics including policy index, route-table ID, ingress interface, destination, and service.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  }
+}

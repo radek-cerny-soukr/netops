@@ -46,6 +46,7 @@ ROLE_MODULES = {
     (HelperHost, "port_errors"): "netops_helper.port_errors",
     (HelperHost, "port_vlan"): "netops_helper.port_vlan",
     (HelperHost, "read_policy"): "netops_helper.read_policy",
+    (HelperHost, "read_visibility"): "netops_helper.read_visibility",
     (HelperHost, "sanitize"): "netops_helper.sanitize",
     (HelperHost, "tables"): "netops_helper.tables",
     (HelperHost, "triage_health"): "netops_helper.triage_health",
@@ -53,18 +54,25 @@ ROLE_MODULES = {
     (HelperHost, "wifi_common"): "netops_helper.wifi_common",
     (HelperHost, "wifi_parse"): "netops_helper.wifi_parse",
     (AuditorHost, "collect"): "netops_auditor.collect",
+    (AuditorHost, "disclosure"): "netops_auditor.disclosure",
     (AuditorHost, "platforms"): "netops_auditor.platforms",
     (AdminHost, "access"): "netops_admin.access",
     (AdminHost, "admin_accounts"): "netops_admin.admin_accounts",
+    (AdminHost, "backup"): "netops_admin.backup",
     (AdminHost, "configuration"): "netops_helper.configuration",
+    (AdminHost, "endpoint_neighbors"): "netops_admin.endpoint_neighbors",
     (AdminHost, "engine"): "netops_admin.engine",
     (AdminHost, "enrollment"): "netops_admin.enrollment",
     (AdminHost, "errors"): "netops_admin.errors",
     (AdminHost, "execute"): "netops_admin.execute",
     (AdminHost, "gate"): "netops_admin.gate",
+    (AdminHost, "live_builds"): "netops_admin.live_admin_builds",
+    (AdminHost, "oneshot"): "netops_admin.oneshot",
     (AdminHost, "port_guard"): "netops_admin.port_guard",
+    (AdminHost, "prediction"): "netops_admin.prediction",
     (AdminHost, "audit_gate"): "netops_admin.audit_gate",
     (AdminHost, "profiles"): "netops_admin.profiles",
+    (AdminHost, "public_output"): "netops_admin.public_output",
     (AdminHost, "request"): "netops_admin.request",
     (AdminHost, "state"): "netops_admin.state",
 }
@@ -221,7 +229,8 @@ def test_access_and_oneshot_errors_keep_their_fields():
 
 def role_errors():
     """Role errors that host services raise, made by the role code itself where it has a constructor."""
-    from netops_admin import access, errors, fortios_redact, gate, oneshot
+    from netops_admin import access, errors, gate, oneshot, plugin_host
+    from netops_core.plugins.ft.disclosure import fortios_redact
     from netops_admin.fortinet_execution import exec_fortiadc
 
     def timed_out(command):
@@ -232,7 +241,7 @@ def role_errors():
     except errors.SnapshotRejected as refused:
         profile = refused
     decision = {"refusal": {gate.AXIS: "fortios", "firmware_support": {"status": "untested"}, "remedy": "r"}}
-    return [profile, fortios_redact.SecretUnredacted(), fortios_redact.UnknownTable(),
+    return [profile, plugin_host.to_role(fortios_redact.SecretUnredacted()), plugin_host.to_role(fortios_redact.UnknownTable()),
             errors.SnapshotRejected(["cut"], errors.SNAPSHOT_FIRMWARE_MISMATCH),
             errors.redaction_changed(), errors.StateUnreadable(["unread"], reason_details=[{"x": 1}]),
             access.fortiadc_audit_rejected("timeout"), gate.Refused(decision, {"steps": []}),
@@ -249,7 +258,9 @@ def test_role_errors_cross_to_the_contract_and_back_unchanged(index):
     plugin = from_admin(role)
     assert isinstance(plugin, api.PluginError)
     back = to_admin(plugin)
-    base = next(kind for kind in type(role).__mro__ if kind.__module__ != "netops_admin.fortios_redact")
+    from netops_admin import errors, plugin_host
+
+    base = errors.SnapshotRejected if type(role) in (plugin_host.UnknownTable, plugin_host.SecretUnredacted) else type(role)
     assert type(back) is base
     for error in (plugin, back):
         assert str(error) == str(role)
@@ -257,11 +268,28 @@ def test_role_errors_cross_to_the_contract_and_back_unchanged(index):
             assert getattr(error, field, None) == getattr(role, field, None), field
 
 
+@pytest.fixture
+def admin_configuration():
+    """Supply the Admin configuration group for one test and give the process back its previous state: the supplier
+    list as it was before and a host assembled again on its next use, so later tests see the Admin host unchanged."""
+    from netops.bootstrap import provide_admin_configuration
+    from netops_admin import plugin_host
+
+    saved = list(plugin_host._CONFIGURATION)
+    provide_admin_configuration()
+    yield
+    plugin_host._CONFIGURATION[:] = saved
+    plugin_host.host.cache_clear()
+
+
 @pytest.mark.parametrize("failure", ["session-lost", "timeout"])
-def test_audit_session_lost_reaches_the_admin_audit_refusal(failure):
+def test_audit_session_lost_reaches_the_admin_audit_refusal(failure, admin_configuration):
     """A plugin passes the host's lost session on; Admin answers fortiadc_audit_unreadable with its class."""
     from netops_admin import access, errors
     from netops_admin.fortinet_execution import exec_fortiadc
+
+    # The Admin host is complete only with the configuration group that the application boundary supplies (as in
+    # netops-admin/tests/conftest.py); the admin_configuration fixture supplies it for this test only.
 
     plugin = api.AuditSessionLost(failure)
 
@@ -517,7 +545,7 @@ def test_fortinet_host_surface():
     admin = fixture_host(AdminHost)
     for service in (helper.configuration, admin.configuration):
         assert get_protocol_members(FortinetConfiguration) <= vars(service).keys()
-    assert not hasattr(admin, "prediction")
+    assert get_protocol_members(host.AdminPrediction) == vars(admin.prediction).keys()
     assert {"step", "finish", "spec", "fire_at", "Deadline"} <= vars(admin.execute).keys()
     assert callable(admin.request.parse_request) and callable(admin.enrollment.verify_oneshot)
     assert not hasattr(helper.wifi_parse, "fortios_station_signal")

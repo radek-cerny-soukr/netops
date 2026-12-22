@@ -2,6 +2,8 @@
 
 These summaries and dated verification records describe earlier versions. The source for earlier releases is available in the history of the `main` branch. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope. Redaction statements in these sections describe the release they belong to. Since 1.0.18 NetOps masks only the values of the [secret classes](security/secret-classes.md) and returns network information; this replaces the earlier promise that everything the 1.0.8 redaction hid stays hidden.
 
+> **Note** ExtremeXOS is the former name of Switch Engine (EXOS), and both names refer to the same `exos` family.
+
 ## What's new in 1.0.21
 
 NetOps 1.0.21 added the read token, FortiOS DHCP reservation and FortiExtender firmware reads, IPsec updates, private FortiOS archive restore and Switch Engine STPD VLAN bindings. Admin notifications became optional. [Release notes](https://github.com/radek-cerny-soukr/netops/blob/v1.0.22/release/notes-1.0.21.md)

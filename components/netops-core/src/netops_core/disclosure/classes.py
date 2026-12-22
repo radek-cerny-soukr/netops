@@ -29,11 +29,12 @@ ADMIN_SNAPSHOT_INPUTS = {1: "redacted-v1", 2: "redacted-v2"}
 # config_read: the former `minimal` profile is accepted as an alias of `full` from scheme 2 on.
 REDACTION_ALIASES = {"minimal": "full"}
 
-PLATFORMS = ("ios", "nxos", "eos", "exos", "junos", "voss", "fortios", "fortiadc", "ruckus", "linux",
+PLATFORMS = ("ios", "nxos", "eos", "exos", "junos", "fabric_engine", "fortios", "fortiadc", "ruckus", "linux",
              "arubaos-switch", "aos-cx", "asa", "huawei", "mikrotik", "wlc")
 PLATFORM_NAMES = {
     "ios": "Cisco IOS / IOS XE", "nxos": "Cisco NX-OS", "eos": "Arista EOS",
-    "exos": "Extreme Switch Engine (EXOS)", "junos": "Juniper Junos", "voss": "Extreme Fabric Engine (VOSS)",
+    # must equal netops_core.platforms.long_name(); pinned by components/netops-core/tests/test_xt_names.py
+    "exos": "Extreme Switch Engine (EXOS)", "junos": "Juniper Junos", "fabric_engine": "Extreme Fabric Engine (VOSS)",
     "fortios": "FortiOS / FortiSwitchOS", "fortiadc": "FortiADC", "ruckus": "Ruckus Unleashed / ZoneFlex",
     "linux": "Linux", "arubaos-switch": "ArubaOS-Switch", "aos-cx": "Aruba AOS-CX", "asa": "Cisco ASA",
     "huawei": "Huawei VRP", "mikrotik": "MikroTik RouterOS", "wlc": "Cisco WLC",
@@ -80,7 +81,7 @@ CLASSES: tuple[SecretClass, ...] = (
              'encrypted-password "{secret}"; ## SECRET-DATA',
              source=_FX.format("admin", "junos_junos_config/config_hierarchical_admin.out"))
         + _s("junos", 'set system login user operator authentication encrypted-password "{secret}"')
-        + _s("voss", 'username "operator" password {secret}')
+        + _s("fabric_engine", 'username "operator" password {secret}')
         + _s("fortios", "set password ENC {secret}", "set passwd ENC {secret}",
              source=_FX.format("auditor", "secret_canary.conf"))
         + _s("fortiadc", "set password ENC {secret}")
@@ -122,7 +123,7 @@ CLASSES: tuple[SecretClass, ...] = (
              'set protocols bgp group ebgp authentication-key "{secret}"',
              source=_FX.format("auditor", "juniper-junos-taxonomy"))
         + _s("junos", 'set security macsec connectivity-association MKA-KC pre-shared-key cak "{secret}"')
-        + _s("voss", "ntp authentication-key 1 {secret}", " ip ospf message-digest-key 1 md5 {secret}",
+        + _s("fabric_engine", "ntp authentication-key 1 {secret}", " ip ospf message-digest-key 1 md5 {secret}",
              " isis hello-auth type hmac-md5 key {secret}")
         + _s("fortios", "set md5-key ENC {secret}", "set key-string ENC {secret}",
              source=_FX.format("auditor", "rules/fortios.time.ntp-auth/negative.conf"))
@@ -159,7 +160,7 @@ CLASSES: tuple[SecretClass, ...] = (
              "snmp-agent community read {secret}")
         + _s("mikrotik", "snmp community add name={secret}")
         + _s("wlc", "config snmp community create {secret}")
-        + _s("voss", "snmp-server community {secret} index first secname readgrp",
+        + _s("fabric_engine", "snmp-server community {secret} index first secname readgrp",
              "snmp-server host 192.0.2.61 v2c {secret}")
         + _s("fortios", "config system snmp community / edit 1 / set name \"{secret}\"",
              "config switch-controller snmp-community / set name \"{secret}\"",
@@ -183,7 +184,7 @@ CLASSES: tuple[SecretClass, ...] = (
         + _s("junos", "set snmp v3 usm local-engine user netops-ro authentication-sha authentication-key {secret}",
              "set snmp v3 usm local-engine user netops-ro privacy-aes128 privacy-password {secret}",
              source=_FX.format("auditor", "juniper-junos-taxonomy"))
-        + _s("voss", "snmp-server user netops-ro sha {secret} aes {secret}")
+        + _s("fabric_engine", "snmp-server user netops-ro sha {secret} aes {secret}")
         + _s("fortios", "set auth-pwd ENC {secret}", "set priv-pwd ENC {secret}")
         + _s("fortiadc", "config system snmp user / edit netops-ro / set auth-pwd ENC {secret}",
              source=_FX.format("admin", "fortiadc_snmp/scoped.out"))
@@ -284,7 +285,7 @@ CLASSES: tuple[SecretClass, ...] = (
              "Shared secret : {secret}", source=_FX.format("auditor", "secret_canary_exos.conf"))
         + _s("junos", 'set system radius-server 192.0.2.50 secret "{secret}"')
         + _s("junos", 'set system tacplus-server 192.0.2.50 secret "{secret}"')
-        + _s("voss", "radius server host 192.0.2.50 key {secret}")
+        + _s("fabric_engine", "radius server host 192.0.2.50 key {secret}")
         + _s("fortios", 'config user radius / edit "radius-1" / set secret ENC {secret}',
              'config user tacacs+ / edit "tacacs-1" / set key ENC {secret}')
         + _s("fortiadc", "config system radius / set secret ENC {secret}")
@@ -622,7 +623,7 @@ _CLASS_RULES = (
     ("aaa-shared-secret", "ruckus-radius", _rule(r"(?:radius|accounting|auth(?:entication)?\s+server)\s+"
                                                   r"(?:key|secret)\s*=\s*")),
     ("protocol-key", "macsec-pre-shared-cak", _rule(r"\bpre-shared-key\s+cak\s+\"?")),
-    # EOS `mac security` / `key <ckn> 0|7|8a <cak>`: the types the EOS dialect masks (secret_syntax/cisco.py).
+    # EOS `mac security` / `key <ckn> 0|7|8a <cak>`: the types the EOS dialect masks (secret_syntax_cisco.py).
     ("protocol-key", "macsec-key", _rule(r"^\s*key\s+[0-9a-f]+\s+(?:[0-9]|8a)\s+")),
     ("protocol-key", "macsec-key-octet-string", _rule(r"^\s*key-octet-string(?:\s+[067])?\s+")),
     ("psk", "wireguard-preshared-key", _rule(r"^\s*PresharedKey\s*=")),
@@ -1025,7 +1026,7 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
         if name == "password-hash" and rule == "shadow" and not _SHADOW_LINE.match(line or prefix + value):
             continue
         if rule == "exos-account-clear" and head.lower() in ("password-policy", "encrypted", "password"):
-            continue  # a setting or a flag after the account name (secret_syntax/exos.py)
+            continue  # a setting or a flag after the account name (plugins/xt/disclosure/secret_syntax_exos.py)
         if rule == "junos-usm" and not re.search(r"(?i)snmp|usm", context):
             continue
         if rule == "manual-sa-key" and aligned is None and stripped in ("0", "7"):

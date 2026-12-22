@@ -5,6 +5,7 @@ lease-*.txt, see PROVENANCE.md). Requests go through the real preview/apply path
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 from pathlib import Path
 
 import itertools
@@ -13,7 +14,8 @@ import pytest
 from fake_020 import FortiOS767
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios_lease
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortios_lease
 from netops_admin.errors import Rejected
 from netops_core import prompt
 
@@ -140,7 +142,7 @@ def test_the_real_lease_list_is_read_completely():
     fixture("lease-list-quarantine-only") + fixture("lease-list-quarantine-only"),                 # duplicate address
 ])
 def test_an_unrecognised_list_is_unreadable_never_a_success(text):
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios_lease.observation(text)
     assert caught.value.reason_codes == ["clear_readback_unreadable"]
 

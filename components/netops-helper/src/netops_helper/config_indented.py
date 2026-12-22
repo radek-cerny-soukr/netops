@@ -33,7 +33,7 @@ from .config_buffers import ContentBuilder, ContentLimitError, HiddenRecords
 from .config_limits import ConfigurationLimits
 from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,
                             ConfigurationRefusedError, _budget)
-from .secret_syntax import cisco
+from netops_core.disclosure import secret_syntax_cisco as cisco
 
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
 

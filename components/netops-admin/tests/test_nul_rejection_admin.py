@@ -9,10 +9,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from netops_admin import backup, backup_eos, backup_exos, backup_ios, backup_junos, backup_nxos, backup_xe, cli, notify
+from netops_admin import backup, backup_eos, backup_ios, backup_junos, backup_nxos, backup_xe, cli, notify, plugin_host
 from netops_admin.access import DeviceAccess
 from netops_admin.config import load_config
 from netops_admin.errors import Rejected
+
+backup_exos = plugin_host.xt_layer("adapter.backup_exos")
 
 NETWORK_EVENTS = ("socket.getaddrinfo", "socket.gethostbyname", "socket.connect")
 _WATCHERS = []

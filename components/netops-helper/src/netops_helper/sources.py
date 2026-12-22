@@ -1,7 +1,7 @@
 """Concrete catalogue inputs shared by planned reads and stored snapshots."""
 from __future__ import annotations
 
-from . import fortios_vdom, normalization
+from . import normalization, plugin_host
 from .overview import model as overview
 from .read_policy import is_read_sequence, render_read_query, render_read_sequence
 
@@ -36,7 +36,7 @@ def switch_sources(scope, args):
         if name is not None and (not optional_query or name in enabled):
             result.append(source(profile, name, values, required=required))
 
-    if profile in {"fortinet", "extreme_exos"} and table == "dhcp_binding":
+    if profile in {"fortinet", "exos"} and table == "dhcp_binding":
         from .clients.capture import lease_selectors
         return [source(profile, query, selector) for selector in lease_selectors(profile, inventory, interface)]
     if profile == "fortinet" and table == "mac_entry" and serial is None:
@@ -55,7 +55,7 @@ def switch_sources(scope, args):
                 return result
         if profile in ("cisco_ios", "cisco_xe"):
             add("interfaces_details", required=False, optional_query=True)
-        elif profile == "extreme_exos":
+        elif profile == "exos":
             add("ports_tx_errors", optional_query=True)
         elif profile == "arista_eos":
             add("interfaces_counters_discards", optional_query=True)
@@ -68,9 +68,9 @@ def switch_sources(scope, args):
             add("interfaces", optional_query=True)
             if profile in port_vlan.IOS_VOICE_PROFILES and interface is not None:
                 add(port_vlan.SWITCHPORT, {"interface": interface}, required=False, optional_query=True)
-        elif profile == "extreme_exos":
+        elif profile == "exos":
             add("ports", optional_query=True)
-    elif table == "interface" and profile == "extreme_exos":
+    elif table == "interface" and profile == "exos":
         add("ports_description", optional_query=True)
         add("vlan_detail", optional_query=True)
     elif table == "vlan" and profile in ("cisco_ios", "cisco_xe"):
@@ -86,9 +86,9 @@ def switch_sources(scope, args):
     elif table == "mac_entry" and profile == "juniper_junos_els":
         add("vlans", required=False, optional_query=True)
 
-    if (profile == "fortinet" and table in fortios_vdom.MEMBERSHIP_TABLES
-            and query in fortios_vdom.MEMBERSHIP_READS):
-        add(fortios_vdom.MEMBERSHIP_QUERY, required=False, optional_query=True)
+    if (profile == "fortinet" and table in plugin_host.capability("fortios_vdom.MEMBERSHIP_TABLES", "fortinet", services=())
+            and query in plugin_host.capability("fortios_vdom.MEMBERSHIP_READS", "fortinet", services=())):
+        add(plugin_host.capability("fortios_vdom.MEMBERSHIP_QUERY", "fortinet", services=()), required=False, optional_query=True)
     return result
 
 

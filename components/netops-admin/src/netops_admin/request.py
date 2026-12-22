@@ -4,11 +4,11 @@ import ipaddress
 import json
 import re
 
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
 from netops_admin.junos_access_profiles import DHCP as JUNOS_DHCP_SECURITY
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS
-from netops_auditor import l1_fortios
 from netops_core.profile_request import ProfileBatch, Request
 
 REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
@@ -65,7 +65,7 @@ def fabric_engine_restore_request(device, candidate, reason, user_request, reque
 
 
 def profile_undo_request(profile, op, key, changes, *, before, device, impact, change_id, reason):
-    from netops_admin import fortios_tables
+    fortios_tables = plugin_host.exports("fortios_tables")
 
     if op == "update":
         for name, values in (profile.value_requires or {}).items():
@@ -78,10 +78,11 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
     if profile.table == JUNOS_DHCP_SECURITY and impact == key:
         # Older journals recorded the group key. Bind their undo preview to the entire VLAN.
         impact = endpoint_impact_scope(profile.table, key)
-    registered = profile.platform == "fortios" and fortios_tables.hooks(profile.table) is not None
-    if op == "create" and registered and fortios_tables.hooks(profile.table).restore is not None:
+    registered = fortios_tables.hooks(profile.table) if profile.platform == "fortios" else None
+    if op == "create" and registered is not None and registered.restore is not None:
         # the recreation of a deleted object names the measured defaults its create needs
-        changes = fortios_tables.hooks(profile.table).restore(profile, dict(changes))
+        with plugin_host.converting():
+            changes = registered.restore(profile, dict(changes))
     for name, value in changes.items():
         if op == "move" and policy and name in ("before", "after"):
             continue
@@ -122,12 +123,12 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
             except Rejected:
                 pass
         if isinstance(document, dict) and "operations" in document:
-            from netops_admin.schema_request import parse
+            parse = plugin_host.exports("schema_request").parse
             return parse(raw)
         raise Rejected(["request is larger than %d bytes" % MAX_REQUEST_BYTES])
     data = loads(raw, "request")
     if isinstance(data, dict) and "operations" in data:
-        from netops_admin.schema_request import parse
+        parse = plugin_host.exports("schema_request").parse
         return parse(raw)
     if not isinstance(data, dict):
         raise Rejected(["request must be a JSON object"])
@@ -204,7 +205,8 @@ def group_members_text(values) -> str:
 
 def list_items(attribute, value: str, platform: str) -> list:
     if platform == "fortios" and attribute.name in FORTIOS_POLICY_LIST_FIELDS | FORTIOS_PORT_VLAN_LISTS | {"member"}:
-        return l1_fortios.tokenize(value)
+        # FortiOS token syntax of the Fortinet plugin, through the Admin registry
+        return plugin_host.exports("fortios").l1_fortios.tokenize(value)
     return value.split()
 
 
@@ -223,7 +225,7 @@ def canonical_value(attribute, value, platform: str) -> str:
         return canonical_address(name, value)
     if platform == "exos" and name in ("gateway", "virtual-ip", "ipv6-address"):
         # switch ip routing: a route gateway, a VRRP virtual address and a VLAN IPv6 address in their canonical form
-        from netops_admin.exos import canonical_address as exos_address
+        exos_address = plugin_host.xt_layer("plan.exos").canonical_address
         return exos_address(name, value)
     if platform == "junos" and name in ("name-servers", "ntp-source-address"):
         # junos port ownership: addresses in the form Junos shows them; name-servers is an ordered list
@@ -241,7 +243,7 @@ def canonical_value(attribute, value, platform: str) -> str:
                 raise Rejected(["Junos members must be a list of distinct physical Ethernet ports"])
             return " ".join(sorted(value))
         if platform == "exos" and name in ("tagged-ports", "untagged-ports", "members", "ports"):
-            from netops_admin.membership import PORT_NUMBER
+            PORT_NUMBER = plugin_host.xt_layer("plan.membership").PORT_NUMBER
             if (not isinstance(value, list) or len(value) > 128
                     or not all(isinstance(item, str) and PORT_NUMBER.fullmatch(item) for item in value)
                     or len(value) != len(set(value))):

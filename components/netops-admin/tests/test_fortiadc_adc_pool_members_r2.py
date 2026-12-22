@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from fake_fortiadc_admin import measured
-from netops_admin import execute, fortiadc
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortiadc
 from test_fortiadc_admin_runtime import make_runtime, request
 from test_fortiadc_adc_pool_members import (DNS, MEMBER, POOL, POOL_KEY, RS, SMTP, TARGET, VS, Wire, capture, confirm_and_return,
                                server_steps)

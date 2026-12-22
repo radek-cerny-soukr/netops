@@ -14,7 +14,7 @@
       "baseline": "FortiOS 7.6.x, 8.0.0 and 8.0.2",
       "reference_document": "docs/vendor-cli-references/fortinet-fortios.md"
     },
-    "extreme_exos": {
+    "exos": {
       "source_type": "official_vendor",
       "vendor": "Extreme Networks",
       "baseline": "Extreme Switch Engine (EXOS) 33.7.1",
@@ -7819,952 +7819,952 @@
         "C-6F1D28B2FE79"
       ]
     },
-    "extreme_exos/access_list_counters": {
-      "profile": "extreme_exos",
+    "exos/access_list_counters": {
+      "profile": "exos",
       "query": "access_list_counters",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/access_lists": {
-      "profile": "extreme_exos",
+    "exos/access_lists": {
+      "profile": "exos",
       "query": "access_lists",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/accounts": {
-      "profile": "extreme_exos",
+    "exos/accounts": {
+      "profile": "exos",
       "query": "accounts",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/arp_address": {
-      "profile": "extreme_exos",
+    "exos/arp_address": {
+      "profile": "exos",
       "query": "arp_address",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPARP"
       ]
     },
-    "extreme_exos/arp_interface": {
-      "profile": "extreme_exos",
+    "exos/arp_interface": {
+      "profile": "exos",
       "query": "arp_interface",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPARP"
       ]
     },
-    "extreme_exos/arp_table": {
-      "profile": "extreme_exos",
+    "exos/arp_table": {
+      "profile": "exos",
       "query": "arp_table",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPARP"
       ]
     },
-    "extreme_exos/arp_table_vr": {
-      "profile": "extreme_exos",
+    "exos/arp_table_vr": {
+      "profile": "exos",
       "query": "arp_table_vr",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPARP"
       ]
     },
-    "extreme_exos/arp_vlan": {
-      "profile": "extreme_exos",
+    "exos/arp_vlan": {
+      "profile": "exos",
       "query": "arp_vlan",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/bfd_sessions": {
-      "profile": "extreme_exos",
+    "exos/bfd_sessions": {
+      "profile": "exos",
       "query": "bfd_sessions",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-BFD"
       ]
     },
-    "extreme_exos/bgp_neighbor": {
-      "profile": "extreme_exos",
+    "exos/bgp_neighbor": {
+      "profile": "exos",
       "query": "bgp_neighbor",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-BGP-NEIGHBOR"
       ]
     },
-    "extreme_exos/bgp_routes": {
-      "profile": "extreme_exos",
+    "exos/bgp_routes": {
+      "profile": "exos",
       "query": "bgp_routes",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-BGP-ROUTES"
       ]
     },
-    "extreme_exos/bgp_summary": {
-      "profile": "extreme_exos",
+    "exos/bgp_summary": {
+      "profile": "exos",
       "query": "bgp_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-BGP-NEIGHBOR"
       ]
     },
-    "extreme_exos/bootprelay": {
-      "profile": "extreme_exos",
+    "exos/bootprelay": {
+      "profile": "exos",
       "query": "bootprelay",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/bootprelay_configuration": {
-      "profile": "extreme_exos",
+    "exos/bootprelay_configuration": {
+      "profile": "exos",
       "query": "bootprelay_configuration",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/cpu_monitoring": {
-      "profile": "extreme_exos",
+    "exos/cpu_monitoring": {
+      "profile": "exos",
       "query": "cpu_monitoring",
       "source_type": "official_vendor",
       "source_ids": [
         "E-CPU"
       ]
     },
-    "extreme_exos/dhcp_server": {
-      "profile": "extreme_exos",
+    "exos/dhcp_server": {
+      "profile": "exos",
       "query": "dhcp_server",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/dhcp_snooping": {
-      "profile": "extreme_exos",
+    "exos/dhcp_snooping": {
+      "profile": "exos",
       "query": "dhcp_snooping",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/dhcp_snooping_entries": {
-      "profile": "extreme_exos",
+    "exos/dhcp_snooping_entries": {
+      "profile": "exos",
       "query": "dhcp_snooping_entries",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/dhcp_snooping_violations": {
-      "profile": "extreme_exos",
+    "exos/dhcp_snooping_violations": {
+      "profile": "exos",
       "query": "dhcp_snooping_violations",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/diagnostics": {
-      "profile": "extreme_exos",
+    "exos/diagnostics": {
+      "profile": "exos",
       "query": "diagnostics",
       "source_type": "official_vendor",
       "source_ids": [
         "E-DIAGNOSTICS"
       ]
     },
-    "extreme_exos/dns_client": {
-      "profile": "extreme_exos",
+    "exos/dns_client": {
+      "profile": "exos",
       "query": "dns_client",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/dns_lookup": {
-      "profile": "extreme_exos",
+    "exos/dns_lookup": {
+      "profile": "exos",
       "query": "dns_lookup",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/edp_neighbors": {
-      "profile": "extreme_exos",
+    "exos/edp_neighbors": {
+      "profile": "exos",
       "query": "edp_neighbors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/edp_ports": {
-      "profile": "extreme_exos",
+    "exos/edp_ports": {
+      "profile": "exos",
       "query": "edp_ports",
       "source_type": "official_vendor",
       "source_ids": [
         "E-EDP"
       ]
     },
-    "extreme_exos/elrp": {
-      "profile": "extreme_exos",
+    "exos/elrp": {
+      "profile": "exos",
       "query": "elrp",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/fans": {
-      "profile": "extreme_exos",
+    "exos/fans": {
+      "profile": "exos",
       "query": "fans",
       "source_type": "official_vendor",
       "source_ids": [
         "E-FANS"
       ]
     },
-    "extreme_exos/igmp_groups": {
-      "profile": "extreme_exos",
+    "exos/igmp_groups": {
+      "profile": "exos",
       "query": "igmp_groups",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/igmp_snooping": {
-      "profile": "extreme_exos",
+    "exos/igmp_snooping": {
+      "profile": "exos",
       "query": "igmp_snooping",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/inline_power": {
-      "profile": "extreme_exos",
+    "exos/inline_power": {
+      "profile": "exos",
       "query": "inline_power",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/inline_power_port": {
-      "profile": "extreme_exos",
+    "exos/inline_power_port": {
+      "profile": "exos",
       "query": "inline_power_port",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/inline_power_stats": {
-      "profile": "extreme_exos",
+    "exos/inline_power_stats": {
+      "profile": "exos",
       "query": "inline_power_stats",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/interface_details": {
-      "profile": "extreme_exos",
+    "exos/interface_details": {
+      "profile": "exos",
       "query": "interface_details",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORT-INFO"
       ]
     },
-    "extreme_exos/interface_rx_errors": {
-      "profile": "extreme_exos",
+    "exos/interface_rx_errors": {
+      "profile": "exos",
       "query": "interface_rx_errors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORT-RX"
       ]
     },
-    "extreme_exos/interface_statistics": {
-      "profile": "extreme_exos",
+    "exos/interface_statistics": {
+      "profile": "exos",
       "query": "interface_statistics",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORT-STATS"
       ]
     },
-    "extreme_exos/interface_transceiver": {
-      "profile": "extreme_exos",
+    "exos/interface_transceiver": {
+      "profile": "exos",
       "query": "interface_transceiver",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORT-TRANSCEIVER"
       ]
     },
-    "extreme_exos/interface_tx_errors": {
-      "profile": "extreme_exos",
+    "exos/interface_tx_errors": {
+      "profile": "exos",
       "query": "interface_tx_errors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORT-TX"
       ]
     },
-    "extreme_exos/ipconfig": {
-      "profile": "extreme_exos",
+    "exos/ipconfig": {
+      "profile": "exos",
       "query": "ipconfig",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ipconfig_ipv6": {
-      "profile": "extreme_exos",
+    "exos/ipconfig_ipv6": {
+      "profile": "exos",
       "query": "ipconfig_ipv6",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ipv6_neighbor_address": {
-      "profile": "extreme_exos",
+    "exos/ipv6_neighbor_address": {
+      "profile": "exos",
       "query": "ipv6_neighbor_address",
       "source_type": "official_vendor",
       "source_ids": [
         "E-ND6"
       ]
     },
-    "extreme_exos/ipv6_neighbors": {
-      "profile": "extreme_exos",
+    "exos/ipv6_neighbors": {
+      "profile": "exos",
       "query": "ipv6_neighbors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-ND6"
       ]
     },
-    "extreme_exos/ipv6_neighbors_vr": {
-      "profile": "extreme_exos",
+    "exos/ipv6_neighbors_vr": {
+      "profile": "exos",
       "query": "ipv6_neighbors_vr",
       "source_type": "official_vendor",
       "source_ids": [
         "E-ND6"
       ]
     },
-    "extreme_exos/ipv6_route_summary": {
-      "profile": "extreme_exos",
+    "exos/ipv6_route_summary": {
+      "profile": "exos",
       "query": "ipv6_route_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPROUTE6"
       ]
     },
-    "extreme_exos/ipv6_route_table": {
-      "profile": "extreme_exos",
+    "exos/ipv6_route_table": {
+      "profile": "exos",
       "query": "ipv6_route_table",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ipv6_route_table_vr": {
-      "profile": "extreme_exos",
+    "exos/ipv6_route_table_vr": {
+      "profile": "exos",
       "query": "ipv6_route_table_vr",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPROUTE6"
       ]
     },
-    "extreme_exos/lacp": {
-      "profile": "extreme_exos",
+    "exos/lacp": {
+      "profile": "exos",
       "query": "lacp",
       "source_type": "official_vendor",
       "source_ids": [
         "E-LACP"
       ]
     },
-    "extreme_exos/lacp_member": {
-      "profile": "extreme_exos",
+    "exos/lacp_member": {
+      "profile": "exos",
       "query": "lacp_member",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/lag_summary": {
-      "profile": "extreme_exos",
+    "exos/lag_summary": {
+      "profile": "exos",
       "query": "lag_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/licenses": {
-      "profile": "extreme_exos",
+    "exos/licenses": {
+      "profile": "exos",
       "query": "licenses",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/lldp_interface": {
-      "profile": "extreme_exos",
+    "exos/lldp_interface": {
+      "profile": "exos",
       "query": "lldp_interface",
       "source_type": "official_vendor",
       "source_ids": [
         "E-LLDP"
       ]
     },
-    "extreme_exos/lldp_interface_details": {
-      "profile": "extreme_exos",
+    "exos/lldp_interface_details": {
+      "profile": "exos",
       "query": "lldp_interface_details",
       "source_type": "official_vendor",
       "source_ids": [
         "E-LLDP"
       ]
     },
-    "extreme_exos/lldp_neighbors": {
-      "profile": "extreme_exos",
+    "exos/lldp_neighbors": {
+      "profile": "exos",
       "query": "lldp_neighbors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-LLDP"
       ]
     },
-    "extreme_exos/lldp_neighbors_detail": {
-      "profile": "extreme_exos",
+    "exos/lldp_neighbors_detail": {
+      "profile": "exos",
       "query": "lldp_neighbors_detail",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/log_configuration": {
-      "profile": "extreme_exos",
+    "exos/log_configuration": {
+      "profile": "exos",
       "query": "log_configuration",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/log_history": {
-      "profile": "extreme_exos",
+    "exos/log_history": {
+      "profile": "exos",
       "query": "log_history",
       "source_type": "official_vendor",
       "source_ids": [
         "E-LOG"
       ]
     },
-    "extreme_exos/log_messages": {
-      "profile": "extreme_exos",
+    "exos/log_messages": {
+      "profile": "exos",
       "query": "log_messages",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/log_warnings": {
-      "profile": "extreme_exos",
+    "exos/log_warnings": {
+      "profile": "exos",
       "query": "log_warnings",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/mac_address": {
-      "profile": "extreme_exos",
+    "exos/mac_address": {
+      "profile": "exos",
       "query": "mac_address",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/mac_interface": {
-      "profile": "extreme_exos",
+    "exos/mac_interface": {
+      "profile": "exos",
       "query": "mac_interface",
       "source_type": "official_vendor",
       "source_ids": [
         "E-FDB"
       ]
     },
-    "extreme_exos/mac_table": {
-      "profile": "extreme_exos",
+    "exos/mac_table": {
+      "profile": "exos",
       "query": "mac_table",
       "source_type": "official_vendor",
       "source_ids": [
         "E-FDB"
       ]
     },
-    "extreme_exos/mac_vlan": {
-      "profile": "extreme_exos",
+    "exos/mac_vlan": {
+      "profile": "exos",
       "query": "mac_vlan",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/management": {
-      "profile": "extreme_exos",
+    "exos/management": {
+      "profile": "exos",
       "query": "management",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/mcast_cache_summary": {
-      "profile": "extreme_exos",
+    "exos/mcast_cache_summary": {
+      "profile": "exos",
       "query": "mcast_cache_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/memory": {
-      "profile": "extreme_exos",
+    "exos/memory": {
+      "profile": "exos",
       "query": "memory",
       "source_type": "official_vendor",
       "source_ids": [
         "E-MEMORY"
       ]
     },
-    "extreme_exos/mirror": {
-      "profile": "extreme_exos",
+    "exos/mirror": {
+      "profile": "exos",
       "query": "mirror",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/mlag_peer": {
-      "profile": "extreme_exos",
+    "exos/mlag_peer": {
+      "profile": "exos",
       "query": "mlag_peer",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/mlag_ports": {
-      "profile": "extreme_exos",
+    "exos/mlag_ports": {
+      "profile": "exos",
       "query": "mlag_ports",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/netlogin": {
-      "profile": "extreme_exos",
+    "exos/netlogin": {
+      "profile": "exos",
       "query": "netlogin",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/netlogin_port": {
-      "profile": "extreme_exos",
+    "exos/netlogin_port": {
+      "profile": "exos",
       "query": "netlogin_port",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ntp": {
-      "profile": "extreme_exos",
+    "exos/ntp": {
+      "profile": "exos",
       "query": "ntp",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ntp_association": {
-      "profile": "extreme_exos",
+    "exos/ntp_association": {
+      "profile": "exos",
       "query": "ntp_association",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ospf_interfaces": {
-      "profile": "extreme_exos",
+    "exos/ospf_interfaces": {
+      "profile": "exos",
       "query": "ospf_interfaces",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-OSPF-INTERFACES"
       ]
     },
-    "extreme_exos/ospf_lsdb": {
-      "profile": "extreme_exos",
+    "exos/ospf_lsdb": {
+      "profile": "exos",
       "query": "ospf_lsdb",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-OSPF-LSDB"
       ]
     },
-    "extreme_exos/ospf_neighbors": {
-      "profile": "extreme_exos",
+    "exos/ospf_neighbors": {
+      "profile": "exos",
       "query": "ospf_neighbors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-OSPF-NEIGHBOR"
       ]
     },
-    "extreme_exos/ospfv3_interfaces": {
-      "profile": "extreme_exos",
+    "exos/ospfv3_interfaces": {
+      "profile": "exos",
       "query": "ospfv3_interfaces",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-OSPFV3-INTERFACES"
       ]
     },
-    "extreme_exos/ospfv3_neighbors": {
-      "profile": "extreme_exos",
+    "exos/ospfv3_neighbors": {
+      "profile": "exos",
       "query": "ospfv3_neighbors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-OSPFV3-NEIGHBOR"
       ]
     },
-    "extreme_exos/ping": {
-      "profile": "extreme_exos",
+    "exos/ping": {
+      "profile": "exos",
       "query": "ping",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-PING"
       ]
     },
-    "extreme_exos/ping_source": {
-      "profile": "extreme_exos",
+    "exos/ping_source": {
+      "profile": "exos",
       "query": "ping_source",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-PING"
       ]
     },
-    "extreme_exos/policies": {
-      "profile": "extreme_exos",
+    "exos/policies": {
+      "profile": "exos",
       "query": "policies",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/policy_details": {
-      "profile": "extreme_exos",
+    "exos/policy_details": {
+      "profile": "exos",
       "query": "policy_details",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/port_packets": {
-      "profile": "extreme_exos",
+    "exos/port_packets": {
+      "profile": "exos",
       "query": "port_packets",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/port_qos": {
-      "profile": "extreme_exos",
+    "exos/port_qos": {
+      "profile": "exos",
       "query": "port_qos",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/port_qos_drops": {
-      "profile": "extreme_exos",
+    "exos/port_qos_drops": {
+      "profile": "exos",
       "query": "port_qos_drops",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/port_utilization": {
-      "profile": "extreme_exos",
+    "exos/port_utilization": {
+      "profile": "exos",
       "query": "port_utilization",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ports": {
-      "profile": "extreme_exos",
+    "exos/ports": {
+      "profile": "exos",
       "query": "ports",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORTS"
       ]
     },
-    "extreme_exos/ports_configuration": {
-      "profile": "extreme_exos",
+    "exos/ports_configuration": {
+      "profile": "exos",
       "query": "ports_configuration",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PORTS-CONFIG"
       ]
     },
-    "extreme_exos/ports_description": {
-      "profile": "extreme_exos",
+    "exos/ports_description": {
+      "profile": "exos",
       "query": "ports_description",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ports_rx_errors": {
-      "profile": "extreme_exos",
+    "exos/ports_rx_errors": {
+      "profile": "exos",
       "query": "ports_rx_errors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/ports_tx_errors": {
-      "profile": "extreme_exos",
+    "exos/ports_tx_errors": {
+      "profile": "exos",
       "query": "ports_tx_errors",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/power": {
-      "profile": "extreme_exos",
+    "exos/power": {
+      "profile": "exos",
       "query": "power",
       "source_type": "official_vendor",
       "source_ids": [
         "E-POWER"
       ]
     },
-    "extreme_exos/processes": {
-      "profile": "extreme_exos",
+    "exos/processes": {
+      "profile": "exos",
       "query": "processes",
       "source_type": "official_vendor",
       "source_ids": [
         "E-PROCESS"
       ]
     },
-    "extreme_exos/qos_profiles": {
-      "profile": "extreme_exos",
+    "exos/qos_profiles": {
+      "profile": "exos",
       "query": "qos_profiles",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/radius": {
-      "profile": "extreme_exos",
+    "exos/radius": {
+      "profile": "exos",
       "query": "radius",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/route_summary": {
-      "profile": "extreme_exos",
+    "exos/route_summary": {
+      "profile": "exos",
       "query": "route_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPROUTE"
       ]
     },
-    "extreme_exos/route_table": {
-      "profile": "extreme_exos",
+    "exos/route_table": {
+      "profile": "exos",
       "query": "route_table",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/route_table_vr": {
-      "profile": "extreme_exos",
+    "exos/route_table_vr": {
+      "profile": "exos",
       "query": "route_table_vr",
       "source_type": "official_vendor",
       "source_ids": [
         "E-IPROUTE"
       ]
     },
-    "extreme_exos/sessions": {
-      "profile": "extreme_exos",
+    "exos/sessions": {
+      "profile": "exos",
       "query": "sessions",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/snmp_engine": {
-      "profile": "extreme_exos",
+    "exos/snmp_engine": {
+      "profile": "exos",
       "query": "snmp_engine",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/snmp_targets": {
-      "profile": "extreme_exos",
+    "exos/snmp_targets": {
+      "profile": "exos",
       "query": "snmp_targets",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SNMPV3-TARGET"
       ]
     },
-    "extreme_exos/sntp_client": {
-      "profile": "extreme_exos",
+    "exos/sntp_client": {
+      "profile": "exos",
       "query": "sntp_client",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/stack_slot_detail": {
-      "profile": "extreme_exos",
+    "exos/stack_slot_detail": {
+      "profile": "exos",
       "query": "stack_slot_detail",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STACK-SLOT"
       ]
     },
-    "extreme_exos/stacking": {
-      "profile": "extreme_exos",
+    "exos/stacking": {
+      "profile": "exos",
       "query": "stacking",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/stacking_detail": {
-      "profile": "extreme_exos",
+    "exos/stacking_detail": {
+      "profile": "exos",
       "query": "stacking_detail",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STACK-GUIDE"
       ]
     },
-    "extreme_exos/stacking_ports": {
-      "profile": "extreme_exos",
+    "exos/stacking_ports": {
+      "profile": "exos",
       "query": "stacking_ports",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STACK-GUIDE"
       ]
     },
-    "extreme_exos/stacking_support": {
-      "profile": "extreme_exos",
+    "exos/stacking_support": {
+      "profile": "exos",
       "query": "stacking_support",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/stp_detail": {
-      "profile": "extreme_exos",
+    "exos/stp_detail": {
+      "profile": "exos",
       "query": "stp_detail",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STPD"
       ]
     },
-    "extreme_exos/stp_domain_ports": {
-      "profile": "extreme_exos",
+    "exos/stp_domain_ports": {
+      "profile": "exos",
       "query": "stp_domain_ports",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STPD"
       ]
     },
-    "extreme_exos/stp_port_detail": {
-      "profile": "extreme_exos",
+    "exos/stp_port_detail": {
+      "profile": "exos",
       "query": "stp_port_detail",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STPD"
       ]
     },
-    "extreme_exos/stp_ports": {
-      "profile": "extreme_exos",
+    "exos/stp_ports": {
+      "profile": "exos",
       "query": "stp_ports",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/stp_summary": {
-      "profile": "extreme_exos",
+    "exos/stp_summary": {
+      "profile": "exos",
       "query": "stp_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-STPD"
       ]
     },
-    "extreme_exos/switch": {
-      "profile": "extreme_exos",
+    "exos/switch": {
+      "profile": "exos",
       "query": "switch",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH"
       ]
     },
-    "extreme_exos/tacacs": {
-      "profile": "extreme_exos",
+    "exos/tacacs": {
+      "profile": "exos",
       "query": "tacacs",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
       ]
     },
-    "extreme_exos/temperature": {
-      "profile": "extreme_exos",
+    "exos/temperature": {
+      "profile": "exos",
       "query": "temperature",
       "source_type": "official_vendor",
       "source_ids": [
         "E-TEMPERATURE"
       ]
     },
-    "extreme_exos/traceroute": {
-      "profile": "extreme_exos",
+    "exos/traceroute": {
+      "profile": "exos",
       "query": "traceroute",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-TRACE"
       ]
     },
-    "extreme_exos/traceroute_source": {
-      "profile": "extreme_exos",
+    "exos/traceroute_source": {
+      "profile": "exos",
       "query": "traceroute_source",
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-TRACE"
       ]
     },
-    "extreme_exos/version": {
-      "profile": "extreme_exos",
+    "exos/version": {
+      "profile": "exos",
       "query": "version",
       "source_type": "official_vendor",
       "source_ids": [
         "E-VERSION"
       ]
     },
-    "extreme_exos/vlan_detail": {
-      "profile": "extreme_exos",
+    "exos/vlan_detail": {
+      "profile": "exos",
       "query": "vlan_detail",
       "source_type": "official_vendor",
       "source_ids": [
         "E-VLAN"
       ]
     },
-    "extreme_exos/vlan_details": {
-      "profile": "extreme_exos",
+    "exos/vlan_details": {
+      "profile": "exos",
       "query": "vlan_details",
       "source_type": "official_vendor",
       "source_ids": [
         "E-VLAN"
       ]
     },
-    "extreme_exos/vlan_summary": {
-      "profile": "extreme_exos",
+    "exos/vlan_summary": {
+      "profile": "exos",
       "query": "vlan_summary",
       "source_type": "official_vendor",
       "source_ids": [
         "E-VLAN"
       ]
     },
-    "extreme_exos/vrrp": {
-      "profile": "extreme_exos",
+    "exos/vrrp": {
+      "profile": "exos",
       "query": "vrrp",
       "source_type": "official_vendor",
       "source_ids": [

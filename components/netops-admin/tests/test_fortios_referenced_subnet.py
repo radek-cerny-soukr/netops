@@ -10,7 +10,8 @@ from fake_webhook import FakeFortiOSWebhook
 from test_execute import make_runtime, request
 from test_firewall_service_custom import FakeFortiOS
 
-from netops_admin import execute, fortios
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from netops_core.utc import valid_seconds
+
 from .engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, run_platform
 from .platforms import PLATFORMS, is_snapshot_marker
 from .findings import SEVERITIES
@@ -187,7 +189,8 @@ def _checked_since(value):
         return None
     if isinstance(value, datetime):
         return _checked_now(value, "since")
-    if not isinstance(value, str):
+    # The shared Core seconds check (0-59) before the conversion, as for the Helper time arguments.
+    if not isinstance(value, str) or not valid_seconds(value):
         raise QueryError("since must be ISO 8601 UTC %s, got %r" % (MOMENT_FORMAT, value))
     try:
         parsed = datetime.strptime(value, MOMENT_FORMAT)

@@ -22,9 +22,11 @@ from enrollment_helpers import certify
 from fake_exos import FakeExos
 from test_execute_exos import make_runtime
 
-from netops_admin import engine, execute, exos
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exos = plugin_host.xt_layer("plan.exos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_rest"
 FIRMWARE = "33.7.1.6"

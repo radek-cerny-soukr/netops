@@ -60,9 +60,14 @@ def test_plan_and_assembly_use_the_registered_operations(monkeypatch, platform):
                 assert set(host) == {"parsers", "overview_model"}
                 assert host["overview_model"] is model
                 assert isinstance(host["parsers"], module.Parsers)
-                from netops_helper import fortiswitch_ports, switch_mclag, triage_health, wifi_parse
+                from netops_helper import triage_health, wifi_parse
+                from netops_core.plugins.ft.read import fortiswitch_ports, switch_mclag
+                from netops_helper import tables, port_vlan
+                parse = host["parsers"].switch_ports
+                assert parse("interface", "") == fortiswitch_ports.parse(
+                    "interface", "", tables=tables, port_vlan=port_vlan)
                 assert {f.name: getattr(host["parsers"], f.name) for f in fields(module.Parsers)} == {
-                    "triage_health": triage_health, "switch_ports": fortiswitch_ports.parse,
+                    "triage_health": triage_health, "switch_ports": parse,
                     "mclag": switch_mclag.summarize, "wtp_status": wifi_parse.parse_wtp_status}
             else:
                 assert not kwargs

@@ -1,8 +1,9 @@
 import copy
 import pytest
+from netops_admin import plugin_host
 from netops_core.schema import Library
-from netops_admin import schema_plan, schema_policy
-from netops_admin.errors import Rejected
+from netops_core.plugins.ft.plan import schema_plan, schema_policy
+from netops_core.api import Rejected
 
 def fixture():
  document={"format":1,"platform":"fortios","hardware":"FortiGate-VM64-KVM","os_version":"8.0.0","build":"0167","config":{
@@ -71,7 +72,7 @@ def op(path="firewall address",owners=None,mode="update",changes=None,scope="roo
 
 def build(operations,text=TEXT,protected=None):
  lib,policy=fixture()
- return schema_plan.build(lib,policy,text,operations,protected)
+ return schema_plan.build(lib,policy,text,operations,protected, host=plugin_host.host())
 
 def test_batch_resolves_created_references_and_reverses_dependency_order():
  plan=build([op(owners=["new"],mode="create",changes={"subnet":"192.0.2.128/25"}),
@@ -146,7 +147,7 @@ def test_protected_reference_blocks_any_change_to_referencing_object():
 
 def test_plan_does_not_modify_caller_operations_or_policy():
  lib,policy=fixture();operations=[op()];original=copy.deepcopy(operations)
- schema_plan.build(lib,policy,TEXT,operations)
+ schema_plan.build(lib,policy,TEXT,operations, host=plugin_host.host())
  assert operations==original
 
 def test_truncated_snapshot_and_command_budget_are_refused():
@@ -158,14 +159,14 @@ def test_inverse_unsets_attribute_that_was_absent():
  assert "unset comment" in build([op()],text)["inverse"]
 
 def test_verification_detects_foreign_change_anywhere_in_snapshot():
- lib,policy=fixture();plan=schema_plan.build(lib,policy,TEXT,[op()])
- assert schema_plan.verify(lib,plan,TEXT,"before")["result"]=="match"
+ lib,policy=fixture();plan=schema_plan.build(lib,policy,TEXT,[op()], host=plugin_host.host())
+ assert schema_plan.verify(lib,plan,TEXT,"before", host=plugin_host.host())["result"]=="match"
  after=TEXT.replace('set comment "source text"','set comment "after"')
- assert schema_plan.verify(lib,plan,after)["result"]=="match"
+ assert schema_plan.verify(lib,plan,after, host=plugin_host.host())["result"]=="match"
  foreign=after.replace('set as 64512','set as 64513')
- assert schema_plan.verify(lib,plan,foreign)["result"]=="mismatch"
+ assert schema_plan.verify(lib,plan,foreign, host=plugin_host.host())["result"]=="mismatch"
  plan["commands"].append("execute reboot")
- with pytest.raises(Rejected):schema_plan.verify(lib,plan,after)
+ with pytest.raises(Rejected):schema_plan.verify(lib,plan,after, host=plugin_host.host())
 
 def test_offline_cli_requires_exact_pins_and_reports_verification(tmp_path,capsys):
  import hashlib,json

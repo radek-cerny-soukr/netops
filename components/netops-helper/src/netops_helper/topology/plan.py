@@ -63,7 +63,7 @@ def plan(scope, arguments):
     add("interface", "interface")
     if profile in CDP_PROFILES:
         add("cdp", "cdp_neighbor")
-    if profile == "extreme_exos":
+    if profile == "exos":
         query = "edp_ports" if "edp_ports" in scope.enabled_queries else "edp_neighbors"
         specs.append(ssh_step("edp", profile, query))
 

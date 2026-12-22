@@ -3,6 +3,10 @@ import importlib.util
 from pathlib import Path
 import sys
 
+import pytest
+
+import ft_admin_pins
+
 _admin = Path(__file__).resolve().parents[3] / "netops-admin/tests"
 sys.path.append(str(_admin))
 _spec = importlib.util.spec_from_file_location("admin_test_defaults", _admin / "conftest.py")
@@ -19,3 +23,9 @@ admin_gate_warn_unless_set = _defaults.admin_gate_warn_unless_set
 approval_off_unless_set = _defaults.approval_off_unless_set
 profiles_loaded_once = _defaults.profiles_loaded_once
 watch_export_status = _defaults.watch_export_status
+
+
+@pytest.fixture(autouse=True, scope="session")
+def pin_basetemp(tmp_path_factory):
+    """Pinned outputs name the test directories relative to the base temporary directory of this run."""
+    ft_admin_pins.basetemp = tmp_path_factory.getbasetemp()

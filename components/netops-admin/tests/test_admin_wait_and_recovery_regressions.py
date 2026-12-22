@@ -13,9 +13,11 @@ from test_access import Shell, device_access
 from test_execute import foreign_comment, make_runtime, request, steps
 from test_execute_exos import make_runtime as make_exos_runtime, request as exos_request
 
-from netops_admin import access, audit, exec_exos, execute
+from netops_admin import access, audit, execute, plugin_host
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply, preview_hash
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 LIMIT = execute.EXPIRY_WAIT_LIMIT_SECONDS
 

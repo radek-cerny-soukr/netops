@@ -70,7 +70,7 @@ def test_out_of_memory_while_storing_capture_withholds_it(request, family):
 
     env['monkeypatch'].setattr(configuration, 'store', out_of_memory)
     _failure('capture-failed', lambda: module._read(auth))
-    assert attempts == ['extreme_exos' if family == 'exos' else 'cisco_ios']
+    assert attempts == ['exos' if family == 'exos' else 'cisco_ios']
 
 
 def test_ios_fresh_snapshot_is_discarded_if_its_requested_view_is_stale(ios_env):
@@ -154,7 +154,8 @@ def test_refused_vdom_edit_is_a_context_refusal_before_the_read(device):
     replay = device('512-A-root-arp', override={
         ('FortiGate-60F (vdom) # ', 'edit root'): (
             'Command fail. Return code -61\n', 'FortiGate-60F (vdom) # ')})
-    with pytest.raises(engine.fortios_vdom.VdomRefused) as caught:
+    from netops_core.plugins.ft.read import fortios_vdom
+    with pytest.raises(fortios_vdom.VdomRefused) as caught:
         engine._vdom_context_read(fortigate('arp_table'), 'fortinet', 'root', ('get system arp',))
     assert caught.value.code == 'vdom_context_unverified'
     assert 'get system arp' not in replay.sent

@@ -10,13 +10,15 @@ installed unchanged and must be refused without publishing its contents.
 The public fields of the FortiADC policy named like a credential (credential_name) are reviewed one by one: their
 values are a column name or a setting, which the class leaves visible.
 """
+from netops_helper import configuration as config_host
 import json
 from pathlib import Path
 import re
 
 import pytest
 
-from netops_helper import config_fortiadc, configuration
+from netops_core.plugins.ft.disclosure import config_fortiadc
+from netops_helper import configuration
 from test_config_diff_ios_family import env  # noqa: F401
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec  # noqa: F401
@@ -52,7 +54,7 @@ def test_the_public_fields_of_the_fortiadc_policy_named_like_a_credential_are_re
     from netops_core import credential_attributes
     from netops_core.secret_classes import credential_name
 
-    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
     public = policy.public_fields | policy.unverified_fields | policy.inline_header_fields
     named = {name for _, name in public if credential_name(name)}
     assert named == set(REVIEWED)
@@ -71,7 +73,7 @@ def test_the_public_fields_of_the_fortiadc_policy_named_like_a_credential_are_re
 
 
 def test_the_capture_masks_the_unlisted_fortiadc_credential_field_and_keeps_the_facts():
-    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
     redactor = configuration.StreamRedactor((), 'all', policy=policy)
     try:
         redactor.feed((HEAD + BLOCK + 'end\n').encode())
@@ -88,7 +90,7 @@ def test_the_capture_masks_the_unlisted_fortiadc_credential_field_and_keeps_the_
 def test_a_fortiadc_record_of_1_0_18_is_rejected(env, archive_paths, monkeypatch):
     ids = json.loads((FIXTURE / 'ids.json').read_text())
     firmware = config_fortiadc.SUPPORTED
-    current_profile = config_fortiadc.policy_for(firmware).identifier
+    current_profile = config_fortiadc.policy_for(firmware, configuration=config_host).identifier
     released = json.loads((Path(__file__).parent / 'fixtures' / 'fortios_values_1_0_18' / 'identifiers.json')
                           .read_text())['fortiadc'][config_fortiadc.policy_firmware(firmware)]['archive']
     assert ids['profile'] == ids['read_profile'] == released

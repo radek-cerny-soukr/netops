@@ -137,8 +137,11 @@ def valid_kind(value: object) -> bool:
 
 
 def _calendar(value: str) -> bool:
-    """The date and time of an RFC 3339 UTC text exist (2025-02-30 does not)."""
+    """The date and time of an RFC 3339 UTC text exist (2025-02-30 and the seconds 60 and 61 do not)."""
     import time as _time
+    from .utc import valid_seconds
+    if not valid_seconds(value):
+        return False
     try:
         _time.strptime(value[:19], "%Y-%m-%dT%H:%M:%S")
     except ValueError:

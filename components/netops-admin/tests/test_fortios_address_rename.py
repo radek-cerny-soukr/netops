@@ -15,10 +15,12 @@ from fake_webhook import FakeFortiOSWebhook
 from test_execute import make_runtime, request
 from test_firewall_service_custom import FakeFortiOS
 
-from netops_admin import engine, execute, fortios, prediction, profiles
+from netops_admin import plugin_host
+from netops_admin import engine, execute, prediction, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 
 class RenamingFortiOS(FakeFortiOS):
@@ -271,7 +273,7 @@ def test_prediction_renames_the_address_and_its_references(tmp_path):
     text = device.snapshot()
     plan = engine.build_plan("fortios", device.snapshot().encode(), rename(), protected={})
     predicted = prediction.snapshot_after(text, plan)
-    snapshot = fortios.load(predicted, plan["firmware"])
+    snapshot = fortios.load(predicted, plan["firmware"], requests=plugin_host.host().request)
     assert "srv-web" not in snapshot.entries("firewall address")
     assert snapshot.entries("firewall address")["srv-web-new"].value("uuid") == device.addresses["srv-web"]["uuid"]
     assert snapshot.entries("firewall addrgrp")["web-group"].values("member") == ("spare-host", "srv-web-new")

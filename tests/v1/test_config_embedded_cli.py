@@ -1,13 +1,15 @@
+from netops_helper import configuration as config_host
 import shlex
 from unittest import TestCase
 
-from netops_helper import configuration as c, config_fortios
+from netops_helper import configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios
 
 
 class EmbeddedCLIConfiguration(TestCase):
     def render(self, script, chunk=7, firmware=('FortiGate-60F', '7.6.8', '3744')):
         raw = 'config system auto-script\nedit diagnostic\nset script ' + shlex.quote(script) + '\nnext\nend\n'
-        stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware))
+        stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
         try:
             data = raw.encode()
             for index in range(0, len(data), chunk):

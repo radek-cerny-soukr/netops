@@ -15,10 +15,12 @@ _guard_spec.loader.exec_module(guard)
 import pytest
 
 from support.fortinet import checks_fortios
-from netops_auditor import cli, collect, l1_exos, l1_fortios, management, query
+from netops_auditor import cli, collect, management, query
+from netops_auditor.plugin_host import xt_layer
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor import mcp_server
 from netops_auditor.collect import CollectError
-from netops_auditor.l1_fortios import Node
+from netops_core.plugins.ft.identity.fortios import Node
 from netops_auditor.store import Store, StoreError
 from netops_auditor.suppressions import SuppressionError, load_for_tenant
 from test_cli import (
@@ -27,6 +29,7 @@ from test_cli import (
     write_suppressions,
 )
 
+l1_exos = xt_layer("audit.l1_exos")
 COMPONENT = Path(__file__).resolve().parents[1]
 DEEP = "[" * 100000
 VLAN_POLICY_RULE = "exos.management.vlan-policy"

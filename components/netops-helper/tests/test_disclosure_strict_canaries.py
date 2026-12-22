@@ -22,7 +22,10 @@ import pytest
 
 from fact_canaries_config import CASES as CONFIG_FACTS, FORTIOS_FIRMWARE, capture
 from netops_core.disclosure_strict import project
-from netops_helper import config_exos, config_fortiadc, config_fortios, configuration, sanitize
+from netops_core.platforms import ALIASES
+from netops_helper import configuration, plugin_host, sanitize
+from netops_core.plugins.xt.disclosure import config_exos
+from netops_core.plugins.ft.disclosure import config_fortiadc, config_fortios
 from netops_helper.query_catalog import READ_QUERIES
 from test_secret_class_canaries import CASES, _lines, config_sinks, leaks, marker, read_sinks
 
@@ -49,7 +52,7 @@ def config_views(platform: str, published: str, firmware=None) -> dict[str, str]
     """The strict views of a published configuration read: the read and, for FortiOS, the backup.  A FortiOS read
     without ``firmware`` used the policy of the newest tested build."""
     strict = STRICT_PLATFORM.get(platform, platform)
-    if platform == "voss":
+    if platform == "fabric_engine":
         return {"strict:snapshot": project(strict, "snapshot", published).text}
     meta = {}
     if platform == "fortios":
@@ -92,10 +95,11 @@ def test_no_secret_class_canary_passes_the_strict_view(case):
 
 def _admin_privacy_canaries() -> dict:
     """SECRETS, FORTIOS_SECTIONS, EXOS_LINES and forms of the Admin privacy canaries, taken from the test module
-    without importing it (its imports are Admin test fixtures)."""
+    without importing it (its imports are Admin test fixtures). _PEM_BEGIN is the split PEM header that
+    FORTIOS_SECTIONS assembles at run time."""
     path = REPOSITORY / "components" / "netops-admin" / "tests" / "test_privacy_canaries.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = {"SECRETS", "FORTIOS_SECTIONS", "EXOS_LINES", "forms"}
+    names = {"_PEM_BEGIN", "SECRETS", "FORTIOS_SECTIONS", "EXOS_LINES", "forms"}
     namespace = {"base64": base64, "json": json, "urllib": urllib}
     for node in tree.body:
         targets = [node.name] if isinstance(node, ast.FunctionDef) else [
@@ -136,7 +140,8 @@ def test_network_facts_that_1_0_17_showed_in_a_configuration_read_stay_in_strict
     case = next(case for case in CONFIG_FACTS if case[0] == name)
     _, platform, body, facts = case
     frozen = FACTS_1_0_17["cases"][name]
-    assert frozen["platform"] == platform and set(frozen["shown"]) | set(frozen["hidden"]) == set(facts)
+    # The 1.0.17 record names the masking key of its time (voss); the one platform table maps it (xt-id).
+    assert ALIASES.get(frozen["platform"], frozen["platform"]) == platform and set(frozen["shown"]) | set(frozen["hidden"]) == set(facts)
     published = capture(platform, body)
     for view_name, view in config_views(platform, published, FORTIOS_FIRMWARE).items():
         if view_name == "strict:backup":
@@ -154,13 +159,13 @@ def test_the_frozen_fact_canaries_cover_every_case_and_show_facts():
 # ssh_read network-fact canaries (test_network_fact_canaries): profile, query, strict platform, the read step of the
 # query and the output, and the facts the strict view of a ``facts`` query must keep.
 def _fabric(query):
-    from netops_helper import fabric_engine_reads
-    return lambda output: fabric_engine_reads.project(query, output, "ok")[0]
+    return lambda output: plugin_host.xt_layer("read.fabric_engine_reads").project(query, output, "ok")[0]
 
 
 def _exos_credentials(output):
-    from netops_helper.exos_services import redact_credentials
-    return redact_credentials(output)
+    from netops_helper import plugin_host
+    return plugin_host.xt_layer("read.read_exos_services").redact_credentials(
+        output, mask_log_values=sanitize._mask_log_values)
 
 
 def _xe_fhrp(output):
@@ -181,11 +186,12 @@ READ_FACTS = (
      "192.0.2.61           162    1500     3           TagV2\n"
      "--------------------------------------------------------\nTotal number of hosts: 1\n",
      ("192.0.2.61           162    1500     3           TagV2",)),
-    ("extreme_exos", "snmp_targets", "exos", _exos_credentials,
+    ("exos", "snmp_targets", "exos", _exos_credentials,
      "SNMP Notification Receivers  :\n    IP Address         Port    Community              Version\n"
      "    192.0.2.61         162     Kcreceivercommunity   v2c\n", ("192.0.2.61", "162", "v2c")),
-    ("extreme_exos", "log_messages", "exos",
-     lambda output: sanitize.redact_exos_log_commands("12/05/2026 10:00:00.00 " + output),
+    ("exos", "log_messages", "exos",
+     lambda output: plugin_host.xt_layer("disclosure.sanitize_exos").redact_exos_log_commands(
+         "12/05/2026 10:00:00.00 " + output, sanitize.redact_device_log),
      "<Info:BOOTP.Client.AutoPrvsnDHCPUnrch> DHCP server unreachable on VLAN Default, retrying\n",
      ("DHCP server unreachable on VLAN Default",)),
     ("cisco_ios", "log_messages", "cisco_ios", lambda output: sanitize.redact_device_log(output, platform="cisco_ios"),

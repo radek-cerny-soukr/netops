@@ -131,4 +131,4 @@ automatic rollback of configuration changes after timer expiry remain
 unverified. In one measured timer expiry the switch stayed
 unreachable over SSH until a separate cold start. Auxiliary files have separate
 recovery procedures.
-[Fabric Engine qualification](verified-support.md#fabric-engine)
+[Fabric Engine qualification](verified-support.md#fabric_engine)

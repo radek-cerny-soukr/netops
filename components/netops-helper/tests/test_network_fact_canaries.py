@@ -8,12 +8,13 @@ Every value is synthetic (documentation addresses, invented names).
 """
 from __future__ import annotations
 
+from functools import partial
 import json
 from pathlib import Path
 
 import pytest
 
-from netops_helper import configuration, sanitize
+from netops_helper import configuration, plugin_host, sanitize
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -79,8 +80,7 @@ def test_vrf_heading_of_a_fabric_engine_configuration():
 # ---- Fabric Engine reads and configuration projection --------------------------------------------------------
 
 def _fabric(query, output):
-    from netops_helper import fabric_engine_reads
-    return fabric_engine_reads.project(query, output, "ok")[0]
+    return plugin_host.xt_layer("read.fabric_engine_reads").project(query, output, "ok")[0]
 
 
 def test_complete_log_line_of_fabric_engine():
@@ -104,7 +104,7 @@ def test_snmp_target_of_fabric_engine():
 
 
 def test_vrf_and_isid_of_fabric_engine_configuration():
-    from netops_helper import config_fabric_engine_adapter
+    from netops_core.plugins.xt.disclosure import config_fabric_engine_adapter
     output = "ip vrf blue-vrf vrfid 2\nvlan create 20 name \"users\" type port-mstprstp 0\nvlan i-sid 20 1000020\n"
     projected, _ = config_fabric_engine_adapter.project(output, "snapshot", transport_complete=True)
     assert_kept(projected, "blue-vrf", "1000020")
@@ -153,29 +153,32 @@ def test_key_index_of_a_ruckus_wlan():
 
 def test_ipv6_peer_of_a_fortios_ipsec_gateway():
     text = "  remote-gw: 2001:0db8:0000:0000:0000:0000:0000:0001\n"
-    assert_kept(sanitize.redact_fortios_ipsec_keys(text), "2001:0db8:0000:0000:0000:0000:0000:0001")
+    from netops_core.plugins.ft.disclosure import sanitize_forti
+    assert_kept(sanitize_forti.redact_fortios_ipsec_keys(text), "2001:0db8:0000:0000:0000:0000:0000:0001")
 
 
 def test_ntp_server_of_fortiadc():
-    from netops_helper.adc_monitoring import safe_text
+    from test_adc_monitoring_monitoring import safe_text
     text = "        set server 192.0.2.1 key 1\n"
     assert safe_text(text) == text
 
 
 def test_imsi_and_mac_of_a_fortiextender_modem():
-    from netops_helper.triage_health import fortiextender_modem_status
+    from netops_helper import plugin_host
     output = ("Modem 0:\nphysical_port: usb1\nIMSI: 001010123456789\nICCID: 8901260000000000001\n"
               "MSISDN: +12025550122\n"
               "connection_status: connected\nsignal_strength: -70 dBm\nrssi: -70 dBm\n"
               "usb_wan_mac: 00:00:5e:00:53:01\n")
-    assert_kept(fortiextender_modem_status(output),
+    assert_kept(plugin_host.plugin_call("extender_modem_status", "fortios",
+                                        dict(output=output, serial="FXE11FTQ00000001")),
                 "001010123456789", "8901260000000000001", "+12025550122", "00:00:5e:00:53:01")
 
 
 # ---- ExtremeXOS logs -----------------------------------------------------------------------------------------
 
 def _exos_log(body: str) -> str:
-    return sanitize.redact_exos_log_commands("12/05/2026 10:00:00.00 " + body + "\n")
+    return plugin_host.xt_layer("disclosure.sanitize_exos").redact_exos_log_commands(
+        "12/05/2026 10:00:00.00 " + body + "\n", sanitize.redact_device_log)
 
 
 def test_snmp_authfail_line_of_exos():
@@ -205,9 +208,9 @@ def test_user_name_of_an_exos_authfail(tmp_path, monkeypatch):
     monkeypatch.setattr(pseudonym, "_KEYS", {})
     body = ("<Warn:AAA.authFail> Login failed due to invalid username/password for user netops-op "
             "through ssh (192.0.2.9)")
-    auth = replace(_target("extreme_exos", "log_warnings"), login="netops-op")
-    assert_kept(login_pseudonyms.pseudonymize(_exos_log(body), auth, "extreme_exos"), "user netops-op")
-    unknown = login_pseudonyms.pseudonymize(_exos_log(body.replace("netops-op", "netops-typo")), auth, "extreme_exos")
+    auth = replace(_target("exos", "log_warnings"), login="netops-op")
+    assert_kept(login_pseudonyms.pseudonymize(_exos_log(body), auth, "exos"), "user netops-op")
+    unknown = login_pseudonyms.pseudonymize(_exos_log(body.replace("netops-op", "netops-typo")), auth, "exos")
     assert "netops-typo" not in unknown
     assert_kept(unknown, "Login failed due to invalid username/password for user user#", "through ssh (192.0.2.9)")
 
@@ -230,7 +233,9 @@ def test_logged_snmpv3_user_of_ios():
 # ---- management and state projections -----------------------------------------------------------------------
 
 def test_snmp_receiver_of_exos():
-    from netops_helper.exos_services import redact_credentials
+    from netops_helper import plugin_host
+    redact_credentials = partial(plugin_host.xt_layer("read.read_exos_services").redact_credentials,
+                                 mask_log_values=sanitize._mask_log_values)
     output = ("SNMP Notification Receivers  :\n    IP Address         Port    Community              Version\n"
               "    192.0.2.61         162     Kcreceivercommunity   v2c\n")
     result = redact_credentials(output)

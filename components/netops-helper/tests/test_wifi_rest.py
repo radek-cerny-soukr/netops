@@ -1,4 +1,6 @@
 """RO REST boundary and regression fixtures from the 80F 8.0.2 measurement."""
+from netops_helper.engine import _wifi_services
+from netops_helper.wifi_common import phy_band
 import dataclasses
 import hashlib
 import io
@@ -10,7 +12,8 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from conftest import _target
-from netops_helper import engine, wifi_rest as r
+from netops_helper import engine
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.auth import EgressPolicy, TargetAuth
 
@@ -67,20 +70,20 @@ def transport(monkeypatch):
 def test_allowlist_rejects_before_connect(monkeypatch, method, path):
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("network used"))
     with pytest.raises(ValueError, match="policy_scope"):
-        r.get(auth(), path, method=method, addresses=("127.0.0.1",))
+        r.get(_wifi_services(auth()), path, method=method, addresses=("127.0.0.1",))
 
 
 def test_pin_required_before_connect(monkeypatch):
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("network used"))
     with pytest.raises(ValueError, match="pin or CA"):
-        r.get(dataclasses.replace(auth(), fortios_rest_certificate_sha256=None), r.MONITOR+"client")
+        r.get(_wifi_services(dataclasses.replace(auth(), fortios_rest_certificate_sha256=None)), r.MONITOR+"client")
 
 
 def test_pin_is_checked_before_sending_token(transport):
     peer, connection, response = transport
     peer.getpeercert.return_value = b"wrong cert"
     with pytest.raises(ValueError, match="certificate_pin_mismatch") as error:
-        r.get(auth(), r.MONITOR+"client", addresses=("127.0.0.1",))
+        r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("127.0.0.1",))
     assert error.value.code == "tls_pin_mismatch"
     connection.request.assert_not_called()
     peer.close.assert_called()
@@ -92,7 +95,7 @@ def test_get_bearer_and_token_echo_redaction(transport):
     body["results"][0]["ssid"] = TOKEN
     body["results"][0]["unexpected"] = {"token": TOKEN}
     response.read1.side_effect = [json.dumps(body).encode(), b""]
-    result = r.get(auth(), r.MONITOR+"client", addresses=("127.0.0.1",))
+    result = r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("127.0.0.1",))
     assert TOKEN not in json.dumps(result)
     args, kwargs = connection.request.call_args
     assert args == ("GET", r.MONITOR+"client")
@@ -118,7 +121,7 @@ def test_errors_never_follow_redirects_or_return_response_body(transport, status
     _, connection, response = transport
     response.status = status
     with pytest.raises(r.RestError, match="fortios_rest_http") as error:
-        r.get(auth(), r.MONITOR+"client", addresses=("127.0.0.1",))
+        r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("127.0.0.1",))
     assert error.value.code == {401: "authentication_failed", 403: "authorization_failed", 429: "rate_limited", 500: "http_server_error"}.get(status, "http_status")
     assert error.value.http_status == status
     response.read1.assert_not_called()
@@ -131,14 +134,14 @@ def test_size_limit_including_chunked_response(transport, declared):
     response.getheader.side_effect = lambda key, default=None: str(r.MAX_BYTES+1) if declared and key == "Content-Length" else default
     response.read1.side_effect = [b"x"*(r.MAX_BYTES+1)]
     with pytest.raises(ValueError, match="too_large"):
-        r.get(auth(), r.MONITOR+"client", addresses=("127.0.0.1",))
+        r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("127.0.0.1",))
 
 
 def test_rate_limit_per_target(transport):
     target = auth(fortios_rest_rate_limit={"requests": 1, "window_seconds": 60})
-    r.get(target, r.MONITOR+"client", addresses=("127.0.0.1",))
+    r.get(_wifi_services(target), r.MONITOR+"client", addresses=("127.0.0.1",))
     with pytest.raises(ValueError, match="rate_limit") as error:
-        r.get(target, r.MONITOR+"client", addresses=("127.0.0.1",))
+        r.get(_wifi_services(target), r.MONITOR+"client", addresses=("127.0.0.1",))
     assert error.value.code == "rate_limited"
     assert error.value.http_status is None
 
@@ -146,13 +149,13 @@ def test_rate_limit_per_target(transport):
 def test_egress_outside_allowlist_is_a_structured_subcode(monkeypatch):
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("network used"))
     with pytest.raises(r.RestError) as error:
-        r.get(auth(), r.MONITOR+"client", addresses=("203.0.113.9",))
+        r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("203.0.113.9",))
     assert error.value.code == "egress_denied"
 
 
 def test_egress_checked_even_with_token(transport):
     with pytest.raises(ValueError, match="egress_scope"):
-        r.get(auth(), r.MONITOR+"client", addresses=("192.0.2.100",))
+        r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("192.0.2.100",))
     transport[1].request.assert_not_called()
 
 
@@ -164,7 +167,7 @@ def test_egress_checked_even_with_token(transport):
     ("monitor_wifi_interfering_ap", r.MONITOR+"interfering_ap"),
 ])
 def test_measured_parsers(name, path):
-    result = r.parse(path, fixture(name))
+    result = r.parse(path, fixture(name), services=_wifi_services(None))
     assert result
     if name == "monitor_wifi_client":
         assert result[0]["mac"] == "00:00:5e:00:53:81"
@@ -179,7 +182,7 @@ def test_malformed_or_wrong_scope_is_not_live_evidence(change):
     doc = fixture("monitor_wifi_client")
     doc.update(change)
     with pytest.raises(ValueError, match="unparsed"):
-        r.parse(r.MONITOR+"client", doc)
+        r.parse(r.MONITOR+"client", doc, services=_wifi_services(None))
 
 
 def fake_get(monkeypatch, echo=False):
@@ -193,6 +196,7 @@ def fake_get(monkeypatch, echo=False):
             doc["results"][0]["ssid"] = TOKEN
         return doc
     patch_get(monkeypatch, get)
+    return get
 
 
 def test_tools_filters_ap_join_and_audit_do_not_expose_token(monkeypatch, audit):
@@ -223,8 +227,7 @@ def test_triage_with_and_without_token_and_failed_rest(monkeypatch):
         text = texts[query]
         return {"ok": True, "text": text, "content_sha256": hashlib.sha256(text.encode()).hexdigest()}
     monkeypatch.setattr(engine, "triage_wifi_read", read)
-    fake_get(monkeypatch)
-    original = r.get
+    original = fake_get(monkeypatch)
     def get(target, path, **kwargs):
         doc = original(target, path, **kwargs)
         if path.endswith("client"):
@@ -330,7 +333,7 @@ def test_ca_trust_uses_validated_file_and_hostname_check(transport, monkeypatch)
     monkeypatch.setattr(r.ssl, "create_default_context", lambda **kwargs: calls.append(kwargs) or context)
     target = dataclasses.replace(auth(), fortios_rest_certificate_sha256=None,
                                  tls_ca_certificate="/etc/netops-helper/certs/private.pem")
-    r.get(target, r.MONITOR+"client", addresses=("127.0.0.1",))
+    r.get(_wifi_services(target), r.MONITOR+"client", addresses=("127.0.0.1",))
     assert calls == [{"cafile":target.tls_ca_certificate}]
     assert context.wrap_socket.call_args.kwargs["server_hostname"] == target.host
 
@@ -338,7 +341,7 @@ def test_ca_trust_uses_validated_file_and_hostname_check(transport, monkeypatch)
 def test_non_numeric_signal_remains_unknown():
     doc = fixture("monitor_wifi_client")
     doc["results"][0].update(signal="unexpected", snr=True)
-    row = r.parse(r.MONITOR+"client", doc)[0]
+    row = r.parse(r.MONITOR+"client", doc, services=_wifi_services(None))[0]
     assert row["rssi_dbm"] is None and row["snr_db"] is None
 
 
@@ -383,7 +386,7 @@ def test_deadline_covers_slow_http_headers(transport, monkeypatch):
         scheduled.append((seconds, expire))
         return timer
     monkeypatch.setattr(r.threading, "Timer", schedule)
-    r.get(auth(), r.MONITOR+"client", addresses=("127.0.0.1",))
+    r.get(_wifi_services(auth()), r.MONITOR+"client", addresses=("127.0.0.1",))
     assert 0 < scheduled[0][0] <= r.TIMEOUT
     timer.start.assert_called_once()
     timer.cancel.assert_called_once()
@@ -394,14 +397,14 @@ def test_deadline_covers_slow_http_headers(transport, monkeypatch):
 def test_malformed_band_does_not_break_parse():
     doc = fixture("monitor_wifi_client")
     doc["results"][0]["health"] = {"band": "5ghz"}
-    assert r.parse(r.MONITOR+"client", doc)[0]["band"] is None
+    assert r.parse(r.MONITOR+"client", doc, services=_wifi_services(None))[0]["band"] is None
 
 
 def test_bad_mac_rows_are_skipped_and_counted(monkeypatch):
     doc = fixture("monitor_wifi_client")
     good = doc["results"][0]
     doc["results"] = [dict(good, mac=good["mac"].upper()), dict(good, mac="not-a-mac"), dict(good, mac=None)]
-    rows, unparsed = r.parse_counted(r.MONITOR+"client", doc)
+    rows, unparsed = r.parse_counted(r.MONITOR+"client", doc, services=_wifi_services(None))
     assert [row["mac"] for row in rows] == [good["mac"]] and unparsed == 2
     patch_get(monkeypatch, lambda target, path, **kw: doc if path.endswith("client") else fixture("monitor_wifi_managed_ap"))
     answer = engine.wifi_clients(auth())
@@ -456,16 +459,16 @@ def test_transport_timeout_retains_code(transport):
     peer, _, _ = transport
     peer.do_handshake.side_effect = TimeoutError(TOKEN)
     with pytest.raises(r.RestError) as error:
-        r.get(auth(), r.MONITOR + "client", addresses=("127.0.0.1",))
+        r.get(_wifi_services(auth()), r.MONITOR + "client", addresses=("127.0.0.1",))
     assert error.value.code == "timeout"
     assert TOKEN not in str(error.value)
 
 
 def test_ap_units_summary_and_all_rest_times_have_offsets():
     from datetime import datetime
-    summary = r.parse(r.MONITOR + "ap_status", fixture("monitor_wifi_ap_status"))
+    summary = r.parse(r.MONITOR + "ap_status", fixture("monitor_wifi_ap_status"), services=_wifi_services(None))
     assert "client_count_max" not in summary
-    ap = r.parse(r.MONITOR + "managed_ap", fixture("monitor_wifi_managed_ap"))[0]
+    ap = r.parse(r.MONITOR + "managed_ap", fixture("monitor_wifi_managed_ap"), services=_wifi_services(None))[0]
     assert ap["mem_total_kib"] == 1937524
     assert "mem_total" not in ap
     assert ap["join_time"] == "2026-11-08T18:00:45+00:00"
@@ -473,19 +476,19 @@ def test_ap_units_summary_and_all_rest_times_have_offsets():
     for radio in ap["radio"]:
         if radio.get("channel_utilization_timestamp"):
             assert datetime.fromisoformat(radio["channel_utilization_timestamp"]).utcoffset() is not None
-    client = r.parse(r.MONITOR + "client", fixture("monitor_wifi_client"))[0]
+    client = r.parse(r.MONITOR + "client", fixture("monitor_wifi_client"), services=_wifi_services(None))[0]
     assert datetime.fromisoformat(client["association_time"]).utcoffset() is not None
 
 
 def test_ipv6_unspecified_and_invalid_are_removed():
     doc = fixture("monitor_wifi_client")
     doc["results"][0]["ip6"] = ["::", "0:0:0:0:0:0:0:0", "2001:db8::1", "invalid"]
-    assert r.parse(r.MONITOR + "client", doc)[0]["ipv6"] == ["2001:db8::1"]
+    assert r.parse(r.MONITOR + "client", doc, services=_wifi_services(None))[0]["ipv6"] == ["2001:db8::1"]
 
 
 def test_rogue_bands_times_and_internal_endpoints():
     from datetime import datetime, timedelta
-    rows = r.parse(r.MONITOR + "rogue_ap", fixture("monitor_wifi_rogue_ap"))
+    rows = r.parse(r.MONITOR + "rogue_ap", fixture("monitor_wifi_rogue_ap"), services=_wifi_services(None))
     assert rows[0]["band"] == "5ghz"
     assert rows[0]["phy_mode"] == "11ACVHT80"
     assert rows[1]["band"] == "24ghz"
@@ -503,7 +506,7 @@ def test_rogue_bands_times_and_internal_endpoints():
 def test_missing_epoch_does_not_invent_timezone():
     doc = fixture("monitor_wifi_managed_ap")
     del doc["results"][0]["join_time_raw"]
-    assert r.parse(r.MONITOR + "managed_ap", doc)[0]["join_time"] is None
+    assert r.parse(r.MONITOR + "managed_ap", doc, services=_wifi_services(None))[0]["join_time"] is None
 
 
 def test_aps_live_summary_keeps_identity_state_and_radio_numbers(monkeypatch):
@@ -574,7 +577,7 @@ def test_bad_rogue_filters_rejected_before_network(monkeypatch, args):
     ("11BE", None), ("11BE5G", None), ("11BE2G", None), ("11BEXYZ", None), ("11GX", None), ("11AXX", None),
 ])
 def test_phy_mode_band_uses_an_anchored_table(mode, band):
-    row = r._normalise({"band": mode})
+    row = r._normalise({"band": mode}, phy_band=phy_band)
     assert row["phy_mode"] == mode
     assert row["band"] == band
 
@@ -632,7 +635,7 @@ def test_dns_deadline_kills_and_reaps_stalled_resolver(monkeypatch, public):
         assert result["error_subcode"] == "timeout"
     else:
         with pytest.raises(r.RestError) as error:
-            r.get(target, r.MONITOR + "client")
+            r.get(_wifi_services(target), r.MONITOR + "client")
         assert error.value.code == "timeout"
     # Nothing is timed: the blocked child sleeps 60 s and ends with 0 on its own, so a negative
     # return code shows that the deadline killed and reaped it instead of waiting for it.
@@ -649,7 +652,7 @@ def test_dns_time_is_subtracted_from_connect_budget(transport, monkeypatch):
     patch_transport(monkeypatch, "_resolve_addresses", resolve)
     timeouts = []
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: timeouts.append(k["timeout"]) or MagicMock())
-    r.get(auth(), r.MONITOR + "client")
+    r.get(_wifi_services(auth()), r.MONITOR + "client")
     assert 0 < timeouts[0] < 0.96
 
 
@@ -663,7 +666,7 @@ def test_dns_worker_success_checks_all_resolved_addresses(monkeypatch):
     monkeypatch.setattr(r.subprocess, "Popen", lambda *a, **k: process)
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("egress bypass"))
     with pytest.raises(r.RestError) as error:
-        r.get(target, r.MONITOR + "client")
+        r.get(_wifi_services(target), r.MONITOR + "client")
     assert error.value.code == "egress_denied"
     process.wait.assert_called_once()
 
@@ -682,18 +685,18 @@ def test_parser_rejects_nonfinite_numbers_even_in_nested_unpublished_fields(valu
     document = fixture("monitor_wifi_client")
     document["results"][0]["noise"] = value
     with pytest.raises(r.RestError, match="invalid_json_number"):
-        r.parse(r.MONITOR + "client", document)
+        r.parse(r.MONITOR + "client", document, services=_wifi_services(None))
     document["results"][0]["noise"] = -90
     document["extra"] = [{"nested": value}]
     with pytest.raises(r.RestError):
-        r.parse(r.MONITOR + "client", document)
+        r.parse(r.MONITOR + "client", document, services=_wifi_services(None))
 
 
 @pytest.mark.parametrize("value", [True, "-90", {}, []])
 def test_client_numeric_fields_reject_wrong_types(value):
     document = fixture("monitor_wifi_client")
     document["results"][0].update(noise=value, data_rxrate_bps=value, data_txrate_bps=value, data_rate_bps=value)
-    row = r.parse(r.MONITOR + "client", document)[0]
+    row = r.parse(r.MONITOR + "client", document, services=_wifi_services(None))[0]
     assert all(row[k] is None for k in ("noise_dbm", "link_rx_mbps", "link_tx_mbps"))
     json.dumps(row, allow_nan=False)
 
@@ -732,7 +735,7 @@ def test_invalid_saved_token_returns_auth_material_without_contact(tmp_path, too
 def test_invalid_association_time_cannot_overflow_elapsed_time(value):
     document = fixture("monitor_wifi_client")
     document["results"][0]["association_time"] = value
-    row = r.parse(r.MONITOR + "client", document)[0]
+    row = r.parse(r.MONITOR + "client", document, services=_wifi_services(None))[0]
     assert row["association_time"] is None
     assert row["connected_seconds"] is None
     json.dumps(row, allow_nan=False)
@@ -872,14 +875,14 @@ def test_client_history_path_rejects_noncanonical_filters(monkeypatch, suffix):
     if not suffix:
         path = path.replace('%3A', ':')
     with pytest.raises(ValueError, match='policy_scope'):
-        r.get(auth(), path)
+        r.get(_wifi_services(auth()), path)
 
 
 def test_targeted_history_ignoring_server_filter_is_rejected():
     mac = '00:00:5e:00:53:81'
     doc = fixture('wireless_log')
     with pytest.raises(r.RestError) as error:
-        r.parse(r.wireless_log_path(mac), doc)
+        r.parse(r.wireless_log_path(mac), doc, services=_wifi_services(None))
     assert error.value.code == 'invalid_response'
 
 
@@ -888,7 +891,7 @@ def test_history_window_does_not_claim_unproven_coverage(change):
     doc = fixture('wireless_log')
     doc.update(total_lines=len(doc['results']), ready=True, percent_logs_processed=100)
     doc.update(change)
-    assert r.parse(r.WIRELESS_LOG, doc)['complete'] is False
+    assert r.parse(r.WIRELESS_LOG, doc, services=_wifi_services(None))['complete'] is False
 
 
 @pytest.mark.parametrize("port", [443, 8443, 1, 65535])
@@ -912,7 +915,7 @@ def test_rest_port_reaches_dns_egress_socket_and_https(transport, monkeypatch, p
     https = Mock(return_value=transport[1])
     monkeypatch.setattr(r.socket, "create_connection", connect)
     monkeypatch.setattr(r.http.client, "HTTPSConnection", https)
-    r.get(target, r.MONITOR + "client")
+    r.get(_wifi_services(target), r.MONITOR + "client")
     assert json.loads(process.communicate.call_args.args[0]) == [target.host, port]
     assert connect.call_args.args[0] == ("127.0.0.1", port)
     assert https.call_args.args[:2] == (target.host, port)
@@ -925,7 +928,7 @@ def test_rest_port_outside_egress_is_refused_before_dns_or_socket(monkeypatch, p
     patch_transport(monkeypatch, "_resolve_addresses", lambda *a: pytest.fail("DNS used"))
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("socket used"))
     with pytest.raises(ValueError, match="egress"):
-        r.get(target, r.MONITOR + "client")
+        r.get(_wifi_services(target), r.MONITOR + "client")
 
 
 @pytest.mark.parametrize("port,ports,ranges,accepted", [
@@ -1010,7 +1013,7 @@ def test_optional_shared_deadline_only_shortens_the_request(transport, monkeypat
         return MagicMock()
     monkeypatch.setattr(r.socket, 'create_connection', connect)
     options = {} if budget is None else {'budget_seconds': budget}
-    r.get(auth(), r.MONITOR + 'client', addresses=('127.0.0.1',), **options)
+    r.get(_wifi_services(auth()), r.MONITOR + 'client', addresses=('127.0.0.1',), **options)
     assert len(timeouts) == 1 and limit - 1 < timeouts[0] <= limit
 
 
@@ -1018,13 +1021,13 @@ def test_optional_shared_deadline_only_shortens_the_request(transport, monkeypat
 def test_invalid_shared_deadline_is_refused_before_connect(monkeypatch, budget):
     monkeypatch.setattr(r.socket, 'create_connection', lambda *a, **k: pytest.fail('network used'))
     with pytest.raises(ValueError):
-        r.get(auth(), r.MONITOR + 'client', addresses=('127.0.0.1',), budget_seconds=budget)
+        r.get(_wifi_services(auth()), r.MONITOR + 'client', addresses=('127.0.0.1',), budget_seconds=budget)
 
 
 def test_exhausted_shared_deadline_times_out_before_connect(monkeypatch):
     monkeypatch.setattr(r.socket, 'create_connection', lambda *a, **k: pytest.fail('network used'))
     with pytest.raises(r.RestError) as error:
-        r.get(auth(), r.MONITOR + 'client', addresses=('127.0.0.1',), budget_seconds=0)
+        r.get(_wifi_services(auth()), r.MONITOR + 'client', addresses=('127.0.0.1',), budget_seconds=0)
     assert error.value.code == 'timeout'
 
 
@@ -1034,19 +1037,17 @@ def test_wifi_clients_translates_plugin_refusal_only(monkeypatch):
     def refuse(services, path, **options):
         raise plugin.RestError("authorization_failed", "HTTP 403", http_status=403)
 
-    monkeypatch.setattr(r, "get", lambda *a, **k: pytest.fail("unexpected Helper GET"))
     monkeypatch.setattr(plugin, "get", refuse)
     result = engine.wifi_clients(auth())
     assert result["error_code"] == "authorization_failed" and result["http_status"] == 403
     assert result["failed_step"] == r.MONITOR + "client"
 
 
-def test_helper_transport_refusal_is_local(monkeypatch, transport):
+def test_helper_transport_refusal_is_local(transport):
     from support.wifi_plugin import plugin
 
-    monkeypatch.setattr(plugin, "get", lambda *a, **k: pytest.fail("unexpected plugin GET"))
     transport[2].status = 403
     with pytest.raises(r.RestError) as caught:
-        r.get(auth(), r.MONITOR + "client", addresses=("127.0.0.1",))
-    assert type(caught.value) is not plugin.RestError
+        r.get(_wifi_services(auth()), r.MONITOR + "client", addresses=("127.0.0.1",))
+    assert type(caught.value) is plugin.RestError
     assert caught.value.code == "authorization_failed" and caught.value.http_status == 403

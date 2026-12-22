@@ -1,3 +1,4 @@
+import functools
 import random
 import signal
 import time
@@ -73,17 +74,56 @@ def instances(rng, count):
         yield items
 
 
+def cases():
+    """Every (schema number, schema, arguments) of the differential, in a fixed order (seeded)."""
+    rng = random.Random(20261016)
+    for number, schema in enumerate(SCHEMAS):
+        for oids in FIXED + list(instances(rng, 150)):
+            for arguments in ({"target": "t", "oids": oids}, {"oids": oids}, {"target": 1, "oids": oids}):
+                yield number, schema, arguments
+
+
+@functools.cache
+def expected_outcomes():
+    # The reference outcome of every case, computed once for the three comparisons of this module (it was recomputed
+    # for each of them; the cases and the original validator are deterministic).
+    return tuple(outcome(original, schema, arguments) for _, schema, arguments in cases())
+
+
+def mutant_of(items_validator):
+    """The original validator with ``items`` replaced by ``items_validator(original validator class)``.
+
+    Like ``original`` it checks the schema (raising its SchemaError) and returns the first error of the arguments;
+    the schema check and the extended validator are built once per schema (SCHEMAS are module constants), the
+    arguments are validated on every call.
+    """
+    built = {}
+
+    def mutant(schema, arguments):
+        if id(schema) not in built:
+            validator = jsonschema.validators.validator_for(schema)
+            try:
+                validator.check_schema(schema)
+            except jsonschema.SchemaError as failure:
+                built[id(schema)] = (schema, failure)
+            else:
+                extended = jsonschema.validators.extend(validator, {"items": items_validator(validator)})
+                built[id(schema)] = (schema, extended(schema))
+        kept, checked = built[id(schema)]
+        assert kept is schema
+        if isinstance(checked, jsonschema.SchemaError):
+            raise checked
+        return next(checked.iter_errors(arguments), None)
+    return mutant
+
+
 class ItemsDifferential(unittest.TestCase):
     def compare(self, function):
         mismatches = []
-        rng = random.Random(20261016)
-        for number, schema in enumerate(SCHEMAS):
-            for oids in FIXED + list(instances(rng, 150)):
-                for arguments in ({"target": "t", "oids": oids}, {"oids": oids}, {"target": 1, "oids": oids}):
-                    expected = outcome(original, schema, arguments)
-                    actual = outcome(function, schema, arguments)
-                    if expected != actual:
-                        mismatches.append((number, repr(arguments)[:80], expected, actual))
+        for (number, schema, arguments), expected in zip(cases(), expected_outcomes(), strict=True):
+            actual = outcome(function, schema, arguments)
+            if expected != actual:
+                mismatches.append((number, repr(arguments)[:80], expected, actual))
         return mismatches
 
     def test_first_error_and_schema_errors_match_the_original_everywhere(self):
@@ -91,26 +131,22 @@ class ItemsDifferential(unittest.TestCase):
         self.assertEqual(mismatches[:5], [], "%d mismatches" % len(mismatches))
 
     def test_the_differential_detects_an_always_accept_items_mutant(self):
-        def mutant(schema, arguments):
-            validator = jsonschema.validators.validator_for(schema)
-            validator.check_schema(schema)
+        def always_accept(validator):
             def accept(validator, items, instance, schema):
                 return
                 yield
-            return next(jsonschema.validators.extend(validator, {"items": accept})(schema).iter_errors(arguments), None)
-        self.assertGreater(len(self.compare(mutant)), 0)
+            return accept
+        self.assertGreater(len(self.compare(mutant_of(always_accept))), 0)
 
     def test_the_differential_detects_a_type_confusion_mutant(self):
-        def mutant(schema, arguments):
-            validator = jsonschema.validators.validator_for(schema)
-            validator.check_schema(schema)
+        def type_confusion(validator):
             original_items = validator.VALIDATORS["items"]
             def loose(validator, items, instance, schema):
                 if items == STRING and type(instance) is list and all(isinstance(i, (str, int)) for i in instance):
                     return
                 yield from original_items(validator, items, instance, schema)
-            return next(jsonschema.validators.extend(validator, {"items": loose})(schema).iter_errors(arguments), None)
-        self.assertGreater(len(self.compare(mutant)), 0)
+            return loose
+        self.assertGreater(len(self.compare(mutant_of(type_confusion))), 0)
 
     def test_maximal_string_array_is_validated_quickly_and_still_rejects_a_late_bad_item(self):
         schema = SCHEMAS[1]

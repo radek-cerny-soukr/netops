@@ -198,9 +198,12 @@ def closed(connection) -> None:
 
 
 class RestConnection:
+    """One collector request per verified TLS connection."""
+
     def __init__(self, connection, timeout):
         self._connection = connection
         self._timeout = timeout
+        self._used = False
 
     def fingerprint(self):
         peer = getattr(self._connection, "sock", None)
@@ -210,17 +213,21 @@ class RestConnection:
         return hashlib.sha256(certificate).hexdigest()
 
     def request(self, method, target, headers, max_bytes=REST_MAX_BODY_BYTES):
+        # http.client can silently reconnect after close, bypassing the caller's pin check.
+        if self._used:
+            raise http.client.CannotSendRequest("REST connection already used or closed")
+        self._used = True
         deadline = time.monotonic() + self._timeout
         self._bounded(deadline, self._connection.request, method, target, headers=headers)
         self._bound_receive(deadline)
         response = self._bounded(deadline, self._connection.getresponse)
         try:
+            checked_framing(response)
             if isinstance(response, http.client.HTTPResponse) and response.chunked:
                 response._read_next_chunk_size = types.MethodType(read_chunk_size, response)
             if response.status != 200:
                 self._bounded(deadline, response.read, REST_ERROR_HEAD_BYTES)
                 return response.status, b""
-            checked_framing(response)
             chunks, size = [], 0
             while True:
                 chunk = self._bounded(deadline, response.read, READ_CHUNK_BYTES)
@@ -236,6 +243,7 @@ class RestConnection:
             return response.status, b"".join(chunks)
         finally:
             closed(response)
+            closed(self._connection)
 
     def _bound_receive(self, deadline) -> None:
         peer = getattr(self._connection, "sock", None)
@@ -263,6 +271,7 @@ class RestConnection:
             raise TimeoutError(REST_TIMEOUT_REASON)
 
     def close(self):
+        self._used = True
         self._connection.close()
 
 

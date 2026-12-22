@@ -15,7 +15,8 @@ from approved_apply import preview_hash
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request, steps
 
-from netops_admin import execute, fortios
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios, exec_schema_fortios
 from netops_admin.errors import Rejected
 
@@ -148,7 +149,8 @@ def test_the_removal_check_that_finds_the_state_before_does_not_name_the_safegua
 
 
 def test_an_adapter_that_observes_its_timer_keeps_the_firing_reason():
-    from netops_admin import exec_exos
+    from netops_admin import plugin_host
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     assert exec_exos.FIRING_OBSERVED is True
     assert execute._returned_reason(exec_exos) == execute.FIRED_DURING_CONFIRMATION
     assert execute._returned_reason(exec_fortios) == execute.RETURNED_DURING_CONFIRMATION

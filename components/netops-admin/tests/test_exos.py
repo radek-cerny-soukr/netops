@@ -159,7 +159,8 @@ Profile State: Enabled
 
 
 def test_upm_listings_as_the_switch_prints_them():
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     assert exos.timer_row(TIMERS, "netops000000t") == {"profile": "netops000000p", "flags": "eo",
                                                       "next": "2026-09-23 13:12:03"}
@@ -171,14 +172,16 @@ def test_upm_listings_as_the_switch_prints_them():
 
 
 def test_safeguard_names_fit_the_fixed_upm_columns():
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     names = exos.safeguard_names("0123456789abcdef" * 2)
     assert names == {"profile": "netops012345p", "timer": "netops012345t"}
 
 
 def test_errors_are_read_from_the_answer_not_the_echo():
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     assert exos.cli_error('configure vlan spare description "%% Failed"\n') is None
     assert exos.cli_error("delete upm timer x\n              ^\n%% Invalid input detected at '^' marker.\n")

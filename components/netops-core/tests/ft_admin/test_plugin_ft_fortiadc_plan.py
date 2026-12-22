@@ -42,7 +42,12 @@ def test_health_check_plan(monkeypatch):
     snapshot = exec_fortiadc.with_profiles(access, exec_fortiadc.snapshot(access), table).encode()
     req = request(table=table, key=key, changes={"interval": 10})
     monkeypatch.setitem(engine.ADAPTERS, "fortiadc", plugin)
-    pin(engine.build_plan("fortiadc", snapshot, req))
+    plan = engine.build_plan("fortiadc", snapshot, req)
+    # Check the added build, then compare the remaining fields to the original 1.0.23 pin.
+    versions = plan["firmware_support"]["tested_versions"]
+    assert versions == ["7.6.7 build0676", "7.6.8 build0711"]
+    plan["firmware_support"]["tested_versions"] = versions[:1]
+    pin(plan)
 
 
 @pytest.mark.parametrize("category", [api.SNAPSHOT_UNREADABLE, api.SNAPSHOT_INCOMPLETE])

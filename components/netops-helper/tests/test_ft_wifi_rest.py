@@ -1,4 +1,5 @@
 """Parity of the FortiOS plugin with the Helper's measured Wi-Fi REST fixtures."""
+from netops_helper.engine import _wifi_services
 from datetime import datetime
 import json
 
@@ -7,8 +8,8 @@ import pytest
 from netops_core.api import PluginResources
 from netops_core.firmware_warnings import observe_fortios_api
 from netops_core.plugins.ft.read import wifi_rest as ft
-from netops_helper import fortigate_tables, inventory, proxy_sanitize, wifi_common, wifi_parse
-from netops_helper import wifi_rest as original
+from netops_helper import inventory, proxy_sanitize, wifi_common, wifi_parse
+from netops_core.plugins.ft.read import fortigate_tables
 from test_wifi_rest import auth, fixture, transport
 
 
@@ -20,7 +21,7 @@ def resources():
         auth=target, checked_rest_port=inventory.checked_rest_port,
         checked_tls_ca=inventory._checked_tls_ca, unique_object=inventory.unique_object,
         sanitize_object=proxy_sanitize.sanitize_object, observe_fortios_api=observe_fortios_api,
-        phy_band=wifi_common.phy_band, policy_hits=fortigate_tables.policy_hits,
+        phy_band=wifi_common.phy_band, policy_hits=lambda rows: fortigate_tables.policy_hits(rows, RestError=ft.RestError),
         event_record=wifi_parse.event_record, undated_event=wifi_parse.UndatedEvent,
     )
     return PluginResources(target.alias, services=services)
@@ -30,11 +31,11 @@ query, parser = ft.CAPABILITIES
 
 
 def test_query_and_selector(resources, transport):
-    assert ft.PATHS == original.PATHS
+    assert ft.MONITOR + "client" in ft.PATHS
     assert query.slots == parser.slots == ()
     mac = "00:00:5e:00:53:81"
     path = ft.wireless_log_path(mac)
-    assert path == original.wireless_log_path(mac)
+    assert ft._log_mac(path) == mac
     _, connection, response = transport
     document = fixture("wireless_log")
     token = resources.services.auth.fortios_rest_token
@@ -48,13 +49,13 @@ def test_query_and_selector(resources, transport):
 
 
 @pytest.mark.parametrize("method,path", [
-    ("POST", original.MONITOR + "client"),
-    ("GET", original.MONITOR + "client?filter=anything"),
-    ("GET", original.wireless_log_path("00:00:5e:00:53:81") + "&rows=1"),
+    ("POST", ft.MONITOR + "client"),
+    ("GET", ft.MONITOR + "client?filter=anything"),
+    ("GET", ft.wireless_log_path("00:00:5e:00:53:81") + "&rows=1"),
 ])
 def test_refusal_before_io(resources, transport, method, path):
     with pytest.raises(ValueError) as before:
-        original.get(resources.services.auth, path, method=method)
+        ft.get(_wifi_services(resources.services.auth), path, method=method)
     with pytest.raises(ValueError) as after:
         query.handler(resources, dict(path=path, method=method))
     assert after.value.args == before.value.args
@@ -62,13 +63,13 @@ def test_refusal_before_io(resources, transport, method, path):
 
 
 @pytest.mark.parametrize("name,path", [
-    ("monitor_wifi_client", original.MONITOR + "client"),
-    ("monitor_wifi_managed_ap", original.MONITOR + "managed_ap"),
-    ("monitor_wifi_ap_status", original.MONITOR + "ap_status"),
-    ("monitor_wifi_rogue_ap", original.MONITOR + "rogue_ap"),
-    ("monitor_wifi_interfering_ap", original.MONITOR + "interfering_ap"),
-    ("device_query", original.DEVICES),
-    ("wireless_log", original.WIRELESS_LOG),
+    ("monitor_wifi_client", ft.MONITOR + "client"),
+    ("monitor_wifi_managed_ap", ft.MONITOR + "managed_ap"),
+    ("monitor_wifi_ap_status", ft.MONITOR + "ap_status"),
+    ("monitor_wifi_rogue_ap", ft.MONITOR + "rogue_ap"),
+    ("monitor_wifi_interfering_ap", ft.MONITOR + "interfering_ap"),
+    ("device_query", ft.DEVICES),
+    ("wireless_log", ft.WIRELESS_LOG),
 ])
 def test_measured_response(resources, monkeypatch, name, path):
     class FixedClock(datetime):
@@ -76,29 +77,28 @@ def test_measured_response(resources, monkeypatch, name, path):
         def now(cls, tz=None):
             return cls(2026, 1, 1, tzinfo=tz)
 
-    for module in (ft, original):
-        monkeypatch.setattr(module, "datetime", FixedClock)
+    monkeypatch.setattr(ft, "datetime", FixedClock)
     document = fixture(name)
     if name == "monitor_wifi_client":
         document["results"].append({"mac": "invalid"})
     request = dict(path=path, document=document, include_vlan=True)
-    assert parser.handler(resources, request) == original.parse_counted(**request)
-    assert ft.parse(path, document, services=resources.services) == original.parse(path, document)
+    assert parser.handler(resources, request) == ft.parse_counted(**request, services=_wifi_services(None))
+    assert ft.parse(path, document, services=resources.services) == ft.parse(path, document, services=_wifi_services(None))
     document["vdom"] = "other"
-    with pytest.raises(original.RestError) as before:
-        original.parse_counted(**request)
+    with pytest.raises(ft.RestError) as before:
+        ft.parse_counted(**request, services=_wifi_services(None))
     with pytest.raises(ft.RestError) as after:
         parser.handler(resources, request)
     assert (after.value.code, after.value.args) == (before.value.code, before.value.args)
 
 
-@pytest.mark.parametrize("path", [original.POLICY_HITS, original.SWITCH_STATUS, original.SWITCH_HEALTH])
+@pytest.mark.parametrize("path", [ft.POLICY_HITS, ft.SWITCH_STATUS, ft.SWITCH_HEALTH])
 def test_incomplete_counters_and_switch_rows(resources, path):
     # Minimal derived envelopes with missing fields.
     document = dict(status="success", http_method="GET", vdom="root", path="firewall",
-                    name="policy", results=[{"policyid": 1}] if path == original.POLICY_HITS else
+                    name="policy", results=[{"policyid": 1}] if path == ft.POLICY_HITS else
                     [{"serial": "SW1", "status": "online"}])
-    assert parser.handler(resources, dict(path=path, document=document)) == original.parse_counted(path, document)
+    assert parser.handler(resources, dict(path=path, document=document)) == ft.parse_counted(path, document, services=_wifi_services(None))
 
 
 def test_pin_mismatch_prevents_request(resources, transport):
@@ -126,9 +126,9 @@ def test_shared_target_window_across_transports(resources, transport, monkeypatc
     monkeypatch.setattr(time, "monotonic", lambda: now)
     target = replace(resources.services.auth, fortios_rest_rate_limit={"requests": 2, "window_seconds": 60})
     services = replace(resources.services, auth=target)
-    path = original.MONITOR + "client"
+    path = ft.MONITOR + "client"
     options = dict(addresses=("127.0.0.1",))
-    reads = [(lambda: original.get(target, path, **options), original.RestError),
+    reads = [(lambda: ft.get(_wifi_services(target), path, **options), ft.RestError),
              (lambda: ft.get(services, path, **options), ft.RestError)]
     if plugin_first:
         reads.reverse()

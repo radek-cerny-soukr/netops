@@ -24,7 +24,8 @@ def without_ft(monkeypatch):
     from netops_admin import legacy, plugin_host
     from netops_core import registry
 
-    monkeypatch.setattr(registry, "PLUGINS", ())
+    # Avoid triggering the lazy module attribute while saving its previous state.
+    monkeypatch.setitem(vars(registry), "PLUGINS", ())
     view = legacy.registry()
     assert "fortios" not in view.systems and "fortiadc" not in view.systems
     monkeypatch.setattr(plugin_host, "registry", lambda: view)
@@ -110,7 +111,7 @@ def test_foreign_fields(change, fields, reason, with_plugin, request):
 
 
 def test_fabric_engine_does_not_accept_a_profile_plan():
-    # Fabric Engine has its own plan format and validator, outside engine.ADAPTERS.
+    # Fabric Engine has its own plan format and validator alongside the common snapshot adapters.
     plan = engine.build_plan("junos", BASELINE.encode(), junos_request(), firmware=FIRMWARE)
     plan.update(platform="fabric_engine", op="execute", service_outage=[])
     with pytest.raises(errors.Rejected) as refused:
@@ -127,7 +128,8 @@ def test_released_unicode_digest():
 
 def test_exos_clear_without_ft(without_ft):
     from types import SimpleNamespace
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
     from test_exos_switch_maintenance import FIRMWARE as exos_firmware, request
 
     device = SimpleNamespace(platform="exos", name="edge", firmware=exos_firmware)

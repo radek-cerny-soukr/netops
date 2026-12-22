@@ -22,7 +22,8 @@ import tty
 from dataclasses import dataclass
 from pathlib import Path
 
-from netops_core import fortios, prompt
+from netops_core import prompt
+from netops_core.plugins.ft.identity import fortios
 
 BLOB = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(32))).decode()
 PUBLIC_KEY = "ssh-ed25519 " + BLOB

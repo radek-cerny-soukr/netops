@@ -24,7 +24,7 @@ def test_exos_lag_real_empty_capture_through_switch_read(monkeypatch, rc, fixtur
         return rc, prompt.cleaned((FIXTURES / fixture).read_text(), platform)
     monkeypatch.setattr(engine, '_exec_read', transport)
     monkeypatch.setattr(engine, 'record', lambda *a, **k: None)
-    auth = replace(_target('extreme_exos', 'lag_summary'), device_types=('switch',), egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,)))
+    auth = replace(_target('exos', 'lag_summary'), device_types=('switch',), egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,)))
     result = engine.switch_read(auth, 'lag')
     assert result['ok'] and result['status'] == 'empty' and result['coverage']['complete'], result
     assert result['records'] == [] and result['unparsed'] == []
@@ -41,19 +41,19 @@ def test_exos_sharing_refusal_never_becomes_empty_success(monkeypatch, extra, rc
         return rc, prompt.cleaned((FIXTURES / 'show-sharing.txt').read_text(), platform) + extra
     monkeypatch.setattr(engine, '_exec_read', transport)
     monkeypatch.setattr(engine, 'record', lambda *a, **k: None)
-    result = engine.switch_read(replace(_target('extreme_exos', 'lag_summary'), device_types=('switch',), egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,))), 'lag')
+    result = engine.switch_read(replace(_target('exos', 'lag_summary'), device_types=('switch',), egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,))), 'lag')
     assert not result['ok']
 
 
 def test_synthetic_populated_sharing_rows_and_unknowns():
     from netops_helper import tables
-    empty = prompt.cleaned((FIXTURES / 'show-sharing.txt').read_text(), 'extreme_exos')
+    empty = prompt.cleaned((FIXTURES / 'show-sharing.txt').read_text(), 'exos')
     rows = ('1 1 LACP 1 L3_L4 A 1 Y A 4\n'
             '                  L3_L4 A 2 Y A 3\n'
             '3 - STATIC <2 L2 A 3 N R 0\n'
             '                  L2 A 4 N D 0\n')
     text = empty.replace('Number of load sharing trunks: 0', rows + 'Number of load sharing trunks: 2')
-    result = tables.parse('extreme_exos', 'lag', 'lag_summary', text)
+    result = tables.parse('exos', 'lag', 'lag_summary', text)
     assert result['ok'] and result['coverage']['complete'], result
     assert result['records'] == [
         {'name': '1', 'protocol': 'LACP', 'status': 'up', 'members': [
@@ -61,7 +61,7 @@ def test_synthetic_populated_sharing_rows_and_unknowns():
         {'name': '3', 'protocol': 'Static', 'status': 'down', 'members': [
             {'port': '3', 'state': 'down'}, {'port': '4', 'state': 'down'}]}]
     for changed in (text + 'unknown data\n', text.replace('trunks: 2', 'trunks: 3')):
-        result = tables.parse('extreme_exos', 'lag', 'lag_summary', changed)
+        result = tables.parse('exos', 'lag', 'lag_summary', changed)
         assert result['status'] == 'unparsed' and not result['coverage']['complete']
 
 
@@ -112,7 +112,7 @@ def test_sharing_algorithm_legend_lists(legend):
     from netops_helper import tables
     text = (FIXTURES / 'show-sharing-x435.txt').read_text()
     original = next(line for line in text.splitlines() if line.startswith('Load Sharing Algorithm:'))
-    result = tables.parse('extreme_exos', 'lag', 'lag_summary',
+    result = tables.parse('exos', 'lag', 'lag_summary',
                           text.replace(original, 'Load Sharing Algorithm: ' + legend))
     assert result['ok'] and result['status'] == 'empty', result
 
@@ -128,7 +128,7 @@ def test_malformed_sharing_legend_remains_unparsed(legend):
     from netops_helper import tables
     text = (FIXTURES / 'show-sharing-x435.txt').read_text()
     original = next(line for line in text.splitlines() if line.startswith('Load Sharing Algorithm:'))
-    result = tables.parse('extreme_exos', 'lag', 'lag_summary',
+    result = tables.parse('exos', 'lag', 'lag_summary',
                           text.replace(original, 'Load Sharing Algorithm: ' + legend))
     assert not result['ok'] and result['status'] == 'unparsed', result
 
@@ -153,7 +153,7 @@ def test_acceptance_sharing_whole_output_through_switch_read(monkeypatch, direct
         return 250, (real / capture / 'captures_20261110_final/lag_summary.txt').read_text()
     monkeypatch.setattr(engine, '_exec_read', transport)
     monkeypatch.setattr(engine, 'record', lambda *a, **k: None)
-    auth = replace(_target('extreme_exos', 'lag_summary'), device_types=('switch',),
+    auth = replace(_target('exos', 'lag_summary'), device_types=('switch',),
                    egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,)))
     result = engine.switch_read(auth, 'lag')
     assert calls == ['show version', 'show sharing']

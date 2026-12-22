@@ -16,10 +16,12 @@ import time
 
 import pytest
 
-from netops_admin import exos_poe, execute, oneshot
+from netops_admin import execute, oneshot, plugin_host
 from netops_admin.errors import Rejected
 from test_exos_oneshot_endpoints import HP_NEIGHBOR, X435PoweredSwitch, endpoint_request
 from test_exos_port_admin_poe import poe_runtime
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
 
 DETAIL = "show lldp port 3 neighbors detailed"
 ON_SENT = "2026-11-28T15:20:46Z"
@@ -85,7 +87,7 @@ def test_restored_accepts_only_a_proven_or_fresh_return(tmp_path, case, age, sin
     device.age, device.link_up = age, link
     before = exos_poe._action_state(device, "poe-cycle", "3")
     cycle = {"before": before, "after": dict(before, **({"neighbor_chassis": CHASSIS} if journal else {}))}
-    driver = exos_poe.ONESHOT_DRIVER
+    driver = oneshot.driver_for(plan)
     assert driver.oneshot_restored(device, plan, cycle, since_on=since_on) is expected, case
 
 
@@ -97,7 +99,7 @@ def test_a_platform_without_an_age_needs_the_journal(tmp_path):
     before = exos_poe._action_state(device, "poe-cycle", "3")
     ageless = oneshot.OffOn(exos_poe._action_state, exos_poe._action_off, exos_poe._action_restored,
                             exos_poe._action_ready, exos_poe._action_send, "",
-                            read_neighbors=exos_poe.exec_exos.port_neighbors, read_link=exos_poe._action_link)
+                            read_neighbors=plugin_host.xt_layer("adapter.exec_exos").port_neighbors, read_link=exos_poe._action_link)
     assert ageless.oneshot_restored(device, plan, {"before": before}, since_on=59) is False
     assert ageless.oneshot_restored(device, plan, {"before": before, "after": {"neighbor_chassis": CHASSIS}},
                                     since_on=None) is True

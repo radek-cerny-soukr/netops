@@ -96,7 +96,7 @@ def test_log_response_exception_only_preserves_the_exos_unparsed_path():
     known = "synthetic-boundary-credential"
     ordinary = "password: synthetic-ordinary-field-credential"
     payload = {
-        "platform": "extreme_exos",
+        "platform": "exos",
         "query": "log_history",
         "untrusted_device_output": "",
         "log_history": {"unparsed_lines_text": [f"Unparsed: {known} from 192.0.2.4"], "other": ordinary},

@@ -2,8 +2,8 @@ import hashlib
 import json
 import pytest
 from netops_core.schema import Library
-from netops_admin.errors import Rejected
-from netops_admin import schema_policy
+from netops_core.api import Rejected
+from netops_core.plugins.ft.plan import schema_policy
 
 def library():
  return Library({"format":1,"platform":"fortios","hardware":"FortiGate-VM64-KVM","os_version":"8.0.0","build":"0167","config":{
@@ -71,7 +71,7 @@ def test_calibration_and_value_validation_do_not_mutate_operator_data(tmp_path):
 
 
 def test_visibility_conditions_measured_in_one_vdom_do_not_authorize_another_context():
-    from netops_admin.schema_policy import condition_allowed
+    from netops_core.plugins.ft.plan.schema_policy import condition_allowed
     metadata={"system-dns":{"type":"option","default":"disable"},"protocol":{"type":"option","default":"ftp"}}
     attribute={"conditions":{"measured_contexts":["vdom:VD1"],"any_of":[{"all_of":[{"when":"system-dns","equals":"disable"},{"when":"protocol","equals":"ftp"}]}]}}
     assert condition_allowed(attribute,metadata,{}, "VD1")
@@ -84,7 +84,7 @@ def test_visibility_conditions_measured_in_one_vdom_do_not_authorize_another_con
 
 
 def test_unknown_or_invalid_visibility_measurement_context_does_not_allow_a_write():
-    from netops_admin.schema_policy import condition_allowed
+    from netops_core.plugins.ft.plan.schema_policy import condition_allowed
     for contexts in (None,False,"vdom:VD1",[],[None]):
         attribute={"conditions":{"measured_contexts":contexts,"any_of":[{"when":"mode","equals":"enable"}]}}
         assert not condition_allowed(attribute,{"mode":{"default":"enable"}},{},"VD1")

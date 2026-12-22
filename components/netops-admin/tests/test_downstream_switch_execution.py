@@ -456,7 +456,8 @@ def lab_replies(node):
 
 def test_exos_replays_the_full_fdb_and_per_vr_routes():
     # The FDB and route parsers stay; they also serve the EXOS management path check.
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
 
     measured = lab_replies("exos")
     full = exos.fdb_locations(measured["show fdb"])
@@ -470,7 +471,8 @@ def test_exos_replays_the_full_fdb_and_per_vr_routes():
 
 
 def test_removed_path_checks_are_gone():
-    from netops_admin import exec_exos, exec_ios, exec_junos, exec_nxos
+    from netops_admin import exec_ios, exec_junos, exec_nxos, plugin_host
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     for name in ("check_downstream", "check_forwarding", "cli_root_ports", "cli_port_macs", "resolve_route_hops",
                  "upstream_path"):

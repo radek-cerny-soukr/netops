@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -83,7 +84,8 @@ class StrictAllowlistTablesTest(unittest.TestCase):
             self.assertEqual(fingerprint({k: p.read_bytes() for k, p in paths.items()}), FROZEN_FINGERPRINT)
             policy = "config-fortios-7.6.8.json"
             shutil.copy(_MODULE.policy_path(policy), plugin / policy)
-            self.assertEqual(_MODULE.forti_policy("fortios", "7.6.8", root),
+            policy_reader = runpy.run_path(str(ROOT / _MODULE.FORTI / "_generate_forti.py"))["forti_policy"]
+            self.assertEqual(policy_reader("fortios", "7.6.8", lambda name: _MODULE.policy_path(name, root)),
                              read_table("forti")["fortios"]["policies"]["7.6.8"])
             shutil.copy(paths["forti.py"], tables / "forti.py")
             with self.assertRaisesRegex(ValueError, "forti.py"):

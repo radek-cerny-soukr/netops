@@ -7,10 +7,11 @@ import re
 import pytest
 
 from conftest import _target
-from netops_helper import engine, tables
+from netops_helper import engine, plugin_host, tables
 from netops_helper.auth import EgressPolicy
-from netops_helper.query_catalog.extreme import QUERIES
 from netops_helper.read_policy import render_read_query, _validate_query_command
+
+QUERIES = plugin_host.xt_layer('read.query_catalog.extreme').QUERIES
 
 EVIDENCE = Path(__file__).resolve().parent / 'fixtures/real/switch_routing_exos_20261117'
 FIXTURES = EVIDENCE
@@ -29,7 +30,7 @@ EMPTY_ROUTING = ('ospf_neighbors', 'ospf_interfaces', 'ospf_lsdb', 'bfd_sessions
 
 
 def auth(query):
-    return replace(_target('extreme_exos', query), read_inventory=INVENTORY, device_types=('switch',),
+    return replace(_target('exos', query), read_inventory=INVENTORY, device_types=('switch',),
                    egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,)))
 
 
@@ -39,7 +40,7 @@ def params(query):
 
 
 def transport(monkeypatch, device, query, text, rc):
-    expected = render_read_query('extreme_exos', query, params(query), INVENTORY)[1]
+    expected = render_read_query('exos', query, params(query), INVENTORY)[1]
     calls = []
     def execute(auth, platform, command, **kwargs):
         calls.append(command)
@@ -59,7 +60,7 @@ def test_real_capture_through_ssh_read(monkeypatch, device, query, fixture):
     text = path.read_text()
     rc = json.loads((EVIDENCE / 'capture-manifest.json').read_text())[device][fixture]['rc']
     calls = transport(monkeypatch, device, query, text, rc)
-    result = engine.ssh_read(auth(query), 'extreme_exos', query, params(query), 0, 48000)
+    result = engine.ssh_read(auth(query), 'exos', query, params(query), 0, 48000)
     empty = query in EMPTY_ROUTING and (rc, text) == (250, '\n')
     good = empty or rc == 0 and bool(text.strip())
     assert result['ok'] == good, result
@@ -70,7 +71,7 @@ def test_real_capture_through_ssh_read(monkeypatch, device, query, fixture):
     if empty:
         assert result['status'] == 'empty' and result['normalized']['records'] == [], result
         assert 'exit_status_250' in result['normalized']['warnings']
-    assert calls[-1] == render_read_query('extreme_exos', query, params(query), INVENTORY)[1]
+    assert calls[-1] == render_read_query('exos', query, params(query), INVENTORY)[1]
 
 
 @pytest.mark.parametrize('query', EMPTY_ROUTING)
@@ -79,7 +80,7 @@ def test_exos_routing_status_250_errors_do_not_mean_empty(monkeypatch, query, fa
     # DERIVED: pair the real X435 refusal with rc 250 to test a same-status CLI failure.
     body = (FIXTURES / 'x435' / (CASES[query] + '.out')).read_text() if failure == 'cli error' else ''
     transport(monkeypatch, 'vm', query, body, 250)
-    result = engine.ssh_read(auth(query), 'extreme_exos', query, {}, 0, 48000)
+    result = engine.ssh_read(auth(query), 'exos', query, {}, 0, 48000)
     assert not result['ok'] and result['error_code'] == 'device_cli_error', result
     assert 'exit_status_250' not in result['normalized']['warnings']
 
@@ -91,7 +92,7 @@ def test_exos_routing_status_250_errors_do_not_mean_empty(monkeypatch, query, fa
 @pytest.mark.parametrize('query', EMPTY_ROUTING)
 def test_x670_blank_status_250_routing_reads_are_empty(monkeypatch, query):
     transport(monkeypatch, 'x440', query, '\n', 250)
-    result = engine.ssh_read(auth(query), 'extreme_exos', query, {}, 0, 48000)
+    result = engine.ssh_read(auth(query), 'exos', query, {}, 0, 48000)
     assert result['ok'] and result['rc'] == 250, result
     assert result['status'] == 'empty' and result['normalized']['records'] == [], result
     assert 'exit_status_250' in result['normalized']['warnings']
@@ -104,7 +105,7 @@ def test_empty_exos_catalog_tables(monkeypatch, query, scenario):
     # DERIVED: apply the measured routing blank or refusal to the table command.
     body = (FIXTURES / ('x435' if scenario == 'refused' else 'vm') / 'ospf.out').read_text()
     calls = transport(monkeypatch, 'vm', query, body, 250 if scenario == 'failed' else 0)
-    result = engine.ssh_read(auth(query), 'extreme_exos', query, {}, 0, 48000)
+    result = engine.ssh_read(auth(query), 'exos', query, {}, 0, 48000)
     assert calls[-1] == QUERIES[query].command
     if scenario == 'empty':
         assert result['ok'] and result['status'] == 'empty' and result['normalized']['records'] == [], result
@@ -121,7 +122,7 @@ def test_vr_not_enrolled_or_invalid_refuses_before_transport(monkeypatch, query,
     monkeypatch.setattr(engine, '_exec_read', lambda *a, **k: calls.append(a))
     values = {**params(query), 'vr': bad}
     with pytest.raises(ValueError):
-        engine.ssh_read(auth(query), 'extreme_exos', query, values, 0, 48000)
+        engine.ssh_read(auth(query), 'exos', query, values, 0, 48000)
     assert calls == []
 
 
@@ -131,7 +132,7 @@ def test_probe_source_must_be_enrolled(monkeypatch, query):
     monkeypatch.setattr(engine, 'record', lambda *a, **k: None)
     monkeypatch.setattr(engine, '_exec_read', lambda *a, **k: calls.append(a))
     with pytest.raises(ValueError):
-        engine.ssh_read(auth(query), 'extreme_exos', query, {**params(query), 'source': '203.0.113.99'}, 0, 48000)
+        engine.ssh_read(auth(query), 'exos', query, {**params(query), 'source': '203.0.113.99'}, 0, 48000)
     assert calls == []
 
 
@@ -139,7 +140,7 @@ def test_probe_source_must_be_enrolled(monkeypatch, query):
                                     'traceroute {address}', 'ping {address}; reboot'])
 def test_only_reviewed_fixed_probe_templates_allowed(command):
     with pytest.raises(RuntimeError):
-        _validate_query_command('extreme_exos', command)
+        _validate_query_command('exos', command)
 
 
 @pytest.mark.parametrize('device', ['vm', 'x440', 'x435'])
@@ -160,7 +161,7 @@ def test_vr_normalized_route_through_engine(monkeypatch, device, ip, query, fixt
 
 def test_ipv6_vendor_populated_and_vr_selection():
     text = (EVIDENCE / 'vendor-ipv6.out').read_text()
-    result = tables.parse('extreme_exos', 'route', 'ipv6_route_table_vr', text,
+    result = tables.parse('exos', 'route', 'ipv6_route_table_vr', text,
                           command='show iproute ipv6 vr VR-Mgmt')
     assert result['ok'] and result['coverage']['complete'], result
     assert result['records'] == [
@@ -177,15 +178,15 @@ def test_ipv6_partial_capture_never_complete(mutation):
     if mutation == 'wrong_count': text = text.replace('routes = 2', 'routes = 3')
     if mutation == 'pager': text += '\n--More--'
     if mutation == 'bad_address': text = text.replace('2001:db8::/64', 'not-ipv6/64')
-    result = tables.parse('extreme_exos', 'route', 'ipv6_route_table', text)
+    result = tables.parse('exos', 'route', 'ipv6_route_table', text)
     assert not result['ok'] and not result['coverage']['complete'], result
 
 
 def test_ipv6_default_binding_and_vr_scope():
-    assert tables.request('extreme_exos', 'route', ip='2001:db8::4')[:2] == ('ipv6_route_table', {})
-    assert tables.request('extreme_exos', 'neighbor_l3', ip='2001:db8::4', vr='VR-Mgmt')[:2] == ('ipv6_neighbors_vr', {'vr':'VR-Mgmt'})
+    assert tables.request('exos', 'route', ip='2001:db8::4')[:2] == ('ipv6_route_table', {})
+    assert tables.request('exos', 'neighbor_l3', ip='2001:db8::4', vr='VR-Mgmt')[:2] == ('ipv6_neighbors_vr', {'vr':'VR-Mgmt'})
     with pytest.raises(ValueError): tables.request('cisco_ios', 'route', ip='192.0.2.1', vr='VR-Default')
-    with pytest.raises(ValueError): tables.request('extreme_exos', 'vlan', vr='VR-Default')
+    with pytest.raises(ValueError): tables.request('exos', 'vlan', vr='VR-Default')
 
 
 @pytest.mark.parametrize('query,fixture', [('ping_source','ping'), ('ospf_interfaces','ospf_interfaces'),
@@ -193,7 +194,7 @@ def test_ipv6_default_binding_and_vr_scope():
 def test_pager_reports_incomplete_for_every_group(monkeypatch, query, fixture):
     text=(FIXTURES / 'vm' / (fixture+'.out')).read_text()+'\n--More--'
     transport(monkeypatch,'vm',query,text,0)
-    answer=engine.ssh_read(auth(query),'extreme_exos',query,params(query),0,48000)
+    answer=engine.ssh_read(auth(query),'exos',query,params(query),0,48000)
     assert answer['status']=='truncated',answer
 
 
@@ -237,7 +238,7 @@ def test_proxy_vr_authorization_and_engine_forwarding(tmp_path,monkeypatch,enabl
 def test_published_vendor_protocol_output_through_transport(monkeypatch,query,filename):
     text=(EVIDENCE/filename).read_text()
     transport(monkeypatch,'vm',query,text,0)
-    result=engine.ssh_read(auth(query),'extreme_exos',query,params(query),0,48000)
+    result=engine.ssh_read(auth(query),'exos',query,params(query),0,48000)
     assert result['ok'] and result['untrusted_device_output']==text,result
 
 

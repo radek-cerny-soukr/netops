@@ -2,8 +2,10 @@
 from dataclasses import replace
 import re
 
+from netops_admin import plugin_host
 import netops_admin
-from netops_admin import cisco_management_auth as management, cisco_snmp_profile as snmp, eos_identity, fortios_secrets
+from netops_admin import cisco_management_auth as management, cisco_snmp_profile as snmp, eos_identity
+fortios_secrets = plugin_host.exports("fortios_secrets")
 
 USER = "local-account"
 ROLE = "management-role"
@@ -253,7 +255,9 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
     if platform == "nxos" and table == USER and snmp.NX_SYNC_OFF not in snapshot.lines:
         binding["nxos_sync"] = True
     if ref:
-        bundle = fortios_secrets.SecretBundle.load(access, {slot: (ref, profile.attributes[slot + "-ref"])})
+        bundle = plugin_host.plugin_call(
+            "secret_bundle.load", "fortios", dict(access=plugin_host.as_api(access),
+            refs={slot: (ref, profile.attributes[slot + "-ref"])}))
         try:
             bundle.check_public_values((key, device.name, request.request_id, request.reason, request.user_request, ref, *commands))
         except fortios_secrets.SecretUnusable:

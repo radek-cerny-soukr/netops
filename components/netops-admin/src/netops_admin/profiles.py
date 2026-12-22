@@ -5,7 +5,8 @@ import json
 import re
 from dataclasses import dataclass
 
-from netops_admin import cisco_accounts, cisco_identity, cisco_port_settings, cisco_snmp_profile, fortios_scoped_actions
+from netops_admin import plugin_host
+from netops_admin import cisco_accounts, cisco_identity, cisco_port_settings, cisco_snmp_profile
 from netops_admin import ruckus_management_profiles, ruckus_radio_profiles, ruckus_users
 from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
@@ -15,7 +16,16 @@ from netops_core import platforms, tested
 
 from netops_admin import eos_identity, eos_snmp_user, live_admin_builds
 
+fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+
 PLATFORMS = tuple(platforms.ADMIN_PROFILES)
+
+
+def admin_os(platform: str) -> str:
+    """The Core OS of an Admin platform (platforms.ADMIN_PROFILES); an unknown name stays as it is."""
+    return platforms.ADMIN_PROFILES.get(platform, platform)
+
+
 OPS = ("create", "update", "delete", "move")
 RUNTIME_TABLES = {"fortios": fortios_scoped_actions.TABLES}
 # ipv4-interface: an interface address with its mask, host bits set (FortiOS system interface ip)
@@ -368,7 +378,8 @@ def parse_profile(data) -> Profile:
         cisco_accounts.USER, eos_identity.KEY)
     account_slot = cisco_accounts.secret_slot(data["platform"], data["table"], "update")
     eos_snmp = (data["platform"], data["table"]) == ("eos", eos_snmp_user.TABLE)
-    attributes = {name: _attribute(name, value, secret_update=(data["platform"] in ("exos", "fabric_engine")
+    is_extreme = data["platform"] in ("exos", "fabric_engine")
+    attributes = {name: _attribute(name, value, secret_update=(is_extreme
                                                               or eos_snmp or account and name == account_slot + "-ref"))
                   for name, value in attributes_data.items()}
     fixed = data["fixed"]
@@ -402,7 +413,7 @@ def parse_profile(data) -> Profile:
     junos_target = data["platform"] == "junos" and data["table"] in junos_aaa.TARGETS
     cisco_snmp = data["platform"] in cisco_port_settings.PLATFORMS and data["table"] == cisco_snmp_profile.USER
     adc_snmp = (data["platform"], data["table"]) == ("fortiadc", fortiadc_snmp.TABLE)
-    _require(data["platform"] in ("fortios", "exos", "fabric_engine") or cisco_snmp or adc_snmp or eos_snmp or account or junos_target
+    _require(data["platform"] == "fortios" or is_extreme or cisco_snmp or adc_snmp or eos_snmp or account or junos_target
              or all(item.type != SECRET_REF for item in attributes.values()),
              "secret-ref attributes require a supported vault-backed profile")
     if junos_target:
@@ -465,16 +476,79 @@ def parse_profile(data) -> Profile:
 
 
 def profile_sources():
-    from netops_admin import plugin_host
-
-    directory = resources.files("netops_admin") / "profiles"
-    entries = [(p.name, None, None, p) for p in directory.iterdir() if p.name.endswith(".json")]
+    directory = _role_directory()
+    plan = resources.files(plugin_host.xt_layer("plan")) / "profiles"
+    sources = (directory, plan) if directory.is_dir() else (plan,)
+    entries = [(p.name, None, None, p) for source in sources
+               for p in source.iterdir() if p.name.endswith(".json")]
     return sorted([*entries, *plugin_host.profile_files()], key=lambda item: item[0])
 
 
-def load_profiles() -> dict:
-    from netops_admin import plugin_host
+def check_secret_profiles(profiles: dict) -> None:
+    """Check secret-ref write slots against the owning platform's registry."""
+    from netops_admin import junos_aaa
+    from netops_admin.fortinet_execution import fortiadc_snmp
 
+    aaa = plugin_host.xt_layer("plan.exos_aaa")
+    _ft = plugin_host.exports("fortios_tables")
+    RegistryError = _ft.RegistryError
+    for (platform, table), profile in profiles.items():
+        if platform == "fortios":
+            continue
+        writes = _ft._secret_writes(profile)
+        if platform == "exos":
+            declared = tuple(sorted(aaa.SECRET_TABLES.get(table, ())))
+            if writes != declared:
+                raise RegistryError("profile exos %r: its secret-ref attributes write %s, exos_aaa declares %s"
+                                    % (table, ", ".join(writes) or "none", ", ".join(declared) or "none"))
+            continue
+        if platform in cisco_port_settings.PLATFORMS and table == cisco_snmp_profile.USER:
+            if writes != tuple(sorted(cisco_snmp_profile.USER_SLOTS)):
+                raise RegistryError("Cisco SNMPv3 users require both secret slots")
+            continue
+        if (platform, table) == ("fortiadc", fortiadc_snmp.TABLE):
+            if writes != tuple(sorted(fortiadc_snmp.SLOTS)):
+                raise RegistryError("FortiADC SNMPv3 users require both secret slots")
+            continue
+        if (platform, table) == ("eos", eos_snmp_user.TABLE):
+            if writes != tuple(sorted(eos_snmp_user.SLOTS)):
+                raise RegistryError("EOS SNMPv3 users require both secret slots")
+            continue
+        if cisco_accounts.supports(platform, table):
+            slot = cisco_accounts.secret_slot(platform, table, "update")
+            if writes != ((slot,) if slot else ()):
+                raise RegistryError("local identity profile disagrees with its secret slots")
+            continue
+        if platform == "junos" and table in junos_aaa.TARGETS:
+            if writes != ("secret",):
+                raise RegistryError("Junos AAA targets require one secret slot")
+            continue
+        if writes:
+            raise RegistryError("profile %s %r: a secret-ref attribute needs a registered FortiOS table"
+                                % (platform, table))
+    _ft.check_secret_profiles(profiles)
+
+
+def _role_directory():
+    return resources.files("netops_admin") / "profiles"
+
+
+def _check_role_profiles(profiles):
+    """Only installations shipping the role catalog must include its Cisco and Junos tables."""
+    from netops_admin import cisco_routing, junos, junos_aaa
+
+    missing = cisco_routing.profile_keys() - profiles.keys()
+    if missing:
+        raise ProfileError("missing scoped Cisco profiles: %s" % sorted(missing))
+
+    for table, obj in {**junos.ADMIN_PROFILES, junos.srx.VPN: junos.srx.VPN_OBJECT}.items():
+        profile = profiles.get(("junos", table))
+        expected = set(obj.leaves) | ({junos_aaa.REF} if table in junos_aaa.TARGETS else set())
+        if profile is None or profile.attributes.keys() != expected or profile.implicit_keys != obj.implicit:
+            raise ProfileError("Junos profile %s disagrees with its configuration leaves" % table)
+
+
+def load_profiles() -> dict:
     profiles = {}
     for filename, platform, table, entry in profile_sources():
         try:
@@ -484,7 +558,7 @@ def load_profiles() -> dict:
         except (ValueError, ProfileError) as exc:
             raise ProfileError("%s: %s" % (entry.name, exc)) from exc
         if profile.platform == "fortios" and profile.isolated_update:
-            from netops_admin import fortios_tables
+            fortios_tables = plugin_host.exports("fortios_tables")
             try:
                 fortios_tables.check_profile(profile)
             except Rejected as exc:
@@ -508,20 +582,10 @@ def load_profiles() -> dict:
         if identity in profiles:
             raise ProfileError("two profiles for %s %s" % identity)
         profiles[identity] = profile
-    from netops_admin import cisco_routing
-    missing = cisco_routing.profile_keys() - profiles.keys()
-    if missing:
-        raise ProfileError("missing scoped Cisco profiles: %s" % sorted(missing))
-    # the secret_attrs of the registry equal the secret-ref writes, in both directions (RegistryError)
-    from netops_admin import fortios_tables, junos_aaa
-    fortios_tables.check_secret_profiles(profiles)
-    from netops_admin import junos
-
-    for table, obj in {**junos.ADMIN_PROFILES, junos.srx.VPN: junos.srx.VPN_OBJECT}.items():
-        profile = profiles.get(("junos", table))
-        expected = set(obj.leaves) | ({junos_aaa.REF} if table in junos_aaa.TARGETS else set())
-        if profile is None or profile.attributes.keys() != expected or profile.implicit_keys != obj.implicit:
-            raise ProfileError("Junos profile %s disagrees with its configuration leaves" % table)
+    if _role_directory().is_dir():
+        _check_role_profiles(profiles)
+    # A mismatch between registry secret_attrs and secret-ref writes in either direction raises RegistryError.
+    check_secret_profiles(profiles)
     fabric_profiles = {table: profile for (platform, table), profile in profiles.items()
                        if platform == "fabric_engine" and table != "startup-config"}
     advertised = {}
@@ -541,8 +605,12 @@ def load_profiles() -> dict:
 
 def fabric_engine_domains():
     """Load the registered adapters after the shared profile types are defined."""
-    from . import fabric_engine_accounts, fabric_engine_fabric, fabric_engine_l2
-    from . import fabric_engine_l3, fabric_engine_services
+    fabric_engine_services = plugin_host.xt_layer("plan.fabric_engine_services")
+    fabric_engine_accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
+    fabric_engine_fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")
+
+    fabric_engine_l2 = plugin_host.xt_layer("plan.fabric_engine_l2")
+    fabric_engine_l3 = plugin_host.xt_layer("plan.fabric_engine_l3")
 
     yield from (fabric_engine_l2, fabric_engine_l3, fabric_engine_fabric,
                 fabric_engine_services, fabric_engine_accounts)
@@ -566,9 +634,10 @@ def find_profile(platform: str, table: str, firmware: str) -> Profile:
     return profile
 
 
-PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "Switch Engine", "eos": "Arista EOS", "ios": "Cisco IOS",
-                  "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS", "junos": "Junos",
-                  "ruckus": "Ruckus Unleashed", "fabric_engine": "Fabric Engine",
+PLATFORM_NAMES = {"fortios": "FortiOS", "exos": platforms.display_name("exos"), "eos": "Arista EOS",
+                  "ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS",
+                  "junos": "Junos", "ruckus": "Ruckus Unleashed",
+                  "fabric_engine": platforms.display_name("fabric_engine"),
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 
 
@@ -610,7 +679,7 @@ def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, 
     and docs/verified-support.md describes the measured scope. A profile with measured false counts only the builds
     of its live Admin evidence; on any other build it stays untested with no tested versions. An unmeasured
     operation that names itself (operation, such as "update") counts as tested only on the builds of its own live
-    Admin evidence (live_admin_builds.OPERATION_BUILDS); on any other build it stays untested with no tested
+    Admin evidence (live_admin_builds.operation_versions); on any other build it stays untested with no tested
     versions."""
     name = PLATFORM_NAMES[profile.platform]
     function = "the Admin profile %s %r" % (profile.platform, profile.table)

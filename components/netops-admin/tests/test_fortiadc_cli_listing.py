@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from netops_admin import fortiadc
+from netops_core.plugins.ft.plan import fortiadc
 
 
 @pytest.mark.parametrize(("text", "found"), [

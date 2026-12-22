@@ -8,7 +8,7 @@ from test_config_diff_ios_family import env  # noqa: F401
 from test_live_scenarios_178 import DEVICE_REFUSED, EXOS_REFUSAL, _error, _read
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 @pytest.mark.parametrize('prefix', [EXOS_REFUSAL, '\r\n  ' + EXOS_REFUSAL.rstrip() + ' \t\r\n\r\n'])
 def test_first_line_refusal_followed_by_configuration_is_configuration_content(env, prefix):
     # Followed by configuration the text is content, not a refusal; since redaction version 2 it is returned.
@@ -22,7 +22,7 @@ def test_first_line_refusal_followed_by_configuration_is_configuration_content(e
     assert len(configuration._SNAPSHOTS) == 2
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 @pytest.mark.parametrize('rc', [0, 254])
 @pytest.mark.parametrize('answer', [EXOS_REFUSAL.rstrip(), EXOS_REFUSAL,
                                  '\r\n  ' + EXOS_REFUSAL.rstrip() + ' \t\r\n\r\n'])
@@ -33,7 +33,7 @@ def test_standalone_refusal_stays_fail_closed(env, rc, answer):
     assert not configuration._SNAPSHOTS
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 def test_configuration_after_first_line_refusal_with_nonzero_rc_stays_refused(env):
     env['wire'].config_rc = 254
     env['wire'].config = EXOS_REFUSAL + env['spec']['config']

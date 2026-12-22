@@ -47,7 +47,7 @@ def _mcp_tool(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
 
 def _schema_snapshot_allowed(tree: ast.AST) -> bool:
     """The narrow, ordered snapshot read of the plugin (`schema_operation.schema_read`): the role reaches it only through
-    its own `schema_read`, which hands the plugin the registry reader and the device operations (`ops`)."""
+    its own `schema_read`, which hands the plugin the device operations (`ops`)."""
     functions=[n for n in getattr(tree,"body",()) if isinstance(n,ast.FunctionDef) and n.name=="schema_read"]
     if len(functions)!=1:
         return False
@@ -108,7 +108,7 @@ def _schema_snapshot_allowed(tree: ast.AST) -> bool:
 
 
 def _schema_role_hands_over(tree: ast.AST) -> bool:
-    """The role's `schema_read` reads nothing from the device itself: it passes the registry reader and the device
+    """The role's `schema_read` reads nothing from the device itself: it passes the device
     operations to the plugin in one call."""
     functions=[n for n in getattr(tree,"body",()) if isinstance(n,ast.FunctionDef) and n.name=="schema_read"]
     if len(functions)!=1:
@@ -125,12 +125,13 @@ def _schema_role_hands_over(tree: ast.AST) -> bool:
         return False
     request=handovers[0].args[2]
     keywords={k.arg:k.value for k in request.keywords}
-    return (isinstance(keywords.get("reader"),ast.Name) and keywords["reader"].id=="reader"
+    return ("reader" not in keywords
             and isinstance(keywords.get("ops"),ast.Name) and keywords["ops"].id=="ops")
 
 
 def _diagnostic_vdom_allowed(tree: ast.AST) -> bool:
-    functions = {n.name: n for n in getattr(tree, "body", ()) if isinstance(n, ast.FunctionDef)}
+    functions = {n.name: n for cls in tree.body if isinstance(cls, ast.ClassDef) and cls.name == "Diagnostics"
+                 for n in cls.body if isinstance(n, ast.FunctionDef)}
     run, identity = functions.get("run"), functions.get("status_identity")
     if run is None or identity is None:
         return False
@@ -153,7 +154,7 @@ def _diagnostic_vdom_allowed(tree: ast.AST) -> bool:
     unknown = raising_guard(run, "owner is None")
     foreign = raising_guard(run, "owner!=domain")
     calls = [n for n in ast.walk(run) if isinstance(n, ast.Call)]
-    expected = ast.dump(ast.parse('status_identity(shell.command("get system status"))', mode="eval").body)
+    expected = ast.dump(ast.parse('self.status_identity(shell.command("get system status"))', mode="eval").body)
     status = [n for n in calls if ast.dump(n) == expected]
     if any(isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
            and n.func.value.id == "shell" and n.func.attr == "navigate" for n in calls):
@@ -162,13 +163,12 @@ def _diagnostic_vdom_allowed(tree: ast.AST) -> bool:
     # context of the verified session VDOM, after the VDOM guards and before the interface owner is read, and
     # enter_vdom answers only for a `current vf=<vdom>:<index>` marker checked by context_index.
     context_assign = ast.dump(ast.parse(
-        'context = enter_vdom(shell, domain) if mode == "multiple" and recipe == "sessions" else None').body[0])
+        'context = self.enter_vdom(shell, domain) if mode == "multiple" and recipe == "sessions" else None').body[0])
     contexts = [n for n in ast.walk(run) if isinstance(n, ast.Assign) and ast.dump(n) == context_assign]
-    entered = [n for n in calls if isinstance(n.func, ast.Name) and n.func.id == "enter_vdom"
+    entered = [n for n in calls if ast.unparse(n.func) == "self.enter_vdom"
                and n.args and isinstance(n.args[0], ast.Name) and n.args[0].id == "shell"]
     enter = functions.get("enter_vdom")
-    marker = enter is not None and any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                                       and n.func.id == "context_index" for n in ast.walk(enter))
+    marker = enter is not None and any(isinstance(n, ast.Call) and ast.unparse(n.func) == "self.context_index" for n in ast.walk(enter))
     # The tested identities are not a gate any more (firmware_support reports them), so the
     # status read is followed directly by the VDOM guards.
     return (len(unscoped) == len(vdom_foreign) == len(reported) == len(unknown) == len(foreign) == len(status) == 1
@@ -328,7 +328,7 @@ def _command_constants(tree: ast.Module, prefix: str) -> list[ast.Constant]:
 
 
 def _adc_ntp_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
-    if relative != "src/netops_helper/adc_monitoring.py":
+    if relative != "netops-core/src/netops_core/plugins/ft/read/adc_monitoring.py":
         return []
     commands = [node.value for node in tree.body
                 if isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -345,7 +345,7 @@ def _adc_ntp_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
 
 
 def _fabric_projection_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
-    if relative != "src/netops_helper/query_catalog/fabric_engine.py":
+    if relative != "netops-core/src/netops_core/plugins/xt/read/query_catalog/catalog_fabric_engine.py":
         return []
     expected = {"snapshot": "show running-config | no-more",
                 "snapshot_vlan": "show running-config module vlan | no-more"}
@@ -412,6 +412,26 @@ def _phase1_surface_errors(root: Path) -> list[str]:
     if contains_symlink:
         errors.append("phase-1 source tree contains a symlink")
 
+    adc_plugin = root.parent / "netops-core/src/netops_core/plugins/ft/read/adc_monitoring.py"
+    diagnostics = adc_plugin.with_name("fortios_diagnostics.py")
+    disclosure = adc_plugin.parent.parent / "disclosure"
+    plugins = {adc_plugin, diagnostics, disclosure / "config_fortios.py", disclosure / "config_fortiadc.py"}
+    # The Switch Engine (EXOS) and Fabric Engine disclosure modules that moved from this role into the Extreme plugin.
+    extreme = root.parent / "netops-core/src/netops_core/plugins/xt/disclosure"
+    plugins |= {extreme / name for name in ("config_exos.py", "config_exos_adapter.py", "config_fabric_engine_adapter.py",
+                                            "sanitize_exos.py", "secret_syntax_exos.py", "voss.py")}
+    # The Switch Engine (EXOS) and Fabric Engine read modules that moved from this role into the Extreme plugin.
+    plugins |= {extreme.parent / "read" / name for name in (
+        "query_catalog/extreme.py", "query_catalog/catalog_fabric_engine.py", "edp.py", "exos_ports.py",
+        "exos_routing_tables.py", "read_exos_services.py", "exos_stack.py", "overview/overview_exos.py",
+        "switch_mlag_exos.py", "log_exos.py", "fabric_engine_reads.py", "fabric_engine_tables.py",
+        "overview/overview_fabric_engine.py")}
+    source_paths.extend(sorted(path for path in plugins - {adc_plugin} if path.is_file()))
+    if adc_plugin.is_file():
+        source_paths.append(adc_plugin)
+    elif source_root / "engine.py" in source_paths:
+        errors.append("phase-1 FortiADC monitoring plugin is missing")
+
     source_texts: dict[Path, str] = {}
     source_trees: dict[Path, ast.Module] = {}
     catalog_texts: dict[Path, str] = {}
@@ -447,7 +467,7 @@ def _phase1_surface_errors(root: Path) -> list[str]:
     diagnostic_tools=[n for n in source_trees[server_path].body if isinstance(n,ast.FunctionDef) and n.name=="fortios_diagnostics" and _mcp_tool(n)]
     if diagnostic_tools:
         engine=source_trees.get(source_root/"engine.py")
-        recipes=source_trees.get(source_root/"fortios_diagnostics.py")
+        recipes=source_trees.get(diagnostics)
         if engine is None or recipes is None or not _diagnostic_wrapper_allowed(engine) or not _diagnostic_vdom_allowed(recipes):
             errors.append("bounded diagnostic audit, grants, identity or single-VDOM controls are incomplete")
 
@@ -493,7 +513,7 @@ def _phase1_surface_errors(root: Path) -> list[str]:
                 if candidate in removed_body_read_identifiers
             )
         if found:
-            relative = source_path.relative_to(root).as_posix()
+            relative = source_path.relative_to(root.parent if source_path in plugins else root).as_posix()
             errors.append(
                 "phase-1 removed body-read surface remains in "
                 + relative + ": " + ", ".join(sorted(found))
@@ -551,11 +571,11 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         ("src/netops_helper/config_cisco_xe_adapter.py", "show running-config"): 1,
         ("src/netops_helper/config_indented.py", "show running-config"): 1,
         ("src/netops_helper/config_cisco_ios_adapter.py", "show running-config"): 1,
-        ("src/netops_helper/config_exos_adapter.py", "show configuration"): 1,
+        ("netops-core/src/netops_core/plugins/xt/disclosure/config_exos_adapter.py", "show configuration"): 1,
         # JUNOS-CONFIG: Junos display-set capture, the ACCESS-DENIED visibility probe and compare rollback <n>
         ("src/netops_helper/config_junos_adapter.py", "show configuration"): 3,
-        ("src/netops_helper/config_fortiadc.py", "show full-configuration"): 2,
-        ("src/netops_helper/config_fortios.py", "show full-configuration"): 1,
+        ("netops-core/src/netops_core/plugins/ft/disclosure/config_fortiadc.py", "show full-configuration"): 2,
+        ("netops-core/src/netops_core/plugins/ft/disclosure/config_fortios.py", "show full-configuration"): 1,
         # WIRELESS-NETWORK-SERVICES: the one Unleashed `show config` template and its exact read-policy admission; the engine
         # passes only the allowlisted sections with secrets redacted (tests/test_wireless_network_services_ruckus.py).
         ("src/netops_helper/query_catalog/ruckus.py", "show configuration"): 1,
@@ -587,10 +607,10 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         errors.append("phase-1 schema snapshot read of the plugin lost its identity, selector or redaction controls")
 
     for source_path in source_paths:
-        relative = source_path.relative_to(root).as_posix()
+        relative = source_path.relative_to(root.parent if source_path in plugins else root).as_posix()
         source_text = source_texts[source_path]
         catalog_text = catalog_texts[source_path]
-        if relative == "src/netops_helper/fortios_diagnostics.py" and _diagnostic_vdom_allowed(source_trees[source_path]):
+        if source_path == diagnostics and _diagnostic_vdom_allowed(source_trees[source_path]):
             interface_token='show full-configuration system interface "'
             if catalog_text.count("show full-configuration")==1:
                 catalog_text=catalog_text.replace(interface_token,"[verified interface owner]"+chr(34),1)

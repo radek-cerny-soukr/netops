@@ -1,4 +1,4 @@
-"""Admin bindings for the six adapted families through the Core registry.
+"""Admin bindings for native Extreme and the adapted families through the Core registry.
 
 Every case runs the released Admin entry point behind the registry handler with the fake transports and captured
 fixtures of the existing Admin tests. Spies wrap the real entry points and record each call with its positional and
@@ -10,23 +10,36 @@ from __future__ import annotations
 import ast
 import functools
 import inspect
+import json
+import subprocess
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 
+import test_fabric_engine_mcp_workflows as fe
 import test_fabric_engine_pair as fe_pair
+from test_fabric_engine_mcp_workflows import admin  # noqa: F401 (fixture)
 import test_nxos_nxos_interface_ownership as nx_batch
 import test_plan_required_every_table as every_table
 import test_zoneflex_admin as zf
 from conftest import request_bytes
-from netops_admin import engine, exec_nxos, exos_save, execute, fabric_engine_pair, fabric_engine_save
+from netops_admin import engine, exec_nxos, execute, plugin_host
 from netops_admin import legacy, mcp_server, public_output
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from netops_core import formats, legacy as declared
 from netops_core.api import CapabilityKind, Family, MissingOperation, PluginResources
 from netops_core.domain import Operation, Role
+from netops_core.registry import layer
+
+exos_save = plugin_host.xt_layer("adapter.exos_save")
+
+fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
+pair_module = layer(Family.EXTREME, "plan.fabric_engine_pair")
+
+fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
 
 ADMIN = Role.ADMIN
 NATIVE = ("fortios-firewall-address", "fortiadc-pool-member")
@@ -37,12 +50,19 @@ BATCH_OS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos"
 
 @pytest.fixture(scope="module")
 def view():
-    return legacy.registry()
+    # A previous test may have materialized registry.PLUGINS (all roles) after the
+    # process registry cached Admin-only handlers. Build both views from the same
+    # declarations so the identity check in invoke still compares independent registries.
+    plugin_host.registry.cache_clear()
+    try:
+        yield legacy.registry()
+    finally:
+        plugin_host.registry.cache_clear()
 
 
 def system_for(view, key):
-    """The canonical OS of an Admin platform key among the adapted families."""
-    systems = [s.name for p in view.plugins if p.id.adapted for s in p.systems if s.role_keys.admin == key]
+    """The canonical OS of an Admin platform key among the tested families."""
+    systems = [s.name for p in view.plugins for s in p.systems if s.role_keys.admin == key]
     assert len(systems) == 1, (key, systems)
     return systems[0]
 
@@ -60,6 +80,12 @@ def spy(monkeypatch, module, *names, calls=None):
 
         monkeypatch.setattr(module, name, recorded)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def reset_spies():
+    yield
+    plugin_host.host.cache_clear()
 
 
 def names(calls):
@@ -88,6 +114,11 @@ def passed(calls, function, *args, **kwargs):
 
 
 def invoke(view, operation, target, runtime, call):
+    if operation.os in ("exos", "fabric_engine"):
+        # Bind the actual functions after the spies have been installed.
+        plugin_host.host.cache_clear()
+        assert plugin_host.registry().select(operation).handler is view.select(operation).handler
+        return plugin_host.plugin_call(operation.name, operation.os, call, target=target, runtime=runtime)
     with view.pin(operation, nullcontext(PluginResources(target, services=runtime))) as run:
         return run(call)
 
@@ -107,7 +138,9 @@ def test_every_declared_admin_binding_has_exactly_one_handler_and_startup_binds_
     expected = declared_admin(catalog)
     handlers = legacy.bindings(catalog)
     # 854 profile operations of 1.0.23, the profile batch on five OS, one disclosure per Admin OS and three grammars
-    assert handlers.keys() == expected.keys() and len(expected) == 854 + 5 + 10 + 3
+    native = {op for op in view.operations if op.os in ("exos", "fabric_engine")}
+    assert len(native) == 139 and not native.intersection(op for op, _ in handlers)
+    assert handlers.keys() == expected.keys() and len(expected) + len(native) == 854 + 5 + 10 + 3
     assert {op for op, _ in expected if op.name == "batch:update"} == {
         Operation(ADMIN, os, "batch:update") for os in BATCH_OS}
     assert len({id(handler) for handler in handlers.values()}) == len(handlers)
@@ -131,6 +164,12 @@ def test_a_missing_or_extra_binding_fails_the_start(monkeypatch):
                       Operation(ADMIN, "ruckus_zoneflex", "radio:update"), Operation(ADMIN, "linux", "disclosure"),
                       Operation(ADMIN, "cisco_nxos", "secret_syntax")):
         partial = dict(handlers)
+        if operation.os in ("exos", "fabric_engine"):
+            assert (operation, "default") not in partial
+            partial[operation, "default"] = next(iter(handlers.values()))
+            with pytest.raises(ValueError, match="unexpected"):
+                Registry(ADMIN, partial, catalogs=catalog)
+            continue
         del partial[operation, "default"]
         with pytest.raises(ValueError, match="missing handler"):
             Registry(ADMIN, partial, catalogs=catalog)
@@ -140,7 +179,7 @@ def test_a_missing_or_extra_binding_fails_the_start(monkeypatch):
     with pytest.raises(ValueError, match="unexpected"):
         Registry(ADMIN, extra, catalogs=catalog)
     # A grammar without its Admin source stops startup.
-    monkeypatch.setattr(legacy, "GRAMMARS", {k: v for k, v in legacy.GRAMMARS.items() if k != "exos"})
+    monkeypatch.setattr(legacy, "GRAMMARS", {k: v for k, v in legacy.GRAMMARS.items() if k != "cisco_nxos"})
     with pytest.raises(ValueError, match="grammar"):
         legacy.registry()
 
@@ -196,11 +235,11 @@ def test_a_call_for_another_operation_os_or_verb_is_refused_before_admin_runs(tm
     device, runtime, name, item = ADAPTED_CASES["exos-vlan"](tmp_path, monkeypatch)
     calls = spy(monkeypatch, execute, "preview", "apply", "undo", "preview_undo")
     spy(monkeypatch, engine, "build_plan_with_operation", calls=calls)
-    spy(monkeypatch, fabric_engine_pair, "operate", calls=calls)
+    spy(monkeypatch, pair_module, "operate", calls=calls)
     bound = Operation(ADMIN, "exos", f"{item.table}:{item.op}")
     other_verb = next(op for op in view.operations if op.os == "exos" and op.name.startswith(item.table + ":")
                       and op != bound)
-    other_os = next(op for op in view.operations if op.name == bound.name and op.os != "exos")
+    other_os = next(op for op in view.operations if op.name == bound.name and op.os == "fabric_engine")
     undo_only = Operation(ADMIN, "cisco_nxos", "undo:span-session:delete")
     sessions = []
     factory = runtime.access_factory
@@ -279,7 +318,7 @@ def test_fabric_engine_pair_through_the_pair_binding(tmp_path, monkeypatch, view
     requests = fabric_engine_pair.requests(**body)
     with pytest.raises(MissingOperation):
         view.select(Operation(ADMIN, "fabric_engine", "virtual-ist:create"))
-    calls = spy(monkeypatch, fabric_engine_pair, "operate")
+    calls = spy(monkeypatch, pair_module, "operate")
     spy(monkeypatch, execute, "undo", "preview_undo", calls=calls)
 
     # Both requests must belong to this binding and the first names the target.
@@ -291,14 +330,14 @@ def test_fabric_engine_pair_through_the_pair_binding(tmp_path, monkeypatch, view
     preview = invoke(view, operation, peers[0], runtime, legacy.Pair(requests))
     assert preview["result"] == "ready", preview
     # mcp_server.py:705, the only call site outside the pair module, passes no issue
-    passed(calls, fabric_engine_pair.operate, runtime, requests, apply=False, expected=None)
+    passed(calls, pair_module.operate, runtime, requests, apply=False, expected=None)
     with pytest.raises(Rejected) as refused:
         invoke(view, operation, peers[0], runtime, legacy.Pair(requests, apply=True, expected_plan_sha256="0" * 64))
     assert refused.value.reason_codes == ["plan_changed"] and lab.writes == [0, 0]
     approved = invoke(view, operation, peers[0], runtime,
                       legacy.Pair(requests, apply=True, expected_plan_sha256=preview["plan_sha256"]))
     assert approved["result"] == "confirmed", approved
-    passed(calls, fabric_engine_pair.operate, runtime, requests, apply=True, expected=preview["plan_sha256"])
+    passed(calls, pair_module.operate, runtime, requests, apply=True, expected=preview["plan_sha256"])
     assert lab.writes == [1, 1] and names(calls) == ["operate"] * 3
 
     for index, name in enumerate(peers):
@@ -445,7 +484,8 @@ def test_disclosure_binding_returns_the_public_admin_document(view):
 
 def test_grammars_come_from_the_released_admin_modules_and_mask_values(view):
     sources = {"cisco_nxos": exec_nxos.cisco, "exos": exos_save.exos_syntax, "fabric_engine": fabric_engine_save.voss}
-    assert set(sources) == set(declared.GRAMMARS)
+    # exos and fabric_engine are native: their grammar comes from P/xt through the registry, not from declared.GRAMMARS
+    assert set(sources) == {*declared.GRAMMARS, "exos", "fabric_engine"}
     grammars = {os: invoke(view, Operation(ADMIN, os, "secret_syntax"), "any", None, legacy.Grammar())
                 for os in sources}
     assert all(grammars[os] is sources[os] for os in sources)
@@ -483,3 +523,48 @@ def test_lost_grammar_or_disclosure_binding_after_startup_refuses_without_output
         object.__setattr__(view.select(operation), "handler", handler)
     assert output == []
     assert invoke(view, operation, "any", None, call) is not None
+
+
+def test_isolated_fabric_engine_vlan_through_registry(view, admin):
+    runtime, wire, _ = admin
+    wire.running = fe.fixture("running-derived")
+    wire.configure_profile = lambda command: fe.configure_vlan(wire, command)
+    fe.enrollment.run(runtime, "example", None, fabric_engine=True)
+    item = parse_request(json.dumps(fe.vlan_body()).encode())
+    operation = Operation(ADMIN, "fabric_engine", "vlan:create")
+    plan = invoke(view, operation, "example", runtime, legacy.Preview(item))
+    assert plan["result"] == "ready"
+    result = invoke(view, operation, "example", runtime, legacy.Apply(item, plan["plan_sha256"]))
+    assert result["result"] == "confirmed"
+    assert b"vlan create 3999" in wire.running
+
+
+def test_pair_second_cancel_failure_reverts_both_through_registry(tmp_path, monkeypatch, view):
+    lab, runtime, body, peers = fe_pair.mcp_pair_lab(tmp_path, monkeypatch)
+    requests = fabric_engine_pair.requests(**body)
+    operation = Operation(ADMIN, "fabric_engine", "pair:virtual-ist:create")
+    plan = invoke(view, operation, peers[0], runtime, legacy.Pair(requests))
+    lab.failure = "cancel"
+    result = invoke(view, operation, peers[0], runtime,
+                    legacy.Pair(requests, apply=True, expected_plan_sha256=plan["plan_sha256"]))
+    assert result["result"] == "reverted"
+    assert ("cancel-refused", 1) in lab.events
+    assert lab.events.index(("inverse", 1)) < lab.events.index(("inverse", 0))
+    assert lab.sides == [0, 0] and lab.armed == [False, False]
+
+
+@pytest.mark.parametrize("entry", ["cli", "mcp_server"])
+def test_extreme_admin_host_and_runtime_in_clean_process(entry):
+    script = f"""
+from netops.bootstrap import provide_admin_configuration
+provide_admin_configuration()
+from netops_admin import {entry}, engine, execute, legacy, plugin_host, public_output
+from netops_core.plugins.xt.adapter.bindings import ADMIN_HOST_MEMBERS, REQUEST_KINDS
+host = plugin_host.host()
+for path in ADMIN_HOST_MEMBERS:
+    group, name = path.split(".")
+    assert getattr(getattr(host, group), name).__wrapped__ is getattr(globals()[group], name), path
+for name, needed in REQUEST_KINDS.items():
+    assert ("runtime" in getattr(legacy, name).__dataclass_fields__) == needed, name
+"""
+    subprocess.run([sys.executable, "-B", "-c", script], check=True, timeout=120)

@@ -8,6 +8,8 @@ with a REST PUT of the earlier values, which the simulator applies like the devi
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
+from netops_admin import plugin_host
 import json
 from dataclasses import replace
 
@@ -18,7 +20,8 @@ from test_af34_secrets import keyed_enrollment, vault_for
 from test_execute import request, steps
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import access, execute, fortios
+from netops_admin import access, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 
 SHOW_SELECTOR = 'show %s "%s"' % (PHASE2, SELECTOR)
@@ -107,7 +110,7 @@ def test_update_of_proposals_and_dh_groups_keeps_parent_and_subnets_and_returns_
     assert {name: after[name] for name in ("phase1name", "src-subnet", "dst-subnet", "auto-negotiate")} == \
         {name: before[name] for name in ("phase1name", "src-subnet", "dst-subnet", "auto-negotiate")}
     # the IPsec update has live Admin evidence on FortiGate-60F 7.6.9 build3752 and FortiGate-VM 8.0.3 build0253
-    # (live_admin_builds.OPERATION_BUILDS)
+    # (live_admin_builds.operation_versions)
     assert record["plan"]["firmware_support"]["status"] == "tested"
     assert record["plan"]["firmware_support"]["tested_versions"] == ["7.6.9 build3752", "8.0.3 build0253"]
     _back, returned = undone(runtime, record)
@@ -344,13 +347,14 @@ def test_an_enabled_log_export_refuses_the_rest_safeguard_before_any_write(ipsec
 def test_the_log_readers_of_the_8_0_3_capture_are_named():
     header = "#config-version=FGT80F-8.0.3-FW-build0253-251125:opmode=0:vdom=0:user=ai-login\n"
     text = header + fixture("log-readers-8.0.3.txt") + fixture("log-syslogd-8.0.3.txt")
-    reasons = fortios.safeguard_log_exposure(fortios.Snapshot(text))
+    reasons = fortios.safeguard_log_exposure(fortios.Snapshot(text, requests=plugin_host.host().request))
     named = sorted(reason.split()[1] if reason.startswith("administrator") else reason.split()[3]
                    for reason in reasons)
     assert named == sorted(["netops-ro", "netops-test-ro", "netops-test-rw", "netops-test-ro-sa",
                             "netops-test-api-ro", "demo-delta-ban"]), reasons
     assert not any(name in " ".join(reasons) for name in ('"admin"', "ai-login", "netops-test-sa", "user01"))
-    assert fortios.safeguard_log_exposure(fortios.Snapshot(header + fixture("log-fortianalyzer-8.0.3.txt"))) == [
+    assert fortios.safeguard_log_exposure(fortios.Snapshot(header + fixture("log-fortianalyzer-8.0.3.txt"),
+                                              requests=plugin_host.host().request)) == [
         "log fortianalyzer setting sends the event log off the device (status enable)"]
 
 
@@ -368,7 +372,7 @@ def test_phase1_update_of_proposals_and_dh_keeps_the_psk_and_returns_by_undo(ips
     preview, record = approve(runtime, req)
     assert body(preview["commands"]) == ["set proposal aes256-sha256 aes128-sha256", "set dhgrp 14 21"]
     assert record["result"] == "confirmed", steps(record)
-    # tested on the measured builds 7.6.9 build3752 and 8.0.3 build0253 (live_admin_builds.OPERATION_BUILDS)
+    # tested on the measured builds 7.6.9 build3752 and 8.0.3 build0253 (live_admin_builds.operation_versions)
     assert record["plan"]["firmware_support"]["status"] == "tested"
     after = attrs(runtime, PHASE1, GATEWAY)
     assert after["psksecret"] == before["psksecret"] and after["proposal"] == "aes256-sha256 aes128-sha256"
@@ -451,22 +455,23 @@ def test_the_undo_of_a_phase1_comments_update_is_refused_too(ipsec_lab, monkeypa
 
 
 def test_the_phase1_render_and_its_rest_inverse_carry_only_proposals_and_dh():
-    from netops_admin import fortios_tab_vpn, fortios_tables, profiles
+    from netops_admin import profiles
+    from netops_core.plugins.ft.plan import fortios_tab_vpn, fortios_tables
 
     profile = profiles.load_profiles()[("fortios", PHASE1)]
     render = fortios_tables.hooks(PHASE1).render
     for assign, remove in (({"comments": "port-desc-09"}, []), ({}, ["comments"]),
                            ({"proposal": "aes256-sha256", "interface": "port2"}, [])):
-        with pytest.raises(Rejected):
+        with pytest.raises(plugin_api.Rejected):
             render(profile, "update", GATEWAY, assign, remove)
     inverse = render(profile, "update", GATEWAY, {"dhgrp": "14"}, [])
     assert body(inverse) == ["set dhgrp 14"]
     assert fortios.rest_inverse(profile, "update", GATEWAY, inverse, "192.0.2.1")
-    with pytest.raises(Rejected):
+    with pytest.raises(plugin_api.Rejected):
         fortios_tab_vpn._prechecks(None, profile, "update", GATEWAY, {"comments": "a", "dhgrp": "14"},
                                    {"comments": "b", "dhgrp": "14"}, {}, None, True)
     # the REST inverse itself refuses a gateway body outside the two option lists
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios.rest_inverse(profile, "update", GATEWAY, ['        set comments "port-desc-01"'], "192.0.2.1")
     assert caught.value.reason_codes == ["safeguard_no_rest_inverse"]
 
@@ -475,7 +480,7 @@ HEADER_803 = "#config-version=FGT80F-8.0.3-FW-build0253-251125:opmode=0:vdom=%s:
 
 
 def exposure(text, vdom="0"):
-    return fortios.safeguard_log_exposure_text(HEADER_803 % vdom + text)
+    return fortios.safeguard_log_exposure_text(HEADER_803 % vdom + text, requests=plugin_host.host().request)
 
 
 @pytest.mark.parametrize("section", ["log syslogd override-setting", "log syslogd4 override-setting",

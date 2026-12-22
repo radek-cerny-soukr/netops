@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import signal
 
-from netops_helper import tables, wifi_parse
+from netops_helper import plugin_host, tables, wifi_parse
 
 
 @contextmanager
@@ -45,12 +45,23 @@ def test_review_reproductions_are_bounded_and_report_unparsed():
 
 
 def parser_patterns():
+    from netops_core.plugins.ft import read as ft_read
+
     directory = Path(tables.__file__).parent
+    # The Fortinet parsers that left the Helper (wifi_rest, fortiextender, the FortiGate triages and managed switch
+    # parsers) are scanned in the plugin, where they live now; every listed file must exist.
+    plugin = Path(ft_read.__file__).parent
+    # The Extreme read parsers (log_exos, switch_mlag_exos) are scanned in the P/xt read layer.
+    extreme = Path(plugin_host.xt_layer('read.log_exos').__file__).parent
     # fhrp, log_cisco, log_exos and fortiextender hold parsers moved out of triage_health.
-    paths = sorted({directory / name for name in ('tables.py', 'normalization.py', 'wifi_parse.py',
-                                                  'page_metadata.py', 'wifi_rest.py', 'ip_interfaces.py',
-                                                  'fhrp.py', 'log_cisco.py', 'log_exos.py', 'fortiextender.py')} |
-                   set(directory.glob('triage_*.py')) | set(directory.glob('switch_*.py')))
+    listed = ({directory / name for name in ('tables.py', 'normalization.py', 'wifi_parse.py',
+                                             'page_metadata.py', 'ip_interfaces.py',
+                                             'fhrp.py', 'log_cisco.py')} |
+              {extreme / name for name in ('log_exos.py', 'switch_mlag_exos.py')} |
+              {plugin / name for name in ('wifi_rest.py', 'fortiextender.py', 'triage_slb.py', 'triage_vpn.py',
+                                          'switch_managed.py', 'switch_mclag.py')})
+    assert all(path.is_file() for path in listed), sorted(str(path) for path in listed if not path.is_file())
+    paths = sorted(listed | set(directory.glob('triage_*.py')) | set(directory.glob('switch_*.py')))
     for path in paths:
         tree = ast.parse(path.read_text())
         constants = {}

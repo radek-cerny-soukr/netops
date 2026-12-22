@@ -251,8 +251,6 @@ def test_ambiguous_health_row_is_not_joined(setup, monkeypatch):
 
 
 def test_rest_permission_denied_keeps_ssh_facts_and_enrolled_switches(setup, monkeypatch):
-    from netops_helper import wifi_rest as helper_rest
-    monkeypatch.setattr(helper_rest, "get", lambda *a, **k: pytest.fail("unexpected Helper GET"))
     answers = commands()
     answers["get system ha status"] = "command parse error before 'ha'\nCommand fail. Return code -61\n"
     error = wifi_rest.RestError("authorization_failed", "HTTP 403", http_status=403)

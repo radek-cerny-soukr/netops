@@ -198,6 +198,14 @@ class Repository(unittest.TestCase):
             self.assertEqual(rc, 1, out)
             self.assertIn("FAIL notes-immutable release/notes-1.0.22.md", out)
 
+    def test_clone_without_tags_explains_how_to_fetch_them(self):
+        self.transfer_tree()
+        self.git("tag", "-d", "v1.0.12", "v1.0.13", "v1.0.22")
+        rc, out = self.run_gate("--enforce", enrollment=False)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("git fetch --tags", out)
+        self.assertIn("v1.0.22", out)
+
     def test_transfer_cannot_fall_back_to_an_older_tag_or_report(self):
         self.transfer_tree()
         for args in (("--previous", "1.0.13"), ("--enrollment", str(self.enrollment))):

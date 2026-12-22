@@ -108,13 +108,13 @@ def test_inventory_and_catalog_views_preserve_role_boundaries():
     assert list(p.PRODUCT_HARDWARE.items()) == [
         ("fortiadc", ("FortiADC-",)), ("fortios", ("FortiGate-", "FortiWiFi-")),
     ]
-    assert p.HELPER_INVENTORY == ("fortios", "extreme_exos", *PLATFORMS[2:])
+    assert p.HELPER_INVENTORY == ("fortios", "exos", *PLATFORMS[2:])
     assert tuple(p.HELPER_CATALOGS) == ("linux", "fortinet", "fortios", "exos", "extreme_exos",
                                         "extreme_switch_engine", "fabric_engine", "extreme_fabric_engine",
                                         "fabric engine", "voss", "vsp", *PLATFORMS[4:])
     for name in (*PLATFORMS, *ALIASES):
         os = normalize(name)
-        assert p.HELPER_CATALOGS[name] == {"exos": "extreme_exos", "fortios": "fortinet"}.get(os, os)
+        assert p.HELPER_CATALOGS[name] == {"fortios": "fortinet"}.get(os, os)
     assert tuple(p.ADMIN_PROFILES.items()) == (
         ("fortios", "fortios"), ("exos", "exos"), ("eos", "arista_eos"), ("ios", "cisco_ios"),
         ("iosxe", "cisco_xe"), ("fortiadc", "fortiadc"), ("nxos", "cisco_nxos"),
@@ -205,3 +205,38 @@ def test_explicit_build_keeps_its_width_and_must_be_text():
         p.device_identity("fortios", "8.0.3", build=253)
     with pytest.raises(ValueError):
         p.device_identity("exos", "33.7.1.6", build="32")
+
+
+def test_every_alias_of_the_one_table_leads_to_exactly_one_os():
+    """xt-id (d): each inventory alias normalizes to one OS and no canonical ID is an alias of another OS; the Auditor
+    aliases lead to one catalogue; the public Auditor ID and the catalogue key come from the same table; an unknown
+    value is not normalized."""
+    from netops_core import platforms as p
+
+    owners = {}
+    for spec in p.MANIFEST.values():
+        for alias in spec.aliases:
+            assert alias not in owners and alias not in p.MANIFEST, alias
+            owners[alias] = spec.os
+    assert owners == p.ALIASES
+    for alias, os in owners.items():
+        assert normalize(alias) == os
+        assert normalize(alias.upper()) == os
+    for os in (*p.PLATFORMS, *p.AUDITOR_PLATFORMS):
+        assert normalize(os) == os
+    for old, new in (("extreme_exos", "exos"), ("extreme_switch_engine", "exos"), ("voss", "fabric_engine"),
+                     ("vsp", "fabric_engine"), ("extreme_fabric_engine", "fabric_engine"),
+                     ("fabric engine", "fabric_engine")):
+        assert normalize(old) == new
+    # Helper: the canonical profile exos, the former ID only an input alias.
+    assert p.MANIFEST["exos"].helper == "exos" and "extreme_exos" not in p.HELPER_INVENTORY
+    assert p.HELPER_CATALOGS["exos"] == p.HELPER_CATALOGS["extreme_exos"] == "exos"
+    # Auditor: catalogue key fabric-engine (rule ID prefix) <-> public ID fabric_engine, both from the table.
+    assert p.AUDITOR_IDS["fabric-engine"] == "fabric_engine" and p.AUDITOR_RULES["fabric_engine"] == "fabric-engine"
+    assert all(p.AUDITOR_IDS[key] == key for key in p.AUDITOR_CATALOGS if key != "fabric-engine")
+    auditor = [(alias, key) for key, names in p.AUDITOR_CATALOGS.items() for alias in names]
+    assert len(auditor) == len(dict(auditor))
+    assert all(p.MANIFEST[alias].auditor == key for alias, key in auditor if alias in p.MANIFEST)
+    for unknown in ("fabric-engine", "switch-engine", "extreme-exos", "voss2", "", " "):
+        with pytest.raises(PlatformError):
+            normalize(unknown)

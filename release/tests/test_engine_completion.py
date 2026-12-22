@@ -273,6 +273,35 @@ class PlanMultiplicity(Cases):
                 self.assert_passes(run())
 
 
+class ModuleWithoutIds(Cases):
+    """N3 (#23): a selected module that stops yielding test ids blocks the run instead of vanishing from it."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("test_a.py", CLEAN)
+        self.write("test_b.py", CLEAN)
+
+    def test_a_module_without_test_ids_blocks_serial_and_parallel_runs_and_is_named(self):
+        self.write("test_old.py", "def old_test():\n    assert False\n")
+        for run in (self.run_serial, self.run_parallel):
+            with self.subTest(run=run.__name__):
+                self.assert_blocks(run(), "cases/test_old.py")
+
+    def test_modules_that_all_yield_test_ids_pass_serial_and_parallel_runs(self):
+        for run in (self.run_serial, self.run_parallel):
+            with self.subTest(run=run.__name__):
+                self.assert_passes(run())
+
+    def test_only_an_explicit_exception_lets_a_module_without_test_ids_pass(self):
+        tests = ["cases/test_a.py::test_one", "cases/test_b.py::test_one"]
+        self.write("test_old.py", "def old_test():\n    assert False\n")
+        self.assertEqual(ENGINE.modules_without_test_ids(["cases"], tests, {}, self.root), ["cases/test_old.py"])
+        self.assertEqual(ENGINE.modules_without_test_ids(
+            ["cases"], tests, {"cases/test_old.py": "helpers only"}, self.root), [])
+        self.assertEqual(ENGINE.modules_without_test_ids(
+            ["cases/test_a.py", "cases/test_old.py"], tests, {}, self.root), ["cases/test_old.py"])
+
+
 class PlanComplete(unittest.TestCase):
     """The plan AB is completed by A and B once each: AA and A are refused, so is a test outside the plan."""
 
@@ -361,7 +390,7 @@ class RealPytest(unittest.TestCase):
         (cases / "test_b.py").write_text(
             "import pytest\n\nfastmcp = pytest.importorskip('netops_missing_fastmcp')\n\n" + CLEAN, encoding="utf-8")
 
-    def execute(self, call):
+    def execute(self, call, cwd=None):
         script = f"""
 import sys
 from pathlib import Path
@@ -371,7 +400,7 @@ results, passed = {call}
 print('RESULT', dict(results.counts), [(skip['nodeid'], skip['reason']) for skip in results.skips], passed)
 sys.exit(0 if passed else 1)
 """
-        return subprocess.run([sys.executable, "-B", "-c", script], cwd=self.root, timeout=120,
+        return subprocess.run([sys.executable, "-B", "-c", script], cwd=cwd or self.root, timeout=120,
                               capture_output=True, text=True,
                               env=dict(os.environ, PYTHONPATH=str(SOURCE.parent),
                                        NETOPS_ENGINE_CGROUP_ROOT=str(self.root),
@@ -399,6 +428,23 @@ sys.exit(0 if passed else 1)
                 result = self.execute(call)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("'passed': 4", result.stdout)
+
+    def test_test_ids_come_from_the_working_directory_below_a_project(self):
+        """#23 N4: a project file above the working directory (TMPDIR inside a working copy) does not move the
+        root of the test ids, so the parallel lanes find their modules."""
+        (self.root / "pyproject.toml").write_text("[project]\nname = 'outer'\n", encoding="utf-8")
+        work = self.root / "work"
+        work.mkdir()
+        for name in ("cases", "pytmp"):
+            (self.root / name).rename(work / name)
+        (work / "cases/test_b.py").write_text(CLEAN, encoding="utf-8")
+        for call in ("engine.run_pytest(['cases'], 'pytmp/pytest')",
+                     "engine.run_parallel_pytest(['cases'], {}, (), Path('pytmp'))"):
+            with self.subTest(call=call):
+                result = self.execute(call, cwd=work)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("'passed': 4", result.stdout)
+                self.assertNotIn("work/cases", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""ExtremeXOS `show mlag peer` / `show mlag ports` structured summaries (ssh_read extreme_exos, key `mlag`).
+"""ExtremeXOS `show mlag peer` / `show mlag ports` structured summaries (ssh_read exos, key `mlag`).
 
 Data labels:
 * REAL    - tests/fixtures/real/exos/exosvm_33.6.1.14/{mlag_peer.txt,mlag_ports.txt}, unmodified RO captures of an
@@ -25,6 +25,8 @@ import re
 from pathlib import Path
 
 import pytest
+
+from netops_helper import plugin_host
 
 HERE = Path(__file__).parent
 REAL_DIR = HERE / "fixtures/real/exos/exosvm_33.6.1.14"
@@ -92,12 +94,12 @@ UNPARSED_PORTS = {"state": "unparsed", "configured_groups": None, "members": [],
 
 
 def _peer(text, capture_state="ok"):
-    from netops_helper import switch_mlag_exos
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
     return switch_mlag_exos.summarize_peer(text, capture_state)
 
 
 def _ports(text, capture_state="ok"):
-    from netops_helper import switch_mlag_exos
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
     return switch_mlag_exos.summarize_ports(text, capture_state)
 
 
@@ -399,10 +401,10 @@ def test_derived_ports_capture_state_is_never_measured_and_keeps_data(capture_st
 
 
 def test_payload_only_for_exos_mlag_peer_and_ports():
-    from netops_helper import switch_mlag_exos
-    assert switch_mlag_exos.payload("extreme_exos", "mlag_peer", DOC_PEER, "ok") == {"mlag": _peer(DOC_PEER)}
-    assert switch_mlag_exos.payload("extreme_exos", "mlag_ports", REAL_PORTS, "ok") == {"mlag": REAL_PORTS_SUMMARY}
-    for platform, query in (("extreme_exos", "lacp"), ("extreme_exos", "version"), ("arista_eos", "mlag_detail"),
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
+    assert switch_mlag_exos.payload("exos", "mlag_peer", DOC_PEER, "ok") == {"mlag": _peer(DOC_PEER)}
+    assert switch_mlag_exos.payload("exos", "mlag_ports", REAL_PORTS, "ok") == {"mlag": REAL_PORTS_SUMMARY}
+    for platform, query in (("exos", "lacp"), ("exos", "version"), ("arista_eos", "mlag_detail"),
                             ("arista_eos", "mlag_peer"), ("cisco_nxos", "mlag_ports"), ("fortinet", "mlag_ports")):
         assert switch_mlag_exos.payload(platform, query, REAL_PORTS, "ok") == {}
 
@@ -435,7 +437,7 @@ def _gateway(tmp_path, monkeypatch, outputs, platform="exos", queries=EXOS_QUERI
     return contracts, gateway, calls
 
 
-def _ssh_read(contracts, gateway, index, platform="extreme_exos", **arguments):
+def _ssh_read(contracts, gateway, index, platform="exos", **arguments):
     from netops_helper import engine
     from netops_helper.auth import TargetAuth
     forwarded = gateway.request(contracts._request(index, "ssh_read", {"target": "device-a", "platform": platform, **arguments}))
@@ -467,7 +469,7 @@ def test_public_real_ports_fresh_and_cached_pages_share_the_whole_summary(tmp_pa
         assert page["content_sha256"] == hashlib.sha256(raw).hexdigest() == REAL_PORTS_SHA256
         assert page["total_bytes"] == len(raw) == 1142 and page["rc"] == 0
         assert page["untrusted_device_output"] == raw[page["offset"]:page["offset"] + page["returned_bytes"]].decode()
-        assert page["transport"] == engine._SSH_TRANSPORTS["extreme_exos"]
+        assert page["transport"] == engine._SSH_TRANSPORTS["exos"]
 
 
 def test_public_real_peer_header_is_partial_on_one_fresh_page(tmp_path, monkeypatch):
@@ -537,7 +539,7 @@ EXOS_REAL_TEXTS = sorted(path for directory in ("exos", "extreme_exos")
 
 
 def _same_pair(text):
-    from netops_helper import switch_mlag_exos
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
     for operation in ("match", "fullmatch", "search"):
         new = getattr(switch_mlag_exos._PAIR, operation)(text)
         old = getattr(_PAIR_93BC99C, operation)(text)
@@ -548,7 +550,7 @@ def _same_pair(text):
 
 
 def _same_split(text):
-    from netops_helper import switch_mlag_exos
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
     current, previous = switch_mlag_exos._PAIR_SPLIT, _PAIR_SPLIT_93BC99C
     assert current.split(text) == previous.split(text), text
     assert [m.span() for m in current.finditer(text)] == [m.span() for m in previous.finditer(text)], text
@@ -567,7 +569,7 @@ def _pairs_93bc99c(line):
 
 
 def test_pair_regexes_are_equivalent_on_every_real_exos_line_and_derived_text():
-    from netops_helper import switch_mlag_exos
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
     real = EXOS_REAL_TEXTS
     assert REAL_DIR / "mlag_peer.txt" in real and REAL_DIR / "mlag_ports.txt" in real
     assert sum(path.name.startswith("mlag_") for path in real) == 10
@@ -616,7 +618,7 @@ def test_pair_regexes_are_equivalent_on_all_short_strings():
         "split-spaces", "split-tabs-after-word", "split-label-without-colon"])
 def test_pair_regexes_are_linear_on_long_blank_runs(name, text):
     import signal
-    from netops_helper import switch_mlag_exos
+    switch_mlag_exos = plugin_host.xt_layer("read.switch_mlag_exos")
     pattern = getattr(switch_mlag_exos, name)
 
     def expired(*_):

@@ -137,9 +137,9 @@ def test_changed_session_redaction_refuses_baseline(env):
     assert result['isError']
 
 
-@pytest.mark.parametrize('env', ['extreme_exos', 'cisco_ios'], indirect=True)
+@pytest.mark.parametrize('env', ['exos', 'cisco_ios'], indirect=True)
 def test_real_ro_refusal_creates_no_approvable_snapshot(env, durable_directory):
-    name = 'x440' if env['platform'] == 'extreme_exos' else 'iosv'
+    name = 'x440' if env['platform'] == 'exos' else 'iosv'
     wire = env['wire']
     wire.spec = dict(env['spec'], identity={'show version': (REAL / (name + '-show_version.out')).read_text()})
     if name == 'x440':

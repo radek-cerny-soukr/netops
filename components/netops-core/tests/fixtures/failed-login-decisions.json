@@ -66,7 +66,7 @@
   {
    "id": "x435-messages-then-warnings",
    "fixtures": ["netops-helper/tests/fixtures/real/exos/x435-8p-4s_33.7.1.6/log_messages.txt", "netops-helper/tests/fixtures/real/exos/x435-8p-4s_33.7.1.6/log_warnings.txt"],
-   "platform": "extreme_exos",
+   "platform": "exos",
    "decisions": [
     [160, "exos-ssh-key-auth-fail", "pseudonym", "pseudonym"],
     [164, "exos-ssh-key-auth-fail", "visible", "success-in-answer"]

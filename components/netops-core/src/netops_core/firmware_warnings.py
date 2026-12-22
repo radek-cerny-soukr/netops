@@ -2,19 +2,26 @@
 
 import re
 
-from . import cisco_identity, fabric_engine, fortios, nxos_config, platforms, prompt, support, tested
+from . import cisco_identity, identity, nxos_config, platforms, prompt, support, tested
 from .support import (  # noqa: F401
     DOCS, firmware_context, firmware_result, observed_identity, observed_model, observed_version,
     with_firmware_warnings,
 )
+
+
+def _fabric_engine():
+    """The Fabric Engine identity module of P/xt through the registry, on first use: importing this Core module
+    (as the Fortinet plugin does) loads no other plugin."""
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.EXTREME, "identity.fabric_engine")
 
 _VERSION_TOKEN = r"[0-9][A-Za-z0-9_.()+:-]{0,95}"
 _VERSION = "(" + _VERSION_TOKEN + ")"
 _MODEL = r"([A-Za-z0-9][A-Za-z0-9_.()+:-]{0,95})"
 _VERSION_RECORDS = {
     "arista_eos": r"^Software image version:[ \t]+" + _VERSION + r"(?:[ \t]+\(engineering build\))?[ \t]*$",
-    "exos": (r"^[ \t]*Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version[ \t]+"
-             r"([0-9]+(?:\.[0-9]+){3})(?:[ \t]+\1-(patch[0-9]+-[0-9]+))?[ \t]+by\b"),
     "juniper_junos": r"^Junos:[ \t]+" + _VERSION + r"[ \t]*$",
     "juniper_junos_els": r"^Junos:[ \t]+" + _VERSION + r"[ \t]*$",
     "ruckus_unleashed": r"^[ \t]*Version[ \t]*=[ \t]+(" + _VERSION_TOKEN + r"[ \t]+build[ \t]+[0-9]{1,8})[ \t]*$",
@@ -53,7 +60,7 @@ def catalog_platform(profile):
 
 def _identity(result, model):
     platform, version = result["platform"], result["device_version"]
-    if platform == fabric_engine.PLATFORM:
+    if platform == _fabric_engine().PLATFORM:
         return platforms.device_identity(platform, result.get("fabric_release"), model, build=version)
     return platforms.device_identity(platform, version, model)
 
@@ -77,9 +84,12 @@ def _one(pattern, text):
 
 
 def exos_version(output):
-    """The unique release including its patch as reported by show version."""
-    parts = _one(_VERSION_RECORDS["exos"], output)
-    return "-".join(part for part in parts if part) if parts else None
+    """The unique release including its patch as reported by show version (the image banner through the Core
+    identity interface)."""
+    from .api import Family
+
+    releases = {banner.release for banner in identity.image_banners(Family.EXTREME, output)} - {None}
+    return releases.pop() if len(releases) == 1 else None
 
 
 def observe_cli(target, profile, command, status, output):
@@ -131,21 +141,11 @@ def observe_cli(target, profile, command, status, output):
     observe(target, platform, version, model)
 
 
-def fortios_config_identity(text):
-    """Keep the difference between a missing header and a malformed first header."""
-    for line in text.lstrip("\ufeff").splitlines():
-        header = line.strip()
-        if header.startswith("#config-version="):
-            match = fortios.CONFIG_HEADER.match(header)
-            if match is None:
-                return platforms.device_identity("fortios")
-            return platforms.device_identity("fortios", match["version"], match["model"], build=match["build"])
-    return None
-
-
 def observe_fortios_config(target, text):
     """Use the firmware header of an existing FortiOS configuration read."""
-    identity = fortios_config_identity(text)
+    from .registry import snapshot_parser
+
+    identity = snapshot_parser("fortios", "identity")(text)
     if identity is not None:
         version = f"{identity.version} build{identity.build}" if identity.version else None
         observe(target, "fortios", version, identity.model)
@@ -165,10 +165,11 @@ def observe_fortios_api(target, document):
         observe(target, "fortios")
 
 
-def observe_fabric_engine(target, identity: fabric_engine.Identity | None):
-    # Call after reading SOFTWARE, which can establish the image build.
+def observe_fabric_engine(target, identity):
+    # Call after reading SOFTWARE, which can establish the image build. `identity` is the Identity of the Fabric
+    # Engine identity module of P/xt, or None.
     if target and support.collecting():
-        result = tested.device_firmware(fabric_engine.PLATFORM, identity.build if identity else None,
+        result = tested.device_firmware(_fabric_engine().PLATFORM, identity.build if identity else None,
                                         identity.model if identity else None)
         if result is not None:
             # Keep SysDescr alongside the selected image, including when SOFTWARE was inconclusive.

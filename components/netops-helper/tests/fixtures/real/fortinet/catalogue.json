@@ -1,0 +1,3921 @@
+{
+  "configuration_revisions": {
+    "kind": "Query",
+    "values": {
+      "command": "execute revision list config",
+      "slots": [],
+      "description": "List local configuration revision IDs and timestamps. Verified with super_admin on FortiOS 7.6.8. The tested read-only profile returned -61. FortiOS 8.0.2 build0251 and 8.0.3 build0253 have no CLI list of configuration revisions; the read returns unsupported on these builds.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "log_pipeline_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test application miglogd 6",
+      "slots": [],
+      "description": "Read logging pipeline counters. Verified with super_admin on FortiOS 7.6.8. The tested read-only profile returned -61.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "fortianalyzer_delivery_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test application fgtlogd 4",
+      "slots": [],
+      "description": "Read FortiAnalyzer send, failure, cache, drop and queue counters. Verified with super_admin on FortiOS 7.6.8. The tested read-only profile returned -61.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "syslog_delivery_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test application syslogd 4",
+      "slots": [],
+      "description": "Read syslog delivery counters. Verified with super_admin on FortiOS 7.6.8. The tested read-only profile returned -61.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "fortiguard_service_expiries": {
+    "kind": "Query",
+    "values": {
+      "command": "get system fortiguard-service status",
+      "slots": [],
+      "description": "Show installed FortiGuard services and their reported expiration times. The tested FortiOS 7.6.8 read-only profile accepted this command.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "forticare_contract_expiries": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test update info contract",
+      "slots": [],
+      "description": "Show the reported Firmware & General Updates (FMWR) contract code and expiry date (YYYY-MM-DD) when available. The tested FortiOS 7.6.8 read-only profile accepted this command.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "switch_module_dom": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info modules status {managed_switch} {port}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ],
+        [
+          "port",
+          "managed_switch_ports",
+          "managed_switch_port",
+          false
+        ]
+      ],
+      "description": "Show module temperature and optical transmit and receive power for one enrolled managed switch port. A slot without a module returns present false. The tested FortiOS 7.6.8 read-only profile accepted this command.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      },
+      "port": {
+        "inventory": "managed_switch_ports",
+        "kind": "managed_switch_port"
+      }
+    }
+  },
+  "switch_poe_unit_temperature": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info poe summary {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show the PoE unit temperature reported by one enrolled managed switch. A switch that does not print it returns temperature_reported false; fortiswitch_overview lists the board temperature sensors. The tested FortiOS 7.6.8 read-only profile accepted this command.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "dns_proxy_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test application dnsproxy 3",
+      "slots": [],
+      "description": "Show DNS proxy upstream addresses, counters, reported round-trip time and readiness by worker. In the output format observed on FortiOS 8.0.2 build0251 the server group and encryption are not printed; those fields are null there. Verified with super_admin on FortiOS 7.6.8. The tested read-only profile returned -61.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "local_transceivers": {
+    "kind": "Query",
+    "values": {
+      "command": "get system interface transceiver",
+      "slots": [],
+      "description": "Show local SFP module presence, temperature, voltage and optical power where the module reports it.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lldp_details": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose lldp rx neighbor details",
+      "slots": [],
+      "description": "Show received LLDP neighbor details with system and port descriptions and advertised management addresses. An empty output means no LLDP neighbors were reported.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bgp_prefix_paths": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp network {prefix}",
+      "slots": [
+        [
+          "prefix",
+          "addresses",
+          "ipv4_lookup",
+          false
+        ]
+      ],
+      "description": "Show IPv4 BGP paths for one enrolled address or network. A complete reply reports the selected BGP path. An empty output means no IPv4 BGP paths were reported.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "prefix": {
+        "inventory": "addresses",
+        "kind": "ipv4_lookup"
+      }
+    }
+  },
+  "ipv6_bgp_prefix_paths": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bgp network {prefix}",
+      "slots": [
+        [
+          "prefix",
+          "addresses",
+          "ipv6_lookup",
+          false
+        ]
+      ],
+      "description": "Show IPv6 BGP paths for one enrolled address or network. A complete reply reports the selected BGP path. An empty output means no IPv6 BGP paths were reported.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "prefix": {
+        "inventory": "addresses",
+        "kind": "ipv6_lookup"
+      }
+    }
+  },
+  "admin_sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "get system admin list",
+      "slots": [],
+      "description": "Show account-visible active administrator sessions as JSON lines with username, transport, VDOM and start time. The reply does not establish device-wide visibility.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "banned_ip_list": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose user banned-ip list",
+      "slots": [],
+      "description": "List banned addresses with creation time, expiry and cause. A heading without rows means the list is empty.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "firmware_partitions": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys flash list",
+      "slots": [],
+      "description": "List installed flash images, partition usage and the active partition as JSON lines.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "firmware_image_list": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose fdsm image-list",
+      "slots": [],
+      "description": "List FortiGuard's firmware image offers, including version, build and upgrade or downgrade classification. Accepted by the tested 8.0.2 VM read-only profile and refused by 7.6.8 super_admin_readonly.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "firmware_upgrade_matrix": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose fdsm image-upgrade-matrix",
+      "slots": [],
+      "description": "Show the FortiGuard upgrade transitions and paths reachable from the running build through listed image IDs. The tested read-only profiles refused this command on 7.6.8 and on the 8.0.2 VM.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "certificate_inventory": {
+    "kind": "Query",
+    "values": {
+      "command": "get vpn certificate local details",
+      "slots": [],
+      "description": "List visible local certificate names and UTC validity times as JSON lines.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipv6_interface_addresses": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose ipv6 address list",
+      "slots": [],
+      "description": "List kernel IPv6 address assignments and prefix lengths. switch_read ip_interface_v6 normalizes the addresses; this listing does not establish interface link state.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "extender_list": {
+    "kind": "Query",
+    "values": {
+      "command": "show extension-controller extender",
+      "slots": [],
+      "description": "List configured FortiExtender serial numbers for extender_firmware. An empty output means no units are configured. A malformed or truncated listing returns complete: false.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "extender_modem_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get extender modem-status {serial} {modem}",
+      "slots": [
+        [
+          "serial",
+          "literal",
+          "fortios_extender_serial",
+          false
+        ],
+        [
+          "modem",
+          "literal",
+          "fortios_extender_modem",
+          false
+        ]
+      ],
+      "description": "Read modem fields for one FortiExtender serial number (FX followed by 12 to 14 uppercase ASCII letters or digits), including connection and signal status, subscriber identifiers and the USB WAN MAC. The measured FortiOS 8.0.3 build0253 refused the serial number alone (-333). The live runs used modem ID 1 with FortiExtender 101F 8.0.1 build058. The modem ID (1 or 2) may be left out only for a firmware that accepts the serial number alone.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "modem"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "serial": {
+        "inventory": "literal",
+        "kind": "fortios_extender_serial"
+      },
+      "modem": {
+        "inventory": "literal",
+        "kind": "fortios_extender_modem",
+        "optional": true
+      }
+    }
+  },
+  "extender_firmware": {
+    "kind": "Query",
+    "values": {
+      "command": "get extender sys-info {serial}",
+      "slots": [
+        [
+          "serial",
+          "literal",
+          "fortios_extender_serial",
+          false
+        ]
+      ],
+      "description": "Read the firmware image, version and build, the hardware and modem firmware versions, MAC and address of one FortiExtender serial number (FX followed by 12 to 14 uppercase ASCII letters or digits). The output does not print the serial number: the FortiGate selects the unit by the serial number, and the result checks only that the model code of the firmware image matches the serial number (model-matched), not which unit answered. Measured on FortiOS 8.0.3 build0253 with FortiExtender 101F 8.0.1 build058.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "serial": {
+        "inventory": "literal",
+        "kind": "fortios_extender_serial"
+      }
+    }
+  },
+  "route_cache": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose ip rtcache list",
+      "slots": [],
+      "description": "List cached IPv4 routing decisions without clearing the cache; cached entries do not prove packet delivery.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ospf_database_brief_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info ospf database brief",
+      "slots": [],
+      "description": "Show the IPv4 OSPF link-state database summary; an LSA entry does not prove a route is installed or forwarding traffic.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ospf_database_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 ospf database",
+      "slots": [],
+      "description": "Show the IPv6 OSPF link-state database; an LSA entry does not prove a route is installed or forwarding traffic.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "nat_pool_assignments": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall ippool list nat-ip {pool}",
+      "slots": [
+        [
+          "pool",
+          "nat_pools",
+          "fortios_nat_pool",
+          false
+        ]
+      ],
+      "description": "List IP addresses allocated from one enrolled FortiOS NAT pool; pool names use the helper's conservative ASCII name validation.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "pool": {
+        "inventory": "nat_pools",
+        "kind": "fortios_nat_pool"
+      }
+    }
+  },
+  "nat_pool_usage": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall ippool stats",
+      "slots": [],
+      "description": "Show IP pool statistics to investigate NAT pool usage.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "fqdn_resolved_addresses": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall fqdn list-ip",
+      "slots": [],
+      "description": "List resolved IP addresses for FQDN objects to investigate address matching.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "dns_cache": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test application dnsproxy 7",
+      "slots": [],
+      "description": "Dump the DNS cache to inspect cached DNS answers during troubleshooting.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "fqdn_cache": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose test application dnsproxy 6",
+      "slots": [],
+      "description": "Show DNS-proxy FQDN entries; this is distinct from the DNS cache and does not establish reachability.",
+      "high_volume": true,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "sdwan_zone": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan zone",
+      "slots": [],
+      "description": "Show kernel SD-WAN zone information.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "fqdn_object_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall fqdn get-ip {name}",
+      "slots": [
+        [
+          "name",
+          "firewall_addresses",
+          "fortios_address_object",
+          false
+        ]
+      ],
+      "description": "Request the current IP FQDN result for one enrolled firewall address object.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "name": {
+        "inventory": "firewall_addresses",
+        "kind": "fortios_address_object"
+      }
+    }
+  },
+  "lacp_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink aggregate name {aggregate} show",
+      "slots": [
+        [
+          "aggregate",
+          "interfaces",
+          "fortios_interface",
+          false
+        ]
+      ],
+      "description": "Show LACP details for one enrolled FortiOS interface; argument uses existing Helper interface validation.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "aggregate": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      }
+    }
+  },
+  "ike_object_counts": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ike counts",
+      "slots": [],
+      "description": "Show IKE object counts to investigate VPN resource usage.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ike_errors": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ike errors",
+      "slots": [],
+      "description": "Read the IKE errors statistics view for VPN troubleshooting.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ike_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ike stats",
+      "slots": [],
+      "description": "Read the IKE stats statistics view for VPN troubleshooting.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ping_options": {
+    "kind": "Query",
+    "values": {
+      "command": "execute ping-options view-settings",
+      "slots": [],
+      "description": "Read current and default IPv4 ping options without changing them.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "traceroute_options": {
+    "kind": "Query",
+    "values": {
+      "command": "execute traceroute-options view-settings",
+      "slots": [],
+      "description": "Read current IPv4 traceroute options without changing them.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "debug_state": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose debug info",
+      "slots": [],
+      "description": "Read enabled debug state without starting, stopping, or resetting debug.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "session_filter_state": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys session filter",
+      "slots": [],
+      "description": "Read current session filters without replacing or clearing them.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "certificate_details": {
+    "kind": "Query",
+    "values": {
+      "command": "get vpn certificate local details {certificate}",
+      "slots": [
+        [
+          "certificate",
+          "certificates",
+          "certificate_name",
+          false
+        ]
+      ],
+      "description": "Show validity and public metadata of one enrolled local certificate.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "certificate": {
+        "inventory": "certificates",
+        "kind": "certificate_name"
+      }
+    }
+  },
+  "managed_switch_port_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info port-stats {managed_switch} {port}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ],
+        [
+          "port",
+          "managed_switch_ports",
+          "managed_switch_port",
+          false
+        ]
+      ],
+      "description": "Read link state, speed and cumulative error/drop counters of one enrolled FortiSwitch, optionally one enrolled port.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "port"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      },
+      "port": {
+        "inventory": "managed_switch_ports",
+        "kind": "managed_switch_port",
+        "optional": true
+      }
+    }
+  },
+  "managed_switch_port_vlans": {
+    "kind": "Query",
+    "values": {
+      "command": "show switch-controller managed-switch {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Read configured native, allowed and untagged VLAN names of one enrolled FortiSwitch; configuration, not forwarding state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "interface_vlan_ids": {
+    "kind": "Query",
+    "values": {
+      "command": "show system interface",
+      "slots": [],
+      "description": "Read the configured VLAN interface names and VLAN IDs used to resolve FortiSwitch port membership.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "managed_switch_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info status {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show a bounded state view of one enrolled managed switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "managed_switch_poe": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info poe summary {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show PoE status of one enrolled PoE-capable managed switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "managed_switch_mac": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info mac-table {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show a bounded state view of one enrolled managed switch.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "managed_switch_stacking": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info stacking status {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show stacking status of one enrolled stacking-capable switch on FortiOS 8.0; unavailable on FortiOS 7.6.7.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "managed_switch_lldp": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info lldp neighbors-summary {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show a bounded state view of one enrolled managed switch.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_loop_guard": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info loop-guard {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show loop-guard status for one enrolled managed switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_bpdu_guard": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info bpdu-guard-status {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show STP BPDU guard status for one enrolled managed switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_flap_guard": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info flapguard status {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show flapguard status for one enrolled managed switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_dhcp_snooping": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info dhcp-snooping database {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show DHCP snooping settings for one enrolled managed switch: snooping-enabled VLANs, trusted and untrusted ports, and client and server database counts and limits; read the bindings themselves with switch_dhcp_bindings.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_dhcp_bindings": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info dhcp-snooping status {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show the DHCP snooping client bindings of one enrolled managed switch (MAC address, VLAN, client IP, port, lease, expiry, DHCP server IP) and the DHCP servers it has seen; ssh_read adds a parsed dhcp_bindings object for the IPv4 bindings.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_fan_health": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info fan {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show fan status for one enrolled managed switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_source_guard": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info ip-source-guard violations {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show IP source guard violations recorded for one enrolled managed switch; nothing is recorded while violation logging is disabled or its timer is zero, so an empty result does not show that no traffic was dropped.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_lldp_port": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info lldp neighbors-detail {managed_switch} {port}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ],
+        [
+          "port",
+          "managed_switch_ports",
+          "managed_switch_port",
+          false
+        ]
+      ],
+      "description": "Show LLDP neighbors reported on one enrolled managed-switch port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      },
+      "port": {
+        "inventory": "managed_switch_ports",
+        "kind": "managed_switch_port"
+      }
+    }
+  },
+  "switch_mac_limit": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info mac-limit-violations interface {managed_switch} {port}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ],
+        [
+          "port",
+          "managed_switch_ports",
+          "managed_switch_port",
+          false
+        ]
+      ],
+      "description": "Show MAC learning-limit violations reported for one enrolled managed-switch port; an empty table is meaningful only when the port sets learning-limit above 0.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      },
+      "port": {
+        "inventory": "managed_switch_ports",
+        "kind": "managed_switch_port"
+      }
+    }
+  },
+  "switch_mclag_icl": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info mclag icl {managed_switch}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ]
+      ],
+      "description": "Show the MCLAG inter-chassis link of one enrolled managed switch; this is only configuration (ICL ports, peer serial), read ICL link health with switch_trunk_status; unsupported switches report not_supported.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      }
+    }
+  },
+  "switch_trunk_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info trunk status {managed_switch} {mclag_trunk}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ],
+        [
+          "mclag_trunk",
+          "managed_switch_trunks",
+          "managed_switch_trunk",
+          false
+        ]
+      ],
+      "description": "Show the trunk status and member port states of one enrolled trunk on one enrolled managed switch; unreadable output reports incomplete.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      },
+      "mclag_trunk": {
+        "inventory": "managed_switch_trunks",
+        "kind": "managed_switch_trunk"
+      }
+    }
+  },
+  "switch_mclag_consistency": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose switch-controller switch-info mclag peer-consistency-check {managed_switch} {mclag_trunk}",
+      "slots": [
+        [
+          "managed_switch",
+          "managed_switches",
+          "managed_switch_serial",
+          false
+        ],
+        [
+          "mclag_trunk",
+          "managed_switch_trunks",
+          "managed_switch_trunk",
+          false
+        ]
+      ],
+      "description": "Compare one enrolled MCLAG trunk with the MCLAG peer (configuration checks, LAG and STP state) and list inactive local or peer members; it does not show link state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "managed_switch": {
+        "inventory": "managed_switches",
+        "kind": "managed_switch_serial"
+      },
+      "mclag_trunk": {
+        "inventory": "managed_switch_trunks",
+        "kind": "managed_switch_trunk"
+      }
+    }
+  },
+  "system_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get system status",
+      "slots": [],
+      "description": "Show FortiOS version, system identity, and operating status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "performance": {
+    "kind": "Query",
+    "values": {
+      "command": "get system performance status",
+      "slots": [],
+      "description": "Show system performance and resource utilization.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ha_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get system ha status",
+      "slots": [],
+      "description": "Show high-availability cluster status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "session_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys session stat",
+      "slots": [],
+      "description": "Show aggregate session table statistics.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "conserve_state": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware sysinfo conserve",
+      "slots": [],
+      "description": "Show memory conservation status to investigate resource-related session failures.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "cpu_cores": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware sysinfo cpu",
+      "slots": [],
+      "description": "Show detailed information about installed CPUs; this is not a per-core utilization measurement.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "fortiguard_communication": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys service-communication",
+      "slots": [],
+      "description": "Show historical FortiGuard communication statistics, not an active reachability probe.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "hardware_memory": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware sysinfo memory",
+      "slots": [],
+      "description": "Show hardware memory utilization.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "disk_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware deviceinfo disk",
+      "slots": [],
+      "description": "Show disk inventory and health information.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "hardware_sensors": {
+    "kind": "Query",
+    "values": {
+      "command": "execute sensor detail",
+      "slots": [],
+      "description": "List the hardware sensors this FortiGate model reports (temperatures, power supplies, fans and voltages where present) with reading, type, sensor status, alarm flag and thresholds; ssh_read adds a parsed sensors object. An absent optional power supply is reported as absent, not as an alarm.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "crash_log": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose debug crashlog read",
+      "slots": [],
+      "description": "Read the crash log history (killed or restarted daemons, crash dumps, interface events) without clearing it; ssh_read adds a parsed crash_log object whose state is ok or empty (empty output means an empty crash log). A refused or unavailable read is an error, never an empty log. Times are the FortiGate wall clock without a time zone.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "config_error_log": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose debug config-error-log read",
+      "slots": [],
+      "description": "Read the configuration error log (configuration lines the device rejected when it loaded the configuration, for example after an upgrade) without clearing it; empty output means no error is recorded.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "physical_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "get system interface physical",
+      "slots": [],
+      "description": "Show physical interface status.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "system_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "get system interface",
+      "slots": [],
+      "description": "Show every interface with its IPv4 address, mask, configured status and type.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "interface_details": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink interface list {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fortios_interface",
+          false
+        ]
+      ],
+      "description": "Show detailed state for one enrolled interface.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      }
+    }
+  },
+  "interface_hardware": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose hardware deviceinfo nic {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fortios_physical_interface",
+          false
+        ]
+      ],
+      "description": "Show hardware information for one enrolled interface.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fortios_physical_interface"
+      }
+    }
+  },
+  "routing_table": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info routing-table all",
+      "slots": [],
+      "description": "Show the IPv4 routing table.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_routing_table": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 routing-table",
+      "slots": [],
+      "description": "Show the whole IPv6 routing table (installed routes); table route with address_family ipv6 parses it.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "routing_table_database": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info routing-table database",
+      "slots": [],
+      "description": "Show the IPv4 routing information base including routes that are not selected or not installed; ssh_read adds a parsed route_database object that lists the inactive routes.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_routing_table_database": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 routing-table database",
+      "slots": [],
+      "description": "Show the IPv6 routing information base including routes that are not selected or not installed; ssh_read adds a parsed route_database object that lists the inactive routes.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bgp_neighbor_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp neighbors {peer}",
+      "slots": [
+        [
+          "peer",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Show BGP neighbor detail (state, uptime, last reset and its reason, timers, capabilities, messages) of every neighbor or of one enrolled IPv4 peer; ssh_read adds a parsed bgp_neighbors object; empty output means no BGP neighbor is configured (measured on a FortiGate without BGP); an unknown peer is no_such_neighbor.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "peer"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "peer": {
+        "inventory": "addresses",
+        "kind": "ipv4_address",
+        "optional": true
+      }
+    }
+  },
+  "ipv6_bgp_neighbor_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bgp neighbors {peer6}",
+      "slots": [
+        [
+          "peer6",
+          "addresses",
+          "ipv6_address",
+          false
+        ]
+      ],
+      "description": "Show the IPv6 address-family BGP neighbor detail of every neighbor or of one enrolled IPv6 peer; ssh_read adds a parsed bgp_neighbors object; empty output means no BGP neighbor is configured.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "peer6"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "peer6": {
+        "inventory": "addresses",
+        "kind": "ipv6_address",
+        "optional": true
+      }
+    }
+  },
+  "interface_list": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink interface list",
+      "slots": [],
+      "description": "List every kernel interface (physical, VLAN, aggregate, tunnel, loopback) with its administrative and link state, MTU, aggregate membership, RX/TX byte counters, sampled bit rates and available link speeds; ssh_read adds a parsed interfaces object using two netlink device samples and one packet-rate query.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "local_stp_ports": {
+    "kind": "Query",
+    "values": {
+      "command": "get system stp list",
+      "slots": [],
+      "description": "Show STP state of the ports of FortiGate hardware switches; empty output means no STP state is reported.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "local_switch_vlans": {
+    "kind": "Query",
+    "values": {
+      "command": "show system virtual-switch",
+      "slots": [],
+      "description": "Show port and VLAN membership of FortiGate hardware switches. switch_read port_vlan also reads get system interface to resolve VLAN IDs. Trunk membership is reported as incomplete when unavailable.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "route_lookup": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info routing-table details {address}",
+      "slots": [
+        [
+          "address",
+          "addresses",
+          "ipv4_lookup",
+          false
+        ]
+      ],
+      "description": "Show the IPv4 route for one enrolled address; for a prefix inside an enrolled lookup prefix the route of its network address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_lookup"
+      }
+    }
+  },
+  "ipv6_route_lookup": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 routing-table {address}",
+      "slots": [
+        [
+          "address",
+          "addresses",
+          "ipv6_lookup",
+          false
+        ]
+      ],
+      "description": "Show the IPv6 route for one enrolled IPv6 address; for a prefix inside an enrolled lookup prefix the route of its network address, which does not show that the whole prefix is reachable.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv6_lookup"
+      }
+    }
+  },
+  "policy_lookup_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall iprope lookup {src_ip} {src_port} {dst_ip} {dst_port} {protocol} {device} {pol_type}",
+      "slots": [
+        [
+          "src_ip",
+          "addresses",
+          "ipv4_lookup",
+          false
+        ],
+        [
+          "src_port",
+          "flow_ports",
+          "flow_port",
+          false
+        ],
+        [
+          "dst_ip",
+          "addresses",
+          "ipv4_lookup",
+          false
+        ],
+        [
+          "dst_port",
+          "flow_ports",
+          "flow_port",
+          false
+        ],
+        [
+          "protocol",
+          "ip_protocols",
+          "ip_protocol",
+          false
+        ],
+        [
+          "device",
+          "interfaces",
+          "fortios_interface",
+          false
+        ],
+        [
+          "pol_type",
+          "policy_types",
+          "fortios_policy_type",
+          false
+        ]
+      ],
+      "description": "Look up the IPv4 firewall policy that matches one enrolled flow tuple; a prefix inside an enrolled lookup prefix stands for its network address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "src_ip": {
+        "inventory": "addresses",
+        "kind": "ipv4_lookup"
+      },
+      "src_port": {
+        "inventory": "flow_ports",
+        "kind": "flow_port"
+      },
+      "dst_ip": {
+        "inventory": "addresses",
+        "kind": "ipv4_lookup"
+      },
+      "dst_port": {
+        "inventory": "flow_ports",
+        "kind": "flow_port"
+      },
+      "protocol": {
+        "inventory": "ip_protocols",
+        "kind": "ip_protocol"
+      },
+      "device": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      },
+      "pol_type": {
+        "inventory": "policy_types",
+        "kind": "fortios_policy_type"
+      }
+    }
+  },
+  "policy_lookup_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall iprope6 lookup {src_ip} {src_port} {dst_ip} {dst_port} {protocol} {device} {pol_type}",
+      "slots": [
+        [
+          "src_ip",
+          "addresses",
+          "ipv6_lookup",
+          false
+        ],
+        [
+          "src_port",
+          "flow_ports",
+          "flow_port",
+          false
+        ],
+        [
+          "dst_ip",
+          "addresses",
+          "ipv6_lookup",
+          false
+        ],
+        [
+          "dst_port",
+          "flow_ports",
+          "flow_port",
+          false
+        ],
+        [
+          "protocol",
+          "ip_protocols",
+          "ip_protocol",
+          false
+        ],
+        [
+          "device",
+          "interfaces",
+          "fortios_interface",
+          false
+        ],
+        [
+          "pol_type",
+          "policy_types",
+          "fortios_policy_type",
+          false
+        ]
+      ],
+      "description": "Look up the IPv6 firewall policy that matches one enrolled flow tuple; a prefix inside an enrolled lookup prefix stands for its network address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "src_ip": {
+        "inventory": "addresses",
+        "kind": "ipv6_lookup"
+      },
+      "src_port": {
+        "inventory": "flow_ports",
+        "kind": "flow_port"
+      },
+      "dst_ip": {
+        "inventory": "addresses",
+        "kind": "ipv6_lookup"
+      },
+      "dst_port": {
+        "inventory": "flow_ports",
+        "kind": "flow_port"
+      },
+      "protocol": {
+        "inventory": "ip_protocols",
+        "kind": "ip_protocol"
+      },
+      "device": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      },
+      "pol_type": {
+        "inventory": "policy_types",
+        "kind": "fortios_policy_type"
+      }
+    }
+  },
+  "policy_routes_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall proute list",
+      "slots": [],
+      "description": "Show SD-WAN rule and policy routes in the data plane for route-selection investigation.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "policy_route_match_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose ip proute match {dst_ip} {src_ip} {device} {protocol} {dst_port} {src_port}",
+      "slots": [
+        [
+          "dst_ip",
+          "addresses",
+          "ipv4_address",
+          false
+        ],
+        [
+          "src_ip",
+          "addresses",
+          "ipv4_address",
+          false
+        ],
+        [
+          "device",
+          "interfaces",
+          "fortios_interface",
+          false
+        ],
+        [
+          "protocol",
+          "ip_protocols",
+          "ip_protocol",
+          false
+        ],
+        [
+          "dst_port",
+          "flow_ports",
+          "flow_port",
+          false
+        ],
+        [
+          "src_port",
+          "flow_ports",
+          "flow_port",
+          false
+        ]
+      ],
+      "description": "Match an IPv4 tuple against kernel policy routes and report the device-selected SD-WAN interface when present. The tested read-only profiles refused this command on 7.6.8 and on the 8.0.2 VM.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "dst_ip": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      },
+      "src_ip": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      },
+      "device": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      },
+      "protocol": {
+        "inventory": "ip_protocols",
+        "kind": "ip_protocol"
+      },
+      "dst_port": {
+        "inventory": "flow_ports",
+        "kind": "flow_port"
+      },
+      "src_port": {
+        "inventory": "flow_ports",
+        "kind": "flow_port"
+      }
+    }
+  },
+  "policy_routes_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall proute6 list",
+      "slots": [],
+      "description": "List IPv6 policy routing.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "route_protocols": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info protocols",
+      "slots": [],
+      "description": "Show IPv4 routing protocol status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipv6_route_protocols": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 protocols",
+      "slots": [],
+      "description": "Show IPv6 routing protocol status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "arp_table": {
+    "kind": "Query",
+    "values": {
+      "command": "get system arp",
+      "slots": [],
+      "description": "Show the IPv4 ARP table.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose ipv6 neighbor-cache list",
+      "slots": [],
+      "description": "Show the IPv6 neighbor cache.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "lldp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose lldp rx neighbor summary",
+      "slots": [],
+      "description": "Summarize received LLDP neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bridge_mac_table": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose netlink brctl name host {switch}",
+      "slots": [
+        [
+          "switch",
+          "switches",
+          "switch",
+          false
+        ]
+      ],
+      "description": "Show the forwarding database for one enrolled software switch.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "switch": {
+        "inventory": "switches",
+        "kind": "switch"
+      }
+    }
+  },
+  "sdwan_health": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan health-check",
+      "slots": [],
+      "description": "Show existing SD-WAN health-check status without generating traffic. The tested FortiOS 7.6.8 read-only profile accepted this command.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "sdwan_member_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan member {member}",
+      "slots": [
+        [
+          "member",
+          "sdwan_members",
+          "fortios_sdwan_member",
+          false
+        ]
+      ],
+      "description": "Show state of one enrolled SD-WAN member.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "member": {
+        "inventory": "sdwan_members",
+        "kind": "fortios_sdwan_member"
+      }
+    }
+  },
+  "sdwan_service_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan service4 {rule}",
+      "slots": [
+        [
+          "rule",
+          "sdwan_rules",
+          "fortios_sdwan_rule",
+          false
+        ]
+      ],
+      "description": "Show IPv4 path selection for one enrolled SD-WAN rule.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "rule": {
+        "inventory": "sdwan_rules",
+        "kind": "fortios_sdwan_rule"
+      }
+    }
+  },
+  "sdwan_service_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan service6 {rule}",
+      "slots": [
+        [
+          "rule",
+          "sdwan_rules",
+          "fortios_sdwan_rule",
+          false
+        ]
+      ],
+      "description": "Show IPv6 path selection for one enrolled SD-WAN rule.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "rule": {
+        "inventory": "sdwan_rules",
+        "kind": "fortios_sdwan_rule"
+      }
+    }
+  },
+  "sdwan_routes_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan route {member}",
+      "slots": [
+        [
+          "member",
+          "sdwan_members",
+          "fortios_sdwan_member",
+          false
+        ]
+      ],
+      "description": "Show IPv4 SD-WAN routes for one enrolled member.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "member": {
+        "inventory": "sdwan_members",
+        "kind": "fortios_sdwan_member"
+      }
+    }
+  },
+  "sdwan_routes_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan route6 {member}",
+      "slots": [
+        [
+          "member",
+          "sdwan_members",
+          "fortios_sdwan_member",
+          false
+        ]
+      ],
+      "description": "Show IPv6 SD-WAN routes for one enrolled member.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "member": {
+        "inventory": "sdwan_members",
+        "kind": "fortios_sdwan_member"
+      }
+    }
+  },
+  "sdwan_interface_quality": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan intf-sla-log {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fortios_interface",
+          false
+        ]
+      ],
+      "description": "Show interface quality details for one enrolled interface.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      }
+    }
+  },
+  "sdwan_sla_history": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys sdwan sla-log {health_check} {member}",
+      "slots": [
+        [
+          "health_check",
+          "sdwan_health_checks",
+          "fortios_sdwan_health_check",
+          false
+        ],
+        [
+          "member",
+          "sdwan_members",
+          "fortios_sdwan_member",
+          false
+        ]
+      ],
+      "description": "Show the last ten minutes of SLA history for an enrolled health check and member.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {
+      "health_check": {
+        "inventory": "sdwan_health_checks",
+        "kind": "fortios_sdwan_health_check"
+      },
+      "member": {
+        "inventory": "sdwan_members",
+        "kind": "fortios_sdwan_member"
+      }
+    }
+  },
+  "link_monitor_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys link-monitor status {monitor}",
+      "slots": [
+        [
+          "monitor",
+          "link_monitors",
+          "fortios_link_monitor",
+          false
+        ]
+      ],
+      "description": "Show status of one enrolled link monitor without restarting it.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "monitor": {
+        "inventory": "link_monitors",
+        "kind": "fortios_link_monitor"
+      }
+    }
+  },
+  "ha_checksum": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys ha checksum cluster",
+      "slots": [],
+      "description": "Show HA synchronization checksums across the cluster.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ha_nonsync_checksum": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys ha checksum show-nonsync",
+      "slots": [],
+      "description": "Show non-sync HA checksum information; the reference does not specify tables or members.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ha_sync_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys ha sync-stats",
+      "slots": [],
+      "description": "Show HA synchronization statistics; the reference does not define output size or peer selection.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ha_history": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys ha history read",
+      "slots": [],
+      "description": "Show the high-availability event history.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipsec_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "get vpn ipsec tunnel summary",
+      "slots": [],
+      "description": "Summarize IPsec tunnel state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "dhcp_leases": {
+    "kind": "Query",
+    "values": {
+      "command": "execute dhcp lease-list {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fortios_interface",
+          false
+        ]
+      ],
+      "description": "List DHCP leases on one enrolled interface, retaining IP/MAC/hostname association; a lease does not prove current client connectivity.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fortios_interface"
+      }
+    }
+  },
+  "dhcp_leases_all": {
+    "kind": "Query",
+    "values": {
+      "command": "execute dhcp lease-list",
+      "slots": [],
+      "description": "List the DHCP leases of all server interfaces (interface, IP, MAC, host name, VCI, SSID, AP, server ID, expiry); ssh_read adds a parsed dhcp_leases object with per-interface counts. An empty output means no lease is held; a lease does not prove current client connectivity. Needs an account that may run execute.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "dhcp_reservations": {
+    "kind": "Query",
+    "values": {
+      "command": "show system dhcp server",
+      "slots": [],
+      "description": "List the DHCP servers of the VDOM (server ID, interface, status, netmask, gateway, IP and exclude ranges) and their MAC reservations (IP, MAC, action, description) as JSON lines: one line per server, followed by one line per reservation. The configuration text itself is not returned. A reservation does not prove a lease or a connected client; read leases with dhcp_leases_all and addresses with arp_table. A reply that is cut short or has an unrecognized reservation field is incomplete. The tested FortiOS 7.6.9 read-only profile accepted this command.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipsec_tunnel_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn tunnel stat",
+      "slots": [],
+      "description": "Show aggregate IPsec tunnel/SA and crypto-work statistics; this does not establish per-tunnel traffic bytes.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipsec_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ipsec status",
+      "slots": [],
+      "description": "Show aggregate IPsec subsystem status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ike_gateway_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ike gateway list name {tunnel}",
+      "slots": [
+        [
+          "tunnel",
+          "ipsec_tunnels",
+          "fortios_ipsec_tunnel",
+          false
+        ]
+      ],
+      "description": "Show the IKE (phase 1) SAs of one enrolled IPsec tunnel: peer, IKE version, SA counts, state, proposal and DPD counters. Full IPv6 addresses are preserved and IKE session key values are masked; empty output means no IKE SA exists for the name.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "tunnel": {
+        "inventory": "ipsec_tunnels",
+        "kind": "fortios_ipsec_tunnel"
+      }
+    }
+  },
+  "ipsec_tunnel_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn tunnel list name {tunnel}",
+      "slots": [
+        [
+          "tunnel",
+          "ipsec_tunnels",
+          "fortios_ipsec_tunnel",
+          false
+        ]
+      ],
+      "description": "Show the phase 2 selectors, SA presence, packet/byte counters and DPD state of one enrolled IPsec tunnel. Full IPv6 addresses are preserved and SA key values are masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "tunnel": {
+        "inventory": "ipsec_tunnels",
+        "kind": "fortios_ipsec_tunnel"
+      }
+    }
+  },
+  "bgp_advertised_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp neighbors {peer} advertised-routes",
+      "slots": [
+        [
+          "peer",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Show IPV4 routes advertised to one enrolled BGP peer.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "peer": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "bgp_received_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp neighbors {peer} received-routes",
+      "slots": [
+        [
+          "peer",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Show IPV4 routes received from one enrolled BGP peer.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "peer": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "bgp_accepted_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp neighbors {peer} routes",
+      "slots": [
+        [
+          "peer",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Show IPV4 routes accepted from one enrolled BGP peer.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "peer": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "bgp_advertised_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bgp neighbors {peer6} advertised-routes",
+      "slots": [
+        [
+          "peer6",
+          "addresses",
+          "ipv6_address",
+          false
+        ]
+      ],
+      "description": "Show IPV6 routes advertised to one enrolled BGP peer.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "peer6": {
+        "inventory": "addresses",
+        "kind": "ipv6_address"
+      }
+    }
+  },
+  "bgp_received_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bgp neighbors {peer6} received-routes",
+      "slots": [
+        [
+          "peer6",
+          "addresses",
+          "ipv6_address",
+          false
+        ]
+      ],
+      "description": "Show IPV6 routes received from one enrolled BGP peer.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "peer6": {
+        "inventory": "addresses",
+        "kind": "ipv6_address"
+      }
+    }
+  },
+  "bgp_accepted_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bgp neighbors {peer6} routes",
+      "slots": [
+        [
+          "peer6",
+          "addresses",
+          "ipv6_address",
+          false
+        ]
+      ],
+      "description": "Show IPV6 routes accepted from one enrolled BGP peer.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "peer6": {
+        "inventory": "addresses",
+        "kind": "ipv6_address"
+      }
+    }
+  },
+  "ospf_interfaces_ipv4": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info ospf interface",
+      "slots": [],
+      "description": "Show IPV4 OSPF interface state and parameters.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ospf_interfaces_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 ospf interface",
+      "slots": [],
+      "description": "Show IPV6 OSPF interface state and parameters.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "bgp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bgp summary",
+      "slots": [],
+      "description": "Summarize IPv4 BGP peers and routes.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_bgp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bgp summary",
+      "slots": [],
+      "description": "Summarize IPv6 BGP peers and routes.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospf_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info ospf status",
+      "slots": [],
+      "description": "Show IPv4 OSPF process status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipv6_ospf_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 ospf status",
+      "slots": [],
+      "description": "Show IPv6 OSPF process status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ospf_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info ospf neighbor all",
+      "slots": [],
+      "description": "Show IPv4 OSPF neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_ospf_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 ospf neighbor all",
+      "slots": [],
+      "description": "Show IPv6 OSPF neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "bfd_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info bfd neighbor",
+      "slots": [],
+      "description": "Show IPv4 BFD neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ipv6_bfd_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get router info6 bfd neighbor",
+      "slots": [],
+      "description": "Show IPv6 BFD neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ntp_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys ntp status",
+      "slots": [],
+      "description": "Show NTP synchronization status and configured servers.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "system_top": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose sys top 1 5 1",
+      "slots": [],
+      "description": "Show one fixed five-line snapshot of the busiest processes.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "autoupdate_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose autoupdate status",
+      "slots": [],
+      "description": "Show FortiGuard automatic-update status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "autoupdate_versions": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose autoupdate versions",
+      "slots": [],
+      "description": "Show the installed FortiGuard package versions.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "sslvpn_sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ssl list",
+      "slots": [],
+      "description": "List active SSL VPN (Agentless VPN) sessions; absent on models without SSL VPN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "sslvpn_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose vpn ssl statistics",
+      "slots": [],
+      "description": "Show aggregate SSL VPN (Agentless VPN) statistics; absent on models without SSL VPN.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "user_devices": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose user device list",
+      "slots": [],
+      "description": "List the devices this FortiGate has detected (MAC, IPv4/IPv6, host name, OS, vendor, type, interface, seconds since created and last seen), including devices that are no longer connected; ssh_read adds a parsed devices object. A large seen value means the device has not been seen for that long.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "firewall_auth_users": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose firewall auth list",
+      "slots": [],
+      "description": "List authenticated firewall users.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ips_filter_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose ips filter status",
+      "slots": [],
+      "description": "Show the IPS engine filter status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ips_anomaly_status": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose ips anomaly status",
+      "slots": [],
+      "description": "Show the IPS anomaly and DoS sensor status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "av_outbreak_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose antivirus outbreak-prevention statistics list",
+      "slots": [],
+      "description": "Show antivirus outbreak-prevention statistics.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "wifi_ap_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get wireless-controller wtp-status {wtp_id}",
+      "slots": [
+        [
+          "wtp_id",
+          "wtp_ids",
+          "fortios_wtp_id",
+          false
+        ]
+      ],
+      "description": "Show managed access points with their radios, client counts, channel utilisation and rogue counters; wtp_id narrows the output to one access point listed in wtp_ids or returned by an earlier wifi_ap_status for this target.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "wtp_id"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "wtp_id": {
+        "inventory": "wtp_ids",
+        "kind": "fortios_wtp_id",
+        "optional": true
+      }
+    }
+  },
+  "wifi_vap_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get wireless-controller vap-status",
+      "slots": [],
+      "description": "Show wireless virtual access points (SSIDs) with state and station counts.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "wifi_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "get wireless-controller scan",
+      "slots": [],
+      "description": "Show the controller scan table of neighbouring, rogue and interfering access points; the table does not name the access point that heard each neighbour.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "wifi_controller_status": {
+    "kind": "Query",
+    "values": {
+      "command": "get wireless-controller status",
+      "slots": [],
+      "description": "Show wireless controller session and client counters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "wifi_controller_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "get wireless-controller statistics",
+      "slots": [],
+      "description": "Show wireless controller totals for sessions, clients, rogue access points and rogue clients.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "wifi_rf_analysis": {
+    "kind": "Query",
+    "values": {
+      "command": "get wireless-controller rf-analysis {wtp_id}",
+      "slots": [
+        [
+          "wtp_id",
+          "wtp_ids",
+          "fortios_wtp_id",
+          false
+        ]
+      ],
+      "description": "Show per-channel RF analysis (rssi total, rf score, overlapping and interfering access points, channel utilisation); wtp_id narrows the output to one access point listed in wtp_ids or returned by an earlier wifi_ap_status for this target.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "wtp_id"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "wtp_id": {
+        "inventory": "wtp_ids",
+        "kind": "fortios_wtp_id",
+        "optional": true
+      }
+    }
+  },
+  "wifi_events": {
+    "kind": "SequenceQuery",
+    "values": {
+      "command": "execute log filter category event; execute log filter field subtype wireless; execute log filter view-lines {lines}; execute log display",
+      "slots": [
+        [
+          "lines",
+          "literal",
+          "wifi_log_lines",
+          false
+        ],
+        [
+          "mac_literal",
+          "literal",
+          "wifi_mac_literal",
+          false
+        ]
+      ],
+      "description": "Show the newest wireless event log records (client connect, disconnect and failure events, rogue access point events) from one SSH session with a session-local display filter (no persistent configuration write); triage prefers an enrolled read-only REST log GET. Lines is 1 to 200 and the optional mac_literal keeps only records that contain that lower-case MAC address, applied by the Helper to the redacted records of the returned lines only.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "mac_literal"
+      ],
+      "group": null,
+      "filter_slots": [
+        "mac_literal"
+      ],
+      "visibility": "log",
+      "commands": [
+        "execute log filter category event",
+        "execute log filter field subtype wireless",
+        "execute log filter view-lines {lines}",
+        "execute log display"
+      ]
+    },
+    "contract": {
+      "lines": {
+        "inventory": "literal",
+        "kind": "wifi_log_lines"
+      },
+      "mac_literal": {
+        "inventory": "literal",
+        "kind": "wifi_mac_literal",
+        "optional": true
+      }
+    }
+  },
+  "wifi_clients": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose wireless-controller wlac -c sta",
+      "slots": [],
+      "description": "Show the wireless-controller station list for clients connected to managed FortiAPs.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": "wifi read-write",
+      "read_only_account": "refused",
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "wifi_client_signal": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose wireless-controller wlac -d sta {mac}",
+      "slots": [
+        [
+          "mac",
+          "wireless_clients",
+          "fortios_station_mac",
+          false
+        ]
+      ],
+      "description": "Show association, signal, reported RSSI and noise for one enrolled station on a managed FortiAP.",
+      "high_volume": false,
+      "pty": true,
+      "empty_allowed": false,
+      "requires_device_permission": "wifi read-write",
+      "read_only_account": "refused",
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "mac": {
+        "inventory": "wireless_clients",
+        "kind": "fortios_station_mac"
+      }
+    }
+  },
+  "wifi_client_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose wireless-controller wlac -d sta {mac}",
+      "slots": [
+        [
+          "mac",
+          "wireless_clients",
+          "fortios_station_mac",
+          false
+        ]
+      ],
+      "description": "Show wireless station detail for one enrolled station MAC address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": "wifi read-write",
+      "read_only_account": "refused",
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "mac": {
+        "inventory": "wireless_clients",
+        "kind": "fortios_station_mac"
+      }
+    }
+  },
+  "wifi_access_points": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose wireless-controller wlac -c wtp",
+      "slots": [],
+      "description": "Show access-point control records and the status reported by the wireless controller.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": "wifi read-write",
+      "read_only_account": "refused",
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "wifi_ap_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose wireless-controller wlac -d wtp",
+      "slots": [],
+      "description": "Show wireless access-point data-plane records without resetting their state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": "wifi read-write",
+      "read_only_account": "refused",
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "wifi_ssid_mapping": {
+    "kind": "Query",
+    "values": {
+      "command": "diagnose wireless-controller wlac -c vap",
+      "slots": [],
+      "description": "Show virtual access-point records for mapping wireless service interfaces and SSIDs.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": "wifi read-write",
+      "read_only_account": "refused",
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  }
+}

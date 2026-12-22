@@ -6,12 +6,14 @@ lldp-profile` on the FortiGate 80F 8.0.3 build0253, 2026-12-05, fixtures/real/fo
 The real capture goes through the real engine.config_read (full redaction, defaults included); only the OpenSSH
 client is the substituted one of tests/conftest.py (``wire``).
 """
+from netops_helper import configuration as config_host
 import json
 from pathlib import Path
 
 import pytest
 
-from netops_helper import config_fortios, configuration
+from netops_core.plugins.ft.disclosure import config_fortios
+from netops_helper import configuration
 import netops_helper.engine as engine
 from test_error_branches_helper_config_read import _device, _fortios
 
@@ -44,7 +46,7 @@ def _clean():
 
 @pytest.mark.parametrize('version', ['7.6.8', '8.0.2'])
 def test_both_policies_list_the_two_tlv_fields_and_not_the_artifact(version):
-    policy = config_fortios._policy(version)
+    policy = config_fortios._policy(version, policy_type=config_host.FullConfigPolicy)
     for prefix in ((), ('global',), ('vdom',)):
         path = prefix + ('switch-controller lldp-profile',)
         assert all((path, field) in policy.public_fields for field in TLVS)
@@ -56,7 +58,7 @@ def test_the_real_lldp_profile_reads_without_unverified_tlv_fields(wire, status,
     _device(wire, {'get system status': [0, status], 'show full-configuration': [0, CONFIG]})
     result = engine.config_read(_fortios(), 'fortios', 'all', True, redaction='full', include_defaults=True)
     assert result['ok'] is True and result['redaction'] == 'full', result
-    assert result['redaction_profile'] == config_fortios._policy(policy).identifier
+    assert result['redaction_profile'] == config_fortios._policy(policy, policy_type=config_host.FullConfigPolicy).identifier
     output = result['untrusted_device_output']
     rows = [line.strip() for line in output.splitlines()]
     assert all(rows.count('unset ' + field) == 4 for field in TLVS), output
@@ -68,7 +70,7 @@ def test_set_tlv_fields_are_public_in_the_full_redaction(wire, status, policy):
     assert DERIVED != CONFIG
     _device(wire, {'get system status': [0, status], 'show full-configuration': [0, DERIVED]})
     result = engine.config_read(_fortios(), 'fortios', 'all', True, redaction='full', include_defaults=True)
-    assert result['ok'] is True and result['redaction_profile'] == config_fortios._policy(policy).identifier
+    assert result['ok'] is True and result['redaction_profile'] == config_fortios._policy(policy, policy_type=config_host.FullConfigPolicy).identifier
     rows = [line.strip() for line in result['untrusted_device_output'].splitlines()]
     assert all(rows.count('set %s %s' % item) == 1 and rows.count('unset ' + item[0]) == 3 for item in SET.items())
     assert result['unverified_count'] == 0, result.get('unverified_fields')

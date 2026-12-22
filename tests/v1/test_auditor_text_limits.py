@@ -4,13 +4,19 @@ import subprocess
 import sys
 import unittest
 
-from netops_auditor import l1_exos, l1_fortios
+from netops_auditor.plugin_host import xt_layer
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.management import hits
+
+l1_exos = xt_layer("audit.l1_exos")
 
 WORKER = r"""
 import hashlib,json,signal,sys,time
 value=json.load(sys.stdin)
-from netops_auditor import l1_exos,l1_fortios
+from netops_auditor.plugin_host import xt_layer
+l1_exos=xt_layer("audit.l1_exos")
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.management import hits
 class BudgetExceeded(Exception):
     pass

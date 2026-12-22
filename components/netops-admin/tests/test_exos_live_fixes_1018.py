@@ -33,10 +33,19 @@ from test_exos_switch_vlan_admin import args, preview_apply, setup, undo
 from test_mcp_server import call
 
 from netops import worker
-from netops_admin import access, backup_exos, exec_exos, execute, exos, exos_restore, exos_vlan_vr, mcp_server
+from netops_admin import access, execute, mcp_server, plugin_host
+from netops_core import api, registry
 from netops_core import hostkey
 from netops_admin.errors import Rejected
 from netops_admin.profiles import firmware_support, load_profiles
+
+backup_exos = registry.layer(api.Family.EXTREME, "adapter.backup_exos")
+exos_restore = plugin_host.xt_layer("adapter.exos_restore")
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
+exos_vlan_vr = plugin_host.xt_layer("plan.exos_vlan_vr")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_live_1018"
 
@@ -449,7 +458,7 @@ def test_a_vlan_in_the_vr_of_the_model_is_deleted_and_created_again(tmp_path, mo
 
 
 def test_the_measured_vr_line_of_5320_and_the_local_only_line_are_user_vrs_and_others_are_not():
-    from netops_admin.exos import Snapshot
+    Snapshot = plugin_host.xt_layer("plan.exos").Snapshot
     head = "#\n# Module vlan configuration.\n#\nconfigure vlan default delete ports all\n"
     vr_5320 = MEASURED_5320_VR["show configuration vlan (VR line after create virtual-router)"]
     for vlan, expected in ((vr_5320, {"netops-tvr"}), ('create vr "netops-tvr" local-only\n', {"netops-tvr"}),
@@ -498,7 +507,7 @@ class NetloginPort5320Exos(AaaExos):
 
 
 def test_the_5320_answer_of_a_port_with_network_login_turned_off_is_no_network_login():
-    from netops_admin import exos_netlogin
+    exos_netlogin = plugin_host.xt_layer("plan.exos_netlogin")
     measured = measured_5320_netlogin_port()
     assert exos_netlogin.port_state(measured["enabled"], "48") == {}
     # before: {"authentication": "Disabled"}, configuration outside the profile
@@ -719,7 +728,7 @@ def earlier_save_plan_sha256(plan, lines):
 @pytest.mark.parametrize("diff,lines", [("aaa", EARLIER_AAA_SAVE_LINES), ("plain", None)], ids=["aaa-lines", "plain-lines"])
 def test_an_apply_with_the_hash_of_an_earlier_save_preview_is_refused_with_replan_advice(tmp_path, monkeypatch,
                                                                                          diff, lines):
-    from netops_admin import exos_save
+    exos_save = registry.layer(api.Family.EXTREME, "adapter.exos_save")
     from test_exos_switch_dhcp import AAA_SAVE_DIFF
     text = AAA_SAVE_DIFF if diff == "aaa" else "+configure snmp sysName netops-tsw\n"
     transport, runtime = save_switch(tmp_path, text)
@@ -1114,7 +1123,7 @@ class X435EmptySlotLinks(X435Links):
 
 
 def test_the_real_empty_slot_detail_names_no_media():
-    from netops_admin import exos_g44
+    exos_g44 = plugin_host.xt_layer("plan.exos_g44")
 
     assert exos_g44.MEDIA_TYPE.findall(x435_empty_slot_detail()) == ["NONE"]
 

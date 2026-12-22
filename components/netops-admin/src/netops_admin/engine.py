@@ -1,31 +1,27 @@
 from __future__ import annotations
 
+from functools import cache
 import hashlib
 import re
+from typing import TYPE_CHECKING
 
 import netops_admin
 from netops_admin import plugin_host
 from netops_admin import (
-    cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_edge_gateway, cisco_identity,
-    cisco_maintenance, cisco_management_auth, cisco_port_auth, cisco_port_settings, cisco_restore, cisco_routing, cisco_snmp_profile,
-    cisco_snmp_vacm, cisco_tracking_profiles,
-    endpoint_neighbors, eos, eos_maintenance, eos_save, eos_snmp_user, exos, exos_acl, exos_g44, exos_save, exos_services,
-    ios, ios_save, junos, junos_aaa, junos_clear, junos_g140, junos_maintenance, membership, nxos, ruckus,
+    cisco_bgp_profiles, cisco_capture_profiles, cisco_management_auth, cisco_port_auth, cisco_port_settings,
+    cisco_routing, cisco_snmp_profile, cisco_snmp_vacm, cisco_tracking_profiles, endpoint_neighbors, eos_save,
+    junos, junos_aaa, junos_clear, junos_g140, junos_maintenance,
 )
-from netops_admin import (eos_clear, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin,
-                          fortios_tab_wifi, fortios_tables, gate, nxos_clear, oneshot)
-from netops_admin.config import PIN
+from netops_admin import eos_clear, gate, nxos_clear
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed, require_current_plan
-from netops_admin.profiles import ProfileOperation, profile_operation
-from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, PLATFORM_NAMES, RUNTIME_TABLES, find_profile, firmware_support
 from netops_core import api, firmware_warnings, plan_state, tested
 from netops_core.config.policy import policy_digest as _digest
 from netops_core.plan_state import (MAX_SNAPSHOT_BYTES, PLAN_FORMAT, SECURITY_MODES, _without_defaults,
                                     is_isolated_plan, tracks_policy_uuid)
-from netops_admin import fortios_write_scope
-from netops_admin.request import (BATCH, MAX_BATCH_STEPS, ProfileBatch, canonical_value,
-                                  endpoint_impact_scope, list_items, profile_undo_request)
+
+if TYPE_CHECKING:
+    from netops_admin.profiles import ProfileOperation
 
 
 FORTINET = ("fortios", "fortiadc")
@@ -42,9 +38,19 @@ class _Planner:
 
 
 fortios = _Planner("fortios")
-ADAPTERS = {"fortios": fortios, "exos": exos, "eos": eos, "ios": ios, "iosxe": ios,
-            "fortiadc": _Planner("fortiadc"), "nxos": nxos, "junos": junos, "ruckus": ruckus}
-PORT_TABLES = exos.PORT_TABLES
+
+
+@cache
+def _adapters():
+    from netops_admin import eos, ios, nxos, ruckus
+
+    return plugin_host.Adapters(
+        {"fortios": fortios, "eos": eos, "ios": ios, "iosxe": ios,
+         "fortiadc": _Planner("fortiadc"), "nxos": nxos, "junos": junos, "ruckus": ruckus},
+        exos=lambda: plugin_host.xt_layer("plan.exos"),
+    )
+
+
 # (platform, table): fields whose change has no live measurement (unmeasured_fields)
 UNMEASURED_FIELDS = {
     ("eos", "interface"): frozenset({"poe"}),
@@ -55,8 +61,6 @@ UNMEASURED_FIELDS = {
 UNMEASURED_KEYS = {
     ("junos", junos.ROUTE_TABLE): ("ipv6", lambda key: ":" in key),
 }
-# platforms whose port changes accept endpoint_impact (1.0.12 ios switchports/xe switchports IOS and IOS XE, eos switchport admin EOS)
-IMPACT_PLATFORMS = ios.PLATFORMS + ("eos", "junos", "nxos")
 # the Junos tables that accept endpoint_impact (a port in use: bounce, PoE, speed and MTU)
 JUNOS_IMPACT_TABLES = ("interface", junos.POE_TABLE, junos.POE_CYCLE_TABLE, junos.BOUNCE_TABLE, *junos_g140.TABLES, *junos.routing.BGP_TABLES,
                        *junos.fltr.TABLES, *junos.srx.TABLES, *junos.dhcp.TABLES, *junos.ADMIN_PROFILES)
@@ -65,9 +69,9 @@ REFERENCE_TEXT_ATTRIBUTES = {"vlan-membership": ("untagged",)}
 
 def fabric_engine_plan(device, request, enrolled, configs, writer, checker, *, original=None):
     """Build the guarded change from a domain renderer and its full predicted configuration."""
-    from .fabric_engine_admin import admin_plan
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
-    plan = admin_plan(device, request, enrolled, configs, writer, checker, original=original)
+    plan = fabric_engine_admin.admin_plan(device, request, enrolled, configs, writer, checker, original=original)
     if len(plan.commands) > 32:
         raise Rejected(["The Fabric Engine profile exceeds the command limit"], reason_codes=["plan_commands"])
     return plan
@@ -75,13 +79,25 @@ def fabric_engine_plan(device, request, enrolled, configs, writer, checker, *, o
 
 @plugin_host.converting()
 def adapter_for(platform: str):
-    return plan_state.adapter_for(platform, adapters=ADAPTERS)
+    return plan_state.adapter_for(platform, adapters=_adapters())
 
 
 decode_snapshot = plugin_host.converting()(plan_state.decode_snapshot)
 _find_entry = plugin_host.converting()(plan_state._find_entry)
 _check_value_requirements = plugin_host.converting()(plan_state._check_value_requirements)
 _check_create_values = plugin_host.converting()(plan_state._check_create_values)
+
+
+def find_profile(platform, table, firmware):
+    from netops_admin import profiles
+
+    return profiles.find_profile(platform, table, firmware)
+
+
+def firmware_support(profile, firmware, **options):
+    from netops_admin import profiles
+
+    return profiles.firmware_support(profile, firmware, **options)
 
 
 def _normalizer(platform="fortios"):
@@ -93,6 +109,8 @@ def _preserve_configured_default(profile, name):
 
 
 def normalize(profile, attributes: dict):
+    from netops_admin import ruckus
+
     if profile.platform in FORTINET:
         return _normalizer(profile.platform).normalize(profile, attributes)
     state, unsupported = {}, []
@@ -132,7 +150,11 @@ def check_view(plan, state):
     """The part of an object state that the check account can read; the comparison of the check account takes it from
     both the observed and the predicted state (EOS hides a phone VLAN outside trunk phone mode and 802.1X that
     is not enforced; every other platform reads the whole state)."""
-    from netops_admin import schema_runtime
+    from netops_admin import eos, ios, nxos
+    aaa = plugin_host.xt_layer("plan.exos_aaa")
+    exos_g44 = plugin_host.xt_layer("plan.exos_g44")
+
+    schema_runtime = plugin_host.exports("schema_runtime")
     if state is None or schema_runtime.is_plan(plan):
         return state
     if cisco_tracking_profiles.ios_vrrp(plan.get("platform"), plan.get("table")):
@@ -150,8 +172,8 @@ def check_view(plan, state):
         return {name: value for name, value in state.items() if name in fortios.SWITCH_CYCLE_FIELDS}
     if (plan.get("platform"), plan["table"]) == ("exos", exos_g44.ELRP):
         return {"action": "L", **state}
-    if plan.get("platform") == "exos" and plan["table"] in exos.exos_aaa.TABLES:
-        return exos.exos_aaa.check_view(plan["table"], state)
+    if plan.get("platform") == "exos" and plan["table"] in aaa.TABLES:
+        return aaa.check_view(plan["table"], state)
     if plan.get("platform") in ios.PLATFORMS and plan["table"] in ios.POE_TABLES:
         # show power inline of the check account names the admin mode; the maximum it prints is the default
         # of the hardware unless it is set, so the maximum is verified in the running configuration only
@@ -161,7 +183,10 @@ def check_view(plan, state):
 
 @plugin_host.converting()
 def observed_state(plan, attributes):
-    from netops_admin import schema_runtime
+    exos_g44 = plugin_host.xt_layer("plan.exos_g44")
+    fortios_tables = netops_admin.engine.fortios_tables
+
+    schema_runtime = plugin_host.exports("schema_runtime")
     if schema_runtime.is_plan(plan):
         return attributes
     if attributes is None:
@@ -208,6 +233,8 @@ def observed_side(plan, snapshot_raw: bytes):
 def _difference(name, wanted, actual) -> str:
     # Only public state reaches this comparison. FortiOS drops secret attributes from both
     # sides and FortiADC projects SNMP users to manager alone. Never forward unrelated fields.
+    fortios_redact = plugin_host.exports("fortios_redact")
+
     return plan_state._difference(name, {name: wanted.get(name)}, {name: actual.get(name)}, mask=fortios_redact.SECRET)
 
 
@@ -218,6 +245,8 @@ def without_secret_attrs(profile, attributes):
 
 
 def _entry_state(snapshot, profile, entry):
+    from netops_admin.profiles import LIST_TYPES
+
     if profile.platform in FORTINET:
         return _normalizer(profile.platform)._entry_state(snapshot, profile, entry)
     lists = [name for name, attribute in profile.attributes.items() if attribute.type in LIST_TYPES]
@@ -233,6 +262,10 @@ def default_restorations(profile, changes, *, op, undo):
 
 
 def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
+    from netops_admin.request import canonical_value
+    acl = plugin_host.xt_layer("plan.exos_acl")
+    fortios_secrets = plugin_host.exports("fortios_secrets")
+
     if profile.platform in FORTINET:
         return _normalizer(profile.platform).canonical_changes(
             profile, changes, defaults, requests=plugin_host.host().request, undo=undo)
@@ -249,8 +282,8 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
                 reasons.append("attribute %s cannot be removed" % name if attribute.default is None else
                                "attribute %s cannot be removed; set its default %s explicitly" % (name, attribute.default))
             continue
-        if (profile.platform, profile.table, name) == ("exos", exos_acl.POLICY, exos_acl.CONTENT):
-            canonical[name] = exos_acl.content(value)
+        if (profile.platform, profile.table, name) == ("exos", acl.POLICY, acl.CONTENT):
+            canonical[name] = acl.content(value)
             continue
         if attribute.type == "secret-ref":
             # the request names a vault entry, never the secret (fortios_secrets)
@@ -284,6 +317,8 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
 
 
 def _referenced(profile, state) -> set:
+    from netops_admin.request import list_items
+
     names = set()
     for name, value in (state or {}).items():
         attribute = profile.attributes.get(name)
@@ -294,6 +329,8 @@ def _referenced(profile, state) -> set:
 
 
 def _linked(snapshot, profile, key, before, after, guarded) -> set:
+    membership = plugin_host.xt_layer("plan.membership")
+
     if profile.platform == "junos" and profile.table == "vlan" and before and after and before["name"] != after["name"]:
         return snapshot.rename_ports(before["name"], guarded)
     if profile.platform != "exos" or profile.table not in ("ports", "vlan", "vrrp"):
@@ -333,24 +370,19 @@ EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
 REST_SCOPE = "rest_scope"
 
 
-def __getattr__(name):
-    # The execution role also reads these tables. Its import must not construct the host.
-    if name == "FORTIOS_ONESHOT_TABLES":
-        return _normalizer().FORTIOS_ONESHOT_TABLES
-    if name == "ADC_EXECUTE_TABLES":
-        return (plugin_host.capability("plan.ha", "fortiadc").TABLES
-                | plugin_host.capability("plan.maintenance", "fortiadc").TABLES)
-    if name == "CLEAR_TABLES":
-        return _clear_tables()
-    if name == "FORTIOS_BATCH_TABLES":
-        return plugin_host.capability("plan.batch", "fortios").FORTIOS_BATCH_TABLES
-    raise AttributeError(name)
-
-
 # For firmware outside the tested versions, the digest binds the firmware_support status (without a message).
 # Plans for tested firmware retain the digest format used in 1.0.10 and 1.0.11.
 def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     """Bind the plan to the device alias, platform and firmware as well as the change and predicted states."""
+    from netops_admin import (
+        cisco_accounts, cisco_edge_gateway, cisco_identity, eos, eos_maintenance, eos_snmp_user, ios, nxos,
+    )
+    from netops_admin.profiles import CISCO_EXEC_ACTIONS
+    acl = plugin_host.xt_layer("plan.exos_acl")
+    exos = _adapters()["exos"]
+    exos_g44 = plugin_host.xt_layer("plan.exos_g44")
+    exos_g46 = plugin_host.xt_layer("plan.exos_g46")
+
     if plan["platform"] in FORTINET:
         return plugin_host.plugin_call("digest.plan_digest", plan["platform"],
                                        dict(plan=plan, legacy_adc_tls=legacy_adc_tls))
@@ -397,7 +429,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
             or (plan["platform"] in ios.PLATFORMS and plan["table"] in ios.ios_services.TABLES)
             or (plan["platform"] == "iosxe" and plan["table"] in ios.ios_acl.TABLES)
             or (plan["platform"] == "exos" and plan["table"] in (
-                *exos_g44.TABLES, *exos.DHCP_TABLES, *exos.SCOPED_TABLES, *exos.exos_g46.TABLES, *exos_acl.TABLES))
+                *exos_g44.TABLES, *exos.DHCP_TABLES, *exos.SCOPED_TABLES, *exos_g46.TABLES, *acl.TABLES))
             or (plan["platform"] == "nxos" and plan["table"] in (*nxos.LINK_TABLES, *nxos.ACL_TABLES,
                                                                *nxos.SERVICE_TABLES))
             or (plan["platform"] == "eos" and plan["table"] in eos.eos_l2.TABLES | eos.eos_services.TABLES
@@ -511,6 +543,8 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
 
 
 def _ruckus_wlan_without_security(plan) -> bool:
+    from netops_admin import ruckus
+
     return plan["table"] == ruckus.TABLE and all(
         ruckus.SECURITY_FIELDS.keys().isdisjoint(side or {}) for side in plan["predicted"].values()
     )
@@ -518,6 +552,8 @@ def _ruckus_wlan_without_security(plan) -> bool:
 
 def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
     """Recognize a v1 preview hash so it can be refused with the re-preview reason."""
+    from netops_admin import ruckus
+
     if plan.get("platform") != "ruckus" or expected is None or expected == plan["plan_sha256"]:
         return False
     snapshot = ruckus.load(snapshot_text, plan["firmware"])
@@ -528,6 +564,8 @@ def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
 
 
 def _fortios_plan_input(raw, vdom):
+    fortios_redact = plugin_host.exports("fortios_redact")
+
     redaction = plugin_host.capability("plan.redaction", "fortios")
     # Reads from the execution shim already carry live tags. Preserve them across
     # the transition to the plugin's PublicBytes type without redacting twice.
@@ -561,12 +599,33 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
                device: str | None = None, undo_plan=None, batch_step=False, manual_policy_uuid=False,
                batch_volatile=(), trusthost_key=None, live_fortiadc_snmp=False, vdom=None, snmp_notify=None,
                exos_sysname=None, exos_model=None, defer_fortios_tagged_check=False) -> tuple[dict, ProfileOperation | None]:
-    from netops_admin.schema_request import Transaction
+    from netops_admin import (
+        cisco_accounts, cisco_edge_gateway, cisco_identity, eos, eos_maintenance, eos_snmp_user, ios, nxos,
+        ruckus, oneshot,
+    )
+    from netops_admin.profiles import profile_operation, CISCO_EXEC_ACTIONS, LIST_TYPES
+    from netops_admin.request import ProfileBatch, list_items
+    aaa = plugin_host.xt_layer("plan.exos_aaa")
+    acl = plugin_host.xt_layer("plan.exos_acl")
+    exos = _adapters()["exos"]
+    exos_g44 = plugin_host.xt_layer("plan.exos_g44")
+    exos_g46 = plugin_host.xt_layer("plan.exos_g46")
+    exos_services = plugin_host.xt_layer("plan.exos_services")
+    membership = plugin_host.xt_layer("plan.membership")
+    fortios_redact = plugin_host.exports("fortios_redact")
+    fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+    fortios_tab_wifi = plugin_host.exports("fortios_tab_wifi")
+    fortios_tables = netops_admin.engine.fortios_tables
+    fortios_write_scope = plugin_host.exports("fortios_write_scope")
+    PORT_TABLES = _port_tables()
+    IMPACT_PLATFORMS = _impact_platforms()
+
+    Transaction = plugin_host.exports("schema_request").Transaction
     if isinstance(request, Transaction):
         raise Rejected(["schema transaction planning requires schema-plan with a pinned library and calibration"])
     if vdom is not None:
         if platform != "fortios":
-            raise fortios_write_scope.refuse("VDOM profiles require FortiOS")
+            raise plugin_host.to_role(fortios_write_scope.refuse("VDOM profiles require FortiOS"))
         fortios_write_scope.require_request(vdom, request)
     if isinstance(request, ProfileBatch):
         plan, _ = build_batch(platform, snapshot_raw, request, firmware, protected, device=device)
@@ -653,7 +712,8 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
             raise Rejected([refusal], reason_codes=[fortios.NO_REST_INVERSE])
     unmeasured_change = (bool(unmeasured_fields(platform, profile.table) & (request.changes or {}).keys())
                          or unmeasured_key(platform, profile.table, request.key))
-    # an IPsec update counts as tested only on the builds of its own live Admin evidence (live_admin_builds)
+    # an IPsec update counts as tested only on the builds of its own live Admin evidence
+    # (live_admin_builds.operation_versions)
     ipsec_update = (platform == "fortios" and request.op == "update"
                     and profile.table in fortios.IPSEC_UPDATE_TABLES)
     support = selected.support(unmeasured_operation=ipsec_update, unmeasured_change=unmeasured_change)
@@ -676,9 +736,9 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
     cisco_routing_state = cisco_routing.registered(platform, profile.table)
     ios_service_state = platform in ios.PLATFORMS and profile.table in ios.ios_services.TABLES
     junos_link_change = platform == "junos" and profile.table in junos_g140.TABLES
-    exos_routing = platform == "exos" and profile.table in exos.exos_g46.TABLES
-    exos_bgp_peer = exos_routing and profile.table == exos.exos_g46.PEER
-    exos_acl_binding = platform == "exos" and profile.table == exos_acl.BINDING
+    exos_routing = platform == "exos" and profile.table in exos_g46.TABLES
+    exos_bgp_peer = exos_routing and profile.table == exos_g46.PEER
+    exos_acl_binding = platform == "exos" and profile.table == acl.BINDING
     exos_service = platform == "exos" and profile.table in exos.SCOPED_TABLES
     cisco_port_change = platform in cisco_port_settings.PLATFORMS and profile.table in cisco_port_settings.TABLES
     cisco_identity_change = cisco_identity.supports(platform, profile.table)
@@ -708,7 +768,7 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
     admin_rest = {"tag_key": trusthost_key} if admin_slots else {}
     if admin_slots:
         if trusthost_key is None:
-            raise fortios_tab_admin.refuse("trusthost planning needs a live administrator inventory and session proof")
+            raise plugin_host.to_role(fortios_tab_admin.refuse("trusthost planning needs a live administrator inventory and session proof"))
         if not undo:
             requested_changes = fortios_tab_admin.slot_changes(requested_changes)
     if platform == "fortios" and profile.table in fortios.NESTED:
@@ -760,7 +820,7 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
     if platform == "exos" and profile.table == "vlan" and op == "create":
         exos.validate_vlan_name(key)
     if exos_routing:
-        exos.exos_g46.require_module(snapshot, profile.table, key)
+        exos_g46.require_module(snapshot, profile.table, key)
     checks.append("key is valid and not protected")
     snmp_group = (platform, profile.table) == ("iosxe", cisco_snmp_vacm.GROUP)
     if cisco_snmp_vacm.manages(platform, profile.table) and not undo:
@@ -821,13 +881,13 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
         raise Rejected(["passphrase-ref must name a vault entry WLAN_PSK_<NAME>"])
     if platform == "junos" and profile.table in junos.G139_TABLES:
         changes = junos.l3_changes(profile.table, key, changes)
-    exos_secret_table = platform == "exos" and profile.table in exos.exos_aaa.SECRET_TABLES
+    exos_secret_table = platform == "exos" and profile.table in aaa.SECRET_TABLES
     exos_refs = {}
     if exos_secret_table:
         # the vault references name entries, never secrets; they are written by the commands only (exos_secrets)
         exos_refs = {profile.attributes[name].writes: changes.pop(name) for name in list(changes)
                      if profile.attributes[name].type == "secret-ref" and changes[name] is not None}
-        exos.exos_aaa.check_refs(profile.table, op, exos_refs)
+        aaa.check_refs(profile.table, op, exos_refs)
     if platform == "exos" and profile.table == exos_services.SYSLOG:
         changes = exos_services.canonical_changes(profile.table, changes)
     exos_dhcp = platform == "exos" and profile.table in exos.DHCP_TABLES
@@ -1309,7 +1369,7 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
         commands = exos_g44.render(profile.table, key, before, after)
         inverse = exos_g44.render(profile.table, key, after, before)
     if exos_routing:
-        routing = exos.exos_g46
+        routing = exos_g46
         undo_create = undo_plan is not None and undo_plan["op"] == "create" and after is None
         if exos_bgp_peer and before is not None and request.endpoint_impact != key and not undo_create:
             raise Rejected(["changing an existing Switch Engine BGP neighbor requires endpoint_impact naming the peer"],
@@ -1344,14 +1404,14 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
             inverse = scoped.safeguard_inverse(profile.table, key, before, after)
             if inverse is None:
                 inverse = scoped.render(profile.table, key, after, before)
-        elif scoped is exos.exos_vlan_vr:
+        elif profile.table in exos.exos_vlan_vr.TABLES:
             commands = scoped.render(profile.table, key, before, after, model=snapshot.model)
             inverse = scoped.render(profile.table, key, after, before, model=snapshot.model)
         else:
             commands = scoped.render(profile.table, key, before, after)
             inverse = scoped.render(profile.table, key, after, before)
         checks.append("The %s change updates running configuration. Save is a separate operation."
-                      % ("service" if scoped is exos_services else "switch"))
+                      % ("service" if profile.table in exos_services.TABLES else "switch"))
     if eos_routing_state:
         eos.eos_routing.prechecks(snapshot, profile.table, key, before, after, protected or {})
         commands = eos.eos_routing.render(profile.table, key, before, after)
@@ -1514,7 +1574,8 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
             profile.table, key, **_fortios_rest_scope(profile, before, after), **admin_rest) == undo_plan.get("rest_sha256"))
         reasons.extend(fortios_tables.plan_prechecks(registered, snapshot, profile, op, key, before, checked, protected,
                                                      getattr(request, "endpoint_impact", None),
-                                                     fortios_tables.EXACT_UNDO if exact else undo))
+                                                     fortios_tables.EXACT_UNDO if exact else undo,
+                           profiles=plugin_host.host().profiles))
     if platform == "fortios" and profile.table in fortios.ADDRESS_TABLES and not address_rename:
         reasons.extend(fortios.address_prechecks(snapshot, profile, op, key, before, after, changes))
         reasons.extend(fortios.address_policy_impact(snapshot, profile, op, key, before, after, protected,
@@ -1740,9 +1801,9 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
         # the undo of a secret object compares the rest of its own module only (_exos_exact_undo)
         document[EXOS_AAA_REST] = snapshot.aaa_rest_digest(profile.table, key)
         document["exos_secret"] = {"refs": dict(sorted(exos_refs.items())), "tags": {},
-                                   "device_tags": {name: "" for name in exos.exos_aaa.device_attributes(
+                                   "device_tags": {name: "" for name in aaa.device_attributes(
                                        profile.table, before, after)}}
-        exos.exos_secrets.check_plan(exos.exos_aaa, profile.table, document)
+        exos.exos_secrets.check_plan(aaa, profile.table, document)
     if registered is not None and not undo and not (secret_table and op == "create"):
         _validate_fortios_undo(profile, document, snapshot_raw, protected, trusthost_key=trusthost_key)
     if platform == "fortios":
@@ -1761,6 +1822,8 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
 
 
 def _validate_fortios_undo(profile, plan, snapshot_raw, protected, *, trusthost_key=None):
+    from netops_admin.request import profile_undo_request
+
     batch = plugin_host.capability("plan.batch", "fortios")
     arguments = batch.undo_arguments(plan)
     try:
@@ -1774,20 +1837,18 @@ def _validate_fortios_undo(profile, plan, snapshot_raw, protected, *, trusthost_
     batch.validate_fortios_undo(plan, inverse)
 
 
-BATCH_PLATFORMS = ("nxos", "eos", "junos", "fortios", *ios.PLATFORMS)
 BATCH_UNSUPPORTED = "profile batches are available on NX-OS, EOS, Junos, FortiOS, IOS and IOS XE"
-BATCH_ROLLBACK = {
-    "nxos": "timed NX-OS configuration return",
-    "eos": "timed EOS configuration session commit timer",
-    "junos": "Junos commit confirmed and complete configuration readback",
-    **{platform: "IOS archive and timed configuration return" for platform in ios.PLATFORMS},
-}
 
 
 @plugin_host.converting()
 def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, *, device=None, check=None,
                 undo_plan=None, manual_policy_uuid=False):
     """Plan ordered profile changes against each preceding predicted configuration."""
+    from netops_admin import cisco_edge_gateway, ios
+    from netops_admin.request import BATCH
+    BATCH_PLATFORMS = _batch_platforms()
+    BATCH_ROLLBACK = _batch_rollback()
+
     if platform not in BATCH_PLATFORMS:
         raise Rejected([BATCH_UNSUPPORTED], reason_codes=["action_unsupported"])
     adapter = adapter_for(platform)
@@ -1910,6 +1971,8 @@ def _batch_step_restored(platform, step, text, side):
 
 
 def build_save_plan(device, snapshot_text, request, before):
+    from netops_admin import ios, ios_save, nxos
+
     platform = device.platform
     save = ios_save if platform in ios.PLATFORMS else eos_save
     snapshot = adapter_for(platform).load(snapshot_text, device.firmware)
@@ -1938,6 +2001,9 @@ def build_save_plan(device, snapshot_text, request, before):
 
 
 def build_cisco_action_plan(device, firmware, request, before, after, checks, commands, snapshot_hash, *, recovery=None):
+    from netops_admin import cisco_restore
+    from netops_admin.profiles import PLATFORM_NAMES
+
     support = {"status": tested.UNTESTED, "platform": PLATFORM_NAMES[device.platform],
                "device_version": firmware, "model": None, "tested_versions": [], "message": None}
     if recovery:
@@ -1974,6 +2040,9 @@ def build_fortios_runtime_plan(device, request, prepared, *, firmware, model, ch
 @plugin_host.converting()
 def build_clear_plan(device, snapshot_text, request, target, before, *, firmware=None, model=None,
                      checksum=None) -> dict:
+    from netops_admin import ios
+    exos = _adapters()["exos"]
+
     if device.platform in FORTINET:
         maintenance_after = None
         if device.platform == "fortiadc":
@@ -2110,6 +2179,8 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
 
 
 def _ios_clear_prediction(target, before):
+    from netops_admin import ios
+
     if target.table in (cisco_port_auth.REAUTH, cisco_management_auth.CLEAR):
         if len(before["entries"]) != 1:
             raise Rejected(["the selected scope has no single identifiable session"], reason_codes=["clear_no_entry"])
@@ -2134,6 +2205,8 @@ def _ios_clear_prediction(target, before):
 
 
 def _exos_clear_prediction(request, target, before):
+    exos = _adapters()["exos"]
+
     if request.table == "port-counters":
         after = dict(before, counters=dict.fromkeys(exos.CLEAR_COUNTER_NAMES, 0))
     else:
@@ -2163,11 +2236,13 @@ PLAN_FIELDS = frozenset((
     "prechecks", "commands", "inverse", "predicted", "ignored_attributes", "inverse_identity_changes",
     "rollback_evidence", "plan_sha256", "safeguard_id",
 ))
-PLAN_OPS = ("create", "update", "delete", "move", "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
 
 
 def _clear_tables(platform=None):
     # The execution export requests all tables. A reader needs only the current family.
+    from netops_admin import ios
+    exos = _adapters()["exos"]
+
     ft = plugin_host.capability("plan.batch", "fortios").CLEAR_TABLES if platform is None or platform in FORTINET else {}
     return {"exos": exos.CLEAR_TABLES, **ft,
             "junos": junos_clear.TABLES, "nxos": (*nxos_clear.TABLES, cisco_bgp_profiles.REFRESH), "eos": eos_clear.TABLES,
@@ -2187,7 +2262,10 @@ def _texts(value) -> bool:
 
 
 def _typed(plan) -> bool:
-    return (plan["platform"] in tuple(ADAPTERS) and plan["op"] in PLAN_OPS
+    ADAPTERS = _adapters()
+    PLAN_OPS = _plan_ops()
+
+    return (isinstance(plan["platform"], str) and plan["platform"] in ADAPTERS and plan["op"] in PLAN_OPS
             and all(isinstance(plan[name], str) for name in PLAN_TEXTS)
             and all(plan[name] is None or isinstance(plan[name], str) for name in PLAN_OPTIONAL_TEXTS)
             and all(isinstance(plan[name], int) and not isinstance(plan[name], bool) and plan[name] >= 0
@@ -2220,6 +2298,8 @@ def _fortios_rule_7(profile, snapshot, request):
 
 def _read_snapshot_input(plan) -> None:
     """Require the current public form for plans that use a configuration snapshot."""
+    from netops_admin import ruckus
+
     marked = "snapshot_input" in plan or "secret_digest" in plan
     if plan.get("platform") == "ruckus":
         if not marked:
@@ -2235,8 +2315,10 @@ def _read_snapshot_input(plan) -> None:
 
 def _reject_foreign_fortinet_fields(plan):
     """Reject Fortinet-only operations and fields even when the plugin is absent."""
+    fortios_write_scope = plugin_host.exports("fortios_write_scope")
+
     if "vdom" in plan:
-        raise fortios_write_scope.refuse("the plan has an invalid FortiOS VDOM scope")
+        raise plugin_host.to_role(fortios_write_scope.refuse("the plan has an invalid FortiOS VDOM scope"))
     if {"accounts_fp", "trust_before", "trust_after"} & plan.keys():
         raise Rejected(["plan holds unexpected administrator and trusthost fingerprints"])
     if {"api_checksum", "api_return_checksum"} & plan.keys():
@@ -2268,6 +2350,9 @@ def _reject_foreign_fortinet_fields(plan):
 
 
 def _optional_plan_fields():
+    from netops_admin import cisco_accounts, cisco_edge_gateway, eos_snmp_user
+    exos_services = plugin_host.xt_layer("plan.exos_services")
+
     return {
         "ports", "firmware_support", "target_model", "endpoint_impact", "port_impact", "cycle_action", "member_digests",
         "service_outage", "cycle_state", "state_schema", "acl_attachment_links", "link_before",
@@ -2287,9 +2372,25 @@ def _optional_plan_fields():
 
 @plugin_host.converting()
 def _read_plan(plan) -> dict:
-    from netops_admin import schema_runtime
+    from netops_admin import (
+        cisco_accounts, cisco_edge_gateway, cisco_maintenance, cisco_restore, eos, eos_maintenance, eos_snmp_user,
+        ios, ios_save, nxos, ruckus, oneshot,
+    )
+    from netops_admin.config import PIN
+    from netops_admin.profiles import CISCO_EXEC_ACTIONS, RUNTIME_TABLES
+    from netops_admin.request import BATCH, MAX_BATCH_STEPS, endpoint_impact_scope
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
+    acl = plugin_host.xt_layer("plan.exos_acl")
+    exos = _adapters()["exos"]
+    exos_g46 = plugin_host.xt_layer("plan.exos_g46")
+    membership = plugin_host.xt_layer("plan.membership")
+    fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+    IMPACT_PLATFORMS = _impact_platforms()
+    BATCH_PLATFORMS = _batch_platforms()
+
+    schema_runtime = plugin_host.exports("schema_runtime")
     if schema_runtime.is_plan(plan):
-        return schema_runtime.read_plan(plan)
+        return schema_runtime.read_plan(plan, host=plugin_host.host())
     require_current_plan(plan)
     if (not isinstance(plan, dict)
             or set(plan) - _optional_plan_fields() != PLAN_FIELDS
@@ -2357,7 +2458,7 @@ def _read_plan(plan) -> dict:
     if checks is not None:
         checks.check_measurement_pin(plan)
     if "exos_acl_file_sha256" in plan and (
-            (plan.get("platform"), plan.get("table")) != ("exos", exos_acl.BINDING)
+            (plan.get("platform"), plan.get("table")) != ("exos", acl.BINDING)
             or not isinstance(plan["exos_acl_file_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", plan["exos_acl_file_sha256"])):
         raise Rejected(["plan holds an invalid Switch Engine ACL file digest"])
@@ -2376,7 +2477,7 @@ def _read_plan(plan) -> dict:
     exos_impact = plan["platform"] == "exos" and plan["table"] in (
         "ports", exos.BOUNCE_TABLE, exos.POE_CYCLE_TABLE, *exos.DHCP_TABLES, *exos.SCOPED_TABLES)
     exos_endpoint_impact = exos_impact or (plan["platform"] == "exos"
-                                          and plan["table"] in (exos.exos_g46.PEER, exos_acl.BINDING)) or (
+                                          and plan["table"] in (exos_g46.PEER, acl.BINDING)) or (
         # the VLAN membership of ports (1.0.19): a removal on a trunk, a master or a port with a Bridge neighbor
         plan["platform"] == "exos" and (plan["table"] == "vlan-membership" or (
             plan["table"] == "vlan" and exos.plan_kind(plan["predicted"]["before"], plan["predicted"]["after"]) == "ports")))
@@ -2648,6 +2749,8 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 def _read_secret_fields(plan) -> None:
+    fortios_secrets = plugin_host.exports("fortios_secrets")
+
     present = [name for name in SECRET_PLAN_FIELDS if name in plan]
     if not present:
         return
@@ -2699,9 +2802,11 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
     """Compare a snapshot with the prediction of a plan. A FortiOS plan is compared over the public
     text and, besides, by the hash of its secret tags: a live read carries it, a file of the CLI (``offline``) has none
     and the result says so."""
-    from netops_admin import schema_runtime
+    from netops_admin import eos_maintenance, eos_snmp_user
+
+    schema_runtime = plugin_host.exports("schema_runtime")
     if schema_runtime.is_plan(plan):
-        return schema_runtime.verify(plan, snapshot_raw, expect, offline=offline)
+        return schema_runtime.verify(plan, snapshot_raw, expect, offline=offline, host=plugin_host.host())
     require_current_plan(plan)
     if isinstance(plan, dict) and plan.get("table") == eos_maintenance.RESTORE_TABLE:
         raise Rejected(["a configuration alone cannot verify the EOS restore and its confirmation"],
@@ -2734,10 +2839,18 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
 
 @plugin_host.converting()
 def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=None) -> dict:
+    from netops_admin import cisco_edge_gateway, cisco_identity, eos, ios, ruckus
+    from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, RUNTIME_TABLES
+    exos = _adapters()["exos"]
+    exos_g46 = plugin_host.xt_layer("plan.exos_g46")
+    exos_services = plugin_host.xt_layer("plan.exos_services")
+    fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+    fortios_tables = netops_admin.engine.fortios_tables
+
     plan = _read_plan(plan)
     admin_slots = plan["platform"] == "fortios" and plan["table"] == fortios_tab_admin.TABLE
     if admin_slots and trusthost_key is None:
-        raise fortios_tab_admin.refuse("trusthost verification requires the local fingerprint key and live readback")
+        raise plugin_host.to_role(fortios_tab_admin.refuse("trusthost verification requires the local fingerprint key and live readback"))
     if plan["op"] in ("clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS) or plan["table"] in RUNTIME_TABLES.get(plan["platform"], ()):
         raise Rejected([f"{plan['op']} verification requires a live operational readback"])
     if expect not in ("before", "after"):
@@ -2770,8 +2883,8 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     if plan["platform"] == "fortios" and _checks().has_secret_attrs(profile.table):
         # Stored plans can come from outside build_plan. Check both predictions before comparison.
         secret_plan_check(profile, plan)
-    if plan["platform"] == "exos" and profile.table in exos.exos_g46.TABLES:
-        exos.exos_g46.require_module(snapshot, profile.table, plan["key"])
+    if plan["platform"] == "exos" and profile.table in exos_g46.TABLES:
+        exos_g46.require_module(snapshot, profile.table, plan["key"])
     platform, table, key = plan["platform"], profile.table, plan["key"]
     if platform == "exos" and table == exos.exos_vlan_vr.VR:
         # the VR line of the option this plan creates (on 5320 none, exos_vlan_vr.vr_type)
@@ -2955,13 +3068,15 @@ def _fortios_rest_scope(profile, before, after) -> dict:
 
 
 def _lag_scope(profile, before, after, expected):
+    exos_g44 = plugin_host.xt_layer("plan.exos_g44")
+
     if (profile.platform, profile.table) == ("exos", exos_g44.LAG):
         old, new = exos_g44.lag_members(before), exos_g44.lag_members(after)
         return {"scope": old | new, "expected": expected, "require_default": old != new}
     return {}
 
 
-# the rest of the module of an ExtremeXOS secret object at its plan (exos_aaa.module_rest_digest)
+# the rest of the module of a Switch Engine (EXOS) secret object at its plan (aaa.module_rest_digest)
 EXOS_AAA_REST = "exos_aaa_rest_sha256"
 
 
@@ -2970,7 +3085,9 @@ def _exos_exact_undo(snapshot, table, key, undo_plan) -> bool:
     a secret object (account, RADIUS or TACACS+ server, SNMPv3 user) only the rest of its own module counts, so an
     unrelated change (a VLAN, a port) between the create and its undo keeps the undo; a plan written before 1.0.18
     without that digest compares the whole rest as before."""
-    if EXOS_AAA_REST in undo_plan and table in exos.exos_aaa.SECRET_TABLES:
+    aaa = plugin_host.xt_layer("plan.exos_aaa")
+
+    if EXOS_AAA_REST in undo_plan and table in aaa.SECRET_TABLES:
         return snapshot.aaa_rest_digest(table, key) == undo_plan[EXOS_AAA_REST]
     return snapshot.rest_digest(table, key) == undo_plan["rest_sha256"]
 
@@ -2980,12 +3097,16 @@ def _exos_edge(platform, table, snapshot, key, before, after) -> dict:
     family (ospf, ospfv3) out of the rest digest and records instead whether the line was there before
     (exos.edge_marker): the switch may add the line when routing goes on and remove it when routing goes off
     (exos.edge_expected, exos.edge_markers)."""
+    exos = _adapters()["exos"]
+
     modules = exos.edge_expected(before, after) if platform == "exos" and table == "vlan" else ()
     return {"edge": exos.edge_marker(snapshot, key, modules)} if modules else {}
 
 
 def _exos_edge_markers(platform, table, snapshot, key, before, after, expect) -> list:
     """The plan markers of the OSPF Edge priority lines that the checked snapshot may follow (empty: no tolerance)."""
+    exos = _adapters()["exos"]
+
     if platform == "exos" and table == "vlan" and exos.edge_expected(before, after):
         return exos.edge_markers(snapshot, key, before, after, expect)
     return []
@@ -3000,6 +3121,8 @@ def _matching_digest(planned, digests) -> str:
 def _g43_rest(snapshot, key, before, after, expect, safeguard_id=None, planned=None) -> str:
     """The switch rest digest of an ExtremeXOS VLAN plan. Without planned (the plan) it records the OSPF Edge marker
     of the snapshot; with planned (the check) it returns the digest of an allowed marker equal to planned, if any."""
+    exos = _adapters()["exos"]
+
     kind = exos.plan_kind(before, after)
     state = after if expect == "after" else before
     name = (state or {}).get(exos.RENAME, key) if kind == "rename" else key
@@ -3016,6 +3139,8 @@ def _g43_rest(snapshot, key, before, after, expect, safeguard_id=None, planned=N
 
 
 def _preserves_exos_vlan_l3(plan, snapshot) -> bool:
+    exos = _adapters()["exos"]
+
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
     return (plan["op"] == "update" and not snapshot.owns_vlan_l3(plan["key"])
             and not exos.touches_l3("vlan", before, after))
@@ -3024,6 +3149,8 @@ def _preserves_exos_vlan_l3(plan, snapshot) -> bool:
 def _g43_verify(plan, snapshot, profile, entries, expect, snapshot_raw, kind) -> dict:
     """verify of a switch rest VLAN plan: a rename looks the VLAN up by its name on the expected side and needs the other
     name absent; a port plan compares the ports of the VLAN and the native VLAN of every untagged port it moves."""
+    exos = _adapters()["exos"]
+
     before, after, key = plan["predicted"]["before"], plan["predicted"]["after"], plan["key"]
     wanted = plan["predicted"][expect]
     differences = []
@@ -3068,3 +3195,103 @@ def _g43_verify(plan, snapshot, profile, entries, expect, snapshot_raw, kind) ->
         "snapshot_sha256": hashlib.sha256(snapshot_raw).hexdigest(),
         "differences": differences,
     }
+
+
+@cache
+def _port_tables():
+    exos = plugin_host.xt_layer("plan.exos")
+    return exos.PORT_TABLES
+
+
+@cache
+def _impact_platforms():
+    """Platforms whose port changes accept endpoint_impact."""
+    from netops_admin import ios
+
+    return ios.PLATFORMS + ("eos", "junos", "nxos")
+
+
+@cache
+def _batch_platforms():
+    from netops_admin import ios
+
+    return ("nxos", "eos", "junos", "fortios", *ios.PLATFORMS)
+
+
+@cache
+def _batch_rollback():
+    from netops_admin import ios
+
+    return {
+        "nxos": "timed NX-OS configuration return",
+        "eos": "timed EOS configuration session commit timer",
+        "junos": "Junos commit confirmed and complete configuration readback",
+        **{platform: "IOS archive and timed configuration return" for platform in ios.PLATFORMS},
+    }
+
+
+@cache
+def _plan_ops():
+    from netops_admin.profiles import CISCO_EXEC_ACTIONS
+
+    return ("create", "update", "delete", "move", "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
+
+
+def __getattr__(name):
+    """Resolve the module attributes used by other Admin entry points only on demand."""
+    if name == "CISCO_EXEC_ACTIONS":
+        from netops_admin.profiles import CISCO_EXEC_ACTIONS
+        return CISCO_EXEC_ACTIONS
+    if name == "eos":
+        from netops_admin import eos
+        return eos
+    if name == "ios":
+        from netops_admin import ios
+        return ios
+    if name == "nxos":
+        from netops_admin import nxos
+        return nxos
+    if name == "ruckus":
+        from netops_admin import ruckus
+        return ruckus
+    if name == "exos_save":
+        return plugin_host.xt_layer("adapter.exos_save")
+    if name == "aaa":
+        return plugin_host.xt_layer("plan.exos_aaa")
+    if name == "acl":
+        return plugin_host.xt_layer("plan.exos_acl")
+    if name == "exos":
+        return _adapters()["exos"]
+    if name == "exos_g44":
+        return plugin_host.xt_layer("plan.exos_g44")
+    if name == "exos_g46":
+        return plugin_host.xt_layer("plan.exos_g46")
+    if name == "exos_services":
+        return plugin_host.xt_layer("plan.exos_services")
+    if name == "membership":
+        return plugin_host.xt_layer("plan.membership")
+    if name == "fortios_tables":
+        return plugin_host.exports("fortios_tables")
+    if name == "PORT_TABLES":
+        return _port_tables()
+    if name == "IMPACT_PLATFORMS":
+        return _impact_platforms()
+    if name == "BATCH_PLATFORMS":
+        return _batch_platforms()
+    if name == "BATCH_ROLLBACK":
+        return _batch_rollback()
+    if name == "PLAN_OPS":
+        return _plan_ops()
+    if name == "ADAPTERS":
+        return _adapters()
+    # The execution role also reads these tables. Its import must not construct the host.
+    if name == "FORTIOS_ONESHOT_TABLES":
+        return _normalizer().FORTIOS_ONESHOT_TABLES
+    if name == "ADC_EXECUTE_TABLES":
+        return (plugin_host.capability("plan.ha", "fortiadc").TABLES
+                | plugin_host.capability("plan.maintenance", "fortiadc").TABLES)
+    if name == "CLEAR_TABLES":
+        return _clear_tables()
+    if name == "FORTIOS_BATCH_TABLES":
+        return plugin_host.capability("plan.batch", "fortios").FORTIOS_BATCH_TABLES
+    raise AttributeError(name)

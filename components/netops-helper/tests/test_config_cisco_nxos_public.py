@@ -37,7 +37,8 @@ from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
 from netops_helper import audit as helper_audit, config_cisco_ios, config_cisco_projection, configuration, engine, server
 from netops_helper.config_buffers import ContentBuilder
-from netops_helper import config_cisco_nxos_adapter as adapter, config_cisco_ios_adapter, config_exos_adapter
+from netops_helper import config_cisco_nxos_adapter as adapter, config_cisco_ios_adapter
+from netops_core.plugins.xt.disclosure import config_exos_adapter
 from netops_helper import config_arista_eos_adapter, config_cisco_xe_adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
@@ -529,7 +530,7 @@ def test_proxy_refuses_without_config_access_before_ssh(env):
 
 
 @pytest.mark.parametrize('target, platform', [
-    ('router-b', 'fortios'), ('router-b', 'fortiadc'), ('router-b', 'extreme_exos'), ('router-b', 'cisco_ios'),
+    ('router-b', 'fortios'), ('router-b', 'fortiadc'), ('router-b', 'exos'), ('router-b', 'cisco_ios'),
     ('router-b', 'cisco_xe'), ('router-b', 'arista_eos'), ('fw-c', 'cisco_nxos'), ('xe-d', 'cisco_nxos'),
 ])
 def test_proxy_refuses_platform_mismatch_before_ssh(env, target, platform):
@@ -661,7 +662,7 @@ def test_engine_refuses_options_access_and_platform_before_ssh(env):
                     {'section': 'interfaces', 'include_all': False}):
         with pytest.raises(ValueError, match='config_platform_not_supported'):
             _read(auth, **options)
-    for platform in ('fortinet', 'cisco_ios', 'cisco_xe', 'arista_eos', 'extreme_exos'):
+    for platform in ('fortinet', 'cisco_ios', 'cisco_xe', 'arista_eos', 'exos'):
         with pytest.raises(ValueError, match='outside target policy'):
             _read(replace(auth, ssh_platform=platform))
     with pytest.raises(ValueError, match='not enabled'):
@@ -816,7 +817,7 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
             _read(auth, snapshot_id=identity)
     configuration._SNAPSHOTS[identity] = stored
     # Another platform or another credential cannot page this snapshot.
-    for platform in ('cisco_ios', 'cisco_xe', 'arista_eos', 'extreme_exos'):
+    for platform in ('cisco_ios', 'cisco_xe', 'arista_eos', 'exos'):
         other = replace(auth, ssh_platform=platform)
         with pytest.raises(ValueError, match='scope mismatch|not_supported'):
             engine.config_read(other, platform, 'all', True, identity, 0, 200, 'full')
@@ -826,7 +827,7 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
     assert len(env['wire'].calls) == 2
 
     configuration._snapshot_profile(adapter.PROFILE, 'cisco_nxos')
-    for profile, platform in ((adapter.PROFILE, 'fortios'), (adapter.PROFILE, 'extreme_exos'),
+    for profile, platform in ((adapter.PROFILE, 'fortios'), (adapter.PROFILE, 'exos'),
                               (adapter.PROFILE, 'cisco_ios'), (adapter.PROFILE, 'cisco_xe'),
                               (adapter.PROFILE, 'arista_eos'),
                               (config_cisco_ios_adapter.PROFILE, 'cisco_nxos'),

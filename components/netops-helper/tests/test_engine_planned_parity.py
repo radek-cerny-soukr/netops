@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_helper import (engine, fortigate_tables, fortiswitch_ports, ip_interfaces, locate,
-                           locate_wifi, port_errors, port_vlan, switch_managed, tables)
+from netops_helper import engine, ip_interfaces, locate, locate_wifi, port_errors, port_vlan, tables
+from netops_helper import plugin_host
 from netops_helper.clients import capture
 
 CORE = Path(__file__).parents[2] / "netops-core/tests"
@@ -61,9 +61,18 @@ def test_switch_tables(monkeypatch, name):
                 monkeypatch.setattr(module, attr, value)
     monkeypatch.setattr(engine, "READ_QUERIES", s.read_queries)
     monkeypatch.setattr(engine, "normalized_query", s.normalized_query)
-    monkeypatch.setattr(fortigate_tables, "read_mac", s.read_mac)
-    monkeypatch.setattr(fortiswitch_ports, "read_vlan", s.read_vlan)
-    monkeypatch.setattr(switch_managed, "supported_tables", s.supported_tables)
+    invoke = plugin_host.plugin_call
+
+    def scripted(name, platform, request=None, **context):
+        if name == "table.gate.read_mac":
+            return s.read_mac(request["auth"], request["read"])
+        if name == "fortiswitch_ports.read_vlan":
+            return s.read_vlan(request["auth"], request["parameters"], request["read"])
+        if name == "table.supported":
+            return s.supported_tables()
+        return invoke(name, platform, request, **context)
+
+    monkeypatch.setattr(plugin_host, "plugin_call", scripted)
     monkeypatch.setattr(capture, "read_leases", s.read_leases)
     outcome = c.outcome(lambda: engine._switch_table_data(c.auth(profile), **arguments))
     assert normal(dict(outcome=outcome, calls=s.calls)) == pins.SWITCH_TABLES[name]

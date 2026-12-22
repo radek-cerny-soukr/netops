@@ -3,13 +3,18 @@ import subprocess
 import sys
 import unittest
 
-from netops_auditor.management import PolicyError, ports
+from netops_auditor.management import PolicyError
+from netops_auditor.plugin_host import xt_layer
+
+ports = xt_layer("audit.management_exos").ports
 
 WORKER = r"""
 import json,signal,sys,time
 value=json.load(sys.stdin)
-from netops_auditor.management import ports,exos_model
-from netops_auditor import l1_exos
+from netops_auditor.plugin_host import xt_layer
+ports=xt_layer("audit.management_exos").ports
+exos_model=xt_layer("audit.management_exos").exos_model
+l1_exos=xt_layer("audit.l1_exos")
 inventory=frozenset(value["inventory"])
 class BudgetExceeded(Exception):
     pass

@@ -6,3 +6,5 @@ CLASS_MODULES = ("__init__", "classes", "failed_logins", "pseudonyms")
 VIEW_MODULES = ("config_strict", "derived_strict", "device_logs")  # views that read the strict package and the Core tools
 OUTPUT_MODULES = ("__init__", "config_text", "public", "redaction", "spans", "tracked_spans", "sanitize_rules",
                   "response_floor", "response_chain", "credential_steps", "embedded_credentials", "config_history")
+# The dialect rules of the secret classes shared by the Helper captures and the Admin save texts: standard library only.
+GRAMMAR_MODULES = ("secret_syntax_cisco", "secret_syntax_junos")

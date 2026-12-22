@@ -18,7 +18,7 @@ def _log(count, extra=0):
 def _read(monkeypatch, query, body, offset=0, max_bytes=48000, content_sha256=None):
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
     monkeypatch.setattr(engine, "_verified_read", lambda *a, **kw: (0, body))
-    return engine.ssh_read(_target("extreme_exos", query), "extreme_exos", query, {}, offset, max_bytes, content_sha256)
+    return engine.ssh_read(_target("exos", query), "exos", query, {}, offset, max_bytes, content_sha256)
 
 
 @pytest.mark.parametrize("query", ["log_messages", "log_warnings", "log_configuration"])
@@ -28,12 +28,12 @@ def test_long_exos_output_keeps_all_records_and_continuations(monkeypatch, query
     assert answer["complete"] and answer["untrusted_device_output"] == body
 
 
-@pytest.mark.parametrize("profile", ["extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
+@pytest.mark.parametrize("profile", ["exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
                                      "juniper_junos", "juniper_junos_els"])
 def test_long_log_can_be_reassembled_from_the_same_snapshot(monkeypatch, profile):
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
     stamp = "2026 Nov  8 22:00:00" if profile == "cisco_nxos" else "Nov  8 22:00:00"
-    body = _log(600, extra=2) if profile == "extreme_exos" else "".join(
+    body = _log(600, extra=2) if profile == "exos" else "".join(
         f"{stamp} host %SYS-6-TEST: message {number}\n" for number in range(250))
     monkeypatch.setattr(engine, "_verified_read", lambda *a, **kw: (0, body))
     auth = _target(profile, "log_messages")

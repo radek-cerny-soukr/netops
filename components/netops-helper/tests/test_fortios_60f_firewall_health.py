@@ -8,6 +8,8 @@ so the real diagnostic shell, the real recipe and the real restore checks run un
 
 from __future__ import annotations
 
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_helper import plugin_host
 from contextlib import contextmanager
 from dataclasses import replace
 import json
@@ -18,7 +20,7 @@ import pytest
 
 from support.shells import patch_shell
 from netops_helper import engine
-from netops_helper import fortios_diagnostics as d
+from netops_core.plugins.ft.read import fortios_diagnostics as d
 from netops_helper import proxy
 from netops_helper.read_policy import validate_query_inventory
 from test_error_branches_helper_engine import _OpenSession, _assert_audit, _diagnostic_target, audit_log  # noqa: F401
@@ -89,7 +91,7 @@ def _restored(session, prefix):
 def test_plain_ping_on_the_60f_is_tested_and_restores_its_options() -> None:
     session, shell = _shell()
     support = []
-    output, timed_out, identity, domain = d.run(shell, "ping", PUBLIC, INTERFACE, 2, 10, support=support)
+    output, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "ping", PUBLIC, INTERFACE, 2, 10, support=support)
     assert "2 packets transmitted, 1 packets received, 50% packet loss" in output
     assert not timed_out and identity == SIXTY_F and domain == "root"
     assert "execute ping " + PUBLIC in session.sent and "diagnose ip address list" not in session.sent
@@ -109,7 +111,7 @@ def test_logs_on_the_60f_verify_the_session_scoped_filter_through_a_new_session(
         yield engine._FortiosDiagnosticShell(fresh)
 
     support = []
-    result, timed_out, identity, domain = d.run(shell, "logs", "203.0.113.238", INTERFACE, 3, 10, reconnect=reconnect,
+    result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "logs", "203.0.113.238", INTERFACE, 3, 10, reconnect=reconnect,
                                                 support=support)
     assert result["state"] == "ok" and (result["found"], result["loaded"]) == (441, 10)
     assert result["matched"] == 10 and result["returned"] == 3 and result["truncated"] is True
@@ -121,13 +123,13 @@ def test_logs_on_the_60f_verify_the_session_scoped_filter_through_a_new_session(
 def test_logs_on_the_60f_without_a_new_session_stay_unverified() -> None:
     session, shell = _shell("logs")
     with pytest.raises(d.RestoreUnverified):
-        d.run(shell, "logs", "203.0.113.238", INTERFACE, 3, 10)
+        _diagnostics(plugin_host.host()).run(shell, "logs", "203.0.113.238", INTERFACE, 3, 10)
 
 
 def test_sessions_without_a_tuple_on_the_60f_are_tested_and_clear_the_filter() -> None:
     session, shell = _shell("logs")
     support = []
-    output, timed_out, identity, domain = d.run(shell, "sessions", PUBLIC_OTHER, INTERFACE, 8, 10, support=support)
+    output, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "sessions", PUBLIC_OTHER, INTERFACE, 8, 10, support=support)
     assert "total session: 2" in output and output.count("session info: proto=1 ") == 2
     assert session.sent[-2:] == ["diagnose sys session filter clear", "diagnose sys session filter"]
     assert support[0]["status"] == "tested"
@@ -138,7 +140,7 @@ def test_sessions_without_a_tuple_on_the_60f_are_tested_and_clear_the_filter() -
 def test_ping_from_the_wan_address_sets_and_restores_the_source() -> None:
     session, shell = _shell()
     support = []
-    output, timed_out, _, _ = d.run(shell, "ping", PUBLIC_OTHER, INTERFACE, 2, 10, source_address=WAN_ADDRESS,
+    output, timed_out, _, _ = _diagnostics(plugin_host.host()).run(shell, "ping", PUBLIC_OTHER, INTERFACE, 2, 10, source_address=WAN_ADDRESS,
                                     support=support)
     assert "2 packets transmitted, 1 packets received" in output
     assert session.sent.index("diagnose ip address list") < session.sent.index("execute ping-options view-settings")
@@ -150,7 +152,7 @@ def test_ping_from_the_wan_address_sets_and_restores_the_source() -> None:
 def test_traceroute_from_the_wan_address_reports_the_source_the_device_used() -> None:
     session, shell = _shell()
     support = []
-    output, _, _, _ = d.run(shell, "traceroute", PUBLIC_OTHER, INTERFACE, 1, 10, source_address=WAN_ADDRESS,
+    output, _, _, _ = _diagnostics(plugin_host.host()).run(shell, "traceroute", PUBLIC_OTHER, INTERFACE, 1, 10, source_address=WAN_ADDRESS,
                             support=support)
     assert output.startswith("traceroute to " + PUBLIC_OTHER) and "from ip address " + WAN_ADDRESS in output
     set_, restore = _restored(session, "execute traceroute-options ")
@@ -163,7 +165,7 @@ def test_a_source_that_is_not_an_address_of_the_fortigate_is_refused_before_any_
     # Measured: a foreign source is accepted by ping-options and the ping then only shows 100% packet loss.
     session, shell = _shell()
     with pytest.raises(ValueError, match=r"^the source address is not an address of this FortiGate"):
-        d.run(shell, "ping", PUBLIC_OTHER, INTERFACE, 2, 10, source_address="192.0.2.99")
+        _diagnostics(plugin_host.host()).run(shell, "ping", PUBLIC_OTHER, INTERFACE, 2, 10, source_address="192.0.2.99")
     assert session.sent[-1] == "diagnose ip address list"
     assert not any("-options" in command for command in session.sent)
 
@@ -173,12 +175,12 @@ def test_a_source_that_is_not_an_address_of_the_fortigate_is_refused_before_any_
 def test_ping_and_traceroute_to_a_dns_name_resolve_on_the_device() -> None:
     session, shell = _shell()
     support = []
-    output, _, _, _ = d.run(shell, "ping", NAME, INTERFACE, 2, 10, support=support)
+    output, _, _, _ = _diagnostics(plugin_host.host()).run(shell, "ping", NAME, INTERFACE, 2, 10, support=support)
     assert output.startswith("PING " + NAME + " (" + PUBLIC + "): 56 data bytes")
     _restored(session, "execute ping-options ")
     assert support[0]["status"] == "tested"
     session, shell = _shell()
-    output, _, _, _ = d.run(shell, "traceroute", NAME, INTERFACE, 1, 10, support=support)
+    output, _, _, _ = _diagnostics(plugin_host.host()).run(shell, "traceroute", NAME, INTERFACE, 1, 10, support=support)
     assert output.startswith("traceroute to " + NAME + " (" + PUBLIC + ")") and output.rstrip().endswith("<" + NAME + ">  7.540 ms")
     _restored(session, "execute traceroute-options ")
     assert support[0]["status"] == "tested"
@@ -187,7 +189,7 @@ def test_ping_and_traceroute_to_a_dns_name_resolve_on_the_device() -> None:
 def test_ping6_binds_the_interface_and_restores_the_ipv6_options() -> None:
     session, shell = _shell()
     support = []
-    output, _, _, _ = d.run(shell, "ping", LINK_LOCAL, INTERFACE, 2, 10, support=support)
+    output, _, _, _ = _diagnostics(plugin_host.host()).run(shell, "ping", LINK_LOCAL, INTERFACE, 2, 10, support=support)
     assert "2 packets transmitted, 2 packets received, 0% packet loss" in output
     assert "execute ping6 -I wan1 " + LINK_LOCAL in session.sent
     set_, restore = _restored(session, "execute ping6-options ")
@@ -198,7 +200,7 @@ def test_ping6_binds_the_interface_and_restores_the_ipv6_options() -> None:
 
 def test_ping6_without_a_route_returns_the_device_answer() -> None:
     session, shell = _shell()
-    output, _, _, _ = d.run(shell, "ping", UNROUTED, INTERFACE, 2, 10)
+    output, _, _, _ = _diagnostics(plugin_host.host()).run(shell, "ping", UNROUTED, INTERFACE, 2, 10)
     assert output == "connect: Network is unreachable"
     _restored(session, "execute ping6-options ")
 
@@ -210,7 +212,7 @@ def test_ping6_without_a_route_returns_the_device_answer() -> None:
 def test_ipv6_traceroute_is_tracert6_with_its_own_arguments(address, first, last) -> None:
     session, shell = _shell()
     support = []
-    output, _, _, _ = d.run(shell, "traceroute", address, INTERFACE, 1, 10, support=support)
+    output, _, _, _ = _diagnostics(plugin_host.host()).run(shell, "traceroute", address, INTERFACE, 1, 10, support=support)
     assert output.startswith(first) and output.rstrip().endswith(last)
     assert session.sent[-1] == "execute tracert6 -q 1 -i wan1 " + address
     assert not any("-options" in command for command in session.sent)
@@ -227,7 +229,7 @@ def test_another_identity_runs_the_new_parts_as_untested(address, kwargs, part) 
     status = session.responses["get system status"]
     status[0] = status[0].replace("v7.6.8,build3744", "v7.6.9,build3800")
     support = []
-    d.run(shell, "ping", address, INTERFACE, 2, 10, support=support, **kwargs)
+    _diagnostics(plugin_host.host()).run(shell, "ping", address, INTERFACE, 2, 10, support=support, **kwargs)
     assert support[0]["status"] == "untested" and support[0]["device_version"] == "7.6.9 build3800"
     assert support[0]["message"] is None
 
@@ -239,7 +241,7 @@ def test_another_identity_runs_the_new_parts_as_untested(address, kwargs, part) 
     ("traceroute", NAME, WAN_ADDRESS), ("ping", PUBLIC, WAN_ADDRESS),
 ])
 def test_valid_probe_targets_and_sources(recipe, address, source) -> None:
-    d.validate(recipe, address, INTERFACE, 2 if recipe == "ping" else 1, 10, 16000, source_address=source)
+    _diagnostics(plugin_host.host()).validate(recipe, address, INTERFACE, 2 if recipe == "ping" else 1, 10, 16000, source_address=source)
 
 
 @pytest.mark.parametrize("recipe,address,kwargs", [
@@ -252,7 +254,7 @@ def test_valid_probe_targets_and_sources(recipe, address, source) -> None:
 ])
 def test_invalid_probe_requests(recipe, address, kwargs) -> None:
     with pytest.raises(ValueError):
-        d.validate(recipe, address, INTERFACE, 2, 10, 16000, **kwargs)
+        _diagnostics(plugin_host.host()).validate(recipe, address, INTERFACE, 2, 10, 16000, **kwargs)
 
 
 class _Auth:
@@ -266,14 +268,14 @@ class _Auth:
 
 
 def test_a_dns_name_needs_diagnostic_names_and_an_ipv6_address_needs_addresses() -> None:
-    d.authorize(_Auth(diagnostic_names=(NAME,)), "ping", NAME, INTERFACE)
-    d.authorize(_Auth(addresses=(LINK_LOCAL,)), "traceroute", LINK_LOCAL, INTERFACE)
-    d.authorize(_Auth(addresses=(PUBLIC, WAN_ADDRESS)), "ping", PUBLIC, INTERFACE, source_address=WAN_ADDRESS)
+    _diagnostics(plugin_host.host()).authorize(_Auth(diagnostic_names=(NAME,)), "ping", NAME, INTERFACE)
+    _diagnostics(plugin_host.host()).authorize(_Auth(addresses=(LINK_LOCAL,)), "traceroute", LINK_LOCAL, INTERFACE)
+    _diagnostics(plugin_host.host()).authorize(_Auth(addresses=(PUBLIC, WAN_ADDRESS)), "ping", PUBLIC, INTERFACE, source_address=WAN_ADDRESS)
     for auth, address, source in ((_Auth(addresses=(NAME,)), NAME, None), (_Auth(diagnostic_names=()), NAME, None),
                                   (_Auth(addresses=(UNROUTED,)), LINK_LOCAL, None),
                                   (_Auth(addresses=(PUBLIC,)), PUBLIC, WAN_ADDRESS)):
         with pytest.raises(ValueError, match="^diagnostic scope is not enrolled for this target$"):
-            d.authorize(auth, "ping", address, INTERFACE, source_address=source)
+            _diagnostics(plugin_host.host()).authorize(auth, "ping", address, INTERFACE, source_address=source)
 
 
 def test_fortios_inventory_may_enroll_dns_names_now() -> None:

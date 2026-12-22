@@ -29,7 +29,7 @@ OLD_REFUSALS = {
         r"(?m)^[ \t]*error: (?:syntax error, expecting <command>: [^\r\n]*"
         r"|unknown command: [^\r\n]*|permission denied: [^\r\n]*"
         r"|the [a-z0-9-]+ subsystem is not running)[ \t]*\r?$"),
-    "extreme_exos": re.compile(
+    "exos": re.compile(
         r"(?mi)^[ \t]*(?:This user does not have permissions for this command\."
         r"|Method is not implemented on this platform\."
         r"|%%[ \t]+(?:Invalid input detected|Unrecognized command|Incomplete command|Ambiguous command)[^\r\n]*)[ \t]*\r?$"),
@@ -37,7 +37,7 @@ OLD_REFUSALS = {
 HEADS = (("fortinet", "command parse error before"), ("juniper_junos", "error: unknown command: "),
          ("juniper_junos", "error: permission denied: "),
          ("juniper_junos", "error: syntax error, expecting <command>: "),
-         ("extreme_exos", "%% Invalid input detected"))
+         ("exos", "%% Invalid input detected"))
 SEARCH = "import re,sys;p=re.compile(sys.argv[1],int(sys.argv[2]));p.search(sys.stdin.read())"
 
 

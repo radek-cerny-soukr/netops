@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_helper import engine, fortios_vdom
+from netops_helper import engine
+from netops_core.plugins.ft.read import fortios_vdom
 from support.k_parity import load
 
 REFERENCE = load("vdom_triage")
@@ -167,8 +168,8 @@ def test_triage_slb_chain_matches_the_reference(case, monkeypatch):
 
 
 def test_vdom_and_slb_refusals_keep_the_plugin_classes():
-    from netops_core.plugins.ft.read import fortios_vdom as vdom, triage_slb as slb
-    from netops_helper import triage_slb
+    from netops_helper import plugin_host
+    from netops_core.plugins.ft.read import triage_slb
 
-    assert fortios_vdom.VdomRefused is vdom.VdomRefused
-    assert triage_slb.TriageParseError is slb.TriageParseError
+    assert plugin_host.capability("fortios_vdom.VdomRefused", "fortinet") is fortios_vdom.VdomRefused
+    assert plugin_host.capability("triage_slb.TriageParseError", "fortiadc") is triage_slb.TriageParseError

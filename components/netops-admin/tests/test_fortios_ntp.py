@@ -1,6 +1,7 @@
 """FortiOS NTP through the Admin executor and the FortiOS SSH fixture."""
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import datetime
 import datetime as dt
 import json
@@ -13,11 +14,12 @@ from enrollment_helpers import certify
 from fake_fortios import FakeFortiOS, quoted
 from test_fortios_tables_registry import approved, ask, runtime_for, undone  # noqa: F401
 
-from netops_admin import execute, fortios_ntp, plugin_host, profiles
+from netops_admin import execute, plugin_host, profiles
+from netops_core.plugins.ft.plan import fortios_ntp
 from netops_admin.fortinet_execution import exec_fortios
-from netops_admin import fortios_tab_ntp as ntp
+from netops_core.plugins.ft.plan import fortios_tab_ntp as ntp
 from netops_admin.errors import Rejected
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_ntp"
 BASE_STATUS = (FIXTURES / "system-status.txt").read_text()
@@ -424,7 +426,7 @@ def test_log_read_permission_is_required_before_install(run_ntp):
 
 
 def test_started_evidence_correlates_stitch_trigger_action_and_time():
-    from netops_admin import fortios
+    from netops_core.plugins.ft.plan import fortios
 
     names = fortios.safeguard_names("0123456789ab" + "0" * 20)
     fields = {'type': 'event', 'subtype': 'system', 'logid': '0100046600',
@@ -595,12 +597,13 @@ def test_the_time_zone_is_read_from_the_whole_global_block_through_the_redaction
     """FG-38 (measured 2026-12-02, FortiGate-60F 7.6.8): "| grep timezone" answers the bare set line outside any config
     block, which the redaction of the write-account read refuses (the product preview ended fortios_ntp_clock_unreadable);
     the whole "show full-configuration system global" passes the redaction and holds the zone once."""
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     bare = (FIXTURES / "system-global-grep-timezone-live.txt").read_text()
     with pytest.raises(fortios_redact.SecretUnredacted):
-        fortios_redact.public_text(bare)
-    whole = fortios_redact.public_text((FIXTURES / "system-global-full-live.txt").read_text())
+        fortios_redact.public_text(bare, configuration=plugin_host.host().configuration)
+    whole = fortios_redact.public_text((FIXTURES / "system-global-full-live.txt").read_text(),
+                configuration=plugin_host.host().configuration)
     assert "|" not in fortios_ntp.ZONE
     assert fortios_ntp.TIMEZONE_LINE.findall(whole) == ["Europe/Prague"]
     sample = fortios_ntp.clock(lambda command: whole if command == fortios_ntp.ZONE else BASE_STATUS, iter(range(9)).__next__)
@@ -614,7 +617,7 @@ def test_no_fire_time_is_planned_in_the_repeated_hour_of_a_dst_change(utc):
     2026-10-25 02:00-03:00, both offsets) is refused by the schedule, so the local order equals the order in UTC."""
     zone = ZoneInfo("Europe/Prague")
     sample = fortios_ntp.Clock(utc, zone, utc, 0.0)
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         sample.schedule(60)
     assert caught.value.reason_codes == ["fortios_ntp_clock_unreadable"]
     # an hour after the repeated one the schedule plans again
@@ -626,6 +629,6 @@ def test_a_paged_global_block_is_no_time_zone():
     """The session answers the pager of show full-configuration system global; a marker left in the answer
     is a cut-off read and the clock is unreadable."""
     answers = {fortios_ntp.ZONE: ZONE_REPLY + "--More--"}
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios_ntp.clock(answers.__getitem__, lambda: 0.0)
     assert caught.value.reason_codes == ["fortios_ntp_clock_unreadable"]

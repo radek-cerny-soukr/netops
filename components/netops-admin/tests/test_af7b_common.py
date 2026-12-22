@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from netops_admin import plugin_host
 from netops_admin import engine, execute, oneshot, readiness
 from netops_admin.errors import Rejected
 from test_fortios_oneshot import Interrupted, Switch, apply, prepare, runtime_for
@@ -34,7 +35,8 @@ def test_recover_blocks_unrestored_port_and_requires_readback(tmp_path, monkeypa
 def test_no_model_based_qualification_code_remains():
     """The model of the device no longer selects a qualification; the helpers that read it are gone."""
     import inspect
-    from netops_admin import exec_exos, exec_ios, exec_junos, exec_nxos
+    from netops_admin import exec_ios, exec_junos, exec_nxos
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     from netops_admin.fortinet_execution import exec_fortios
 
     for name in ("live_verified", "observed_model", "USE_SNAPSHOT_MODEL", "MODEL_MISMATCH"):
@@ -78,13 +80,14 @@ def test_doctor_lists_the_action_alike_for_every_model_and_build():
 
 
 def test_preview_shows_no_qualification_even_with_fortigate_model_evidence(tmp_path, monkeypatch):
-    from netops_admin import fortios, plugin_host
+    from netops_admin import plugin_host
+    from netops_core.plugins.ft.plan import fortios
 
     switch = Switch("fg80-spare")
     runtime = runtime_for(tmp_path, switch)
     device = runtime.config.devices["lab"]
     base = engine.find_profile
-    model = fortios.load(switch.snapshot(), device.firmware).model
+    model = fortios.load(switch.snapshot(), device.firmware, requests=plugin_host.host().request).model
     assert model
 
     def profiles(platform, table, firmware):

@@ -27,9 +27,12 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import audit_gate, endpoint_neighbors, engine, exec_junos, execute, fortios, junos, oneshot, prediction
+from netops_admin import plugin_host
+from netops_admin import audit_gate, endpoint_neighbors, engine, exec_junos, execute, junos, oneshot, prediction
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+fortios = plugin_host.exports("fortios")
 
 BOUNCE = "port-bounce"
 POE = "poe-cycle"

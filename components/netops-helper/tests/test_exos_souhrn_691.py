@@ -125,7 +125,7 @@ def test_access_list_counter_empty_read_still_fails_on_cli_refusal(public):  # n
 def test_exos_permission_denied_on_stderr_has_the_denied_status(wire, monkeypatch, stderr, with_stdout):
     table = json.loads((FIXTURES / "tables/extreme_exos.json").read_text())
     stdout = table["mac_entry"].encode() if with_stdout else b""
-    result = wire_ssh_read(monkeypatch, "extreme_exos", "mac_table", stdout, stderr=stderr)
+    result = wire_ssh_read(monkeypatch, "exos", "mac_table", stdout, stderr=stderr)
     assert result["ok"] is False and result["status"] == "permission_denied", result
     assert result["error_code"] == "device_cli_error"
     assert "SSH diagnostic" not in result.get("untrusted_device_output", "")

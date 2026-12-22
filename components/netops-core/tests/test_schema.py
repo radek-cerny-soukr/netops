@@ -133,7 +133,7 @@ def inline_library():
             "waf profile signature main-class":{"kind":"table","scope":"vdom","available":True,"key":"id","attrs":{"id":{"type":"integer","min":1,"max":99}}}}})
 
 def test_inline_config_keys_are_bound_to_measured_tables_and_parent_owners():
-    from netops_core import fortios
+    from netops_core.plugins.ft.identity import fortios
     from netops_core.schema import config_instances
     text='config vdom\n edit VD1\n config router bgp\n config redistribute "connected route"\n set status enable\n config filters\n edit 1\n next\n end\n end\n end\n next\nend\n'
     tree=fortios.parse(text)
@@ -145,7 +145,7 @@ def test_inline_config_keys_are_bound_to_measured_tables_and_parent_owners():
     assert "redistribute connected route" in tree.section("vdom").entries["VD1"].section("router bgp").sub
 
 def test_inline_global_and_integer_key_tables():
-    from netops_core import fortios
+    from netops_core.plugins.ft.identity import fortios
     from netops_core.schema import config_instances
     tree=fortios.parse('config global\n config system replacemsg auth "auth-login-page"\n end\nend\nconfig vdom\n edit VD1\n config waf profile signature main-class 12\n end\n next\nend\n')
     instances=list(config_instances(inline_library(),tree))
@@ -153,14 +153,14 @@ def test_inline_global_and_integer_key_tables():
 
 @pytest.mark.parametrize("name",["100","no-number","12 extra"])
 def test_inline_key_syntax_must_match_the_measured_key_type(name):
-    from netops_core import fortios
+    from netops_core.plugins.ft.identity import fortios
     from netops_core.schema import config_instances
     text="config waf profile signature main-class "+name+"\nend\n"
     instances=list(config_instances(inline_library(),fortios.parse(text),include_unknown=True))
     assert all(i.path!="waf profile signature main-class" for i in instances)
 
 def test_exact_schema_path_takes_precedence_over_inline_key_guess():
-    from netops_core import fortios
+    from netops_core.plugins.ft.identity import fortios
     from netops_core.schema import config_instances
     library=inline_library()
     instances=list(config_instances(library,fortios.parse("config router bgp\n config redistribute\n edit connected\n next\n end\nend\n")))

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import re
 
-from netops_helper.query_catalog.extreme import QUERIES
+from netops_helper import plugin_host
 from netops_helper.query_catalog.model import Query
+
+QUERIES = plugin_host.xt_layer("read.query_catalog.extreme").QUERIES
 
 
 # Exact volume rationale: history and process output, device-wide port, neighbor,
@@ -259,12 +261,12 @@ def test_only_the_fixed_log_templates_pass_the_show_family_policy() -> None:
     from netops_helper import read_policy
 
     for command in LOG_TEMPLATES:
-        read_policy._validate_query_command("extreme_exos", command)
+        read_policy._validate_query_command("exos", command)
     for command in ("show log", "show log messages nvram", "show log messages memory-buffer match root",
                     "show log messages memory-buffer severity warning starting date 11/01/2026",
                     "show logging", "show log configuration target syslog", "show log events all"):
         try:
-            read_policy._validate_query_command("extreme_exos", command)
+            read_policy._validate_query_command("exos", command)
         except RuntimeError:
             continue
         raise AssertionError(command)
@@ -303,8 +305,8 @@ def test_scoped_diagnostic_inventory_boundaries() -> None:
     }
     cases = (
         ("fortinet", "certificate_details", "certificate", "certificates", "Example_Cert"),
-        ("extreme_exos", "vlan_details", "vlan", "vlans", "Users_10"),
-        ("extreme_exos", "dhcp_snooping_entries", "vlan", "vlans", "Users_10"),
+        ("exos", "vlan_details", "vlan", "vlans", "Users_10"),
+        ("exos", "dhcp_snooping_entries", "vlan", "vlans", "Users_10"),
         ("fortinet", "managed_switch_status", "managed_switch", "managed_switches", serial),
         ("fortinet", "managed_switch_poe", "managed_switch", "managed_switches", serial),
         ("fortinet", "managed_switch_mac", "managed_switch", "managed_switches", serial),

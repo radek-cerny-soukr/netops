@@ -1,3 +1,4 @@
+from netops_core import api as plugin_api
 from pathlib import Path
 import re
 
@@ -6,10 +7,12 @@ from fake_fortios import FakeFortiOS, quoted
 from test_execute import make_runtime, request, steps
 from test_mcp_server import arguments, call, mcp_server
 
-from netops_admin import engine, execute, fortios
+from netops_admin import plugin_host
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_switch_vlans"
@@ -254,8 +257,8 @@ def test_active_endpoint_impact_is_bound_and_admits_a_bridge_as_downstream_switc
 def test_config_readback_with_missing_port_or_truncation_is_unreadable():
     text = capture("config")
     for answer in (text.replace('"port5"', '"port99"'), text.rsplit("end", 1)[0]):
-        with pytest.raises(Rejected) as refused:
-            fortios.shown_switch_port(answer, KEY)
+        with pytest.raises(plugin_api.Rejected) as refused:
+            fortios.shown_switch_port(answer, KEY, requests=plugin_host.host().request)
         assert refused.value.reason_codes == ["state_unreadable"]
 
 

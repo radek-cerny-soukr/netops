@@ -13,11 +13,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_core import fabric_engine, fabric_engine_ssh, session
-from netops_helper import engine, proxy as proxy_module, server, tables
+from netops_core import session
+from netops_core.plugins.xt.identity import fabric_engine, fabric_engine_ssh
+from netops_helper import engine, plugin_host, proxy as proxy_module, server, tables
 from netops_helper.auth import AuthenticationContextError, TargetAuth
-from netops_helper.query_catalog.fabric_engine import PRIVILEGED_QUERIES, QUERIES
 from netops_helper.read_policy import render_read_query
+
+CATALOG = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
+PRIVILEGED_QUERIES, QUERIES = CATALOG.PRIVILEGED_QUERIES, CATALOG.QUERIES
 
 from test_proxy import _paths, _rewrite, _tool_call
 
@@ -155,17 +158,17 @@ def test_catalogue_templates_have_measured_evidence():
                   "account": "ro", "host_id": "1"}
         parameters = {key: values[key] for key in query.slots}
         scoped = {"interfaces": ("1/1",), "vrfs": ("MgmtRouter",)}
-        assert render_read_query("voss", name, parameters, scoped)[1] in captured
+        assert render_read_query("fabric_engine", name, parameters, scoped)[1] in captured
         if query.optional_slots:
             assert render_read_query(PLATFORM, name, {}, scoped)[1] in captured
 
 
 def test_public_identity_and_wrong_personality(public, monkeypatch):
-    auth = public("ssh_read", queries=["version"], platform="voss", query="version", tcp_ports=[])
+    auth = public("ssh_read", queries=["version"], platform="fabric_engine", query="version", tcp_ports=[])
     assert isinstance(auth, TargetAuth)
     wire = Wire()
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
-    result = engine.ssh_read(auth, "voss", "version", None, 0, 1000)
+    result = engine.ssh_read(auth, "fabric_engine", "version", None, 0, 1000)
     assert result["status"] == "ok"
     assert result["normalized"]["identity"]["os_version"] == "9.3.1.0"
     assert result["normalized"]["identity"]["build"] == "FEGNS3.9.3.1.0.GA"
@@ -723,8 +726,7 @@ def test_field_and_account_views_return_every_line(public, monkeypatch, query, c
     if extra:
         assert "kept-marker" in result["untrusted_device_output"]
     # every line of the reply is returned (formerly only allowlisted fields or the account name and role)
-    from netops_helper import fabric_engine_reads
-    projected, _ = fabric_engine_reads.project(query, entry["text"] + extra, "ok")
+    projected, _ = plugin_host.xt_layer("read.fabric_engine_reads").project(query, entry["text"] + extra, "ok")
     assert projected == entry["text"] + extra
 
 
@@ -1260,7 +1262,7 @@ def _voss_secret_lines():
     lines, values = [], []
     for item in CLASSES:
         for index, syntax in enumerate(item.syntax):
-            if syntax.platform == "voss" and "{secret}" in syntax.form and item.id != "known-target-secret":
+            if syntax.platform == "fabric_engine" and "{secret}" in syntax.form and item.id != "known-target-secret":
                 value = "Kv%s%02dQz" % (item.id.replace("-", "")[:10], index)
                 values.append(value)
                 lines.extend(syntax.form.replace("{secret}", value).strip().split(" / "))
@@ -1423,7 +1425,7 @@ def test_hardware_4220_bgp_summary_without_confederation_is_empty(public, monkey
 
 
 def test_globalrouter_by_name_is_a_device_refusal_not_a_transport_error():
-    from netops_helper import fabric_engine_reads
+    fabric_engine_reads = plugin_host.xt_layer("read.fabric_engine_reads")
     entry = HW["arp_vrf_globalrouter"]
     answer = fabric_engine_ssh.Result(1, entry["text"].encode(), "", "t0", "t1",
                                      complete=False, refusal="device_cli_error")

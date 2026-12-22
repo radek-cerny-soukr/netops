@@ -144,11 +144,13 @@ def _variants(monkeypatch, platform, change, *, aliases=()):
     from netops_core import registry
     from netops_auditor import legacy
 
-    plugin, = registry.PLUGINS
+    # Only the plugin declaring the platform changes; the other native families stay as declared.
+    plugin, = (plugin for plugin in registry.PLUGINS if any(system.name == platform for system in plugin.systems))
     systems = tuple(dataclasses.replace(system, capabilities=change(system.capabilities),
                                         aliases=system.aliases + aliases)
                     if system.name == platform else system for system in plugin.systems)
-    monkeypatch.setattr(registry, "PLUGINS", (dataclasses.replace(plugin, systems=systems),))
+    monkeypatch.setattr(registry, "PLUGINS", tuple(dataclasses.replace(plugin, systems=systems) if item is plugin
+                                                   else item for item in registry.PLUGINS))
     native, full = registry.Registry(Role.AUDITOR), legacy.start()
     monkeypatch.setattr(plugin_host, "native_registry", lambda: native)
     monkeypatch.setattr(plugin_host, "registry", lambda: full)
@@ -157,8 +159,8 @@ def _variants(monkeypatch, platform, change, *, aliases=()):
 def test_registry_choice_is_independent_of_request(monkeypatch):
     from netops_auditor import legacy
 
-    # An adapted check can accept None. It is absent from the native declarations.
-    rule = next(rule for rule in engine.load_catalog("exos") if not engine.rule_engine().checks[rule.check].contextual)
+    # An adapted check can accept None. It is absent from the native declarations (Extreme is native since V4).
+    rule = next(rule for rule in engine.load_catalog("linux") if not engine.rule_engine().checks[rule.check].contextual)
     bindings = legacy._bind
 
     def bind(adapter, function, *args):
@@ -169,9 +171,9 @@ def test_registry_choice_is_independent_of_request(monkeypatch):
     monkeypatch.setattr(legacy, "_bind", bind)
     full = legacy.start()
     monkeypatch.setattr(plugin_host, "registry", lambda: full)
-    assert plugin_host.plugin_call(rule.id, "exos") is None
+    assert plugin_host.plugin_call(rule.id, "linux") is None
     with pytest.raises(collect.CollectError, match="unsupported platform"):
-        plugin_host.plugin_call(rule.id, "exos", object(), static=True)
+        plugin_host.plugin_call(rule.id, "linux", object(), static=True)
 
 
 def test_host_services_follow_the_selected_declaration(monkeypatch):
@@ -270,7 +272,8 @@ def test_transport_error_reaches_the_role_before_connecting():
 
 @pytest.mark.parametrize("error", [api.CheckError, api.PluginError])
 def test_plugin_callbacks_in_management_and_engine_convert_errors(monkeypatch, error):
-    from netops_auditor import management, l1_fortios
+    from netops_auditor import management
+    from netops_core.plugins.ft.identity import fortios as l1_fortios
     from support.rule_engine import substitute
 
     def fail(*args):

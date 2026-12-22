@@ -34,8 +34,11 @@ from netops_core import security_modes  # noqa: E402
 PORT = "Ethernet12"
 UNTESTED = ("8.0.0", "0168")
 # Profile map and enrollment binding pinned from the 1.0.21 tree.
-GOLDEN_PROFILES_1021 = "c548c3f7ade3ced690934a8538e2c83044288d828abbf8d082327b196eebb312"
-GOLDEN_ENROLLMENT_1021 = "9f77ec820ecde7551fd5604c2d6cf58ac827953b94d80c38aacb5a3233a57894"
+# 1.0.21 to 1.0.24: c548c3f7ade3ced690934a8538e2c83044288d828abbf8d082327b196eebb312 and
+# 9f77ec820ecde7551fd5604c2d6cf58ac827953b94d80c38aacb5a3233a57894. 1.0.25 (xt-nazvy): the measured_evidence of the 29
+# exos-* profiles names Switch Engine / EXOS-VM, their fingerprints change and every enrollment bound to them is renewed.
+GOLDEN_PROFILES_1021 = "3236f5923127f39ec35efdf1d92bfb1da79bf34c34c7e7d119bb9aa789180c8e"
+GOLDEN_ENROLLMENT_1021 = "423d9c1a414e9697204faeb649c313d290cdb00edb60d73c64cdd8dd89c8322f"
 
 
 def modes(admin_gate=None, devices=None, accept=None, header=None, disclosure=None):
@@ -723,7 +726,8 @@ def test_junos_restore_of_another_build_is_gated(junos_lab, capsys):
 def exos_bench(tmp_path, monkeypatch):
     from fake_exos_maintenance import FakeExosBoot, saved_xml
     from test_exos_maintenance import make_runtime as exos_runtime
-    from netops_admin import backup_exos
+    from netops_core import api, registry
+    backup_exos = registry.layer(api.Family.EXTREME, "adapter.backup_exos")
 
     switch = FakeExosBoot()
     # the switch runs a build without a measurement (the measured one is 33.7.1.6-patch1-11)
@@ -739,7 +743,8 @@ def exos_bench(tmp_path, monkeypatch):
 
 def _admin_saved(runtime, switch, filename):
     """exos-save of Admin on this switch: the selected file is recorded with System MAC and the running build."""
-    from netops_admin import exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     selected = switch.config_selected
     switch.config_selected = filename
@@ -748,7 +753,8 @@ def _admin_saved(runtime, switch, filename):
 
 
 def test_exos_restore_of_the_own_save_on_the_same_build_is_not_gated(exos_bench):
-    from netops_admin import exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     runtime, device, switch = exos_bench
     _admin_saved(runtime, switch, "own.cfg")                  # saved by Admin on 33.7.1.6-patch1-12
@@ -766,7 +772,8 @@ def test_exos_restore_of_the_own_save_on_the_same_build_is_not_gated(exos_bench)
 
 
 def test_exos_restore_of_a_file_admin_did_not_save_is_gated(exos_bench):
-    from netops_admin import exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     runtime, device, switch = exos_bench
     _admin_saved(runtime, switch, "own.cfg")
@@ -791,7 +798,8 @@ def test_exos_restore_of_a_file_admin_did_not_save_is_gated(exos_bench):
 
 
 def test_exos_restore_of_a_save_of_another_switch_of_the_same_model_is_gated(exos_bench):
-    from netops_admin import exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     runtime, device, switch = exos_bench
     _admin_saved(runtime, switch, "own.cfg")
@@ -804,7 +812,8 @@ def test_exos_restore_of_a_save_of_another_switch_of_the_same_model_is_gated(exo
 
 
 def test_exos_restore_of_the_own_save_of_another_build_is_gated(exos_bench):
-    from netops_admin import exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     runtime, device, switch = exos_bench
     _admin_saved(runtime, switch, "own.cfg")                  # saved on 33.7.1.6-patch1-12
@@ -819,7 +828,9 @@ def test_exos_restore_of_the_own_save_of_another_build_is_gated(exos_bench):
 def test_exos_automatic_save_of_a_confirmed_change_records_the_restore_point(exos_bench):
     """The save of a confirmed change (execute._persist: `save configuration` answered y through the production
     transport) writes the selected file as exos-save does; a restore of that file on the same build is not gated."""
-    from netops_admin import exec_exos, exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     runtime, device, switch = exos_bench
     Path(runtime.config.audit_file).parent.mkdir(parents=True, exist_ok=True)          # the audit of the change flow
@@ -847,7 +858,8 @@ def test_exos_automatic_save_of_a_confirmed_change_records_the_restore_point(exo
 
 
 def test_exos_save_record_needs_the_selected_file_and_the_switch_identity(exos_bench):
-    from netops_admin import exos_restore
+    from netops_admin import plugin_host
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
     runtime, _device, switch = exos_bench
     assert exos_restore.record_save(runtime, "sw", switch, "own.cfg") is False     # own.cfg is not selected
@@ -858,7 +870,8 @@ def test_exos_save_record_needs_the_selected_file_and_the_switch_identity(exos_b
 
 
 def test_exos_maintenance_runs_the_gate_in_preview_and_before_the_write(exos_bench):
-    from netops_admin import exos_maintenance
+    from netops_admin import plugin_host
+    exos_maintenance = plugin_host.xt_layer("adapter.exos_maintenance")
 
     runtime, device, switch = exos_bench
     options = dict(server="192.0.2.50", image="summitX-33.7.1.6-patch1-11.xos", version="33.7.1.6-patch1-11")
@@ -1044,7 +1057,9 @@ def test_fabric_engine_pair_runs_the_gate_and_binds_the_mode(tmp_path, monkeypat
 def test_fabric_engine_pair_gate_refuses_an_unverified_peer_and_never_the_undo():
     from types import SimpleNamespace
 
-    from netops_admin import fabric_engine_pair as pair
+    from netops_admin import plugin_host
+
+    pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
     def peer(name, status):
         support = {"status": status, "platform": "Fabric Engine", "device_version": "FEGNS9.9.9.9.0.GA",
@@ -1069,7 +1084,7 @@ def test_fabric_engine_pair_gate_refuses_an_unverified_peer_and_never_the_undo()
 # --- doctor: operations with a firmware support of their own ---------------------------------------------------
 
 def test_doctor_reports_the_gate_of_each_operation_with_its_own_firmware_support(tmp_path):
-    from netops_admin import fortios, fortios_lease
+    from netops_core.plugins.ft.plan import fortios, fortios_lease
 
     runtime = make_runtime(tmp_path, FakeFortiOS())                    # 8.0.0 build0167
     with gate.use(ENFORCE):

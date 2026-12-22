@@ -1,6 +1,6 @@
 import pytest
 
-from netops_admin import fortios
+from netops_core.plugins.ft.plan import fortios
 
 CHANGE = "ab12cd" + "0" * 26
 FIRE = "2026-10-13 12:00:00"

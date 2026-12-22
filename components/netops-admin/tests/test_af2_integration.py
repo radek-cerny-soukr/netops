@@ -1,4 +1,5 @@
 """FortiOS secret redaction and state regressions through the Admin read and planning entry points."""
+from netops_core import api as plugin_api
 import hashlib
 import json
 import sys
@@ -9,7 +10,10 @@ import pytest
 
 from conftest import request_bytes
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, TEST_QUIET_SECONDS
-from netops_admin import engine, fortios, fortios_redact, schema_policy, schema_runtime
+from netops_admin import plugin_host
+from netops_admin import engine
+from netops_core.plugins.ft.plan import fortios, schema_policy, schema_runtime
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import DeviceAccess, SchemaAccess
 from netops_admin.errors import SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
@@ -145,7 +149,7 @@ def test_prompted_configuration_survives_schema_composition_and_binds_the_plan(r
         assert value.decode() in exec_fortios.audit_source(scoped, snapshot)
         assert value.decode() not in snapshot
         snapshots.append(snapshot)
-        plans.append(schema_runtime.build(scoped.device, request, snapshot))
+        plans.append(schema_runtime.build(scoped.device, request, snapshot, host=plugin_host.host()))
     assert snapshots[0] == snapshots[1]
     assert snapshots[0].secret_digest != snapshots[1].secret_digest
     assert plans[0]["plan_sha256"] != plans[1]["plan_sha256"]
@@ -166,7 +170,7 @@ def test_schema_preview_and_readbacks_agree_when_a_vault_value_is_in_the_text(re
     )
     preview = scoped.snapshot()
     assert "fixture-vault-value-77" not in preview and "uplink <redacted-secret>" in preview
-    plan = schema_runtime.build(scoped.device, request, preview)
+    plan = schema_runtime.build(scoped.device, request, preview, host=plugin_host.host())
     assert plan["secret_digest"] == preview.secret_digest is not None
     # the readbacks: the audit gate input of the schema session and the before check of the engine
     raw = exec_fortios.audit_source(scoped, preview)
@@ -175,7 +179,7 @@ def test_schema_preview_and_readbacks_agree_when_a_vault_value_is_in_the_text(re
     assert again == preview and again.secret_digest == preview.secret_digest
     assert engine.verify(plan, again.encode(), "before")["secrets"] == "unchanged"
     # the same read without the known value would differ: the values are passed, not silently left out
-    assert fortios_redact.public_text(raw, KEY, preview.firmware) != preview
+    assert fortios_redact.public_text(raw, KEY, preview.firmware, configuration=plugin_host.host().configuration) != preview
 
 
 @pytest.mark.parametrize("readers", ["community"], indirect=True)
@@ -184,7 +188,7 @@ def test_schema_accepts_the_verified_hostname_with_a_secret_word(readers):
     set_answers(b"community (global) # " + GLOBAL)
     assert scoped.query("show") == GLOBAL.decode()
     set_answers(b"other-community (global) # " + GLOBAL)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         scoped.query("show")
 
 
@@ -202,8 +206,9 @@ def test_invalid_utf8_from_transport_is_refused(readers, invalid):
 
 
 def test_invalid_utf8_cannot_pass_the_file_boundary():
-    with pytest.raises(Rejected, match="UTF-8"):
-        fortios_redact.public_bytes(b"config system global\n    set password \xff\nend\n")
+    with pytest.raises(plugin_api.Rejected, match="UTF-8"):
+        fortios_redact.public_bytes(b"config system global\n    set password \xff\nend\n",
+            configuration=plugin_host.host().configuration)
 
 
 @pytest.mark.parametrize(("answer", "reason"), [

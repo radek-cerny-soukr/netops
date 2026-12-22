@@ -1,7 +1,9 @@
+from netops_helper import configuration as config_host
 import shlex
 from unittest import TestCase
 
-from netops_helper import configuration as c, config_fortios
+from netops_helper import configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios
 
 from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
@@ -12,7 +14,7 @@ class EmbeddedOperationalCLI(RenderMixin, TestCase):
                'set script ' + shlex.quote(CODEX_PAYLOAD) + '\nnext\nend\n')
         for firmware in FIRMWARES:
             with self.subTest(firmware=firmware):
-                stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware))
+                stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
                 try:
                     stream.feed(raw.encode())
                     content, hidden, count = stream.finish()
@@ -74,7 +76,7 @@ class EmbeddedOperationalCLI(RenderMixin, TestCase):
                     self.assertTrue('<UNVERIFIED:' in output or '<REDACTED:' in output)
             with self.subTest(firmware=firmware, secret='system'):
                 for forbidden in ((), ('system',)):
-                    stream = c.StreamRedactor(forbidden, 'all', policy=config_fortios.policy_for(firmware))
+                    stream = c.StreamRedactor(forbidden, 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
                     try:
                         text = stream._embedded_cli(['get system status\n'])
                     finally:
@@ -112,7 +114,7 @@ class EmbeddedOperationalPayloadAndTopLevel(RenderMixin, TestCase):
         for firmware in FIRMWARES:
             for chunk in CHUNKS:
                 with self.subTest(firmware=firmware, chunk=chunk):
-                    stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware))
+                    stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
                     try:
                         data = CODEX_PAYLOAD.encode()
                         with self.assertRaises(c.ConfigurationRedactionError):
@@ -127,7 +129,7 @@ class EmbeddedOperationalPayloadAndTopLevel(RenderMixin, TestCase):
         import json
         for firmware in FIRMWARES:
             with self.subTest(firmware=firmware):
-                policy = config_fortios.policy_for(firmware)
+                policy = config_fortios.policy_for(firmware, configuration=config_host)
                 material = (policy.platform, sorted(policy.public_fields), sorted(policy.public_edit_sections),
                             sorted(policy.opaque_sections), sorted(policy.header_keys), policy.allow_vdom,
                             sorted(policy.secret_fields), sorted(policy.unverified_fields), 'embedded-cli-6',

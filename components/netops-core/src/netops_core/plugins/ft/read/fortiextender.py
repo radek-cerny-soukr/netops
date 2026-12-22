@@ -69,8 +69,11 @@ def fortiextender_list(output):
         elif state == "wan" and line == "end":
             state = "entry"
         elif state in {"entry", "wan"} and (field := re.fullmatch(r"set ([a-z0-9-]+) (.+)", line)):
+            value = field[2]
+            # Even fields omitted from the result must have balanced, unescaped quotes.
+            if re.sub(r"\\.", "", value).count('"') % 2:
+                complete = False
             if field[1] == "id":
-                value = field[2]
                 if value.startswith('"') and value.endswith('"'):
                     value = value[1:-1]
                 serial = value if state == "entry" and serial is None and FORTIOS_EXTENDER_SERIAL.fullmatch(value) else ""

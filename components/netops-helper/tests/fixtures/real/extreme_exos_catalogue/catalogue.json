@@ -1,0 +1,2759 @@
+{
+  "access_lists": {
+    "kind": "Query",
+    "values": {
+      "command": "show access-list",
+      "slots": [],
+      "description": "Show ACL assignments and rules.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "policies": {
+    "kind": "Query",
+    "values": {
+      "command": "show policy detail",
+      "slots": [],
+      "description": "Show loaded policy contents (requires device account permission).",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "policy_details": {
+    "kind": "Query",
+    "values": {
+      "command": "show policy {policy}",
+      "slots": [
+        [
+          "policy",
+          null,
+          "acl_policy",
+          false
+        ]
+      ],
+      "description": "Show one loaded policy (requires device account permission).",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {
+      "policy": {
+        "inventory": null,
+        "kind": "acl_policy"
+      }
+    }
+  },
+  "dhcp_server": {
+    "kind": "Query",
+    "values": {
+      "command": "show dhcp-server vlan {vlan}",
+      "slots": [
+        [
+          "vlan",
+          "vlans",
+          "vlan_name",
+          false
+        ]
+      ],
+      "description": "Show DHCP pool, lease timer and allocations for one enrolled VLAN; blank output does not confirm server state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vlan": {
+        "inventory": "vlans",
+        "kind": "vlan_name"
+      }
+    }
+  },
+  "bootprelay": {
+    "kind": "Query",
+    "values": {
+      "command": "show bootprelay",
+      "slots": [],
+      "description": "Show DHCP relay state and error counters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "bootprelay_configuration": {
+    "kind": "Query",
+    "values": {
+      "command": "show bootprelay configuration",
+      "slots": [],
+      "description": "Show DHCP relay configuration.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "radius": {
+    "kind": "Query",
+    "values": {
+      "command": "show radius",
+      "slots": [],
+      "description": "Show RADIUS status with credential values masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "tacacs": {
+    "kind": "Query",
+    "values": {
+      "command": "show tacacs",
+      "slots": [],
+      "description": "Show TACACS status with credential values masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "accounts": {
+    "kind": "Query",
+    "values": {
+      "command": "show accounts",
+      "slots": [],
+      "description": "Show local account status (requires device account permission).",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "netlogin": {
+    "kind": "Query",
+    "values": {
+      "command": "show netlogin",
+      "slots": [],
+      "description": "Show network login configuration and authentication state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "netlogin_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show netlogin port {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show network login state for one enrolled port.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "dns_client": {
+    "kind": "Query",
+    "values": {
+      "command": "show dns-client",
+      "slots": [],
+      "description": "Show DNS resolver configuration.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "dns_lookup": {
+    "kind": "Query",
+    "values": {
+      "command": "nslookup {name}",
+      "slots": [
+        [
+          "name",
+          null,
+          "diagnostic_dns_name",
+          false
+        ]
+      ],
+      "description": "Resolve one fully qualified DNS name from the switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "name": {
+        "inventory": null,
+        "kind": "diagnostic_dns_name"
+      }
+    }
+  },
+  "management": {
+    "kind": "Query",
+    "values": {
+      "command": "show management",
+      "slots": [],
+      "description": "Show management and SNMP agent status with credential values masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_engine": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmpv3 engine-info",
+      "slots": [],
+      "description": "Show SNMP engine state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_targets": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmpv3 target-addr",
+      "slots": [],
+      "description": "Show SNMP notification target addresses with credential values masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "dhcp_snooping": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip-security dhcp-snooping {vlan}",
+      "slots": [
+        [
+          "vlan",
+          "vlans",
+          "vlan_name",
+          false
+        ]
+      ],
+      "description": "Show DHCP snooping trusted ports, servers and violation actions for one enrolled VLAN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vlan": {
+        "inventory": "vlans",
+        "kind": "vlan_name"
+      }
+    }
+  },
+  "dhcp_snooping_violations": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip-security dhcp-snooping violations vlan {vlan}",
+      "slots": [
+        [
+          "vlan",
+          "vlans",
+          "vlan_name",
+          false
+        ]
+      ],
+      "description": "Show DHCP snooping violations for one enrolled VLAN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vlan": {
+        "inventory": "vlans",
+        "kind": "vlan_name"
+      }
+    }
+  },
+  "mac_address": {
+    "kind": "Query",
+    "values": {
+      "command": "show fdb {mac}",
+      "slots": [
+        [
+          "mac",
+          null,
+          "mac_literal",
+          false
+        ]
+      ],
+      "description": "Show forwarding entries for one MAC address.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "mac": {
+        "inventory": null,
+        "kind": "mac_literal"
+      }
+    }
+  },
+  "mac_vlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show fdb vlan {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "vlan_id",
+          false
+        ]
+      ],
+      "description": "Show forwarding entries filtered on the switch by VLAN ID.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "vlan_id"
+      }
+    }
+  },
+  "arp_vlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show iparp vlan {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "vlan_id",
+          false
+        ]
+      ],
+      "description": "Show ARP entries filtered on the switch by VLAN ID.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "vlan_id"
+      }
+    }
+  },
+  "port_utilization": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} utilization bandwidth",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show one snapshot of bandwidth utilization as percentages.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "port_packets": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} utilization packets",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show one snapshot of packets per second.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "lacp_member": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp member-port {interface} detail",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show actor flags, partner key and collecting/distributing state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "stp_domain_ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show stpd {domain} ports",
+      "slots": [
+        [
+          "domain",
+          "services",
+          "service",
+          false
+        ]
+      ],
+      "description": "Show ports in one enrolled STP domain (services inventory).",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "domain": {
+        "inventory": "services",
+        "kind": "service"
+      }
+    }
+  },
+  "stp_port_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show stpd {domain} ports {interface} detail",
+      "slots": [
+        [
+          "domain",
+          "services",
+          "service",
+          false
+        ],
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show STP role, TCN and guard settings for one enrolled port/domain.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "domain": {
+        "inventory": "services",
+        "kind": "service"
+      },
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "port_qos": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} qosmonitor no-refresh",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show transmitted packets per QoS profile.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "port_qos_drops": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} qosmonitor congestion no-refresh",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show ingress congestion drops per QoS profile.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "igmp_snooping": {
+    "kind": "Query",
+    "values": {
+      "command": "show igmp snooping",
+      "slots": [],
+      "description": "Show IGMP snooping settings and receivers.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "igmp_groups": {
+    "kind": "Query",
+    "values": {
+      "command": "show igmp group",
+      "slots": [],
+      "description": "Show IGMP multicast group membership.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipconfig_ipv6": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipconfig ipv6",
+      "slots": [],
+      "description": "Show IPv6 interface configuration in the current VR.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "vlan_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan detail",
+      "slots": [],
+      "description": "Show all VLANs with their tagged and untagged member ports.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "vlan_details": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan {vlan}",
+      "slots": [
+        [
+          "vlan",
+          "vlans",
+          "vlan_name",
+          false
+        ]
+      ],
+      "description": "Show one enrolled VLAN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan": {
+        "inventory": "vlans",
+        "kind": "vlan_name"
+      }
+    }
+  },
+  "dhcp_snooping_entries": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip-security dhcp-snooping entries vlan {vlan}",
+      "slots": [
+        [
+          "vlan",
+          "vlans",
+          "vlan_name",
+          false
+        ]
+      ],
+      "description": "Show DHCP snooping bindings for one enrolled VLAN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan": {
+        "inventory": "vlans",
+        "kind": "vlan_name"
+      }
+    }
+  },
+  "switch": {
+    "kind": "Query",
+    "values": {
+      "command": "show switch",
+      "slots": [],
+      "description": "Show switch identity, role, and operating status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "version": {
+    "kind": "Query",
+    "values": {
+      "command": "show version",
+      "slots": [],
+      "description": "Show hardware and software version information.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "memory": {
+    "kind": "Query",
+    "values": {
+      "command": "show memory",
+      "slots": [],
+      "description": "Show system memory utilization.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "cpu_monitoring": {
+    "kind": "Query",
+    "values": {
+      "command": "show cpu-monitoring",
+      "slots": [],
+      "description": "Show CPU utilization history.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "processes": {
+    "kind": "Query",
+    "values": {
+      "command": "show process",
+      "slots": [],
+      "description": "Show operating status for system processes.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "diagnostics": {
+    "kind": "Query",
+    "values": {
+      "command": "show diagnostics",
+      "slots": [],
+      "description": "Show results from the most recent diagnostic test.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "temperature": {
+    "kind": "Query",
+    "values": {
+      "command": "show temperature",
+      "slots": [],
+      "description": "Show system temperature and component status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "fans": {
+    "kind": "Query",
+    "values": {
+      "command": "show fans",
+      "slots": [],
+      "description": "Show fan health.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "power": {
+    "kind": "Query",
+    "values": {
+      "command": "show power",
+      "slots": [],
+      "description": "Show power-supply health.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports no-refresh",
+      "slots": [],
+      "description": "Show a one-shot summary of all ports.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ports_configuration": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports configuration no-refresh",
+      "slots": [],
+      "description": "Show a one-shot Layer 1 port snapshot with administrative, link, autonegotiation, speed, duplex, and media state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "interface_details": {
+    "kind": "Query",
+    "values": {
+      "command": "show port {interface} information detail",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show detailed state for one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "interface_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} statistics no-refresh",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show a one-shot statistics snapshot for one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "interface_rx_errors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} rxerrors no-refresh",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show a one-shot receive-error snapshot for one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "interface_tx_errors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} txerrors no-refresh",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show a one-shot transmit-error snapshot for one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "interface_transceiver": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports {interface} transceiver information detail",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show optical transceiver diagnostics for one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "route_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show iproute summary",
+      "slots": [],
+      "description": "Summarize the IPv4 routing table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_route_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show iproute ipv6 summary",
+      "slots": [],
+      "description": "Summarize the IPv6 routing table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "arp_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show iparp",
+      "slots": [],
+      "description": "Show the IPv4 ARP table. An empty output means no ARP entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "arp_address": {
+    "kind": "Query",
+    "values": {
+      "command": "show iparp {address}",
+      "slots": [
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Show the ARP entry for one enrolled IPv4 address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "arp_interface": {
+    "kind": "Query",
+    "values": {
+      "command": "show iparp port {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show ARP entries learned on one enrolled port.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "ipv6_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show neighbor-discovery cache ipv6",
+      "slots": [],
+      "description": "Show the IPv6 neighbor cache. An empty output means no IPv6 neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_neighbor_address": {
+    "kind": "Query",
+    "values": {
+      "command": "show neighbor-discovery cache ipv6 {address}",
+      "slots": [
+        [
+          "address",
+          "addresses",
+          "ipv6_address",
+          false
+        ]
+      ],
+      "description": "Show the neighbor entry for one enrolled IPv6 address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv6_address"
+      }
+    }
+  },
+  "mac_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show fdb",
+      "slots": [],
+      "description": "Show the forwarding database. An empty output means no MAC entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "mac_interface": {
+    "kind": "Query",
+    "values": {
+      "command": "show fdb ports {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show forwarding entries learned on one enrolled port.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "lldp_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show lldp neighbors",
+      "slots": [],
+      "description": "Summarize LLDP neighbors on all ports. An empty output means no LLDP neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lldp_interface": {
+    "kind": "Query",
+    "values": {
+      "command": "show lldp port {interface} neighbors",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Summarize LLDP neighbors on one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "lldp_interface_details": {
+    "kind": "Query",
+    "values": {
+      "command": "show lldp port {interface} neighbors detailed",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show detailed LLDP neighbors on one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "vlan_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan",
+      "slots": [],
+      "description": "Summarize all VLANs.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lag_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show sharing",
+      "slots": [],
+      "description": "Show load-sharing groups and member link state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lacp": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp",
+      "slots": [],
+      "description": "Show LACP operating state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show stpd",
+      "slots": [],
+      "description": "Summarize spanning-tree domains.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stp_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show stpd detail",
+      "slots": [],
+      "description": "Show spanning-tree settings for each domain.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stacking": {
+    "kind": "Query",
+    "values": {
+      "command": "show stacking",
+      "slots": [],
+      "description": "Summarize the nodes in the stack topology.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stacking_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show stacking detail",
+      "slots": [],
+      "description": "Show current and configured SummitStack node and port settings.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stacking_ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show stacking stack-ports",
+      "slots": [],
+      "description": "Show the link state, flags and speed of SummitStack ports.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stack_slot_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show slot detail",
+      "slots": [],
+      "description": "Show SummitStack slots, boot and selected images, software versions and selected configuration.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stacking_support": {
+    "kind": "Query",
+    "values": {
+      "command": "show stacking-support",
+      "slots": [],
+      "description": "Show the configured and current stacking-support state of the node.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "inline_power": {
+    "kind": "Query",
+    "values": {
+      "command": "show inline-power",
+      "slots": [],
+      "description": "Show the inline-power status of the switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "inline_power_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show inline-power info ports {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Show inline-power information for one enrolled port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port"
+      }
+    }
+  },
+  "access_list_counters": {
+    "kind": "Query",
+    "values": {
+      "command": "show access-list counter",
+      "slots": [],
+      "description": "Show access-list counters. An empty output means no access list reports counters.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "qos_profiles": {
+    "kind": "Query",
+    "values": {
+      "command": "show qosprofile",
+      "slots": [],
+      "description": "Show QoS profile information.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "licenses": {
+    "kind": "Query",
+    "values": {
+      "command": "show licenses",
+      "slots": [],
+      "description": "Show the software license level, port speed licensing, and feature packs.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ntp": {
+    "kind": "Query",
+    "values": {
+      "command": "show ntp",
+      "slots": [],
+      "description": "Show the global NTP status of the switch.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "sntp_client": {
+    "kind": "Query",
+    "values": {
+      "command": "show sntp-client",
+      "slots": [],
+      "description": "Show the SNTP client state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "show session",
+      "slots": [],
+      "description": "Show the currently active console and remote sessions.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "elrp": {
+    "kind": "Query",
+    "values": {
+      "command": "show elrp",
+      "slots": [],
+      "description": "Show Extreme Loop Recovery Protocol information.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "mcast_cache_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show mcast cache summary",
+      "slots": [],
+      "description": "Summarize the multicast forwarding cache.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "mirror": {
+    "kind": "Query",
+    "values": {
+      "command": "show mirror",
+      "slots": [],
+      "description": "Show the configured mirror instances and their state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ports_description": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports description",
+      "slots": [],
+      "description": "Show the display string and description of every port.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ports_rx_errors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports rxerrors no-refresh",
+      "slots": [],
+      "description": "Show a one-shot receive-error snapshot of all ports.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ports_tx_errors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ports txerrors no-refresh",
+      "slots": [],
+      "description": "Show a one-shot transmit-error snapshot of all ports.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipconfig": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipconfig",
+      "slots": [],
+      "description": "Show the IPv4 settings and the address of every routed VLAN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "route_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show iproute",
+      "slots": [],
+      "description": "Show the IPv4 routing table of the default virtual router.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_route_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show iproute ipv6",
+      "slots": [],
+      "description": "Show the IPv6 routing table of the default virtual router.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lldp_neighbors_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show lldp neighbors detailed",
+      "slots": [],
+      "description": "Show detailed LLDP neighbors on all ports, including system capabilities and management address. An empty output means no LLDP neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "stp_ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show stpd s0 ports",
+      "slots": [],
+      "description": "Show port roles and states of the default spanning-tree domain s0.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "mlag_peer": {
+    "kind": "Query",
+    "values": {
+      "command": "show mlag peer",
+      "slots": [],
+      "description": "Show the configured MLAG peers and their state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "mlag_ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show mlag ports",
+      "slots": [],
+      "description": "Show MLAG ports with local and remote link state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "inline_power_stats": {
+    "kind": "Query",
+    "values": {
+      "command": "show inline-power stats",
+      "slots": [],
+      "description": "Show the PoE firmware state and the count of powered, waiting and faulted ports.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ntp_association": {
+    "kind": "Query",
+    "values": {
+      "command": "show ntp association",
+      "slots": [],
+      "description": "Show the NTP associations with stratum, delay, offset and reachability.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "log_history": {
+    "kind": "Query",
+    "values": {
+      "command": "show log messages {source} severity {severity} starting date {begin_date} time {begin_time} ending date {end_date} time {end_time}",
+      "slots": [
+        [
+          "source",
+          null,
+          "exos_log_source",
+          false
+        ],
+        [
+          "severity",
+          null,
+          "exos_log_severity",
+          false
+        ],
+        [
+          "begin_date",
+          null,
+          "log_date",
+          false
+        ],
+        [
+          "begin_time",
+          null,
+          "log_time",
+          false
+        ],
+        [
+          "end_date",
+          null,
+          "log_date",
+          false
+        ],
+        [
+          "end_time",
+          null,
+          "log_time",
+          false
+        ],
+        [
+          "interface",
+          "interfaces",
+          "extreme_physical_port",
+          false
+        ]
+      ],
+      "description": "Read retained memory-buffer or NVRAM records at the requested severity or higher. Date and time bounds are inclusive in the device's time. The optional enrolled port selects messages explicitly naming that local port. An empty output means no matching records were returned. Coverage indicates whether the full window was available.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "interface"
+      ],
+      "group": null,
+      "filter_slots": [
+        "interface"
+      ],
+      "visibility": "log"
+    },
+    "contract": {
+      "source": {
+        "inventory": null,
+        "kind": "exos_log_source"
+      },
+      "severity": {
+        "inventory": null,
+        "kind": "exos_log_severity"
+      },
+      "begin_date": {
+        "inventory": null,
+        "kind": "log_date"
+      },
+      "begin_time": {
+        "inventory": null,
+        "kind": "log_time"
+      },
+      "end_date": {
+        "inventory": null,
+        "kind": "log_date"
+      },
+      "end_time": {
+        "inventory": null,
+        "kind": "log_time"
+      },
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "extreme_physical_port",
+        "optional": true
+      }
+    }
+  },
+  "log_messages": {
+    "kind": "Query",
+    "values": {
+      "command": "show log messages memory-buffer",
+      "slots": [],
+      "description": "Show the local log buffer, newest message first.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "log_warnings": {
+    "kind": "Query",
+    "values": {
+      "command": "show log messages memory-buffer severity warning",
+      "slots": [],
+      "description": "Show the local log buffer limited to warning and more severe messages, newest first.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "log_configuration": {
+    "kind": "Query",
+    "values": {
+      "command": "show log configuration",
+      "slots": [],
+      "description": "Show the log targets, filters and syslog destinations.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "edp_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show edp",
+      "slots": [],
+      "description": "Summarize Extreme Discovery Protocol neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "edp_ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show edp ports all",
+      "slots": [],
+      "description": "Show Extreme Discovery Protocol adjacencies of all ports.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ping": {
+    "kind": "Query",
+    "values": {
+      "command": "ping count 5 vr {vr} {address}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ],
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Send five ICMP echo requests in an enrolled VR.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      },
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "ping_source": {
+    "kind": "Query",
+    "values": {
+      "command": "ping count 5 vr {vr} {address} from {source}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ],
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ],
+        [
+          "source",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Send five ICMP echo requests with an enrolled source address and VR.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      },
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      },
+      "source": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "traceroute": {
+    "kind": "Query",
+    "values": {
+      "command": "traceroute vr {vr} {address}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ],
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Trace the routed path (30 hops maximum) in an enrolled VR.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      },
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "traceroute_source": {
+    "kind": "Query",
+    "values": {
+      "command": "traceroute vr {vr} {address} from {source}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ],
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ],
+        [
+          "source",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Trace the routed path (30 hops maximum) with an enrolled source address and VR.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      },
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      },
+      "source": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "ospf_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ospf neighbor",
+      "slots": [],
+      "description": "Show OSPF neighbors and their BFD protection state. An empty output means the device reports no OSPF neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospf_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "show ospf interfaces",
+      "slots": [],
+      "description": "Show OSPF interface state. An empty output means the device reports no OSPF interfaces.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospf_lsdb": {
+    "kind": "Query",
+    "values": {
+      "command": "show ospf lsdb",
+      "slots": [],
+      "description": "Show the OSPF link-state database. An empty output means the device reports no OSPF link-state records.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ospfv3_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ospfv3 neighbor",
+      "slots": [],
+      "description": "Show OSPFv3 neighbors.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospfv3_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "show ospfv3 interfaces",
+      "slots": [],
+      "description": "Show OSPFv3 interface state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bgp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show bgp neighbor",
+      "slots": [],
+      "description": "Show BGP peer state and message counters.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bgp_neighbor": {
+    "kind": "Query",
+    "values": {
+      "command": "show bgp neighbor {address}",
+      "slots": [
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Show one enrolled BGP peer's state and route statistics.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "bgp_routes": {
+    "kind": "Query",
+    "values": {
+      "command": "show bgp routes all",
+      "slots": [],
+      "description": "Show all BGP prefixes and their peers.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "vrrp": {
+    "kind": "Query",
+    "values": {
+      "command": "show vrrp",
+      "slots": [],
+      "description": "Show VRRP gateway state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "bfd_sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "show bfd session vr all",
+      "slots": [],
+      "description": "Show BFD sessions in all virtual routers. An empty output means the device reports no BFD sessions.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "route_table_vr": {
+    "kind": "Query",
+    "values": {
+      "command": "show iproute vr {vr}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ]
+      ],
+      "description": "Show IPv4 routes in an enrolled VR.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      }
+    }
+  },
+  "ipv6_route_table_vr": {
+    "kind": "Query",
+    "values": {
+      "command": "show iproute ipv6 vr {vr}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ]
+      ],
+      "description": "Show IPv6 routes in an enrolled VR.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      }
+    }
+  },
+  "arp_table_vr": {
+    "kind": "Query",
+    "values": {
+      "command": "show iparp vr {vr}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ]
+      ],
+      "description": "Show IPv4 ARP entries in an enrolled VR.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      }
+    }
+  },
+  "ipv6_neighbors_vr": {
+    "kind": "Query",
+    "values": {
+      "command": "show neighbor-discovery cache ipv6 vr {vr}",
+      "slots": [
+        [
+          "vr",
+          "virtual_routers",
+          "vr",
+          false
+        ]
+      ],
+      "description": "Show IPv6 neighbors in an enrolled VR.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vr": {
+        "inventory": "virtual_routers",
+        "kind": "vr"
+      }
+    }
+  }
+}

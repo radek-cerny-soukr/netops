@@ -9,7 +9,10 @@ from pathlib import Path
 import pytest
 
 from netops_core import firmware_warnings
+from netops_core.api import Family
+from netops_core.identity import image_banners
 from netops_auditor import collect, engine, platforms
+from netops_auditor.plugin_host import xt_layer
 from test_channel_events_on_failure import DEVICE, TENANT
 from test_multiplatform_collect import (
     EXOS_DUMP, EXOS_SHOW, EXOS_SWITCH, EXOS_VERSION, EXOS_VERSION_ANSWER, X440_SWITCH, Transport, proven,
@@ -87,7 +90,7 @@ def test_switch_engine_dump_cut_before_its_last_module_is_incomplete(switch):
 def test_unmeasured_switch_engine_model_is_recognised_but_stays_unknown_end(model):
     data, version, switch_text = answers("5320")
     switch_text = switch_text.replace(b"5320-48T-8XE-SwitchEngine", model)
-    assert collect.EXOS_MODEL.search(switch_text.decode()).group(1).encode() == model
+    assert xt_layer("audit.exos_collect").EXOS_MODEL.search(switch_text.decode()).group(1).encode() == model
     snapshot, _, _ = exos_collect(data, version, switch_text)
     assert snapshot.metadata.integrity_reason == "unknown-end-format"
 
@@ -95,7 +98,8 @@ def test_unmeasured_switch_engine_model_is_recognised_but_stays_unknown_end(mode
 def test_extremexos_banner_is_unchanged():
     snapshot, _, warnings = exos_collect(EXOS_DUMP, EXOS_VERSION_ANSWER, X440_SWITCH)
     assert snapshot.metadata.complete and warnings == []
-    assert collect.EXOS_VERSION.findall(EXOS_VERSION_ANSWER.decode()) == ["33.7.1.6"]
+    banners = image_banners(Family.EXTREME, EXOS_VERSION_ANSWER.decode())
+    assert [(banner.number, banner.release) for banner in banners] == [("33.7.1.6", "33.7.1.6-patch1-11")]
 
 
 @pytest.mark.parametrize("switch", sorted(SWITCHES))

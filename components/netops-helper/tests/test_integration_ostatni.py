@@ -22,7 +22,7 @@ def _released_needs_fortios_scope(item):
 def test_the_scope_rule_of_the_plugin_is_the_released_rule_of_the_role():
     """Decision 3.10 (the plan's `needs_fortios_scope` is the plugin's, the role's copy is deleted): the same answer
     for every profile, transport and query that a planned source can carry."""
-    profiles = ("fortinet", "fortiadc", "linux", "cisco_ios", "extreme_exos", "ruckus_unleashed", "")
+    profiles = ("fortinet", "fortiadc", "linux", "cisco_ios", "exos", "ruckus_unleashed", "")
     transports = ("ssh", "https", "snmp", "")
     queries = ("system_status", "interface", "sdwan_health", "")
     for profile, transport, query in itertools.product(profiles, transports, queries):

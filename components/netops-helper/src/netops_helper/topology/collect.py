@@ -8,7 +8,7 @@ import time
 
 from netops_core.firmware_warnings import firmware_context
 
-from .. import edp, engine, fortios_vdom, plugin_host, progress, sources
+from .. import engine, plugin_host, progress, sources
 from ..auth import PolicyScopeError, TargetAuth
 from ..history import kinds, store
 from ..overview import adapter, model
@@ -85,7 +85,7 @@ def _complete_table(kind, result):
         return True
     missing = set(coverage.get("missing_fields", ()))
     # EXOS VLAN summaries enumerate names and tags, and a separate port_vlan read supplies membership.
-    optional = {"ports"} if kind == "vlan" and result["profile"] == "extreme_exos" else TOPOLOGY_OPTIONAL.get(kind, set())
+    optional = {"ports"} if kind == "vlan" and result["profile"] == "exos" else TOPOLOGY_OPTIONAL.get(kind, set())
     return (bool(missing) and missing <= optional
             and not result["unparsed"] and not coverage.get("warnings"))
 
@@ -114,7 +114,7 @@ def _live_read(node, auth, spec, kind, cancelled, deadline, budget, redundancy):
         elif not result.get("ok") or result["status"] not in COMPLETE:
             reason = _result_reason(result)
         elif kind == "edp":
-            rows, reason = edp.parse(result["text"])
+            rows, reason = plugin_host.xt_layer("read.edp").parse(result["text"])
         elif _complete_table(kind, result):
             rows, reason = result["records"], None
         else:
@@ -132,7 +132,7 @@ def _live_read(node, auth, spec, kind, cancelled, deadline, budget, redundancy):
         reason = "source_limit"
     except PolicyScopeError:
         reason = "policy_scope"
-    except fortios_vdom.VdomRefused:
+    except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()):
         reason = "policy_scope"
     except engine._ProductIdentityError:
         reason = "identity_unverified"

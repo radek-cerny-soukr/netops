@@ -3,7 +3,8 @@ import copy
 
 import pytest
 
-from netops_helper import engine, wifi_rest as rest
+from netops_helper import engine
+from netops_core.plugins.ft.read import wifi_rest as rest
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_review24 import call  # shared real worker/proxy harness
 from test_wifi_rest import fixture

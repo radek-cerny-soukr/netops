@@ -10,13 +10,14 @@ from changeset_vlan_support import SwitchUnavailable, batch, document, event, la
 from fake_fortios_a1 import SERVER, RANGE, tables
 from fake_fortios_net import FakeFortiOSNet, fixture as net_capture, parse_table
 from fake_fortios_tables import TablesMixin
-from netops_admin import execute, fortios
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.access import AccessError
 from netops_admin.changeset import run
 from netops_admin.errors import Rejected
 from netops_admin.fortinet_execution import SWITCH_INFO
 from netops_admin.request import parse_request
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 from test_execute import make_runtime as fortios_runtime
 from test_execute_exos import make_runtime as exos_runtime
 from test_exos_switch_rest import G43Exos

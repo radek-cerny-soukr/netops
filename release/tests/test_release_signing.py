@@ -38,7 +38,7 @@ def release(tag=TAG, draft=True, assets=("compose.yaml", SUMS)):
 
 
 def manifest(version=V, commit=COMMIT, repository=REPOSITORY, run_id=RUN_ID):
-    return {"schema": "netops-release-candidate/1", "product": "netops", "version": version,
+    return {"schema": "netops-release-candidate/1", "product": "netops", "version": version, "release_type": "major",
             "source": {"repository": repository, "commit": commit},
             "build": {"workflow_run_id": run_id, "workflow_run_attempt": "1"}}
 
@@ -118,9 +118,18 @@ class Manifest(Case):
             os.makedirs(self.path("assets"), exist_ok=True)
         return run("manifest", "--assets", self.path("assets"), "--version", version, "--commit", commit, "--repository", REPOSITORY)
 
-    def test_the_manifest_of_the_tag_prints_only_the_candidate_run(self):
-        rc, out, err = self.check(manifest())
-        self.assertEqual((rc, out), (0, "run_id=%s\n" % RUN_ID), err)
+    def test_release_type_output(self):
+        for value in ("minor", "major"):
+            with self.subTest(value=value):
+                rc, out, err = self.check(dict(manifest(), release_type=value))
+                self.assertEqual((rc, out), (0, f"run_id={RUN_ID}\nrelease_type={value}\n"), err)
+
+    def test_release_type_required(self):
+        missing = manifest()
+        del missing["release_type"]
+        for data in (missing, dict(manifest(), release_type="major\nrelease_type=minor")):
+            with self.subTest(data=data):
+                self.assertFails(self.check(data), MANIFEST + " has no valid release_type")
 
     def test_another_version_commit_repository_or_no_run_fails(self):
         self.assertFails(self.check(manifest(version="1.0.21")), "%s names another version than the tag v1.0.22" % MANIFEST)

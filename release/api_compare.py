@@ -27,8 +27,8 @@ The result lists added, removed and changed tools, prompts, server objects and r
 docs and component docs lines that name it (for the one text review at the freeze, DK5), and the comparison with
 the reviewed declaration release/acceptance/api-changes-<from>-<to>.json of the target tree. A change of a tool,
 prompt, registration or (in the captures) of the served capabilities or instructions without a declaration is a
-FAIL; changed reason codes are listed for the text review (INFO). Until the freeze the tool reports (rc 0), with
---enforce a FAIL gives rc 1; rc 2 = bad input.
+FAIL; reason code changes, and declared codes without such a change, are listed for the text review (INFO).
+Until the freeze the tool reports (rc 0), with --enforce a FAIL gives rc 1; rc 2 = bad input.
 """
 import argparse
 import ast
@@ -45,6 +45,7 @@ from pathlib import Path, PurePosixPath
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import api_changes  # noqa: E402
 from git_tree import Tree, git, previous_version, release_tags, version_key  # noqa: E402
 
 SERVERS = (("helper", "components/netops-helper/src/netops_helper/server.py"),
@@ -593,32 +594,38 @@ def declaration(tree, path, old_version, new_version, *, source=True):
 
 
 def read_declaration(tree, path, old_version, new_version, *, source):
-    path = path or "release/acceptance/api-changes-%s-%s.json" % (old_version, new_version)
-    text = tree.text(path) if not Path(path).is_absolute() else Path(path).read_text(encoding="utf-8")
-    if text is None:
+    canonical = api_changes.declaration_path(old_version, new_version)
+    path = path or canonical
+    document = api_changes.read(tree, path, fragment=path != canonical and (
+        not new_version or version_key(new_version) < (1, 0, 24)))
+    if document is None:
         return path, None, None
-    document = json.loads(text)
-    if not isinstance(document, dict) or not isinstance(document.get("changes"), list):
-        raise ValueError("%s is not an API change declaration" % path)
     entries = {}
     for item in document["changes"]:
-        if isinstance(item, dict):
-            key = item.get("tool"), item.get("kind")
-            if item.get("kind") in ("definition", "response") and not any(
-                    item.get(field) for field in ("added_keys", "removed_keys", "changed_keys")):
-                raise ValueError("%s has invalid item %s %s: needs added_keys, removed_keys or changed_keys" % (
-                    path, item.get("tool"), item.get("kind")))
-            entries.setdefault(key, []).append(item)
+        entries.setdefault((item["tool"], item["kind"]), []).append(item)
     registrations = document.get("source_registrations", {})
-    roles = {role for role, _ in REGISTRATION_SOURCES}
-    if not isinstance(registrations, dict) or registrations.keys() - roles or any(
-            not isinstance(reason, str) or not reason.strip() for reason in registrations.values()):
-        raise ValueError("%s has invalid source_registrations" % path)
     if source:
+        for item in document.get("behavior", []):
+            if item.get("point") == "reason_codes":
+                for side, kind in (("before", "removed"), ("after", "added")):
+                    codes = item[side]
+                    if not isinstance(codes, list) or not all(isinstance(c, str) and REASON_CODE.fullmatch(c)
+                                                             for c in codes):
+                        raise ValueError(f"{path}: expected a list of reason codes in {side}")
+                    for code in codes:
+                        entries.setdefault((item["operation"] + ":" + REASON_PREFIX + code, kind), []).append(item)
         for role, reason in registrations.items():
             name = REGISTRATION_PREFIX + role
             entries[name, "definition"] = [{"tool": name, "kind": "definition", "reason": reason}]
     return path, entries, document
+
+
+def declared_reason(name):
+    """(operation, code) of a reason code declaration keyed <operation>:reason:<code>, otherwise None."""
+    if not isinstance(name, str):
+        return None
+    operation, separator, code = name.rpartition(":" + REASON_PREFIX)
+    return (operation, code) if separator and operation and REASON_CODE.fullmatch(code) else None
 
 
 def check_declaration(changes, declared, path, captures=False):
@@ -627,11 +634,31 @@ def check_declaration(changes, declared, path, captures=False):
     In the source comparison the Helper bridge and the instructions reach the served API only through tools/list
     or initialize and a pin change only may change the capabilities: the captures decide (INFO). In the
     comparison of captures every served change, capabilities and instructions included, must be declared.
-    The capability declaration must match the added, removed and changed JSON pointers of the capture."""
-    reasons = [("INFO", "reason code %s %s; review the documentation that names it: %s" % (
-        change["object"][len(REASON_PREFIX):], change["kind"],
-        ", ".join(change.get("documentation") or []) or "not named in README, docs or the release notes"))
-        for change in changes if change["object"].startswith(REASON_PREFIX)]
+    The capability declaration must match the added, removed and changed JSON pointers of the capture.
+    Reason codes are collected from the whole source, so a code change is not bound to an operation; the
+    declaration binds each code to its operation. Every code change is listed with the documentation that names
+    it for the text review (INFO), and so is a declared code without such a change."""
+    operations = {}
+    for name, kind in declared or {}:
+        found = declared_reason(name)
+        if found:
+            operations.setdefault((REASON_PREFIX + found[1], kind), set()).add(found[0])
+    reasons = []
+    for change in changes:
+        if not change["object"].startswith(REASON_PREFIX):
+            continue
+        key = change["object"], change["kind"]
+        declaration = " is declared for " + ", ".join(sorted(operations[key])) if key in operations else ""
+        reasons.append(("INFO", "reason code %s %s%s; review the documentation that names it: %s" % (
+            change["object"][len(REASON_PREFIX):], change["kind"], declaration,
+            ", ".join(change.get("documentation") or []) or "not named in README, docs or the release notes")))
+    changed = {(c["object"], c["kind"]) for c in changes}
+    for (name, kind), names in sorted(operations.items()):
+        if (name, kind) not in changed:
+            reasons.append(("INFO", "reason code %s %s is declared for %s, but the comparison shows no such change. "
+                            "%s" % (name[len(REASON_PREFIX):], kind, ", ".join(sorted(names)),
+                                    "A removed code can still be used by another operation; check the declaration."
+                                    if kind == "removed" else "Check the declaration.")))
     changes = [c for c in changes if not c["object"].startswith(REASON_PREFIX)]
     return _declaration_rows(changes, declared, path, captures) + reasons
 
@@ -684,6 +711,9 @@ def _declaration_rows(changes, declared, path, captures):
             rows += _capability_rows(change["parts"], entries, path)
     changed = {(c["object"], c["kind"]) for c in changes}
     for name, kind in sorted(declared, key=lambda item: (str(item[0]), str(item[1]))):
+        # Reason code declarations are checked in check_declaration.
+        if declared_reason(name):
+            continue
         if kind in ("added", "definition", "removed") and (name, kind) not in changed:
             rows.append(("INFO", "%s %s is declared, but the comparison shows no such change. "
                          "Check the served definitions in both MCP captures." % (name, kind)))
@@ -696,8 +726,8 @@ def candidate_declaration_rows(tree, path, document, declared, from_version, to_
         return [("FAIL", "API comparison requires the preceding release for " + to_version)]
     if declared is None:
         return [("FAIL", "missing API change declaration " + path)]
-    canonical = f"release/acceptance/api-changes-{from_version}-{to_version}.json"
-    if path != canonical and document != json.loads(tree.text(canonical) or "null"):
+    canonical = api_changes.declaration_path(from_version, to_version)
+    if path != canonical and document != api_changes.read(tree, canonical):
         return [("FAIL", "API declaration differs from " + canonical)]
     if document.get("from") != from_version or document.get("to") != to_version:
         return [("FAIL", f"expected API declaration for {from_version} -> {to_version} in {path}")]
@@ -712,7 +742,8 @@ def candidate_declaration_rows(tree, path, document, declared, from_version, to_
     for name in sorted(names, key=str):
         if not isinstance(name, str) or not name.strip():
             return [("FAIL", "missing API object name in " + path)]
-        label = name.removeprefix(PROMPT_PREFIX)
+        reason = declared_reason(name)
+        label = reason[1] if reason else name.removeprefix(PROMPT_PREFIX)
         if len(current) != 1 or not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(label), current[0]):
             rows.append(("FAIL", "%s is missing from CHANGELOG.md for %s" % (name, to_version)))
     return rows

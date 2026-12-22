@@ -88,6 +88,9 @@ IDENTITY_STATUS = {"fortinet": FORTIOS_STATUS, "fortiadc": FORTIADC_STATUS}
 RUCKUS_BANNER = "Welcome to the Ruckus Unleashed Network Command Line Interface"
 RUCKUS_OUTPUT = "Ruckus wire-test sysinfo marker"
 
+# The fixture file and directory name of a profile that keeps its former name (fixtures are not renamed, xt-id).
+FIXTURE_NAMES = {'exos': 'extreme_exos'}
+IDENTITY_FIXTURES = {profile: name + '.txt' for profile, name in FIXTURE_NAMES.items()}
 _WIRE_IDENTITY_FILE = None
 
 EXEC_CLIENT = '''#!/usr/bin/env python3
@@ -274,7 +277,7 @@ def _target(
 ) -> TargetAuth:
     from netops_helper.normalization import IDENTITY_PROFILES
     if _WIRE_IDENTITY_FILE is not None and platform in IDENTITY_PROFILES:
-        body = (COMPONENT / 'tests/fixtures/identity' / (platform + '.txt')).read_text()
+        body = (COMPONENT / 'tests/fixtures/identity' / IDENTITY_FIXTURES.get(platform, platform + '.txt')).read_text()
         _WIRE_IDENTITY_FILE.write_text(json.dumps({'command': READ_QUERIES[platform]['version'].command, 'output': body}))
     return TargetAuth(
         alias="wire-test",

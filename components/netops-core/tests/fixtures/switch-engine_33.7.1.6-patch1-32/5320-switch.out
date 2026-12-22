@@ -1,0 +1,35 @@
+
+SysName:          host02
+SysLocation:
+SysContact:       https://www.extremenetworks.com/support/
+System MAC:       00:00:5E:00:53:02
+System MAC Used:  Factory MAC
+System Type:      5320-48T-8XE-SwitchEngine
+
+SysHealth check:  Enabled (Normal)
+Recovery Mode:    All
+System Watchdog:  Enabled
+
+Current Time:     Sat Dec  5 20:34:37 2026
+Timezone:         [Auto DST Disabled] GMT Offset: 0 minutes, name is UTC.
+Boot Time:        Sat Dec  5 18:34:54 2026
+Boot Count:       3
+Next Reboot:      None scheduled
+System UpTime:    1 hour 59 minutes 42 seconds
+
+Current State:    OPERATIONAL
+Image Selected:   secondary
+Image Booted:     secondary
+Primary ver:      33.1.1.31
+Secondary ver:    33.7.1.6
+                  patch1-32
+
+Config Selected:  primary.cfg
+Config Booted:    primary.cfg
+Config Automatic: NONE (Disabled)
+
+primary.cfg       Created by Extreme Networks Switch Engine version 33.7.1.6
+                  580561 bytes saved on Sat Dec  5 18:57:58 2026
+
+
+LAA MAC:          Locally Administered MAC Address Disabled

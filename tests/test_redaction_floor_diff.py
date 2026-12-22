@@ -18,8 +18,8 @@ _PLATFORM_CASES = [
     ("real/forti_adc/status.out", "fortiadc"),
     ("real/forti-adc/status.out", "fortiadc"),
     ("real/forti_adc/fortios_status.out", "fortiadc"),
-    ("real/fabric_engine/ports.out", "voss"),
-    ("real/fabric-engine/ports.out", "voss"),
+    ("real/fabric_engine/ports.out", "fabric_engine"),
+    ("real/fabric-engine/ports.out", "fabric_engine"),
     ("real/security_fabric/summary.out", "fortios"),
     ("real/c9800_wireless_controller/wlans.out", "ios"),
     ("real/notjunos/junosity.out", "other"),
@@ -41,7 +41,7 @@ _LAYER_CASES = [
     ("ios", "x/ios/users.out"), ("ios", "x/ios/log_messages.out"), ("ios", "x/ios/hsrp_detail.out"),
     ("nxos", "x/nxos/users.out"), ("nxos", "x/nxos/log_messages.out"), ("nxos", "x/nxos/hsrp_detail.out"),
     ("eos", "x/eos/radius_status.out"),
-    ("voss", "x/voss/{voss_query}.out"),
+    ("fabric_engine", "x/voss/{voss_query}.out"),
     ("fortios", "x/fortios/ike_gateway.out"),
     ("fortiadc", "x/fortiadc/monitor.out"),
     ("ruckus", "x/ruckus/config.out"),
@@ -69,8 +69,9 @@ class RedactionFloorDiff(unittest.TestCase):
         for platform, relative in _LAYER_CASES:
             with self.subTest(platform=platform, relative=relative):
                 if "{voss_query}" in relative:
-                    from netops_helper.query_catalog.fabric_engine import QUERIES
-                    relative = relative.format(voss_query=sorted(QUERIES)[0])
+                    from netops_helper import plugin_host
+                    queries = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").QUERIES
+                    relative = relative.format(voss_query=sorted(queries)[0])
                 stem = Path(relative).stem.lower()
                 layers = floor_diff._platform_layers(platform, stem, relative, _SAMPLE)
                 self.assertTrue(layers, f"no platform layer for {relative}")

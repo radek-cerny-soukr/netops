@@ -1,0 +1,89 @@
+{
+  "test_export": {
+    "reason": "requires the product engine",
+    "environment": "installed-product-root",
+    "methods": [
+      "ExportTests.test_disabled",
+      "ExportTests.test_initial_state_and_check",
+      "ExportTests.test_payload_and_output",
+      "ExportTests.test_check_validates_payload",
+      "ExportTests.test_unreadable_suppressions_refuse_export",
+      "ExportTests.test_blocks",
+      "ExportTests.test_all_problems",
+      "ExportTests.test_lock",
+      "ExportTests.test_old_volumes_refused_before_lock_or_export",
+      "ExportTests.test_current_state_missing_lock",
+      "ExportTests.test_bad_keys",
+      "ExportTests.test_terminal",
+      "ExportTests.test_broken_vault_is_not_exported_or_echoed"
+    ],
+    "version_checks": [
+      "TransferVersionTests.test_supported_pairs",
+      "TransferVersionTests.test_older_sample_is_independent",
+      "TransferVersionTests.test_wrong_predecessor",
+      "TransferVersionTests.test_wrong_candidate",
+      "TransferVersionTests.test_wrong_sample"
+    ]
+  },
+  "test_import": {
+    "reason": "requires the product engine",
+    "environment": "installed-product-root",
+    "methods": [
+      "ImportTests.test_import",
+      "ImportTests.test_check_does_not_prepare_volume",
+      "ImportTests.test_final_sync_failure_rolls_back_published_files",
+      "ImportTests.test_empty_stdin",
+      "ImportTests.test_baseline_excludes_source_run",
+      "ImportTests.test_delegation_and_suppressions",
+      "ImportTests.test_reexport_before_start",
+      "ImportTests.test_dirty",
+      "ImportTests.test_vault_validation_value_error_is_private",
+      "ImportTests.test_public_staging_diagnostics",
+      "ImportTests.test_rollback_last_role",
+      "ImportTests.test_auditor_bad_reference",
+      "ImportTests.test_missing_role_cannot_publish",
+      "ImportTests.test_delegation_token_collision",
+      "ImportTests.test_invalid_syslog_ca_is_refused_before_staging",
+      "ImportTests.test_existing_key_and_syslog",
+      "ImportTests.test_invalid_suppression",
+      "ImportTests.test_gateway_rejections",
+      "ImportTests.test_initial_defaults_and_retired_ca",
+      "ImportTests.test_disabled_admin",
+      "ImportTests.test_source_file"
+    ]
+  },
+  "test_export_import_e2e": {
+    "reason": "requires the product engine",
+    "environment": "installed-product-root",
+    "methods": [
+      "EnvelopeTests.test_import_1_0_23",
+      "EnvelopeTests.test_import_1_0_23_inventory_aliases",
+      "EnvelopeTests.test_import_1_0_24_extreme_state_needs_manual_enrollment",
+      "EnvelopeTests.test_export_writes_canonical_helper_ids",
+      "EnvelopeTests.test_export_writes_canonical_auditor_ids",
+      "EnvelopeTests.test_golden",
+      "EnvelopeTests.test_import_example",
+      "EnvelopeTests.test_newer_product_version",
+      "EnvelopeTests.test_refused_envelopes",
+      "EnvelopeTests.test_syslog_ca",
+      "EnvelopeTests.test_unsafe_admin",
+      "EnvelopeTests.test_export_import"
+    ]
+  },
+  "test_transfer_import": {
+    "reason": "requires the product engine",
+    "environment": "installed-product-root",
+    "methods": [
+      "TransferTests.test_invalid_field_refused_before_writing",
+      "TransferTests.test_unknown_platform_id_refused_before_writing",
+      "TransferTests.test_aliases_of_the_one_table_reach_the_roles_as_canonical_ids",
+      "TransferTests.test_preflight_and_token_collision",
+      "TransferTests.test_publish_after_staging_and_summary_parity",
+      "TransferTests.test_failure_after_commit_removes_published_files",
+      "TransferTests.test_disabled_admin",
+      "TransferTests.test_admin_document_and_order",
+      "TransferTests.test_helper",
+      "TransferTests.test_auditor_profiles_and_baseline"
+    ]
+  }
+}

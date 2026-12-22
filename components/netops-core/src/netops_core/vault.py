@@ -9,7 +9,7 @@ from dataclasses import InitVar, dataclass
 from pathlib import Path
 
 from .inputs import InputError, read_regular
-from .snmp import validate_snmp_usm
+from .transport_snmp import validate_snmp_usm
 from .validation import ValidationError
 
 FILE_VERSION = 2

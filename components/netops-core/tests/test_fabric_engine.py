@@ -3,8 +3,9 @@ import json
 
 import pytest
 
-from netops_core import fabric_engine as fe, inventory, platforms, port_protection, prompt, tested
-from netops_core.fabric_engine_config import Context, parse_config
+from netops_core import inventory, platforms, port_protection, prompt, tested
+from netops_core.plugins.xt.identity import fabric_engine as fe
+from netops_core.plugins.xt.identity.fabric_engine_config import Context, parse_config
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fabric-engine-9.3.1.0"
 
@@ -132,7 +133,7 @@ def test_port_selection_and_prompt_cleaning():
     assert port_protection.port_protected("fabric_engine", "1/2/3", ["1/2"])
     assert port_protection.port_protected("fabric_engine", "1/2", ["1/2/3"])
     assert not port_protection.port_protected("fabric_engine", "1/2/3", ["1/2/4"])
-    assert prompt.cleaned("example:1#show software\nexample:1#\n", "voss") == "show software\n"
+    assert prompt.cleaned("example:1#show software\nexample:1#\n", "fabric_engine") == "show software\n"
 
 
 @pytest.mark.parametrize("alias", ["VOSS", " Fabric Engine ", "EXTREME_FABRIC_ENGINE"])

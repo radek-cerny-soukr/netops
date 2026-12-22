@@ -37,6 +37,8 @@ import time
 from typing import Any, Callable, Iterable, Iterator
 import zlib
 
+from netops_core.utc import parse_utc, utc_text  # noqa: F401  (the RFC 3339 converters of the records)
+
 FORMAT_VERSION = 1
 STORE_VERSION = 1
 STORE_FILE = "store.json"
@@ -314,24 +316,6 @@ def _parse_unit(name: str) -> Unit | None:
         return _unit(kind, serial or None) if "@" not in name or serial else None
     except ValueError:
         return None
-
-
-def utc_text(moment: float) -> str:
-    """RFC 3339 UTC with microseconds, as stored in records and returned by the history tools."""
-    seconds = int(moment)
-    micros = int(round((moment - seconds) * 1_000_000))
-    if micros == 1_000_000:
-        seconds, micros = seconds + 1, 0
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds)) + ".%06dZ" % micros
-
-
-def parse_utc(value: str) -> float:
-    if not isinstance(value, str) or _UTC.fullmatch(value) is None:
-        raise ValueError("invalid UTC time")
-    whole, _, fraction = value[:-1].partition(".")
-    base = time.strptime(whole, "%Y-%m-%dT%H:%M:%S")
-    import calendar
-    return calendar.timegm(base) + (int(fraction.ljust(6, "0")) / 1_000_000 if fraction else 0.0)
 
 
 def _stamp(captured_at: str) -> str:
@@ -909,7 +893,7 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
           data_scope: Callable[[dict[str, Any]], object] | None = None) -> None:
     """Authorize the exact sources of a stored step under the currently enrolled policy."""
     from types import SimpleNamespace
-    from netops_helper import fortios_vdom, plugin_host, sources
+    from netops_helper import plugin_host, sources
     from netops_helper.proxy import Proxy
 
     step = record["step"]
@@ -956,7 +940,7 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
                         "history.check_output_scope", "fortinet", dict(
                             supplied=supplied, item=item, standard_verified=auth.fortios_output_standard_verified,
                             current_scope=data_scope, read_inventory=auth.read_inventory)):
-                    membership = sources.source("fortinet", fortios_vdom.MEMBERSHIP_QUERY)
+                    membership = sources.source("fortinet", plugin_host.capability("fortios_vdom.MEMBERSHIP_QUERY", "fortinet", services=()))
                     required.add(_canonical(sources.session_scope(membership)))
             verified.add(key)
         if record["rows"] and (auth.ssh_platform, arguments.get("table")) == ("juniper_junos_els", "mac_entry"):

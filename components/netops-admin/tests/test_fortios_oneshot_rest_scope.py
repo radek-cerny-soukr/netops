@@ -20,7 +20,9 @@ from test_fortios_oneshot import runtime_for
 from test_fortios_port_guard import LAB, LabSwitch, request
 from test_port_guard import enforcing
 
-from netops_admin import engine, execute, fortios, gate
+from netops_admin import plugin_host
+from netops_admin import engine, execute, gate
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from fake_fortios import FakeFortiOS
@@ -97,7 +99,7 @@ def bounce(runtime, switch, modes, preview):
 def test_quarantine_fixtures_parse_as_the_sections_they_were_read_from():
     switch = QuarantineSwitch()
     switch.quarantine = "target"
-    snapshot = fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
     assert set(snapshot.entries("firewall address")) >= {TARGET, DUMMY}
     assert list(snapshot.entries("firewall addrgrp")["QuarantinedDevices"].values("member")) == [DUMMY, TARGET]
     assert "user quarantine" in snapshot.root.sub
@@ -109,7 +111,7 @@ def test_quarantine_fixtures_parse_as_the_sections_they_were_read_from():
 
 
 def _digests(switch):
-    snapshot = fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
     return (snapshot.rest_digest(fortios.SWITCH_BOUNCE, switch.key, oneshot_scope=True),
             snapshot.rest_digest(fortios.SWITCH_BOUNCE, switch.key))
 
@@ -348,10 +350,10 @@ def test_an_address_create_with_a_changing_quarantine_keeps_its_former_binding(t
 
 def test_a_managed_switch_port_update_keeps_the_whole_rest_digest():
     switch = QuarantineSwitch()
-    snapshot = fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
     before = snapshot.rest_digest(fortios.SWITCH_PORT, switch.key, switch_port_g18=True)
     switch.quarantine = "target"
-    after = fortios.load(switch.snapshot(), None).rest_digest(fortios.SWITCH_PORT, switch.key, switch_port_g18=True)
+    after = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request).rest_digest(fortios.SWITCH_PORT, switch.key, switch_port_g18=True)
     assert before != after
 
 
@@ -364,7 +366,7 @@ def test_a_record_of_a_plan_without_rest_scope_is_compared_over_the_whole_config
     runtime = runtime_for(tmp_path, switch)
     modes, preview = approve(runtime, switch)
     plan = bounce(runtime, switch, modes, preview)["plan"]
-    snapshot = fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
     old = {name: value for name, value in plan.items() if name != engine.REST_SCOPE}
     old["rest_sha256"] = snapshot.rest_digest(fortios.SWITCH_BOUNCE, switch.key)
     old["plan_sha256"] = engine.plan_digest(old)
@@ -383,7 +385,7 @@ def test_a_preview_of_1_0_19_returns_plan_changed_at_the_apply(tmp_path):
     modes, preview = approve(runtime, switch)
     plan = bounce(runtime, switch, modes, preview)["plan"]
     old = {name: value for name, value in plan.items() if name != engine.REST_SCOPE}
-    old["rest_sha256"] = fortios.load(switch.snapshot(), None).rest_digest(fortios.SWITCH_BOUNCE, switch.key)
+    old["rest_sha256"] = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request).rest_digest(fortios.SWITCH_BOUNCE, switch.key)
     assert engine.plan_digest(old) != plan["plan_sha256"]
     again = exec_fortios.request("port-bounce", "lab", switch.key, "test", "bounce", "port-fsw-2", switch.key)
     with gate.use(modes), pytest.raises(Rejected) as caught:
@@ -414,9 +416,9 @@ def test_a_rest_scope_on_a_table_plan_is_refused(tmp_path):
 
 def test_a_poe_cycle_plan_is_scoped_too():
     switch = QuarantineSwitch()
-    snapshot = fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
     scoped = snapshot.rest_digest(fortios.SWITCH_POE_CYCLE, switch.key, oneshot_scope=True)
     switch.quarantine = "target"
-    assert fortios.load(switch.snapshot(), None).rest_digest(
+    assert fortios.load(switch.snapshot(), None, requests=plugin_host.host().request).rest_digest(
         fortios.SWITCH_POE_CYCLE, switch.key, oneshot_scope=True) == scoped
     assert engine.FORTIOS_ONESHOT_TABLES == (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)

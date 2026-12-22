@@ -33,9 +33,9 @@ CASES = [
 
 
 def transport(monkeypatch, outputs, interface='1', domain='s0', device='x440'):
-    auth = replace(_target('extreme_exos', next(iter(outputs))), enabled_queries=tuple(outputs),
+    auth = replace(_target('exos', next(iter(outputs))), enabled_queries=tuple(outputs),
                    read_inventory={'interfaces': (interface,), 'services': (domain,)})
-    commands = {READ_QUERIES['extreme_exos'][q].command.format(interface=interface, domain=domain): body
+    commands = {READ_QUERIES['exos'][q].command.format(interface=interface, domain=domain): body
                 for q, body in outputs.items()}
     calls = []
     def read(auth, profile, command):
@@ -52,7 +52,7 @@ def test_public_table_real_transport(monkeypatch, device, name, table, query, in
     result = engine.switch_read(auth, table, interface=interface)
     assert result['status'] == 'ok', result
     assert result['records'] and result['coverage']['complete'], result
-    assert calls[-1] == READ_QUERIES['extreme_exos'][query].command.format(interface=interface)
+    assert calls[-1] == READ_QUERIES['exos'][query].command.format(interface=interface)
     row = result['records'][0]
     if table == 'poe_port':
         assert row['state'] == 'searching' and row['power_w'] == 0 and row['class'] is None
@@ -83,10 +83,10 @@ def test_raw_queries_real_output(monkeypatch, query, name):
     output = fixture(device, name)
     auth, calls = transport(monkeypatch, {query: output})
     params = {'interface': '1', 'domain': 's0'} if query == 'stp_port_detail' else {'interface': '1'} if query.startswith('port_') else None
-    result = engine.ssh_read(auth, 'extreme_exos', query, params, 0, 16000)
+    result = engine.ssh_read(auth, 'exos', query, params, 0, 16000)
     assert result['ok'], result
     assert result['untrusted_device_output'].strip() == output.strip()
-    assert calls[-1] == READ_QUERIES['extreme_exos'][query].command.format(**(params or {}))
+    assert calls[-1] == READ_QUERIES['exos'][query].command.format(**(params or {}))
 
 
 def test_domain_and_interface_enrollment_before_transport(monkeypatch):
@@ -99,14 +99,14 @@ def test_domain_and_interface_enrollment_before_transport(monkeypatch):
     assert calls == []
     for domain in ('s0; reboot', 's0\nshow accounts', '../s0'):
         with pytest.raises(ValueError):
-            render_read_query('extreme_exos', 'stp_domain_ports', {'domain': domain}, {'services': (domain,)})
+            render_read_query('exos', 'stp_domain_ports', {'domain': domain}, {'services': (domain,)})
     # Another domain is rendered exactly and never silently rewritten to s0.
-    assert render_read_query('extreme_exos', 'stp_domain_ports', {'domain': 'lab-stp'}, {'services': ('lab-stp',)})[1] == 'show stpd lab-stp ports'
+    assert render_read_query('exos', 'stp_domain_ports', {'domain': 'lab-stp'}, {'services': ('lab-stp',)})[1] == 'show stpd lab-stp ports'
 
 
 def test_lacp_cut_does_not_claim_complete():
     text = fixture('exos-b', 'lacp5').split('LAG Id:')[0]
-    result = tables.parse('extreme_exos', 'lacp_member', 'lacp_member', text)
+    result = tables.parse('exos', 'lacp_member', 'lacp_member', text)
     assert result['status'] == 'unparsed' and not result['coverage']['complete']
     assert result['records'][0]['partner_key'] is None
 
@@ -140,7 +140,7 @@ def test_raw_query_refusal_and_pager(monkeypatch, query, name):
     for output in ('This user does not have permissions for this command.\n',
                    fixture('exos-c' if name == 'qos-drops' else 'x440', name) + '\nPress <SPACE> to continue or <Q> to quit:\n'):
         auth, _ = transport(monkeypatch, {query: output})
-        result = engine.ssh_read(auth, 'extreme_exos', query, params, 0, 16000)
+        result = engine.ssh_read(auth, 'exos', query, params, 0, 16000)
         assert result['status'] in ('permission_denied', 'truncated'), result
 
 
@@ -198,7 +198,7 @@ def test_new_tables_and_triage_through_proxy(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('device,name,table,query,interface', CASES)
 def test_unrecognized_line_preserves_incomplete_coverage(device,name,table,query,interface):
-    result = tables.parse('extreme_exos', table, query, fixture(device,name) + '\nUnexpected new firmware field\n')
+    result = tables.parse('exos', table, query, fixture(device,name) + '\nUnexpected new firmware field\n')
     # The existing DOM adapter reports its recognized metrics; the other new tables
     # must preserve unknown lines rather than silently accepting a firmware variant.
     if table != 'optics_port':
@@ -257,7 +257,7 @@ def test_ordinary_port_preserves_read_failures(monkeypatch, query, source, failu
     auth, _ = transport(monkeypatch, outputs)
     if failure == 'transport':
         read = engine.read_from_device
-        command = READ_QUERIES['extreme_exos'][query].command.format(interface='1')
+        command = READ_QUERIES['exos'][query].command.format(interface='1')
         monkeypatch.setattr(engine, 'read_from_device',
                             lambda a, p, c: (255, original) if c == command else read(a, p, c))
     result = engine.triage_port(auth, '1')

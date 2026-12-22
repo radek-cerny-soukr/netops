@@ -14,9 +14,14 @@ from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 
 _ft = plugin_host.exports("backup")
-__getattr__ = plugin_host.shim("backup")
 MAGIC, MAX_BYTES = _ft.MAGIC, _ft.MAX_BYTES
 NONCE_BYTES = _ft.NONCE_BYTES
+_key, _metrics = _ft._key, _ft._metrics
+_backup_destination, _private_directory = _ft._backup_destination, _ft._private_directory
+MAGIC_V2 = _ft.MAGIC_V2
+AUTH, EXPORT, STATUS, RESTORE = _ft.AUTH, _ft.EXPORT, _ft.STATUS, _ft.RESTORE
+same_target, header_identity = _ft.same_target, _ft.header_identity
+_authorization, export_global, upload_restore = _ft._authorization, _ft.export_global, _ft.upload_restore
 
 
 def _admin():
@@ -28,19 +33,19 @@ def _reject(code, text):
 
 
 def seal_new(directory, name, data, key, binding):
-    return __getattr__("seal_new")(directory, name, data, key, binding, admin=_admin())
+    return _ft.seal_new(directory, name, data, key, binding, admin=_admin())
 
 
 def _seal(data, key, magic, binding=None):
     if magic == MAGIC or binding is not None:
-        return __getattr__("_seal")(data, key, magic, binding, admin=_admin())
+        return _ft._seal(data, key, magic, binding, admin=_admin())
     nonce = os.urandom(NONCE_BYTES)
     return magic + nonce + AESGCM(key).encrypt(nonce, data, magic)
 
 
 def _open(sealed, key, magic):
     if magic == MAGIC:
-        return __getattr__("_open")(sealed, key, magic, admin=_admin())
+        return _ft._open(sealed, key, magic, admin=_admin())
     end = len(magic)
     if not sealed.startswith(magic) or len(sealed) < end + NONCE_BYTES + 16:
         raise ValueError()
@@ -50,7 +55,7 @@ def _open(sealed, key, magic):
 
 def read_archive(source, key, *, magic=MAGIC, maximum=MAX_BYTES):
     if magic == MAGIC:
-        return __getattr__("read_archive")(source, key, admin=_admin(), maximum=maximum)
+        return _ft.read_archive(source, key, admin=_admin(), maximum=maximum)
     try:
         limit = maximum + len(_ft.MAGIC_V2) + 2 + _ft.BINDING_MAX + NONCE_BYTES + 16
         return _open(read_private(source, limit, owner=os.getuid()), key, magic)
@@ -64,8 +69,8 @@ def _read_backup(source, key, *, magic=MAGIC, maximum=MAX_BYTES):
 
 def _save(directory, prefix, data, keep, key, *, magic=MAGIC, verify_readback=False, read_previous=None, binding=None):
     if magic == MAGIC:
-        return __getattr__("_save")(directory, prefix, data, keep, key, admin=_admin(), binding=binding,
-                                    verify_readback=verify_readback, read_previous=read_previous)
+        return _ft._save(directory, prefix, data, keep, key, admin=_admin(), binding=binding,
+                         verify_readback=verify_readback, read_previous=read_previous)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     name = f"{prefix}-{stamp}-{uuid4().hex}.netops-backup"
     pattern = re.compile(re.escape(prefix) + r"-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\.netops-backup")

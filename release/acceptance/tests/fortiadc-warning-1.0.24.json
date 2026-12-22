@@ -1,0 +1,16 @@
+{
+  "warnings": [
+    {
+      "code": "firmware_untested",
+      "device_version": "7.6.8 build0711",
+      "docs": "docs/verified-support.md",
+      "message": "Untested firmware on adc.example.net (fortiadc 7.6.8 build0711). See docs/verified-support.md.",
+      "model": "FortiADC-KVM",
+      "platform": "fortiadc",
+      "target": "adc.example.net",
+      "verified_versions": [
+        "7.6.7 build0676"
+      ]
+    }
+  ]
+}

@@ -20,7 +20,7 @@ INDEX = DOCS / "vendor-cli-references.md"
 SOURCE_DIR = DOCS / "vendor-cli-references"
 PROFILE_DOCUMENTS = {
     "fortinet": "fortinet-fortios.md",
-    "extreme_exos": "extreme-switch-engine.md",
+    "exos": "extreme-switch-engine.md",
     "fabric_engine": "extreme-fabric-engine.md",
     "cisco_ios": "cisco.md",
     "cisco_xe": "cisco.md",
@@ -42,6 +42,7 @@ LOGIN_SOURCE_DATES = {
 CANONICAL_KEYS_AND_ALIASES = {
     "fortinet",
     "fortios",
+    "exos",
     "extreme_exos",
     "extreme_switch_engine",
     "fabric_engine",
@@ -323,7 +324,7 @@ def test_fortinet_and_extreme_tables_match_catalogue_and_registry() -> None:
     )
     _validate_detailed_table(
         _read(SOURCE_DIR / "extreme-switch-engine.md"),
-        "extreme_exos",
+        "exos",
         registry,
     )
     _validate_detailed_table(

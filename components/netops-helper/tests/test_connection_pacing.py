@@ -217,11 +217,11 @@ def test_the_fortinet_system_status_query_is_one_connection_without_a_wait(
 
 def test_extreme_exos_reads_never_wait(wire, monkeypatch, clock_start) -> None:
     clock = _install_clock(monkeypatch, clock_start)
-    query_name, _ = _plain_query("extreme_exos")
-    target = _target("extreme_exos", query_name)
+    query_name, _ = _plain_query("exos")
+    target = _target("exos", query_name)
 
     for _ in range(2):
-        result = engine.ssh_read(target, "extreme_exos", query_name, {}, 0, 16_000)
+        result = engine.ssh_read(target, "exos", query_name, {}, 0, 16_000)
         assert result["ok"] is True
     assert clock.sleeps == []
 
@@ -400,14 +400,14 @@ def test_a_populated_platform_preamble_is_paced_like_the_query_itself(wire, monk
     clock = _install_clock(monkeypatch, clock_start)
     monkeypatch.setattr(
         engine, "_CONNECTION_SPACING_SECONDS",
-        {**engine._CONNECTION_SPACING_SECONDS, "extreme_exos": 5.0},
+        {**engine._CONNECTION_SPACING_SECONDS, "exos": 5.0},
     )
-    monkeypatch.setattr(engine, "_PLATFORM_PREAMBLE", {"extreme_exos": ("disable cli paging",)})
+    monkeypatch.setattr(engine, "_PLATFORM_PREAMBLE", {"exos": ("disable cli paging",)})
     _warm_host_key_cache(clock)
-    query_name, _ = _plain_query("extreme_exos")
-    target = _target("extreme_exos", query_name)
+    query_name, _ = _plain_query("exos")
+    target = _target("exos", query_name)
 
-    result = engine.ssh_read(target, "extreme_exos", query_name, {}, 0, 16_000)
+    result = engine.ssh_read(target, "exos", query_name, {}, 0, 16_000)
     assert result["ok"] is True
     assert len(clock.sleeps) == 3
     assert clock.sleeps == pytest.approx([5.0, 5.0, 5.0])
@@ -474,11 +474,14 @@ def test_locate_and_other_process_share_spacing_and_serialization(duration, seco
 
 
 def test_ssh_lane_refuses_unsafe_directory_and_corrupt_timestamp(tmp_path):
-    engine._lane_directory().mkdir(mode=0o755)
+    directory = engine._lane_directory()
+    directory.mkdir(mode=0o755)
+    directory.chmod(0o755)
+    assert directory.stat().st_mode & 0o777 == 0o755
     with pytest.raises(ValueError, match="directory is unsafe"):
         with engine._paced_connection(LOOPBACK, PORT, "fortinet"):
             pytest.fail("unsafe lane admitted connection")
-    engine._lane_directory().chmod(0o700)
+    directory.chmod(0o700)
     with engine._paced_connection(LOOPBACK, PORT, "fortinet"):
         pass
     lane, = engine._lane_directory().iterdir()

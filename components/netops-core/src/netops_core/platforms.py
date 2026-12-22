@@ -24,6 +24,9 @@ class Platform:
     version_format: str = "release"
     aliases: tuple[str, ...] = ()
     auditor_aliases: tuple[str, ...] = ()
+    # The public Auditor ID in outputs and inputs when it differs from the Auditor catalogue key `auditor` (the
+    # rule-engine catalogue key, also the rule ID prefix and the catalogue file name, which stays).
+    auditor_id: str | None = None
     hardware: tuple[str, ...] = ()
     admin_order: int = 0
 
@@ -32,10 +35,11 @@ class Platform:
 _PLATFORMS = (
     Platform("fortios", "fortinet", "fortios", helper="fortinet", admin="fortios", auditor="fortios",
              version_format="fortinet", aliases=("fortinet",), hardware=("FortiGate-", "FortiWiFi-"), admin_order=1),
-    Platform("exos", "extreme", "exos", helper="extreme_exos", admin="exos", auditor="exos",
+    Platform("exos", "extreme", "exos", helper="exos", admin="exos", auditor="exos",
              version_format="exos", aliases=("extreme_exos", "extreme_switch_engine"), admin_order=2),
     Platform("fabric_engine", "extreme", "fabric_engine", helper="fabric_engine", admin="fabric_engine",
-             auditor="fabric-engine", version_format="image", admin_order=10, auditor_aliases=("voss",),
+             auditor="fabric-engine", auditor_id="fabric_engine", version_format="image", admin_order=10,
+             auditor_aliases=("voss",),
              aliases=("extreme_fabric_engine", "fabric engine", "voss", "vsp")),
     Platform("linux", "linux", "linux", helper="linux", admin="linux", auditor="linux", admin_order=12),
     Platform("cisco_ios", "cisco", "ios", helper="cisco_ios", admin="ios", auditor="cisco-ios", admin_order=4),
@@ -61,6 +65,36 @@ MANIFEST = MappingProxyType({spec.os: spec for spec in _PLATFORMS})
 PLATFORMS = tuple(spec.os for spec in _PLATFORMS if spec.helper)
 AUDITOR_PLATFORMS = tuple(spec.os for spec in _PLATFORMS if not spec.helper)
 ALIASES = {alias: spec.os for spec in _PLATFORMS for alias in spec.aliases}
+
+
+@dataclass(frozen=True)
+class PlatformName:
+    """Display name of an OS family: `name` is the platform name of firmware_support, `family` the OS abbreviation."""
+
+    name: str
+    family: str
+    vendor: str
+
+
+# The single name table of the two Extreme OS families. Admin reads it; the secret class names (disclosure.classes,
+# standard library only) equal its long form.
+NAMES = MappingProxyType({
+    "exos": PlatformName("Switch Engine", "EXOS", "Extreme"),
+    "fabric_engine": PlatformName("Fabric Engine", "VOSS", "Extreme"),
+})
+
+
+def display_name(platform: str) -> str:
+    """Short name, e.g. Switch Engine."""
+    return NAMES[normalize(platform)].name
+
+
+def long_name(platform: str) -> str:
+    """Long form with vendor and OS abbreviation, e.g. Extreme Switch Engine (EXOS)."""
+    entry = NAMES[normalize(platform)]
+    return "%s %s (%s)" % (entry.vendor, entry.name, entry.family)
+
+
 PRODUCT_HARDWARE = {os: spec.hardware for os, spec in sorted(MANIFEST.items()) if spec.hardware}
 
 # Helper stores FortiOS under its inventory name, but indexes the query catalog under fortinet.
@@ -78,6 +112,12 @@ AUDITOR_CATALOGS = MappingProxyType({
                    for name in (spec.os, *spec.auditor_aliases) if name != catalog)
     for catalog in sorted({spec.auditor for spec in _PLATFORMS})
 })
+# Auditor catalogue key -> public Auditor ID (outputs), and public ID -> catalogue key (inputs).
+AUDITOR_IDS = MappingProxyType({
+    spec.auditor: spec.auditor_id or spec.auditor
+    for spec in sorted(_PLATFORMS, key=lambda spec: spec.auditor or "") if spec.auditor
+})
+AUDITOR_RULES = MappingProxyType({public: catalog for catalog, public in AUDITOR_IDS.items()})
 
 
 VERSION_RECORD = re.compile(r"Version:\s+([A-Za-z0-9_.+-]+)\s+v(\d+\.\d+\.\d+),\s*build(\d{4,6})(?:,|\s|$)")
@@ -121,8 +161,10 @@ def version_record(status_output):
 def require_identity(platform, status_output) -> str:
     selected = normalize(platform)
     if selected == "fabric_engine":
-        from .fabric_engine import identity
+        from .api import Family
+        from .registry import layer
 
+        identity = layer(Family.EXTREME, "identity.fabric_engine").identity
         if identity(status_output) is None:
             raise PlatformError("the device did not return one Fabric Engine SysDescr record")
         return selected

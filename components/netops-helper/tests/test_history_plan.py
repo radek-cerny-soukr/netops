@@ -265,14 +265,14 @@ def test_only_planned_reads_cancel_running_core_io_network_overview_keeps_its_re
     monkeypatch.setattr(engine.core_ssh, "run_command", run_command)
     monkeypatch.setattr(engine, "_paced_connection", lambda *args: __import__("contextlib").nullcontext())
     target = TargetAuth(alias="edge", host="192.0.2.10", port=22, login="reader", secret="reader-secret-value",
-                        host_key_fingerprint="SHA256:" + "A" * 43, ssh_platform="extreme_exos")
+                        host_key_fingerprint="SHA256:" + "A" * 43, ssh_platform="exos")
     credential = engine.DeviceCredential(target)
     cancelled = Event()
     overview = Budget(time.monotonic() + 30, cancelled)
     with engine._overview_transport(target, overview):
-        engine._exec_command(target, "192.0.2.10", "line", credential, "show version", "extreme_exos")
+        engine._exec_command(target, "192.0.2.10", "line", credential, "show version", "exos")
     with engine.planned_reads(target, cancelled, time.monotonic() + 30) as planned:
-        engine._exec_command(target, "192.0.2.10", "line", credential, "show version", "extreme_exos")
+        engine._exec_command(target, "192.0.2.10", "line", credential, "show version", "exos")
     assert seen[0] is None and seen[1] == cancelled.is_set
     assert overview.cancel_io is False and planned.cancel_io is True
     # Both still count their SSH sessions.

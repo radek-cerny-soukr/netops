@@ -12,6 +12,8 @@ diagnostic shell, the real parsers and the real redaction run unchanged.
 """
 from __future__ import annotations
 
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_helper import plugin_host
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -23,9 +25,10 @@ import pytest
 
 from conftest import KNOWN_HOSTS_LINE, _target
 import netops_helper.engine as engine
-from netops_helper import fortios_diagnostics as diagnostics
-from netops_helper import fortios_vdom as vdom
-from netops_helper import triage_health, triage_routing, triage_vpn
+from netops_core.plugins.ft.read import fortios_diagnostics as diagnostics
+from netops_core.plugins.ft.read import fortios_vdom as vdom
+from netops_helper import triage_health, triage_routing
+from netops_core.plugins.ft.read import triage_vpn
 
 FIXTURES = Path(__file__).parent / "fixtures/real/fortinet/fortigate60f_7.6.8_multivdom"
 TRANSCRIPTS = json.loads((FIXTURES / "transcripts.json").read_text())
@@ -943,7 +946,7 @@ class _RecipeShell:
 
 
 def _sessions(shell):
-    return diagnostics.run(shell, "sessions", "203.0.113.2", "wan1", 3, 5, "root",
+    return _diagnostics(plugin_host.host()).run(shell, "sessions", "203.0.113.2", "wan1", 3, 5, "root",
                            source_address="192.0.2.36", source_port=46582, destination_port=22, protocol=6)
 
 
@@ -997,14 +1000,14 @@ def _gate():
 
 @pytest.mark.parametrize("old,new", [
     ('if mode == "multiple" and recipe == "sessions" else None', 'if mode == "multiple" else None'),
-    ('return context_index(shell.navigate("edit " + vdom), vdom)', 'return 0'),
-    ('    if context is not None and restored:\n            leave_vdom(shell)',
-     '    if context is not None and restored:\n            shell.navigate("end")'),
+    ('return self.context_index(shell.navigate("edit " + vdom), vdom)', 'return 0'),
+    ('    if context is not None and restored:\n                leave_vdom(shell)',
+     '    if context is not None and restored:\n                shell.navigate("end")'),
 ])
 def test_the_release_gate_admits_only_the_verified_sessions_context(old, new):
     import ast
     gate = _gate()
-    text = (Path(__file__).resolve().parents[1] / "src/netops_helper/fortios_diagnostics.py").read_text()
+    text = Path(diagnostics.__file__).read_text()
     assert gate._diagnostic_vdom_allowed(ast.parse(text))
     assert text.count(old) == 1
     assert not gate._diagnostic_vdom_allowed(ast.parse(text.replace(old, new, 1)))

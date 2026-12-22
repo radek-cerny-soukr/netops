@@ -2,7 +2,7 @@
 
 The public IOS and IOS XE ``config_read`` path uses this stream consumer.  The engine and the identity/profile
 adapters control device I/O and the firmware/model checks.  The bounded decoder/feed/error/finish scaffolding is
-a local copy of the accepted ``config_exos.StreamRedactor`` (same contract, same shared ``ContentBuilder``/
+the Core's ``formats_stream.LineStreamRedactor`` (same contract, same shared ``ContentBuilder``/
 ``ConfigurationLimits``/error classes).
 
 Policy (redaction version 2, docs/security/secret-classes.md): the capture returns the configuration as the
@@ -31,16 +31,17 @@ ASCII: non-ASCII characters and terminal controls (a raw banner delimiter) are w
 escapes, and a line holding one also has its backslashes doubled.
 """
 
-import codecs
 import hashlib
 import re
 import sys
 
-from .config_buffers import ContentBuilder, ContentLimitError, HiddenRecords
-from .config_limits import ConfigurationLimits
-from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,
+from netops_core.formats_stream import LineStreamRedactor
+
+from .config_buffers import ContentBuilder, HiddenRecords
+from .config_limits import ConfigurationLimits  # noqa: F401  (the limits class of the consumer contract)
+from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,  # noqa: F401
                             ConfigurationRefusedError, _budget)
-from .secret_syntax import cisco
+from netops_core.disclosure import secret_syntax_cisco as cisco
 
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
 
@@ -89,13 +90,6 @@ _MENU = re.compile(r'menu(?:[ \t]|$)')
 _AUTOCOMMAND = re.compile(r'Line has invalid autocommand "[^"\r\n]{0,256}"[ \t]*')
 
 _SECRET_VALUE = 'cisco-ios / secret-value'
-
-# Same bounded work reservation as config_exos: one feed is decoded in slices of at most
-# _SLICE_BYTES raw bytes and a conservative upper bound of a slice's live working memory is
-# reserved in the budget before it is touched.
-_SLICE_BYTES = 4096
-_WORK_BASE = 512
-_WORK_PER_BYTE = 12
 # While one joined physical line is classified: the line and up to two transient copies of it.
 _LINE_COPIES = 3
 
@@ -115,29 +109,18 @@ def _banner_delimiter(line):
     return delimiter, rest[len(delimiter):]
 
 
-class StreamRedactor:
+class StreamRedactor(LineStreamRedactor):
     """Incremental IOS consumer: ``feed(bytes)`` ... ``finish()`` -> (Content, HiddenRecords, count)."""
 
     def __init__(self, forbidden, section, *, limits=None, comparison=False, comparison_view=None, projection=False):
         # ``projection`` is accepted for the section reads; every line is copied, so it changes nothing here.
-        if type(section) is not str or section != 'all':
-            raise ValueError('invalid configuration section')
-        self.limits = ConfigurationLimits() if limits is None else limits
-        if type(self.limits) is not ConfigurationLimits:
-            raise ValueError('invalid configuration limits')
-        forbidden = tuple(forbidden)
-        if any(type(value) is not str for value in forbidden):
-            raise ValueError('invalid forbidden configuration values')
+        forbidden = self._arguments(forbidden, section, limits)
         self._masker = cisco.Masker('ios', forbidden)
         self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=False)
         self._hidden = HiddenRecords()
-        self._decoder = codecs.getincrementaldecoder('utf-8')('strict')
-        self._state = 'open'
-        self._raw_bytes = 0
+        self._open_stream()
         self._cr_held = False
-        self._physical, self._physical_bytes, self._physical_memory = [], 0, 0
         self._line_memory = 0
-        self._work = 0
         self._phase = 'preamble'      # preamble -> body -> ended
         self._comparison = comparison
         self._comparison_fields = set()
@@ -148,8 +131,6 @@ class StreamRedactor:
         self._block = None            # None | 'banner' | 'macro'
         self._delimiter = None
         self._record_bytes = 0
-        self._line_number = self._error_line = 0
-        self._lines = 0
         self.credential_count = self.unverified_count = self.unsupported_format_count = 0
 
     def __repr__(self):
@@ -176,39 +157,6 @@ class StreamRedactor:
         self._block = self._delimiter = None
         self._cr_held = False
 
-    def _failure(self, reason):
-        line = self._line_number if reason == 'stream-incomplete' else self._error_line
-        return ConfigurationRedactionError(reason, line=line or None)
-
-    def _run(self, step, *args):
-        # Only the existing safe categories leave this class; the internal exception (which may
-        # reference raw input, e.g. UnicodeDecodeError.object) is dropped, never chained.
-        failure = None
-        try:
-            return None, step(*args)
-        except (ConfigurationBudgetError, ConfigurationRefusedError, ConfigurationRedactionError) as exc:
-            failure = exc
-        except ContentLimitError:
-            failure = self._failure('capture-limit-exceeded')
-        except Exception:
-            failure = self._failure('redaction-unverifiable')
-        failure.__traceback__ = failure.__context__ = failure.__cause__ = None
-        self.close()
-        return failure, None
-
-    def feed(self, data):
-        failure, unused = self._run(self._feed, data)
-        data = None
-        if failure is not None:
-            raise failure
-
-    def finish(self):
-        failure, result = self._run(self._finish)
-        self.close()
-        if failure is not None:
-            raise failure
-        return result
-
     def _memory(self):
         hidden = self._hidden.memory_bytes if self._hidden is not None else 0
         used = (self._builder.memory_bytes + self._physical_memory + self._line_memory + hidden +
@@ -217,31 +165,7 @@ class StreamRedactor:
             raise ConfigurationBudgetError('configuration memory budget exhausted for target; output withheld')
         return used
 
-    # -- bounded decoding (copied from config_exos, plus a held CR so CRLF is kept as written) --
-
-    def _feed(self, data):
-        if self._state != 'open' or type(data) is not bytes:
-            raise ValueError('configuration stream is not open')
-        self._raw_bytes += len(data)
-        if self._raw_bytes > self.limits.all_bytes:
-            raise self._failure('capture-limit-exceeded')
-        view = memoryview(data)
-        try:
-            offset = 0
-            while offset < len(view):
-                self._work = 0
-                room = self.limits.memory_bytes - self._memory()
-                size = min(_SLICE_BYTES, len(view) - offset, (room - _WORK_BASE) // _WORK_PER_BYTE)
-                if size < 1:
-                    raise ConfigurationBudgetError(
-                        'configuration memory budget exhausted for target; output withheld')
-                self._work = _WORK_BASE + _WORK_PER_BYTE * size
-                self._memory()
-                self._text(self._decoder.decode(view[offset:offset + size], final=False))
-                offset += size
-        finally:
-            self._work = 0
-            view.release()
+    # -- line splitting (the decoding is the base's; a held CR keeps CRLF as written) --
 
     def _text(self, text):
         if not text:
@@ -274,18 +198,6 @@ class StreamRedactor:
                 self._line('\r\n')
             else:
                 self._line('\r')
-
-    def _part(self, part):
-        self._physical_bytes += len(part.encode('utf-8'))
-        if self._physical_bytes > self.limits.physical_line_bytes:
-            raise self._failure('capture-limit-exceeded')
-        if len(self._physical) >= 64:
-            joined = ''.join(self._physical)
-            self._physical[:] = [joined]
-            self._physical_memory = sys.getsizeof(joined)
-        self._physical.append(part)
-        self._physical_memory += sys.getsizeof(part)
-        self._memory()
 
     # -- line grammar --
 
@@ -467,15 +379,7 @@ class StreamRedactor:
         self._memory()
 
     def _finish(self):
-        if self._state != 'open' or not self._raw_bytes:
-            raise self._failure('stream-incomplete')
-        try:
-            tail = self._decoder.decode(b'', final=True)
-        except UnicodeDecodeError:
-            tail = None
-        if tail is None:
-            raise self._failure('stream-incomplete')
-        self._text(tail)
+        self._end_of_stream()
         if self._cr_held:
             self._cr_held = False
             self._line('\r')

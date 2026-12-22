@@ -2,10 +2,13 @@ import pytest
 from conftest import FIXTURES, request_bytes
 from test_access import Shell, device_access
 
-from netops_admin import engine, exos, fortios
+from netops_admin import engine, plugin_host
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exos = plugin_host.xt_layer("plan.exos")
 
 QUESTION = "who owns this?"
 

@@ -56,7 +56,7 @@ def _access(env):
 
 def _compare(**overrides):
     return asyncio.run(worker.HelperBridge().call(server.mcp, 'config_diff', {
-        'target': 'device-a', 'platform': 'extreme_exos', 'base_snapshot': 'saved',
+        'target': 'device-a', 'platform': 'exos', 'base_snapshot': 'saved',
         'other_snapshot': 'running', **overrides,
     }))
 
@@ -190,7 +190,7 @@ def test_real_configuration_redaction_public(env, model, version):
     _wire(env, Wire(version=version, switch=(FIXTURES / f'{model}-switch.out').read_text(),
                     config=(FIXTURES / f'{model}-running.out').read_bytes()))
     response = asyncio.run(worker.HelperBridge().call(server.mcp, 'config_read', {
-        'target': 'device-a', 'platform': 'extreme_exos', 'section': 'all', 'include_all': True,
+        'target': 'device-a', 'platform': 'exos', 'section': 'all', 'include_all': True,
         'redaction': 'full',
     }))
     assert response['isError'] is False

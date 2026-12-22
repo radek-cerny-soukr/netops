@@ -759,9 +759,9 @@ def check_query_authority_and_typed_pre_auth(
         "linux": "linux",
         "fortinet": "fortinet",
         "fortios": "fortinet",
-        "exos": "extreme_exos",
-        "extreme_exos": "extreme_exos",
-        "extreme_switch_engine": "extreme_exos",
+        "exos": "exos",
+        "extreme_exos": "exos",
+        "extreme_switch_engine": "exos",
         "fabric_engine": "fabric_engine",
         "extreme_fabric_engine": "fabric_engine",
         "fabric engine": "fabric_engine",
@@ -780,7 +780,7 @@ def check_query_authority_and_typed_pre_auth(
     expected_counts = {
         "linux": 16,
         "fortinet": 161,
-        "extreme_exos": 119,
+        "exos": 119,
         "fabric_engine": 97,
         "cisco_ios": 152,
         "cisco_xe": 179,
@@ -802,19 +802,21 @@ def check_query_authority_and_typed_pre_auth(
         for platform, names in sorted(module.READ_QUERY_NAMES.items())
         for name in sorted(names)
     )
+    # The Switch Engine names carry the profile exos since 1.0.25 (xt-id); the query names are unchanged.
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "6314e1104647ca89bdfa3d5e7d8acb8e05cb8fafc9816e598320919fa54fa0bd"
+        "ab5b6c7c4ac792b5badfee67fee2e3552b4943e7c39d8f1d6ca0867aeb447c11"
     )
 
     # The slot tables as they were before the proxy derived them from the catalogue: platform, query, slot,
-    # inventory, kind and the optional flag, in canonical JSON.
+    # inventory, kind and the optional flag, in canonical JSON (the Switch Engine platform key is exos since 1.0.25,
+    # xt-id; the slots are unchanged).
     slot_contract = json.dumps(
         {platform: {query: {slot: dict(spec) for slot, spec in sorted(slots.items())}
                     for query, slots in sorted(queries.items())}
          for platform, queries in sorted(module.READ_QUERY_SLOTS.items())},
         sort_keys=True, separators=(",", ":"))
     assert hashlib.sha256(slot_contract.encode()).hexdigest() == (
-        "04c38edbdd5ec2ccf4ab9410354e21c0b36067ba8caf89251af007a20783aade"
+        "3180080ee5db042d3d5e713eb4beac06bd0051e3f72aeadc03b00f1b5a02cf72"
     )
     assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1301
     # The fixed Linux overview read is declared in the catalogue but is not a general query name of the proxy.
@@ -953,8 +955,8 @@ def check_query_authority_and_typed_pre_auth(
             for name, (inventory_name, kind) in expected.items()
         }
 
-    assert "ports_configuration" in module.READ_QUERY_NAMES["extreme_exos"]
-    assert "ports_configuration" not in module.READ_QUERY_SLOTS["extreme_exos"]
+    assert "ports_configuration" in module.READ_QUERY_NAMES["exos"]
+    assert "ports_configuration" not in module.READ_QUERY_SLOTS["exos"]
 
     # Optional slots come from Query and SequenceQuery alike; a query without slots has no entry.
     from netops_helper.query_catalog import proxy_read_tables
@@ -977,7 +979,7 @@ def check_query_authority_and_typed_pre_auth(
     query_by_platform = {
         "linux": "hostname",
         "fortinet": "system_status",
-        "extreme_exos": "version",
+        "exos": "version",
         "fabric_engine": "version",
         "cisco_ios": "version",
         "cisco_xe": "version",
@@ -1058,7 +1060,7 @@ def check_query_authority_and_typed_pre_auth(
         ("cisco_nxos", "ipv6_route_lookup"): (
             "addresses", "ipv6_address",
         ),
-        ("extreme_exos", "interface_details"): (
+        ("exos", "interface_details"): (
             "interfaces", "extreme_physical_port",
         ),
         ("arista_eos", "interface_details"): (
@@ -1142,10 +1144,10 @@ def check_query_authority_and_typed_pre_auth(
         ("fortinet", "fqdn_object_detail", "api.example"),
         ("cisco_ios", "route_lookup", "192.0.2.20"),
         ("cisco_nxos", "ipv6_route_lookup", "2001:db8::1"),
-        ("extreme_exos", "interface_details", "1:1"),
-        ("extreme_exos", "interface_details", "1/47"),
-        ("extreme_exos", "interface_details", "49:4"),
-        ("extreme_exos", "interface_details", "2:49:4"),
+        ("exos", "interface_details", "1:1"),
+        ("exos", "interface_details", "1/47"),
+        ("exos", "interface_details", "49:4"),
+        ("exos", "interface_details", "2:49:4"),
         ("arista_eos", "interface_details", "Ethernet1"),
         ("arista_eos", "interface_optics", "Ethernet3/1"),
         ("arista_eos", "lldp_neighbors_interface", "Management1"),
@@ -1194,7 +1196,7 @@ def check_query_authority_and_typed_pre_auth(
     _write(inventory, _inventory(_device(candidate, "exos")))
     assert module.Proxy().request(_request(399, "ssh_read", {
         "target": "device-a",
-        "platform": "extreme_exos",
+        "platform": "exos",
         "query": "ports_configuration",
     })) is not None
 
@@ -1234,21 +1236,21 @@ def check_query_authority_and_typed_pre_auth(
             "cisco_nxos", "ipv6_route_lookup",
             "2001:0db8::1", "2001:db8::1",
         ),
-        ("extreme_exos", "interface_details", "all", "all"),
+        ("exos", "interface_details", "all", "all"),
         (
-            "extreme_exos", "interface_details",
+            "exos", "interface_details",
             "1:1-1:48", "1:1-1:48",
         ),
         (
-            "extreme_exos", "interface_details",
+            "exos", "interface_details",
             "1:1,1:2", "1:1,1:2",
         ),
         (
-            "extreme_exos", "interface_details",
+            "exos", "interface_details",
             "1:1 1:2", "1:1 1:2",
         ),
         (
-            "extreme_exos", "interface_details",
+            "exos", "interface_details",
             "1:*", "1:*",
         ),
         ("arista_eos", "interface_details", "Et1", "Et1"),

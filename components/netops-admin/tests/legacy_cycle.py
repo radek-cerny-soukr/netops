@@ -4,12 +4,16 @@ from functools import wraps
 
 import pytest
 
-from netops_admin import eos_cycle, execute, exos_poe, ios_cycle, mcp_server, oneshot
+from netops_admin import eos_cycle, execute, ios_cycle, mcp_server, oneshot, plugin_host
 from netops_admin.errors import Rejected
+from netops_core import api, registry
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
 
 
 @pytest.fixture
 def legacy_cycle(monkeypatch):
+    planner = registry.layer(api.Family.EXTREME, "plan.exos_poe")
     current = oneshot.action_adapter
     monkeypatch.setattr(oneshot, "action_adapter",
                         lambda platform: current(platform) if platform == "fortios" else None)
@@ -34,7 +38,7 @@ def legacy_cycle(monkeypatch):
             if device is None:
                 return
             if module is exos_poe:
-                exos_poe._margin(device, action)
+                planner._margin(device, action)
             elif device.safeguard_seconds < module.required_safeguard_seconds(device, action):
                 needed = module.required_safeguard_seconds(device, action)
                 raise Rejected(["the legacy timer cannot cover the cycle"],
@@ -42,7 +46,7 @@ def legacy_cycle(monkeypatch):
                                reason_details=[{"code": "safeguard_margin_insufficient",
                                                 "required_safeguard_seconds": needed}])
 
-        monkeypatch.setattr(module, "_admissible", check)
+        monkeypatch.setattr(planner if module is exos_poe else module, "_admissible", check)
 
     for module in (eos_cycle, ios_cycle, exos_poe):
         legacy_admission(module)

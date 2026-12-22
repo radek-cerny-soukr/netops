@@ -35,11 +35,16 @@ import secrets
 import time
 
 from netops_admin import plugin_host
-from netops_admin import admin_accounts, engine, fortios, fortios_redact, fortios_secrets, fortios_tables
-from netops_admin import fortios_write_scope
+from netops_admin import admin_accounts, engine
 from netops_admin.errors import Rejected, SnapshotRejected, StateUnreadable
 from netops_admin.profiles import find_profile
 from netops_admin.slots import RESULT_NOT_REMOVED, RESULT_REMOVED, SECRET_CREATE, SECRET_REMOVE
+
+fortios = plugin_host.exports("fortios")
+fortios_redact = plugin_host.exports("fortios_redact")
+fortios_secrets = plugin_host.exports("fortios_secrets")
+fortios_tables = plugin_host.exports("fortios_tables")
+fortios_write_scope = plugin_host.exports("fortios_write_scope")
 
 CHANGED = "secret_object_changed"
 ACTIVE = "secret_object_active"
@@ -209,7 +214,9 @@ class VaultValueInPlan(Rejected):
 def _checked_bundle(access, plan, secret_refs):
     profile = find_profile("fortios", plan["table"], plan["firmware"])
     refs = _ft.bundle_references(profile, secret_refs)
-    bundle = fortios_secrets.SecretBundle.load(access, refs)
+    bundle = plugin_host.plugin_call(
+        "secret_bundle.load", "fortios", dict(access=plugin_host.as_api(access),
+        refs=refs))
     with plugin_host.converting():
         try:
             return plugin_host.native("admin.secret_object")._checked_bundle(bundle, plan)
@@ -343,7 +350,7 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
         _readback_difference("write account", state, expected, unsupported),
         _readback_difference("check account", check_state, engine.check_view(plan, expected), check_unsupported),
     ) if problem]
-    write_interface = fortios._shown_attributes(after.derived) if after.derived is not None else None
+    write_interface = fortios._shown_attributes(after.derived, requests=plugin_host.host().request) if after.derived is not None else None
     for account, interface in (("write account", write_interface), ("check account", check_interface)):
         if problem := _derived_difference(plan, interface):
             problems.append(account + " " + problem)

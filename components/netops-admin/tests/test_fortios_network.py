@@ -9,10 +9,12 @@ import pytest
 from fake_fortios_net import FakeFortiOSNet, fixture, parse_table
 from test_execute import make_runtime, request
 
-from netops_admin import config, engine, execute, fortios, profiles
+from netops_admin import plugin_host
+from netops_admin import config, engine, execute, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.config import _device
 from netops_admin.errors import Rejected
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from approved_apply import approved_apply
 
 IF = "system interface"
@@ -66,7 +68,7 @@ def created(tmp_path):
 
 
 def shown(text, table, key):
-    return fortios.shown_object(text, table, key)
+    return fortios.shown_object(text, table, key, requests=plugin_host.host().request)
 
 
 # --- profiles, configuration and the measured readbacks ---------------------------------------------------------
@@ -123,7 +125,8 @@ def test_create_renders_the_measured_command_order_with_role_undefined():
     route = profiles.find_profile("fortios", RT, FIRMWARE)
     lines = fortios.render_create(interface, "n439-v", {
         "alias": "netops 439", "allowaccess": "ping", "description": "NetOps FIREWALL-ROUTING-ADMIN test", "interface": "internal",
-        "ip": "198.51.100.1 255.255.255.248", "vdom": "root", "vlanid": "3439"})
+        "ip": "198.51.100.1 255.255.255.248", "vdom": "root", "vlanid": "3439"},
+                requests=plugin_host.host().request)
     # the order and spelling sent to the lab 60F in verification (private measurement record)
     assert [line.strip() for line in lines] == [
         "config system interface", 'edit "n439-v"', 'set alias "netops 439"', 'set allowaccess "ping"',
@@ -131,7 +134,7 @@ def test_create_renders_the_measured_command_order_with_role_undefined():
         'set role "undefined"', 'set vdom "root"', "set vlanid 3439", "next", "end"]
     assert [line.strip() for line in fortios.render_create(route, "439", {
         "comment": "NetOps FIREWALL-ROUTING-ADMIN test", "device": "n439-v", "distance": "20", "dst": "203.0.113.0 255.255.255.0",
-        "gateway": "198.51.100.2"})] == [
+        "gateway": "198.51.100.2"}, requests=plugin_host.host().request)] == [
         "config router static", 'edit "439"', 'set comment "NetOps FIREWALL-ROUTING-ADMIN test"', 'set device "n439-v"',
         "set distance 20", "set dst 203.0.113.0 255.255.255.0", "set gateway 198.51.100.2", "next", "end"]
 
@@ -280,7 +283,7 @@ def test_webhook_firmware_has_no_rest_inverse_for_these_tables():
 
 @pytest.mark.parametrize("path", ["system interface", "router static", "router/static"])
 def test_schema_transactions_cannot_bypass_the_profiles(path):
-    from netops_admin.schema_request import Transaction
+    from netops_core.plugins.ft.plan.schema_request import Transaction
     device = _device("lab", {"platform": "fortios", "address": "192.0.2.1", "port": 22,
                              "host_key_fingerprint": "SHA256:" + "A" * 43, "vault": "/x", "credential": "rw",
                              "check_credential": "ro", "opt_in": [IF, RT], "protected": PROTECTED})
@@ -562,8 +565,8 @@ def test_snmp_polling_access_of_a_vlan_is_added_and_undone(tmp_path):
     (one quoted "ping snmp" is a single word for FortiOS)."""
     device, rt, record = created(tmp_path)
     profile = profiles.find_profile("fortios", IF, FIRMWARE)
-    assert fortios._value(profile, "allowaccess", "ping snmp") == '"ping" "snmp"'
-    assert fortios._value(profile, "allowaccess", "ping") == '"ping"'
+    assert fortios._value(profile, "allowaccess", "ping snmp", requests=plugin_host.host().request) == '"ping" "snmp"'
+    assert fortios._value(profile, "allowaccess", "ping", requests=plugin_host.host().request) == '"ping"'
     snmp = approved_apply(rt, "lab", ask(IF, "n439-v", "update", {"allowaccess": "ping snmp"},
                                          "req-firewall-routing-admin-0021"))
     assert snmp["result"] == "confirmed", snmp

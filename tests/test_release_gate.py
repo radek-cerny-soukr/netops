@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import importlib.util
 import io
@@ -125,6 +126,51 @@ def test_except_branch_coverage_discovers_nested_plugins() -> None:
         test.write_text("def test_failure(): assert False\n", encoding="utf-8")
         assert gate.main(["netops-core", "--write-baseline", "--baseline", str(path)]) == 1
         assert not path.exists()
+
+
+def test_except_branch_coverage_assembles_saved_plugin_shards():
+    gate = _load_except_coverage()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        gate.ROOT = root
+        module = "netops_core/plugins/example.py"
+        source = root / "components/netops-core/src" / module
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            "import sys\n"
+            "try: raise (ValueError, KeyError, TypeError, RuntimeError)[int(sys.argv[1])]()\n"
+            "except ValueError: pass\n"
+            "except KeyError: pass\n"
+            "except TypeError: pass\n"
+            "except RuntimeError: pass\n", encoding="utf-8")
+        # Each suite enters a different handler, using the same shard name.
+        raw = root / "raw"
+        for index, suite in enumerate(("netops-core", "netops-helper", "netops-admin", "netops-auditor")):
+            folder = raw / suite
+            folder.mkdir(parents=True)
+            subprocess.run(
+                [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", os.devnull, "--branch",
+                 str(source), str(index)], cwd=folder, check=True,
+                env=dict(os.environ, COVERAGE_FILE=str(folder / ".coverage.part")))
+        gate.MODULES = {"netops-core": (module,)}
+        gate.BASELINE = root / "baseline.json"
+        gate.BASELINE.write_text(json.dumps({"components": {"netops-core": {
+            "min_percent": 100, "disclosure": {"min_percent": 100}, "plugins": {"min_percent": 75},
+            "modules": {module: {"branches": 4, "min_percent": 75}},
+        }}}), encoding="utf-8")
+        saved = root / "saved"
+        command = [sys.executable, "-B", str(ROOT / "scripts/assemble_except_coverage.py"), str(raw), str(saved)]
+        subprocess.run(command, check=True)
+        report = root / "branches.json"
+        assert gate.main(["--check-coverage-dir", str(saved), "--json", str(report)]) == 0
+        [result] = json.loads(report.read_bytes())["netops-core"]
+        assert result["covered"] == [[3, "except"], [4, "except"], [5, "except"]]
+        assert result["missed"] == [[6, "except"]]
+        for suite in ("netops-helper", "netops-admin", "netops-auditor"):
+            assert (saved / suite / ".coverage.part").read_bytes() == (raw / suite / ".coverage.part").read_bytes()
+        assert subprocess.run(command, capture_output=True).returncode != 0
+        (raw / "netops-admin/.coverage.part").unlink()
+        assert subprocess.run([*command[:-1], str(root / "incomplete")], capture_output=True).returncode != 0
 
 
 def _demo_gate(root):
@@ -363,11 +409,13 @@ def test_except_branch_coverage_gate_refuses_a_lower_coverage() -> None:
 
 
 def test_except_branch_coverage_of_the_components_keeps_its_floor() -> None:
+    if os.environ.get("NETOPS_EXCEPT_COVERAGE") != "1":
+        import pytest
+
+        pytest.skip("Set NETOPS_EXCEPT_COVERAGE=1 to measure the four test suites")
     missing = _except_coverage_tools()
     if missing is not None:
         raise RuntimeError("except_branch_coverage=unavailable: %s is not installed" % missing)
-    if os.environ.get("NETOPS_EXCEPT_COVERAGE") != "1":
-        raise RuntimeError("except_branch_coverage=unavailable: set NETOPS_EXCEPT_COVERAGE=1 to measure the four test suites")
     assert _load_except_coverage().main([]) == 0
 
 
@@ -382,15 +430,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.jobs < 1:
             parser.error("--jobs must be at least 1")
         os.environ["NETOPS_EXCEPT_COVERAGE_JOBS"] = str(args.jobs)
-    test_except_branch_coverage_baseline_follows_the_source()
-    test_except_branch_coverage_discovers_nested_plugins()
-    test_except_branch_coverage_rejects_empty_selection()
-    test_except_branch_coverage_rejects_one_empty_worker()
-    test_except_branch_coverage_rejects_missing_data()
-    test_except_branch_coverage_matches_engine_selection()
-    test_except_branch_coverage_gate_refuses_a_lower_coverage()
-    test_engine_plan_counts_a_test_with_subtests_once()
-    if not args.quick:
+    checks = (
+        test_except_branch_coverage_baseline_follows_the_source,
+        test_except_branch_coverage_discovers_nested_plugins,
+        test_except_branch_coverage_assembles_saved_plugin_shards,
+        test_except_branch_coverage_rejects_empty_selection,
+        test_except_branch_coverage_rejects_one_empty_worker,
+        test_except_branch_coverage_rejects_missing_data,
+        test_except_branch_coverage_matches_engine_selection,
+        test_except_branch_coverage_gate_refuses_a_lower_coverage,
+        test_engine_plan_counts_a_test_with_subtests_once,
+    )
+    if args.quick:
+        # Two independent fixtures can each start two pytest workers. Separate
+        # processes keep their module, environment and stderr changes local.
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            # Start the lower-coverage and selection checks early.
+            futures = [pool.submit(check) for check in reversed(checks)]
+            for future in futures:
+                future.result()
+    else:
+        for check in checks:
+            check()
         test_except_branch_coverage_of_the_components_keeps_its_floor()
     print("repository_gate_tests=passed")
     return 0

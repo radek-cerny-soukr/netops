@@ -3,6 +3,8 @@ from __future__ import annotations
 import ipaddress
 import re
 
+from netops_core.audit_shared import hit as _hit
+
 from .fortios_rules import declarations
 
 check, checks = declarations()
@@ -49,11 +51,6 @@ def walk(tree):
         yield node
         stack.extend(node.sub.values())
         stack.extend(node.entries.values())
-
-
-def _hit(key, section, line, code, count=1):
-    return {"object_key": key, "section": section, "line": line or 0,
-            "evidence": {"code": code, "count": count}}
 
 
 def _network(value):

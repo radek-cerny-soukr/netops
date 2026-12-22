@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from netops_auditor.engine import EVALUATED, NOT_EVALUATED, evaluate, load_catalog, run
-from netops_auditor.l1_fortios import parse
+from netops_core.plugins.ft.identity.fortios import parse
 
 FIXTURES = Path(__file__).parent / "fixtures"
 DOC = Path(__file__).parent.parent / "docs" / "cis-mapping.md"

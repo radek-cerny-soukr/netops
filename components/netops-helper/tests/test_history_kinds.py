@@ -32,7 +32,7 @@ def test_default_kinds_and_the_default_alias():
 
 
 def test_exos_units_follow_the_dispatcher():
-    found = planned(kinds.units(scope("extreme_exos"), {"kinds": [*kinds.KINDS]}))
+    found = planned(kinds.units(scope("exos"), {"kinds": [*kinds.KINDS]}))
     available = {key for key, reason in found.items() if reason is None}
     assert available == {("interface", None), ("counters", None), ("mac", None), ("arp4", None), ("nd6", None), ("route4", None),
                          ("bgp4", None), ("ospf4", None), ("ospf6", None),
@@ -90,7 +90,7 @@ def test_plan_lists_one_switch_read_step_per_available_unit():
     steps = kinds.plan(scope("fortinet", inventory={"managed_switches": [SERIALS[0]]}), {"kinds": ["counters"]})
     assert steps == [{"id": "counters@" + SERIALS[0], "tool": "switch_read",
                       "arguments": {"table": "interface_errors", "managed_switch": SERIALS[0]}}]
-    every = kinds.plan(scope("extreme_exos"), {"since": "1d"})
+    every = kinds.plan(scope("exos"), {"since": "1d"})
     assert [step["id"] for step in every] == ["interface", "counters", "mac", "arp4", "nd6", "route4", "bgp4", "ospf4",
                                               "ospf6", "lldp", "lag", "port_vlan"]
     assert kinds.parse_step_id("counters@" + SERIALS[0]) == ("counters", SERIALS[0])

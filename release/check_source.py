@@ -770,7 +770,7 @@ def main():
     parser.add_argument("--private-names", metavar="FILE",
                         help="non-public list of concrete lab names (`<kind><TAB><name>` per line) kept outside the product")
     args = parser.parse_args()
-    root = Path(args.root)
+    root = Path(args.root).resolve()
     try:
         private_names = load_private_names(args.private_names) if args.private_names else None
         _, mode = source_files(root)

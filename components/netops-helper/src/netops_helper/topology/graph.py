@@ -35,7 +35,7 @@ def _ip(value):
 def _port(node, value, *, remote=False, protocol=None, ifname=False):
     if _name(value) is None or _MAC.fullmatch(value) or _ip(value) is not None:
         return None
-    if value.isascii() and value.isdecimal() and node.platform != "extreme_exos":
+    if value.isascii() and value.isdecimal() and node.platform != "exos":
         return None  # LLDP ifIndex is not a port name.
     if _EXOS_PORT.fullmatch(value) and remote and protocol != "edp" and ":" not in value and not ifname:
         # Without a verified ifName subtype, a bare number could be an ifIndex.
@@ -123,7 +123,7 @@ def _observations(nodes, check):
                     peer_ports = ports.get(peer, {})
                     ifname = protocol == "lldp" and row.get("neighbor_port_subtype") == "ifName"
                     remote_name = _port(peer_node, remote_id, remote=True, protocol=protocol, ifname=ifname)
-                    if (protocol == "edp" and peer_node.platform == "extreme_exos"
+                    if (protocol == "edp" and peer_node.platform == "exos"
                             and remote_name is not None and re.fullmatch(r"1:[1-9][0-9]*", remote_name)
                             and remote_name not in peer_ports and all(name.isdecimal() for name in peer_ports)):
                         # Standalone EXOS may advertise its implicit slot 1 over EDP.
@@ -138,7 +138,7 @@ def _observations(nodes, check):
 
 
 def _speed(value, platform):
-    if platform == "extreme_exos" and isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,6}", value):
+    if platform == "exos" and isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,6}", value):
         return int(value)  # The EXOS port summary reports actual speed in Mb/s.
     match = re.fullmatch(r"([0-9]{1,7}(?:\.[0-9]{1,3})?)\s*([MGT])(?:bps)?", value, re.I) if isinstance(value, str) else None
     if match:

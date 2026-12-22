@@ -38,9 +38,9 @@ def _assert_d_values_kept(optics, keys=base.KEYS):
 # --- the real capture state (normalization.output_status) gates `measured` ---
 def test_n1_healthy_literal_is_existing_output_status_ok():
     from netops_helper import normalization
-    assert normalization.output_status(_d(), rc=0, profile="extreme_exos", command=D_COMMAND) == "ok"
-    assert normalization.output_status(_d() + "--More--", rc=0, profile="extreme_exos", command=D_COMMAND) == "truncated"
-    assert normalization.output_status(_d(), rc=1, profile="extreme_exos", command=D_COMMAND) == "transport_error"
+    assert normalization.output_status(_d(), rc=0, profile="exos", command=D_COMMAND) == "ok"
+    assert normalization.output_status(_d() + "--More--", rc=0, profile="exos", command=D_COMMAND) == "truncated"
+    assert normalization.output_status(_d(), rc=1, profile="exos", command=D_COMMAND) == "transport_error"
 
 
 def test_n1_pager_tail_is_truncated_and_optics_partial(tmp_path, monkeypatch):

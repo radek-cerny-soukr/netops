@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import plugin_host, triage_flow, triage_health, triage_routing, triage_vpn, triage_wifi, wifi_parse, wifi_policy, wifi_relevance
+from netops_helper import plugin_host, triage_flow, triage_health, triage_routing, triage_wifi, wifi_parse, wifi_policy, wifi_relevance
 
 SOURCES = Path(__file__).parents[1] / "src" / "netops_helper"
 
@@ -61,6 +61,11 @@ def asked(monkeypatch):
     return names
 
 
+def vpn(read, clock, tunnel):
+    from types import SimpleNamespace
+    return plugin_host.triage_call("triage_vpn", {"tunnel": tunnel}, services=SimpleNamespace(read=read, clock=clock))
+
+
 def refused_identity(query, parameters):
     return {"ok": False, "reason": "timeout"}
 
@@ -83,18 +88,18 @@ def test_the_plugin_refusal_is_the_role_refusal_of_the_same_text():
 
 
 def test_the_role_defines_no_longer_the_vpn_evaluation():
-    assert defined("triage_vpn").isdisjoint({"_instance", "_share", "findings_for", "_detail", "detail_findings"})
+    assert not (SOURCES / "triage_vpn.py").exists()
 
 
 def test_the_vpn_triage_runs_in_the_plugin(asked):
     with pytest.raises(triage_health.UnsupportedPlatform, match="the identity read failed"):
-        triage_vpn.run(lambda query, parameters=None: {"ok": False, "reason": "timeout"}, lambda: None, "tunnel-1")
+        vpn(lambda query, parameters=None: {"ok": False, "reason": "timeout"}, lambda: None, "tunnel-1")
     assert "triage_vpn" in asked
 
 
 def test_the_vpn_triage_refuses_a_tunnel_name_in_the_plugin():
     with pytest.raises(ValueError, match="invalid_argument: tunnel must match"):
-        triage_vpn.run(refused_identity, lambda: None, "bad name;")
+        vpn(refused_identity, lambda: None, "bad name;")
 
 
 def test_the_role_defines_no_longer_the_flow_evaluation():
@@ -167,7 +172,7 @@ def test_role_callback_failure_propagates():
         raise error
 
     with pytest.raises(RuntimeError) as raised:
-        triage_vpn.run(read, lambda: None, "tunnel-1")
+        vpn(read, lambda: None, "tunnel-1")
     assert raised.value is error
 
 

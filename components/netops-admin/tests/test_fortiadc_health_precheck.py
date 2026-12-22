@@ -1,6 +1,7 @@
 """FortiADC vs_stat health parsing and its read through the PTY (the profile pool-member path reads it the same way)."""
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 from pathlib import Path
 
 import pytest
@@ -8,8 +9,8 @@ from fake_fortiadc import CHECK_ACCOUNT_REFUSAL
 
 from types import SimpleNamespace
 
-from netops_admin import access, fortiadc
-from netops_admin.errors import Rejected
+from netops_admin import access
+from netops_core.plugins.ft.plan import fortiadc
 
 REFUSED = CHECK_ACCOUNT_REFUSAL
 MEASURED_VS_STAT = (Path(__file__).with_name("fortiadc_vs_stat_767_0676.txt")).read_text()
@@ -26,7 +27,7 @@ def test_measured_vs_stat_of_767_0676_parses_both_members_up():
                                   "availability: HEALTHY\navailability: HEALTHY\n id:4 hc_state:UP\n",
                                   "availability: HEALTHY\n id:1 hc_state:UP\n id:4 hc_state:UP\nCommand fail. Return code is -284\n"])
 def test_unreadable_or_refused_vs_stat_is_not_parsed(text):
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortiadc.parse_vs_stat(text)
     assert "health of the pool members cannot be read" in caught.value.reasons[0]
 
@@ -62,7 +63,7 @@ def test_measured_vs_stat_body_from_the_pty_is_used_in_precheck(monkeypatch):
                          ids=["empty", "refused", "unknown", "partial-then-refused"])
 def test_empty_refused_or_unrecognised_pty_body_refuses_the_health_read(monkeypatch, body):
     handle, _ = pty_access(monkeypatch, body=body)
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortiadc.read_health(handle, "VS_APP_HTTP")
     assert "health of the pool members cannot be read" in caught.value.reasons[0]
 
@@ -70,11 +71,11 @@ def test_empty_refused_or_unrecognised_pty_body_refuses_the_health_read(monkeypa
 @pytest.mark.parametrize("error", ["output_limit", "disconnected", "idle_timeout"])
 def test_vs_stat_without_a_complete_pty_frame_refuses_the_health_read(monkeypatch, error):
     handle, _ = pty_access(monkeypatch, error=error)
-    with pytest.raises(Rejected):
+    with pytest.raises(plugin_api.Rejected):
         fortiadc.read_health(handle, "VS_APP_HTTP")
 
 
 def test_vs_stat_with_a_rejected_pty_result_refuses_the_health_read(monkeypatch):
     handle, _ = pty_access(monkeypatch, rc=1)
-    with pytest.raises(Rejected):
+    with pytest.raises(plugin_api.Rejected):
         fortiadc.read_health(handle, "VS_APP_HTTP")

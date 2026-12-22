@@ -7,8 +7,12 @@ from test_execute import make_runtime, request
 from test_execute_exos import make_runtime as make_exos_runtime
 from test_execute_exos import request as exos_request
 
-from netops_admin import exec_exos, execute, exos
+from netops_admin import execute, plugin_host
 from approved_apply import approved_apply
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 GARBLED = "Unknown action 0\n"
 UNPARSABLE = 'config system automation-action\n    edit "netops\n'

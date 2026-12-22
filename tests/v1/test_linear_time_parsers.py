@@ -4,11 +4,18 @@ import sys
 import unittest
 from parser_watchdog import measured_growth
 
-from netops_helper import engine, proxy_sanitize, sanitize, schema_read
-from netops_admin import exos, membership
-from netops_auditor import l1_exos, l1_fortios
+from netops_helper import engine, proxy_sanitize, sanitize
+from netops_core.plugins.ft.read import schema_read
+from netops_admin import plugin_host
+from netops_auditor.plugin_host import xt_layer
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_core.plugins.ft.audit import management
 
+exos = plugin_host.xt_layer("plan.exos")
+membership = plugin_host.xt_layer("plan.membership")
+
+l1_exos = xt_layer("audit.l1_exos")
+management_exos = xt_layer("audit.management_exos")
 SEED = 20261015
 
 
@@ -234,7 +241,7 @@ class DefaultRendering(unittest.TestCase):
             snapshot, command = self.snapshot_and_command(inventory, value)
             with self.subTest(inventory=inventory, value=value):
                 self.assertEqual(membership.default_rendering(snapshot, command),
-                                 membership.ports(value) == set(snapshot.inventory))
+                                 management_exos.ports(value) == set(snapshot.inventory))
 
     def test_does_not_copy_the_inventory_per_command(self):
         def build(size):

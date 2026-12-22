@@ -23,10 +23,10 @@ IOS_QUERIES = ('arp_table', 'ipv6_neighbors', 'mac_table', 'lldp_neighbors', 'in
 
 
 def exos(alias, directory, types=('switch', 'router')):
-    return replace(_target('extreme_exos', 'mac_table'), alias=alias, device_types=types, enabled_queries=EXOS_QUERIES), directory
+    return replace(_target('exos', 'mac_table'), alias=alias, device_types=types, enabled_queries=EXOS_QUERIES), directory
 
 
-def answers(directory, profile='extreme_exos'):
+def answers(directory, profile='exos'):
     """command -> complete output; the rendered command comes from the catalogue, the text from the files."""
     result = {}
     for name, query in READ_QUERIES[profile].items():

@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import engine, execute, fortios, prediction, profiles
+from netops_admin import plugin_host
+from netops_admin import engine, execute, prediction, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from test_execute import request
 from test_firewall_policy import FakeFortiOS, runtime
@@ -245,7 +247,7 @@ def test_create_enabled_at_requested_position_with_profiles_in_one_apply(tmp_pat
     assert commands.index('set status "disable"') < commands.index(f"move {NEW} before {SECOND}") < commands.index('set status "enable"')
     assert commands.index('set utm-status "enable"') < commands.index('set webfilter-profile "default"')
     assert list(device.policies) == [FIRST, ANCHOR, NEW, SECOND]
-    measured = fortios.shown_object(fixture("enabled"), TABLE, NEW)
+    measured = fortios.shown_object(fixture("enabled"), TABLE, NEW, requests=plugin_host.host().request)
     assert engine.observed_state(record["plan"], measured) == record["plan"]["predicted"]["after"]
     assert len([block for block in device.applied_blocks if block[0] == "config firewall policy"]) == 1
     undo(rt, device, record)

@@ -41,7 +41,7 @@ if set(MULTI_TARGET) != progress_tools.TARGET_PROGRESS:
 
 
 def multi_target_command_cap(tool: str, platform: str) -> int:
-    if tool == "topology" and platform == "extreme_exos":
+    if tool == "topology" and platform == "exos":
         # The full topology plan costs 27 commands (including identity checks).
         return 27
     return MULTI_TARGET[tool]
@@ -67,7 +67,7 @@ CONFIGURATION_CALL_SECONDS = 650
 LONG_TOOLS = frozenset({"config_backup", "config_drift"})
 TOPOLOGY_SOURCES = ("snapshot", "live")
 # Platforms of config_read whose complete redacted capture can be stored as a backup.
-CONFIGURATION_PLATFORMS = frozenset({"fortios", "fortinet", "fortiadc", "extreme_exos", "cisco_ios", "cisco_xe",
+CONFIGURATION_PLATFORMS = frozenset({"fortios", "fortinet", "fortiadc", "exos", "cisco_ios", "cisco_xe",
                                      "cisco_nxos", "arista_eos", "juniper_junos", "juniper_junos_els",
                                      "ruckus_unleashed"})
 STEP_TOOLS = frozenset({"switch_read", "ssh_read", "wifi_clients"})

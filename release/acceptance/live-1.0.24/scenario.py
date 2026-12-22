@@ -15,8 +15,9 @@ SYSTEMS = {
 }
 COMMON = ("standalone.status", "standalone.interfaces", "pair.status", "pair.interfaces",
           "pair.ha", "pair.firmware.1", "pair.firmware.2", "standalone.collect", "standalone.plan")
-CANDIDATE = (*COMMON[:5], "pair.list", *COMMON[5:], "approval", "apply", "readback", "undo-plan", "undo")
+CANDIDATE = (*COMMON[:5], "pair.list", *COMMON[5:], "approval", "apply", "readback", "undo-plan", "undo", "restore-readback")
 TABLE = "firewall address"
+APPROVE = "docker compose exec netops netops admin approve "
 HEX = r"[0-9a-f]{64}"
 
 # switch_read exposes the parsed rows but not the selected function. Resolve the
@@ -89,8 +90,8 @@ def normalized(step, data):
     elif step == "standalone.plan":
         approval = value["approval"]
         preview_id = approval.pop("preview_id")
-        require(approval["approve_command"].endswith(" " + preview_id))
-        approval["approve_command"] = approval["approve_command"][:-len(preview_id)]
+        require(approval["approve_command"] == APPROVE + preview_id)
+        approval["approve_command"] = APPROVE
     for key in volatile:
         if key in value:
             value[key] = "*"
@@ -104,23 +105,51 @@ def check_status(text, role):
     require([line.partition(",build")[0] for line in lines if line.startswith("Version: ")]
             == [f"Version: {model} v{version}"])
     require(any(line == prefix or line.startswith(prefix + ",") for line in lines))
-    require("Current HA mode: " + mode in lines)
+    require_field(lines, "Current HA mode", mode)
     require(re.search(r"(?m)^Serial-Number: \S+", text))
+
+
+def require_field(lines, name, expected):
+    values = [line.partition(":")[2].strip() for line in lines if line.partition(":")[0].strip() == name]
+    require(values == [expected])
 
 
 def check_ha(text):
     lines = [line.strip() for line in text.splitlines()]
-    require({"HA Health Status: OK", "Model: FortiGate-80F", "Mode: HA A-P", "number of member: 2"} <= set(lines))
-    members = re.findall(r"(?m)^\s*(\w+)\(updated [^)]*\): in-sync\s*$", text)
-    require(len(members) == len(set(members)) == 2)
-    require(all(any(line.startswith(role + ":") for line in lines) for role in ("Primary", "Secondary")))
+    require_field(lines, "HA Health Status", "OK")
+    require_field(lines, "Model", "FortiGate-80F")
+    require_field(lines, "Mode", "HA A-P")
+    require_field(lines, "number of member", "2")
+    roles = {}
+    members = set()
+    synced = []
+    for line in lines:
+        field, _, value = line.partition(":")
+        role = field.strip()
+        if role in ("Primary", "Secondary") and re.fullmatch(r"\s*\w+,\s*HA operating index = \d+", value):
+            require(role not in roles)
+            roles[role] = value.partition(",")[0].strip()
+        # Usage and link statistics repeat member headers without a sync state.
+        if "(updated " in line:
+            match = re.fullmatch(r"(\w+)\(updated [^)]+\):\s*(.*)", line)
+            require(match and match[2] in ("", "in-sync"))
+            members.add(match[1])
+            if match[2]:
+                synced.append(match[1])
+    require(len(synced) == len(members) == 2 and set(synced) == members == set(roles.values()))
 
 
 def check_interfaces(data):
     require(data["profile"] == "fortinet" and data["table"] == "interface" and data["status"] == "ok")
     require(data["has_more"] is False and data["unparsed"] == [] and data["coverage"]["complete"] is True)
-    require(data["records"] and data["coverage"]["parsed_records"] == len(data["records"]))
-    require(all(row["name"] and row["oper_status"] in ("up", "down") for row in data["records"]))
+    count = data["coverage"]["parsed_records"]
+    require(type(count) is int and count == len(data["records"]) and count > 0)
+    names = set()
+    for row in data["records"]:
+        require(isinstance(row["name"], str) and row["oper_status"] in ("up", "down"))
+        name = row["name"].strip()
+        require(name and name not in names)
+        names.add(name)
     require([(source["query"], source["status"]) for source in data["sources"]] == [("physical_interfaces", "ok")])
 
 
@@ -137,7 +166,8 @@ def check_object(data, request, op):
 def check_confirmation(data, request, op):
     check_object(data, request, op)
     require(data["status"] == "finished" and data["result"] == "confirmed")
-    require(data["differences_total"] == 0 and data["differences"] == [] and data["change_id"])
+    require(data["differences_total"] == 0 and data["differences"] == [])
+    require(re.fullmatch("[0-9a-f]{32}", data["change_id"]))
 
 
 def check_readback(data, request):
@@ -147,8 +177,30 @@ def check_readback(data, request):
     key = request["key"]
     start, = (i for i, line in enumerate(lines) if line in (f'edit "{key}"', "edit " + key))
     body = lines[start + 1:lines.index("next", start + 1)]
-    require(not any(line.startswith("edit ") or line == "end" for line in body))
-    require("set subnet 192.0.2.248 255.255.255.252" in body)
+    commands = [line.split() for line in body if line]
+    require(not any(parts[0] in ("edit", "end") for parts in commands))
+    subnets = [parts for parts in commands if parts[1:2] == ["subnet"]]
+    require(subnets == [["set", "subnet", "192.0.2.248", "255.255.255.252"]])
+
+
+def check_coverage(data):
+    complete = data["evaluation_complete"]
+    coverage = data["coverage"]
+    require(type(complete) is bool and coverage["complete"] is complete)
+    counts = coverage["counts"]
+    outcomes = coverage.get("outcomes", {})
+    require(isinstance(counts, dict) and {"evaluated", "not_evaluated"} <= counts.keys())
+    require(isinstance(outcomes, dict))
+    for counters in (counts, outcomes):
+        require(all(type(value) is int and value >= 0 for value in counters.values()))
+    gaps = [coverage.get(key, []) for key in ("inherent_gaps", "actionable_gaps")]
+    require(all(isinstance(group, list) for group in gaps))
+    rules = coverage.get("rule_outcomes", {})
+    require(isinstance(rules, dict))
+    partial = (any(gaps) or counts["not_evaluated"] > 0 or outcomes.get("not_evaluated", 0) > 0
+               or "not_evaluated" in rules.values())
+    require(complete is not partial)
+    return "complete" if complete else "partial"
 
 
 class Comparison:
@@ -183,6 +235,13 @@ class Comparison:
         require(not re.search(r"\bENC\s+\S|\bBearer\s+\S|-----BEGIN [^-]*PRIVATE KEY|"
                               rf'\bset\s+{sensitive}\s+\S|"{sensitive}"\s*:', raw, re.I))
         data = result["structuredContent"]
+        # Gateway text mirrors the authoritative object. Preserve JSON types
+        # (in particular true vs 1) while ignoring formatting and key order.
+        blocks = result["content"]
+        require(len(blocks) == 1 and blocks[0]["type"] == "text")
+        mirror = json.loads(blocks[0]["text"])
+        require(json.dumps(mirror, sort_keys=True, allow_nan=False) ==
+                json.dumps(data, sort_keys=True, allow_nan=False))
         require(data.get("ok", True) is True and not data.get("error_code"))
         require(data.get("next_offset") is None and data.get("offset", 0) == 0)
         return data
@@ -245,7 +304,7 @@ class Comparison:
             device = self.config["standalone"]
             data = self.payload(self.gateways["standalone"]("audit_collect", dict(device=device)))
             require(data["ok"] is True and data["device"] == device and type(data["run_id"]) is int and data["run_id"] > 0)
-            require(type(data["evaluation_complete"]) is bool and data["coverage"]["counts"])
+            record["evaluation"] = check_coverage(data)
             record["evaluation_complete"] = data["evaluation_complete"]
             self.verify(record, data)
 
@@ -263,7 +322,7 @@ class Comparison:
 
         with self.step("approval"):
             print("Review with docker compose exec netops netops admin approve --list")
-            print("To approve, run docker compose exec netops netops admin approve", approval["preview_id"])
+            print("To approve, run", approval["approve_command"])
             require(input("After host approval and checking MCP undo is enabled, type approved: ") == "approved")
         change = None
         try:
@@ -272,7 +331,8 @@ class Comparison:
                 result = call("admin_apply", dict(request, expected_plan_sha256=preview["plan_sha256"]))
                 applied = result["structuredContent"]
                 check_object(applied, request, "create")
-                require(applied["result"] == "confirmed" and applied["change_id"])
+                require(applied["result"] == "confirmed" and applied["request_id"] == request["request_id"])
+                require(re.fullmatch("[0-9a-f]{32}", applied["change_id"]))
                 change = applied["change_id"]
                 check_confirmation(self.payload(result), request, "create")
                 self.verify(record, applied)
@@ -298,8 +358,19 @@ class Comparison:
             require(input("To approve the deletion, type undo: ") == "undo")
             undone = self.payload(call("admin_undo", dict(args, expected_plan_sha256=inverse["plan_sha256"])))
             check_confirmation(undone, request, "delete")
+            require(undone["change_id"] != change and undone["request_id"] == "undo-" + change)
             self.verify(record, undone)
-            self.protocol["restoration"] = "confirmed"
+            self.protocol["restoration"] = "service_confirmed"
+        with self.step("restore-readback") as record:
+            data = self.payload(call("config_read", dict(
+                target=request["device"], platform="fortios", section=TABLE, redaction="full",
+                contains=request["key"], context=0)))
+            require(data["ok"] is True and data["target"] == request["device"])
+            require(data["platform"] == "fortios" and data["section"] == TABLE and data["redaction"] == "full")
+            require(data["capture_complete"] is True and type(data["matched_lines"]) is int)
+            require(data["matched_lines"] == 0 and data["untrusted_device_output"] == "")
+            self.verify(record, data)
+            self.protocol["restoration"] = "readback_confirmed"
 
     def run(self, gateway):
         config = self.config

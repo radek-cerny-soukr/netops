@@ -6,6 +6,19 @@ from . import __version__
 from .validation import unprintable_character
 from .files import read_private, write_private
 
+
+def _transfer_version(version):
+    """The preceding patch release of the same line, whose export this release imports; None for the first
+    release of a line or a version without a numeric major.minor.patch (a pre-release such as 1.0.25rc1 or a
+    development build such as 1.0.25.dev0 follows its numeric release)."""
+    match = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version)
+    if not match or not int(match[3]):
+        return None
+    return f"{match[1]}.{match[2]}.{int(match[3]) - 1}"
+
+
+TRANSFER_VERSION = _transfer_version(__version__)
+
 INITIALIZE_HINT = "NetOps is not initialized; run docker compose run --rm netops init first"
 _TRANSFER_TEMPLATE = (
     "Stop NetOps {source} after resolving all pending changes, safeguards and blocks. "
@@ -43,21 +56,26 @@ def _constant(value):
     raise ValueError("Nonfinite state setting")
 
 
+def _older_patch(version, source):
+    if not isinstance(version, str):
+        return False
+    line, _, patch = version.rpartition(".")
+    source_line, _, source_patch = source.rpartition(".")
+    return (line == source_line and len(patch) <= len(source_patch)
+            and re.fullmatch(r"0|[1-9][0-9]*", patch) is not None
+            and int(patch) < int(source_patch))
+
+
 def check_state_version(settings):
     if not isinstance(settings, dict) or type(settings.get("version")) is not int or settings["version"] != 1:
         raise StateCompatibilityError("Unsupported state schema; use the matching NetOps release and its verified recovery procedure")
     version = settings.get("product_version")
     if version != __version__:
-        # Plan §1024-transfer-version will derive the source and target from TRANSFER_VERSION.
-        source = "1.0.23" if __version__ == "1.0.24" else "1.0.22"
-        if version == source:
+        source = TRANSFER_VERSION
+        if source and version == source:
             hint = f"NetOps {source} volumes must be transferred by export. "
-        elif source == "1.0.23" and isinstance(version, str) and re.fullmatch(r"1\.0\.(?:[0-9]|1[0-9]|2[0-2])", version):
-            hint = "Older volumes must be transferred by export. Follow the NetOps 1.0.23 transfer instructions first. "
-        elif version == "1.0.21":
-            hint = "For NetOps 1.0.21, use a restored copy with NetOps 1.0.22. "
-        elif isinstance(version, str) and re.fullmatch(r"1\.0\.(?:[0-9]|1[0-9]|20)", version):
-            hint = "For 1.0.20 or earlier, configure a clean installation of NetOps 1.0.22 from the original inputs. "
+        elif source and _older_patch(version, source):
+            hint = f"Older volumes must be transferred by export. Follow the NetOps {source} transfer instructions first. "
         else:
             raise StateCompatibilityError("State belongs to another product version. Use the matching release.")
         raise StateCompatibilityError("State belongs to another product version. " + hint +

@@ -37,6 +37,18 @@ def exos_snapshot() -> bytes:
 WARN_MODES = {"schema": "netops-security-modes-1", "admin_gate": "warn"}
 
 
+def _provide_admin_configuration():
+    """Production starts the Admin role through the application boundary (netops.bootstrap.role_environment), which
+    supplies the configuration group of the Admin host; the tests run the Admin in process and supply it the same way,
+    on import, as test modules (also those of Core that load this file) build the host at collection."""
+    from netops.bootstrap import provide_admin_configuration
+
+    provide_admin_configuration()
+
+
+_provide_admin_configuration()
+
+
 @pytest.fixture(autouse=True)
 def admin_gate_warn_unless_set(monkeypatch):
     """A test that sets no security modes runs as 1.0.18 did (admin_gate=warn); the gate tests set the mode of each

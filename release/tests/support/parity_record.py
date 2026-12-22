@@ -61,7 +61,7 @@ PROFILY_ADRESARU = {
     "arista_eos": "arista_eos",
     "juniper_junos_els": "juniper_junos_els",
     "cisco_nxos": "cisco_nxos",
-    "switch_services_exos_20261117": "extreme_exos",
+    "switch_services_exos_20261117": "exos",
 }
 
 # Odmítnutí zařízení pro hranici „zamítnutý vstup“ (text, rc).
@@ -70,7 +70,7 @@ ODMITNUTI_ZARIZENI = {
     "cisco_nxos": ("% Invalid input detected at '^' marker.\n", 1),
     "cisco_ios": ("% Invalid input detected at '^' marker.\n", 1),
     "cisco_xe": ("% Invalid input detected at '^' marker.\n", 1),
-    "extreme_exos": ("%% Unrecognized command: nonexistent\n", 254),
+    "exos": ("%% Unrecognized command: nonexistent\n", 254),
     "juniper_junos_els": ("error: permission denied\n", 1),
 }
 HRANICE_NA_PLATFORMU = 3

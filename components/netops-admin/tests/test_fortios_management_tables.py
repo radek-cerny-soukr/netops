@@ -3,6 +3,7 @@
 The synthetic CLI snippets use the structure of the FortiOS 7.6 CLI reference.
 The event fields use the configuration event form emitted by FortiOS.
 """
+from netops_core import api as plugin_api
 import hashlib
 import json
 import re
@@ -17,8 +18,8 @@ from fake_fortios_tables import Table
 from test_af34_secrets import Crash, everything, keyed_enrollment, steps
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import (access, engine, execute, fortios, fortios_tab_admin as management, mcp_server, plugin_host,
-                          prediction)
+from netops_admin import access, engine, execute, mcp_server, plugin_host, prediction
+from netops_core.plugins.ft.plan import fortios, fortios_tab_admin as management
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
@@ -165,15 +166,15 @@ def test_api_verification_needs_one_matching_event_and_a_changed_checksum(monkey
     before = management.api_events(access)
     monkeypatch.setattr(plugin_host.native("admin.fortios_tab_admin"), "api_checksum", lambda channel: channel.checksum)
     access.log = log(prior, matching)
-    with pytest.raises(Rejected, match="checksum"):
+    with pytest.raises(plugin_api.Rejected, match="checksum"):
         management.verify_api_change(access, plan, before)
     access.checksum = "changed"
     management.verify_api_change(access, plan, before)
     access.log = log(prior, matching, other)
-    with pytest.raises(Rejected, match="event"):
+    with pytest.raises(plugin_api.Rejected, match="event"):
         management.verify_api_change(access, plan, before)
     access.log = log(matching)
-    with pytest.raises(Rejected, match="no longer covers"):
+    with pytest.raises(plugin_api.Rejected, match="no longer covers"):
         management.verify_api_change(access, plan, before)
 
 
@@ -181,7 +182,7 @@ def test_api_undo_checks_exact_config_return(monkeypatch):
     access = Channel(log((KEY, "Delete", "operator")), checksum="changed")
     monkeypatch.setattr(plugin_host.native("admin.fortios_tab_admin"), "api_checksum", lambda channel: channel.checksum)
     plan = {"key": KEY, "op": "delete", "api_checksum": "current", "api_return_checksum": "original"}
-    with pytest.raises(Rejected, match="checksum"):
+    with pytest.raises(plugin_api.Rejected, match="checksum"):
         management.verify_api_change(access, plan, {})
     access.checksum = "original"
     management.verify_api_change(access, plan, {})
@@ -194,17 +195,17 @@ def test_scheduled_event_without_user_is_a_cursor_without_confirming_a_write(mon
     assert list(before.values()) == [(KEY, "Delete", None)]
     plan = {"key": KEY, "op": "delete", "api_checksum": "current"}
     monkeypatch.setattr(plugin_host.native("admin.fortios_tab_admin"), "api_checksum", lambda channel: channel.checksum)
-    with pytest.raises(Rejected, match="event"):
+    with pytest.raises(plugin_api.Rejected, match="event"):
         management.verify_api_change(access, plan, {})
 
 
 def test_admin_fingerprints_accept_the_builtin_readonly_profile_omitted_from_the_table():
     admins = BASE[BASE.index("config system admin"):BASE.index("config system accprofile")]
-    with pytest.raises(Rejected, match="super_admin_readonly"):
+    with pytest.raises(plugin_api.Rejected, match="super_admin_readonly"):
         fortios.admin_fingerprint(admins, BASE, immutable_profiles=("super_admin",))
     digest = fortios.admin_fingerprint(admins, BASE, immutable_profiles=fortios.BUILTIN_ADMIN_PROFILES)
     assert len(digest) == 64
-    with pytest.raises(Rejected, match="other-profile"):
+    with pytest.raises(plugin_api.Rejected, match="other-profile"):
         fortios.admin_fingerprint(admins.replace("super_admin_readonly", "other-profile"), BASE,
                                   immutable_profiles=fortios.BUILTIN_ADMIN_PROFILES)
 

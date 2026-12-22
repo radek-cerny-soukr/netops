@@ -19,7 +19,7 @@ DIRECTORIES = {'floor': 'x440g2-12p-10g4_33.7.1.6_2', 'attic': 'x440g2-12p-10g4_
 ])
 @pytest.mark.parametrize('enrolled_by', ['address', 'hostname'])
 def test_home_reciprocal_port13_is_an_enrolled_neighbor(monkeypatch, enrolled_by, endpoint, known, external, external_port):
-    commands = READ_QUERIES['extreme_exos']
+    commands = READ_QUERIES['exos']
     answers, calls = {}, []
     for node, directory in DIRECTORIES.items():
         parent = REAL / directory
@@ -37,7 +37,7 @@ def test_home_reciprocal_port13_is_an_enrolled_neighbor(monkeypatch, enrolled_by
         return answers[auth.alias][command]
     monkeypatch.setattr(engine, '_exec_read', transport)
     monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
-    targets = [replace(_target('extreme_exos', 'mac_table'), alias=node,
+    targets = [replace(_target('exos', 'mac_table'), alias=node,
                        host=('192.0.2.2' if node == 'floor' else '192.0.2.3') if enrolled_by == 'address'
                        else ('host05' if node == 'floor' else 'host04') + '.example.invalid',
                        device_types=('switch', 'router'), enabled_queries=tuple([

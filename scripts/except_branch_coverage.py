@@ -7,8 +7,8 @@ are, how many the suite entered and the lines of those it never entered. A handl
 as entered when the first statement of its body ran. The run fails when the coverage of a
 module or of the component falls below the floor recorded in except_branch_coverage.json,
 keeping the Core security-state floor separate from the additional disclosure and plugin
-modules so neither group can dilute the other. Core also runs Helper, measuring only
-plugins from Core during that suite. A joint run reuses the Helper measurements.
+modules so neither group can dilute the other. Core also runs Helper and Admin, measuring
+only plugins from Core during those suites. A joint run reuses the Helper and Admin measurements.
 --min overrides the component floor, --report-only prints
 without judging and --write-baseline records the measured floors. --jobs N (or
 NETOPS_EXCEPT_COVERAGE_JOBS) runs the test modules of a component in N pytest processes under
@@ -18,14 +18,16 @@ the failed tests of all processes are printed. Recording floors requires a zero 
 status from every pytest process. Saved data alone cannot prove those statuses.
 
 For a release, retain the .coverage.* files from successful full runs in
-DIR/<component>/ (for example DIR/netops-core/), with source paths as measured.
+RAW/<component>/ (for example RAW/netops-core/), with source paths as measured.
+Run python3 -B scripts/assemble_except_coverage.py RAW DIR to prepare a new DIR.
 Saved runs read only the supplied directories. For --check-coverage-dir, retain
-both Core shards and the Helper shards measured with Core source limited to
+both Core shards and the Helper and Admin shards measured with Core source limited to
 netops_core/plugins/ in DIR/netops-core/ under distinct file names. Keep the
-Helper shards in DIR/netops-helper/ as well for its own check. With separate
-shard directories use netops-core --coverage-data-dir CORE --coverage-data-dir HELPER.
-Omitting the Helper contribution can undercount plugin coverage. Never include
-Helper measurements of Core security-state or disclosure modules.
+Helper and Admin shards in DIR/netops-helper/ and DIR/netops-admin/ as well for their own
+checks. With separate shard directories use netops-core --coverage-data-dir CORE
+--coverage-data-dir HELPER --coverage-data-dir ADMIN. Omitting the Helper or Admin
+contribution can undercount plugin coverage. Never include Helper or Admin measurements
+of Core security-state or disclosure modules.
 Run python3 -B scripts/except_branch_coverage.py --check-coverage-dir DIR --json branches.json
 to check all recorded module and component floors without running pytest or updating
 the baseline. A component name limits the check to that component. The tables go to
@@ -75,6 +77,9 @@ ALONE = {
     "netops-admin": ("tests/test_malformed_inputs.py", "tests/test_storage_and_notification.py"),
     "netops-auditor": ("tests/test_resource_limits.py", "tests/test_fortiadc_collect.py"),
 }
+# Suites of other components that also exercise the Core plugins (the Admin layers moved into plugins/xt among
+# them): Core runs them with its source limited to netops_core/plugins/, so they count for the plugins only.
+PLUGIN_SUITES = ("netops-helper", "netops-admin")
 
 
 @dataclass
@@ -267,25 +272,26 @@ def _run_suite(component: str, pytest_args: list[str], log_path: Path | None, jo
 
 
 def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs: int = 1,
-            *, helper_results: dict | None = None) -> tuple[list[ModuleResult], int, list[str]]:
+            *, suite_results: dict | None = None, reused: tuple[str, ...] = ()
+            ) -> tuple[list[ModuleResult], int, list[str]]:
     import coverage
 
     with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
         workspace = Path(directory).resolve()
         directories = [workspace / component]
         status, failures = _run_suite(component, pytest_args, log_path, jobs, directories[0])
-        if component == "netops-core" and "netops-helper" in MODULES and any(
-                path.startswith("netops_core/plugins/") for path in MODULES[component]):
-            helper = workspace / "netops-helper"
+        if component == "netops-core" and any(path.startswith("netops_core/plugins/") for path in MODULES[component]):
             plugins = ROOT / "components/netops-core/src/netops_core/plugins"
-            helper_log = log_path.with_name("except-coverage-netops-helper.log") if log_path else None
-            helper_status, helper_failures = _run_suite("netops-helper", pytest_args, helper_log, jobs, helper, plugins)
-            if helper_results is not None:
-                measured = read_parallel_data("netops-helper", [helper], workspace / ".coverage")
-                helper_results["netops-helper"] = measured, helper_status, helper_failures
-            directories.append(helper)
-            status = _combined_status([status, helper_status])
-            failures.extend("netops-helper: " + failure for failure in helper_failures)
+            for suite in (name for name in PLUGIN_SUITES if name in MODULES):
+                suite_directory = workspace / suite
+                suite_log = log_path.with_name("except-coverage-%s.log" % suite) if log_path else None
+                suite_status, suite_failures = _run_suite(suite, pytest_args, suite_log, jobs, suite_directory, plugins)
+                if suite_results is not None and suite in reused:
+                    measured = read_parallel_data(suite, [suite_directory], workspace / ".coverage")
+                    suite_results[suite] = measured, suite_status, suite_failures
+                directories.append(suite_directory)
+                status = _combined_status([status, suite_status])
+                failures.extend("%s: %s" % (suite, failure) for failure in suite_failures)
         try:
             results = read_parallel_data(component, directories, workspace / ".coverage")
         except coverage.exceptions.NoDataError as error:
@@ -391,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-dir", type=Path, help="keep the pytest output of each component here")
     parser.add_argument("--pytest-arg", action="append", default=[], help="extra argument for pytest (repeatable)")
     parser.add_argument("--coverage-data-dir", action="append", type=Path, default=[],
-                        help="read .coverage.* from completed shards (repeat for Core and plugin-limited Helper data)")
+                        help="read .coverage.* from completed shards (repeat for Core and plugin-limited Helper and Admin data)")
     parser.add_argument("--jobs", type=int, default=None,
                         help="pytest processes per component, one test module each (default: $%s or 1)"
                         % JOBS_ENVIRONMENT)
@@ -428,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     errors: list[str] = []
     measured: dict[str, list[dict]] = {}
     cached = {}
-    # Run Core before Helper so each suite runs once even with both components requested.
+    # Run Core before Helper and Admin so each suite runs once even with them requested together.
     components = sorted(arguments.components, key=lambda name: name != "netops-core")
     for component in components:
         log_path = None
@@ -448,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
                 results, status, failures = cached[component]
             else:
                 results, status, failures = measure(component, arguments.pytest_arg, log_path, arguments.jobs,
-                                                    helper_results=cached if "netops-helper" in components else None)
+                                                    suite_results=cached, reused=tuple(components))
         except coverage.exceptions.CoverageException as error:
             paths = " in " + ", ".join(map(str, directories)) if directories else ""
             errors.append("%s: %s%s" % (component, error, paths))
@@ -480,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
             "Floors of scripts/except_branch_coverage.py: per component and module the number of except/else "
             "branches of a try statement (branches_in_source counts handlers without a measurable statement too), how many "
             "the test suite entered and the measured percentage rounded down; the gate fails below these floors. "
-            "Core totals separate security state, disclosure and plugins. Only plugins include Helper tests."
+            "Core totals separate security state, disclosure and plugins. Only plugins include Helper and Admin tests."
         )
         arguments.baseline.write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if arguments.json:

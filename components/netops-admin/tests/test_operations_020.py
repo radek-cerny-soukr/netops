@@ -8,10 +8,12 @@ from enrollment_helpers import certify
 from fake_020 import FortiOS767, ExosMembership
 from test_execute import make_runtime
 from test_execute_exos import make_runtime as make_exos_runtime
-from netops_admin import engine, execute, membership
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+membership = plugin_host.xt_layer("plan.membership")
 
 
 DHCP = "system dhcp server/reserved-address"

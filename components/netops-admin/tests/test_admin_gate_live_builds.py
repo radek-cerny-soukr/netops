@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import runpy
 from pathlib import Path
 
 import pytest
@@ -29,9 +30,11 @@ from test_exos_switch_engine import SavedSwitchEngine  # noqa: E402
 from test_exos_switch_vlan_admin import args, setup  # noqa: E402
 from test_fabric_engine_mcp_workflows import admin, applied_vlan  # noqa: E402,F401  (fixture)
 
-from netops_admin import exos, live_admin_builds, mcp_server  # noqa: E402
+from netops_admin import live_admin_builds, mcp_server, plugin_host  # noqa: E402
 from netops_admin.profiles import firmware_support, load_profiles  # noqa: E402
 from netops_core import firmware_warnings, security_modes, tested  # noqa: E402
+
+exos = plugin_host.xt_layer("plan.exos")
 
 REAL = Path(__file__).resolve().parents[2] / "netops-helper/tests/fixtures/real/exos"
 X4XX = "33.7.1.6-patch1-11"
@@ -49,6 +52,27 @@ MODELS = {"x435": "X435-8P-4S", "x440": "X440G2-12p-10G4", "4220": "4220-12P-4X-
           "5320": "5320-48T-8XE-SwitchEngine"}
 # the worker input without a mode: admin_gate enforce from the default, no accepted build
 DEFAULT_ENFORCE = {"document": {"schema": security_modes.SCHEMA}, "error": None, "header": {}}
+
+
+def test_live_switch_engine_builds():
+    assert live_admin_builds.X4XX == X4XX
+    assert (live_admin_builds.SW5320, live_admin_builds.SW4220) == (
+        (MODELS["5320"], SWITCH_ENGINE), (MODELS["4220"], SWITCH_ENGINE))
+
+
+def test_another_patched_connection_build_does_not_change_live_admin_evidence(monkeypatch):
+    class OtherBuild(str):
+        purpose = "connection-only"
+
+    extra = OtherBuild("33.7.1.6-patch1-99")
+    firmware = tested.VERIFIED_FIRMWARE
+    monkeypatch.setitem(firmware, "exos", (extra, *firmware["exos"]))
+    assert tested.device_firmware("exos", extra)["status"] == "tested"
+
+    # Execute the module afresh without replacing the tables used by other tests.
+    builds = runpy.run_path(live_admin_builds.__file__)
+    assert builds["X4XX"] == X4XX
+    assert builds["versions"]("exos", "ports", ()) == (X4XX,)
 
 
 class RealIdentity:
@@ -194,8 +218,45 @@ def test_a_build_without_live_evidence_stays_refused(monkeypatch, tmp_path):
 
 # --- every listed build against the real profiles -----------------------------------------------------------------
 
+def _declared_admin_evidence():
+    """Live Admin builds that the native plugins declare through podpora-api (function admin_profile:...)."""
+    from netops_core import registry
+
+    tables, operations = [], {}
+    for row in registry.tested_identities():
+        if not (row.function or "").startswith("admin_profile:"):
+            continue
+        entry = row.build if row.model is None else (row.model, row.build)
+        table, _, operation = row.function.removeprefix("admin_profile:").partition(":")
+        if operation:
+            operations.setdefault((row.os, table, operation), []).append(entry)
+        else:
+            tables.append((row.os, table, entry))
+    return tables, {key: tuple(builds) for key, builds in operations.items()}
+
+
+DECLARED_ENTRIES, OPERATION_BUILDS = _declared_admin_evidence()
 ENTRIES = [(platform, table, entry) for (platform, table), entries in sorted(live_admin_builds.BUILDS.items())
-           for entry in entries]
+           for entry in entries] + DECLARED_ENTRIES
+
+
+def test_the_fortinet_admin_evidence_is_declared_by_the_plugin_only():
+    """The Admin role keeps no Fortinet build; the plugin declares them, the role asks podpora-api."""
+    assert not [key for key in live_admin_builds.BUILDS if key[0] in ("fortios", "fortiadc")]
+    assert not hasattr(live_admin_builds, "OPERATION_BUILDS")
+    builds = ("7.6.7 build0676", "7.6.8 build0711")
+    tables = (
+        "load-balance pool", "load-balance real-server", "load-balance virtual-server/rollout",
+        "log setting global_remote", "router static", "system dns", "system health-check",
+        "system interface", "system snmp user", "system snmp user/lifecycle", "system time ntp")
+    assert sorted(DECLARED_ENTRIES) == [("fortiadc", table, build) for table in tables for build in builds]
+    assert OPERATION_BUILDS == {("fortios", table, "update"): ("7.6.9 build3752", "8.0.3 build0253")
+                                for table in ("vpn ipsec phase2-interface", "vpn ipsec phase1-interface")}
+    for table in tables:
+        assert live_admin_builds.versions("fortiadc", table, ()) == builds
+    for (platform, table, operation), builds in OPERATION_BUILDS.items():
+        assert live_admin_builds.operation_versions(platform, table, operation) == builds
+        assert live_admin_builds.operation_versions(platform, table, "create") == ()
 
 
 @pytest.mark.parametrize(("platform", "table", "entry"), ENTRIES, ids=lambda item: str(item))
@@ -218,7 +279,7 @@ def test_every_build_with_live_admin_evidence_is_tested_for_its_profile(platform
         assert other["status"] == tested.UNTESTED and other["tested_versions"] == []
 
 
-@pytest.mark.parametrize(("key", "builds"), sorted(live_admin_builds.OPERATION_BUILDS.items()), ids=str)
+@pytest.mark.parametrize(("key", "builds"), sorted(OPERATION_BUILDS.items()), ids=str)
 def test_an_unmeasured_operation_is_tested_on_the_builds_of_its_own_evidence_only(key, builds):
     """The IPsec update measured live on FortiGate-60F 7.6.9 build3752 and FortiGate-VM 8.0.3 build0253 (Phase 2 and
     Phase 1): only that operation is tested on those builds; the table, another operation and any other build stay as
@@ -244,7 +305,7 @@ def test_the_ipsec_update_is_tested_on_the_live_8_0_3_build():
     """G2.5 live on FortiGate-VM FortiOS 8.0.3 build0253 (2026-12-11): Phase 2 and Phase 1 update confirmed,
     undone and returned at expiry through the webhook safeguard."""
     for table in ("vpn ipsec phase2-interface", "vpn ipsec phase1-interface"):
-        assert "8.0.3 build0253" in live_admin_builds.OPERATION_BUILDS[("fortios", table, "update")]
+        assert "8.0.3 build0253" in live_admin_builds.operation_versions("fortios", table, "update")
         profile = load_profiles()[("fortios", table)]
         support = firmware_support(profile, "8.0.3 build0253", unmeasured_operation=True, operation="update")
         assert support["status"] == tested.TESTED, support

@@ -1,10 +1,11 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from support.rule_engine import substitute
 
-from netops_auditor import engine, platforms, l1_cli
+from netops_auditor import cli, engine, platforms, l1_cli
 
 
 def test_registry_reserves_platforms_and_inventory_aliases():
@@ -93,3 +94,52 @@ def test_check_refuses_registration_after_engine_assembly(monkeypatch):
     with pytest.raises(engine.CheckError, match="already assembled"):
         engine.check("late_check")(lambda tree: ())
     assert "late_check" not in engine._ADAPTED
+
+
+FABRIC_ENGINE_CONFIG = Path(__file__).parent / "fixtures" / "fabric-engine" / "running-verbose-4220-fe9330.conf"
+
+
+@pytest.mark.parametrize("given", ["voss", "fabric-engine", "fabric_engine"])
+def test_fabric_engine_run_reports_the_public_id_and_keeps_the_rule_ids(given, capsys):
+    """xt-id (b): a real Fabric Engine configuration evaluated through `run`; the old IDs are accepted on input, the
+    report, its text form and SARIF carry fabric_engine, the rule IDs keep the catalogue prefix fabric-engine."""
+    args = ["run", "--platform", given, "--config", str(FABRIC_ENGINE_CONFIG), "--tenant", "example",
+            "--device", "example"]
+    cli.main(args + ["--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["platform"] == "fabric_engine"
+    assert report["rules_version"].startswith("fabric-engine:")
+    rules = {row["rule_id"] for row in report["findings"]} | set(report["rule_status"])
+    assert rules and all(rule.startswith("fabric-engine.") for rule in rules)
+    cli.main(args)
+    assert capsys.readouterr().out.startswith("netops-auditor fabric_engine\n")
+    cli.main(args + ["--sarif"])
+    run, = json.loads(capsys.readouterr().out)["runs"]
+    assert {rule["properties"]["tags"][1] for rule in run["tool"]["driver"]["rules"]} == {"fabric_engine"}
+    assert [device["platform"] for device in run["properties"]["devices"]] == ["fabric_engine"]
+    assert {result["ruleId"].partition(".")[0] for result in run["results"]} <= {"fabric-engine"}
+
+
+def test_fabric_engine_collect_from_an_alias_inventory_reports_the_public_id(tmp_path, capsys):
+    """xt-id (b): collect from a file inventory entry with the alias voss and an audit policy naming the former ID
+    fabric-engine: the findings report fabric_engine, the rule IDs are unchanged."""
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"version": 1, "platform": "fabric-engine", "protected_ports": ["1/1"]}))
+    snapshot = tmp_path / "example.conf"
+    snapshot.write_text("config terminal\nno ip routing\ninterface GigabitEthernet 1/1\n shutdown\n"
+                        " no auto-sense enable\n default-vlan-id 20\nexit\nend\n")
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"version": 2, "devices": [{
+        "name": "example-switch", "platform": "voss", "address": None, "port": None,
+        "role": "internal", "credential": None, "host_key_fingerprint": None, "legacy_ssh": None,
+        "auditor": {"channel": "file", "source": str(snapshot), "required_sections": ["ports"],
+                    "tls_fingerprint": None}, "helper": None,
+    }]}))
+    cli.main(["collect", "--inventory", str(inventory), "--device", "example-switch", "--tenant", "example",
+              "--policy", str(policy), "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["platform"] == "fabric_engine"
+    assert "fabric-engine.ports.protected-disabled" in {row["rule_id"] for row in report["findings"]}
+    assert all(row["rule_id"].startswith("fabric-engine.") for row in report["findings"])
+    assert platforms.catalog_key("voss") == platforms.rules_key("fabric_engine") == "fabric-engine"
+    assert platforms.public_id("fabric-engine") == "fabric_engine"

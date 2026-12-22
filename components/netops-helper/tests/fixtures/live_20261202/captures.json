@@ -154,17 +154,17 @@
   "output": "\n\n\n No SPAN configuration is present in the system. \n",
   "rc": 0
  },
- "extreme_exos/stack_slot_detail/exos_vm_33.6.1.14_standalone": {
+ "exos/stack_slot_detail/exos_vm_33.6.1.14_standalone": {
   "command": "show slot detail",
   "output": "%% Unrecognized command:  \"show slot detail\"\n%% Invalid input detected.\n",
   "rc": 254
  },
- "extreme_exos/stacking_detail/exos_vm_33.6.1.14_standalone": {
+ "exos/stacking_detail/exos_vm_33.6.1.14_standalone": {
   "command": "show stacking detail",
   "output": "",
   "rc": 250
  },
- "extreme_exos/stacking_ports/exos_vm_33.6.1.14_standalone": {
+ "exos/stacking_ports/exos_vm_33.6.1.14_standalone": {
   "command": "show stacking stack-ports",
   "output": "Method is not implemented on this platform.\n\n",
   "rc": 250

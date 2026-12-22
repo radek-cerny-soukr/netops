@@ -76,7 +76,7 @@ def replay(target):
     text = (FIXTURES / "real/exos/dom_33.7.1.6_20261114/sample_a-port13.txt").read_text()
     for state in ("ok", "truncated"):
         yield "optics-" + state, engine._optics_payload(
-            "extreme_exos", "interface_transceiver", text, {"interface": "13"}, state)
+            "exos", "interface_transceiver", text, {"interface": "13"}, state)
         for offset in (0, 3):
             def parse(body, lines):
                 lines.extend((1, 3))

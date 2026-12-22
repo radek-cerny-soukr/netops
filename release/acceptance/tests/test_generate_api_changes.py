@@ -197,6 +197,8 @@ class Sections(unittest.TestCase):
         out = self.work / "api-changes-1.0.5-1.0.6.json"
         for label, broken in (("connection", {"connection": [dict(CONNECTION[0], to=CONNECTION[0]["from"])]}),
                               ("profiles", {"admin_profiles": {"exos": {"key": "x"}}}),
+                              ("behavior type", {"behavior": {}}),
+                              ("behavior fields", {"behavior": [{}]}),
                               ("responses", {"successful_responses": {"tools": []}})):
             with self.subTest(section=label):
                 text = json.dumps(self.declaration(inputs=inputs_of(mcp(), mcp()), **broken))

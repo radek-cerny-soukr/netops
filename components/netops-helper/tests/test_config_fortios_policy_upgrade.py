@@ -1,10 +1,11 @@
 """Refuse 1.0.17 records while preserving current LLDP reads, backups and baselines."""
+from netops_helper import configuration as config_host
 import json
 from pathlib import Path
 
 import pytest
 
-from netops_helper import config_fortios
+from netops_core.plugins.ft.disclosure import config_fortios
 from test_config_diff_ios_family import env  # noqa: F401
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec  # noqa: F401
@@ -80,7 +81,7 @@ def test_current_policy_only(env, archive_paths, baselines, monkeypatch, scenari
     for origin in ('backup', 'read'):
         assert_history_refused(read(env, snapshot_id=ids[origin]))
     current = read(env)['structuredContent']
-    assert current['redaction_profile'] == config_fortios.policy_for(FIRMWARE['7.6.8']).identifier
+    assert current['redaction_profile'] == config_fortios.policy_for(FIRMWARE['7.6.8'], configuration=config_host).identifier
     assert current['redaction_version'] == 2
     if scenario == 'tlvs':
         assert 'set 802.1-tlvs port-vlan-id' in current['untrusted_device_output']

@@ -12,7 +12,7 @@ import pytest
 import test_cli
 from netops_auditor import cli, engine, mcp_server
 from netops_auditor.engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, evaluate, load_catalog
-from netops_auditor.l1_fortios import parse
+from netops_core.plugins.ft.identity.fortios import parse
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 IDENTITY = {"platform": "FortiADC-KVM", "version": "7.6.7", "build": "0676"}

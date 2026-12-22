@@ -294,7 +294,7 @@ def home(monkeypatch, wire, *, ruckus_answers=None, exos_answers=None):
         return EXOS_RC.get(command, 0), path.read_text()
     monkeypatch.setattr(engine, "_exec_read", transport)
     queries = ("version", "switch", "mac_table", "lldp_neighbors_detail", "ports", "vlan_detail", "lag_summary")
-    switches = [dataclasses.replace(_target("extreme_exos", "mac_table"), alias=alias, host=host,
+    switches = [dataclasses.replace(_target("exos", "mac_table"), alias=alias, host=host,
                                     device_types=("switch",), enabled_queries=queries)
                 for alias, host in (("switch-a", "198.51.100.2"), ("switch-b", "198.51.100.3"))]
     controller = ruckus_target("clients", "access_points", alias="r610", host="198.51.100.5")

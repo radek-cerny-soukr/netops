@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import importlib.util
 import json
 import os
@@ -12,7 +13,9 @@ from fake_fortios import FakeFortiOS
 from test_access import Shell, device_access
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios, schema_runtime
+from netops_admin import plugin_host
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortios, schema_runtime
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
@@ -76,7 +79,7 @@ MARKED = "fail-over drill: Command fail-safe check, entry is not found in table"
 
 def fortios_lines(comment):
     profile = find_profile("fortios", "firewall address", "7.6.7 build3704")
-    return fortios.render_update(profile, "web-01", {"comment": comment}, [])
+    return fortios.render_update(profile, "web-01", {"comment": comment}, [], requests=plugin_host.host().request)
 
 
 def echo_shell(lines, refuse_at=None):
@@ -117,7 +120,7 @@ NOT_FOUND = "entry is not found in table"
 def shown(comment):
     answer = ('config firewall address\n    edit "web-01"\n        set subnet 192.0.2.1 255.255.255.255\n'
               '        set comment "%s"\n    next\nend\n' % comment)
-    return fortios.shown_object(answer, "firewall address", "web-01")
+    return fortios.shown_object(answer, "firewall address", "web-01", requests=plugin_host.host().request)
 
 
 @pytest.mark.parametrize("comment", ["see ticket: " + NOT_FOUND, NOT_FOUND, "line one\n" + NOT_FOUND + "\nline three"])
@@ -128,7 +131,7 @@ def test_a_marker_inside_a_value_is_not_read_as_the_device_answer(comment):
 
 @pytest.mark.parametrize("answer", [NOT_FOUND + "\n", "\r\n" + NOT_FOUND + "\r\nCommand fail. Return code -3\r\n"])
 def test_the_device_not_found_answer_still_means_absent(answer):
-    assert fortios.shown_object(answer, "firewall address", "web-01") is None
+    assert fortios.shown_object(answer, "firewall address", "web-01", requests=plugin_host.host().request) is None
 
 
 def test_an_object_whose_comment_holds_the_marker_is_updated_and_created(tmp_path):
@@ -168,8 +171,9 @@ def test_the_reserved_namespace_of_a_schema_transaction_ignores_letter_case(owne
     from test_schema_reference_conditions import TEXT, live_device, live_request, update
 
     device = live_device(tmp_path)
-    with pytest.raises(Rejected, match="enrollment object namespace is reserved"):
-        schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name=owner)]), TEXT)
+    with pytest.raises(plugin_api.Rejected, match="enrollment object namespace is reserved"):
+        schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name=owner)]), TEXT,
+            host=plugin_host.host())
 
 
 @pytest.mark.parametrize("owner", ["NETOPS-ENROLL-0a1b2c", "Netops-Enroll-x"])
@@ -178,22 +182,23 @@ def test_the_reserved_namespace_is_refused_in_a_later_operation_of_a_schema_tran
 
     device = live_device(tmp_path)
     operations = [update({"node-ip-only": "enable"}, name="dyn"), update({"node-ip-only": "enable"}, name=owner)]
-    with pytest.raises(Rejected, match="enrollment object namespace is reserved"):
-        schema_runtime.build(device, live_request(operations), TEXT)
+    with pytest.raises(plugin_api.Rejected, match="enrollment object namespace is reserved"):
+        schema_runtime.build(device, live_request(operations), TEXT, host=plugin_host.host())
 
 
 def test_a_regular_owner_of_a_schema_transaction_reaches_the_plan(tmp_path):
     from test_schema_reference_conditions import TEXT, live_device, live_request, update
 
     device = live_device(tmp_path)
-    plan = schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name="dyn")]), TEXT)
+    plan = schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name="dyn")]), TEXT,
+               host=plugin_host.host())
     assert plan["table"] == "schema" and plan["device"] == "lab" and plan["budget_changes"] == 1
     assert [step["operation"]["owners"] for step in plan["schema_plan"]["operations"]] == [["dyn"]]
     assert plan["commands"] and plan["inverse"]
     # a schema error of a regular owner is refused by the schema, not by the reserved namespace
-    with pytest.raises(Rejected) as broken:
+    with pytest.raises(plugin_api.Rejected) as broken:
         schema_runtime.build(device, live_request([update({"node-ip-only": "enable"}, name="dyn")]),
-                             TEXT.replace('set sdn "k8s"', 'set sdn "ghost"'))
+                             TEXT.replace('set sdn "k8s"', 'set sdn "ghost"'), host=plugin_host.host())
     assert not any("reserved" in reason for reason in broken.value.reasons)
 
 

@@ -5,12 +5,19 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_admin import plugin_host
 from netops.files import write_private
 from netops_admin import (
-    backup, backup_eos, backup_exos, backup_fabric_engine, backup_ios, backup_junos,
-    backup_nxos, backup_xe, eos_maintenance, fabric_engine_restore, fortios_restore,
+    backup, backup_eos, backup_ios, backup_junos, backup_nxos, backup_xe,
+    eos_maintenance,
 )
+from netops_core.plugins.ft.adapter import fortios_restore
 from netops_admin.errors import Rejected
+
+backup_exos = plugin_host.xt_layer("adapter.backup_exos")
+
+backup_fabric_engine = plugin_host.xt_layer("adapter.backup_fabric_engine")
+fabric_engine_restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
 
 GOLDEN = Path(__file__).parent / "fixtures" / "backup-1.0.22"
 TEST_KEY = bytes(range(32))
@@ -78,7 +85,9 @@ def restore(source, platform, output):
     if platform == "fortios":
         identity = dict(model="FortiGate-60F", version="7.6.8", build=3744,
                         serial_sha256=sha256(SERIAL.encode()).hexdigest())
-        data, info = fortios_restore._archive(source, backup._key(), identity, None)
+        with plugin_host.converting():
+            data, info = fortios_restore._archive(
+                plugin_host.operation_host("fortios-restore", "fortios"), source, backup._key(), identity, None)
         assert info["format"] == 2 and info["serial_source"] == "archive"
         assert data == FORTIOS
     elif platform == "fabric-engine":

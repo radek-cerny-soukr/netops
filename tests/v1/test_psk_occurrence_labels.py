@@ -1,7 +1,9 @@
+from netops_helper import configuration as config_host
 import json
 from unittest import TestCase, mock
 from netops.redaction import redact
-from netops_helper import config_fortios, configuration as c, engine
+from netops_core.plugins.ft.disclosure import config_fortios
+from netops_helper import configuration as c, engine
 from netops_helper.sanitize import redact_response
 from test_config_block import enrolled
 from test_config_full_engine import STATUS
@@ -16,7 +18,7 @@ class PSKLabels(TestCase):
             if command == 'get system status': return 0, STATUS
             kwargs['stdout_consumer'](raw.encode()); return 0, ''
         # The Helper masks only the value; the ENC prefix of FortiOS ciphertext stays (redaction version 2, 1.0.18).
-        helper, _, _ = c.redact(raw, (), 'all', policy=config_fortios.default_policy())
+        helper, _, _ = c.redact(raw, (), 'all', policy=config_fortios.default_policy(configuration=config_host))
         helper = b''.join(helper.lines()).decode()
         self.assertIn('set psksecret ENC <REDACTED:credential#1>\n', helper)
         self.assertIn('set psksecret <REDACTED:credential#2>\n', helper)

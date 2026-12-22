@@ -17,7 +17,7 @@ from support import child_bytecode
 
 
 LINUX = {"target": "linux"}
-SWITCH = {"target": "switch", "platform": "extreme_exos"}
+SWITCH = {"target": "switch", "platform": "exos"}
 ADDRESS = "192.0.2.10"
 PATH = "/fixture"
 CALLS = {

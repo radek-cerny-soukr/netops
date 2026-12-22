@@ -9,7 +9,10 @@ output line and idempotence).
 """
 import hashlib
 import json
+import sys
 import time
+import types
+from unittest import mock
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -446,12 +449,37 @@ def _codec_1_0_19():
     return namespace["_encode_saved_snapshot"], namespace["_decode_saved_snapshot"]
 
 
+def _config_fortios_1_0_19():
+    """The Helper module the 1.0.19 decoder imports for a FortiOS record (`from . import config_fortios`). The Fortinet
+    plugin serves it since the Helper copy was removed; its policy is reached as configuration reaches it (the plugin
+    operation config.policy_for). Only for the decoder call, the codec itself stays unchanged."""
+    from netops_helper import plugin_host
+
+    module = types.ModuleType("netops_helper.config_fortios")
+    module.policy_for = lambda firmware, backup=False: plugin_host.plugin_call(
+        "config.policy_for", "fortios", dict(firmware=firmware, backup=backup))
+    return module
+
+
+def _config_exos_adapter_1_0_19():
+    """The Helper module the 1.0.19 decoder imports for an EXOS backup (`from . import config_exos_adapter`). The
+    Extreme plugin serves it since the Helper module moved (registry layer disclosure.config_exos_adapter). Only for
+    the decoder call, the codec itself stays unchanged."""
+    from netops_helper import plugin_host
+
+    return plugin_host.xt_layer("disclosure.config_exos_adapter")
+
+
 def assert_readable_by_1_0_19(auth, path, platform, *, history=True):
     """The record file is read by the 1.0.19 decoder, and the 1.0.19 encoder writes the same bytes for it."""
     encode, decode = _codec_1_0_19()
     raw = path.read_bytes()
     target = path.parent.name if history else path.stem
-    record, loaded = decode(path, target, auth, platform, history=history)
+    with mock.patch.dict(sys.modules, {"netops_helper.config_fortios": _config_fortios_1_0_19(),
+                                       # The 1.0.19 module path of the EXOS adapter, which V3 point 1025-p-xt-d1 moved
+                                       # into P/xt (emulation of the 1.0.19 environment for its verbatim decoder).
+                                       "netops_helper.config_exos_adapter": _config_exos_adapter_1_0_19()}):
+        record, loaded = decode(path, target, auth, platform, history=history)
     assert record == json.loads(raw) and loaded.origin == ("backup" if history else "read")
     assert encode(loaded, target, record["snapshot_id"], record["approved_at"], origin=record.get("origin"),
                   started=record.get("started_at")) == raw

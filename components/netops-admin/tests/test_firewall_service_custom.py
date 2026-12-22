@@ -9,7 +9,9 @@ from fake_fortios import FakeFortiOS as FakeFortiOS800
 from fake_webhook import FakeFortiOSWebhook
 from test_execute import make_runtime, request
 
-from netops_admin import config, engine, execute, fortios, profiles
+from netops_admin import plugin_host
+from netops_admin import config, engine, execute, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.config import _device
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
@@ -143,7 +145,8 @@ def test_undo_of_create_deletes_the_service(tmp_path):
 
 def test_create_rendering_is_quoted_and_sorted():
     profile = profiles.find_profile("fortios", TABLE, "7.6.8 build3744")
-    assert fortios.render_create(profile, "TCP-8443", {"tcp-portrange": "8443", "comment": "x"}) == [
+    assert fortios.render_create(profile, "TCP-8443", {"tcp-portrange": "8443", "comment": "x"},
+               requests=plugin_host.host().request) == [
         "config firewall service custom", '    edit "TCP-8443"', '        set comment "x"',
         '        set tcp-portrange "8443"', "    next", "end"]
     assert fortios.render_delete(profile, "TCP-8443") == [

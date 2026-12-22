@@ -211,7 +211,7 @@ def test_every_read_is_re_authorized_against_the_current_policy(disk, narrowed):
     elif narrowed == "step":
         steps = authorized({**STEP, "arguments": {"table": "mac_entry", "managed_switch": OTHER_SERIAL}})
     else:
-        current = auth(ssh_platform="extreme_exos")
+        current = auth(ssh_platform="exos")
     with pytest.raises(store.StoreError) as refused:
         read(current, "fortinet", entry, store.ReadBudget(), steps)
     assert refused.value.reason == "policy_scope"
@@ -485,6 +485,8 @@ def test_a_linked_or_shared_root_is_refused(disk, tmp_path, monkeypatch):
     assert refused.value.reason == "history_unavailable"
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o750)
+    shared.chmod(0o750)
+    assert stat.S_IMODE(shared.stat().st_mode) == 0o750
     monkeypatch.setenv("NETOPS_HISTORY_DIR", str(shared))
     with pytest.raises(store.StoreError):
         store.write_snapshot(auth(), record(auth()))

@@ -27,7 +27,8 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_cisco_ios, config_exos, configuration, engine, sanitize, server
+from netops_helper import audit as helper_audit, config_cisco_ios, configuration, engine, sanitize, server
+from netops_core.plugins.xt.disclosure import config_exos
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_helper.config_indented import EOS_MARKER, NXOS_MARKER
@@ -47,12 +48,12 @@ LIMITS = {'section_bytes': 1048576, 'all_bytes': 4194304, 'physical_line_bytes':
 SENTINELS = ('SECRET-COMMUNITY-SENTINEL', 'SECRET-PASSWORD-SENTINEL', 'SECRET-TACACS-SENTINEL',
              'SECRET-ENABLE-SENTINEL', 'SECRET-BANNER-SENTINEL', 'SECRET-LINE-SENTINEL', 'SECRET-SNMP-SENTINEL',
              'SECRET-BGP-SENTINEL', 'SECRET-OSPF-SENTINEL', A_SECRET)
-FAMILY = ('extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos')
+FAMILY = ('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos')
 
 # visible: one allowlisted line and its changed form; hidden: one masked line and its changed form;
 # late: a later password of A that is a word of a visible line of B (registered only after B's captures).
 SPECS = {
-    'extreme_exos': dict(
+    'exos': dict(
         enrolled='exos', queries=['version', 'switch'], command='show configuration',
         identity={'show version': exos_fixture.VERSION, 'show switch': exos_fixture.SWITCH},
         config=exos_fixture.CONFIG, b_secret=exos_fixture.B_SECRET, marker=config_exos.MASK,
@@ -380,7 +381,7 @@ def test_change_only_in_a_hidden_line_is_not_visible(env):
 # secret; NX-OS/EOS a second copy of their secret-bearing line.
 ADDED_HIDDEN = {
     # EXOS since redaction version 2: only a secret value is masked, so the added line carries one.
-    'extreme_exos': ('disable ports 12', 'configure snmp add community readonly SECRET-SNMP-SENTINEL-191'),
+    'exos': ('disable ports 12', 'configure snmp add community readonly SECRET-SNMP-SENTINEL-191'),
     'cisco_ios': ('hostname lab-r1', 'username netops-194 privilege 15 secret 9 $9$SECRET-PASSWORD-SENTINEL'),
     'cisco_xe': ('hostname lab-r1', 'username netops-194 privilege 15 secret 9 $9$SECRET-PASSWORD-SENTINEL'),
 }
@@ -388,7 +389,7 @@ ADDED_HIDDEN = {
 
 # The diff line of the added hidden line (redaction version 2): the line with only its secret value masked.
 # EXOS: the consumer's line after the response chain (owned by another work package).
-ADDED_SHOWN = {'extreme_exos': 'configure snmp add community readonly ' + config_exos.MASK}
+ADDED_SHOWN = {'exos': 'configure snmp add community readonly ' + config_exos.MASK}
 
 
 def _shown(env, line):
@@ -425,7 +426,7 @@ def test_added_hidden_line_is_a_marker_diff_not_incomparable(env):
         # Each capture keeps its own content counts in the reply.
         assert diff['base_capture']['unverified_count'] == left['unverified_count']
         assert diff['other_capture']['unverified_count'] == right['unverified_count']
-        hidden = ('netops-19', 'display-string') if env['platform'] == 'extreme_exos' else ()
+        hidden = ('netops-19', 'display-string') if env['platform'] == 'exos' else ()
         _assert_clean(diff, spec['b_secret'], 'CHANGED', line, *hidden)
     assert env['wire'].calls == ssh
 
@@ -560,7 +561,7 @@ def test_platform_must_match_the_enrolled_platform_and_the_handoff_stays_private
         with pytest.raises(ValueError, match='outside target policy'):
             engine.config_diff(auth, platform, base['snapshot_id'], other['snapshot_id'])
     with pytest.raises(ValueError, match='config_platform_not_supported'):
-        engine.config_diff(auth, 'exos', base['snapshot_id'], other['snapshot_id'])
+        engine.config_diff(auth, 'extreme_exos', base['snapshot_id'], other['snapshot_id'])
     injected = _call(env, 'config_diff', _diff_arguments(env, base['snapshot_id'], other['snapshot_id'],
                                                          redaction_context=['spoofed-value']))
     assert injected['isError'] is True and 'spoofed-value' not in json.dumps(injected)

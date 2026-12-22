@@ -13,7 +13,7 @@ import pytest
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
 from netops_helper import engine, proxy, switch_dhcp
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.read_policy import _validate_query_command
 
 REAL = Path(__file__).parent / "fixtures/real/fortinet/fortigate60f_7.6.8_dhcp_dns"

@@ -7,6 +7,7 @@ import sqlite3
 import stat
 import tempfile
 
+from .import_state import catalog, platform
 from .suppressions import ITEM_FIELDS, MOMENT_FORMAT, imported_path, load_for_tenant
 from .store import SCHEMA_VERSION, schema_version
 
@@ -55,6 +56,10 @@ def collect(directory, settings, read_json, read_vault, valid_profile):
             inventory = vault = None
         else:
             vault = read_vault(path)
+            # Use the same ID mapping as import, leaving unknown values for validation.
+            for device in inventory.get("devices", []) if isinstance(inventory, dict) else ():
+                if isinstance(device, dict) and (canonical := platform(device.get("platform"))) is not None:
+                    device["platform"] = canonical
         result = {"inventory": inventory, "vault": vault, "suppressions": []}
         rows = baseline(path / "store.sqlite")
         if rows:
@@ -81,4 +86,7 @@ def collect(directory, settings, read_json, read_vault, valid_profile):
                 if not stat.S_ISDIR(path.lstat().st_mode):
                     raise ValueError("Invalid Auditor profile")
                 delegated[path.name] = profile(path)
-    return {**settings, **profile(directory, optional=True), "delegated": delegated}
+    result = {**settings, **profile(directory, optional=True), "delegated": delegated}
+    if (canonical := catalog(settings.get("catalog"))) is not None:
+        result["catalog"] = canonical
+    return result

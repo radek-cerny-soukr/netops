@@ -1,5 +1,7 @@
 """Radio context and source time must not masquerade as client signal measurements."""
-from netops_helper import triage_wifi as t, wifi_rest as r, wifi_parse
+from netops_helper.engine import _wifi_services
+from netops_helper import triage_wifi as t, wifi_parse
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from test_wifi_diagnostic import triage, live_answer
 from test_wifi_rest import auth, fixture
@@ -47,7 +49,7 @@ def test_fetch_time_does_not_establish_measurement_age(monkeypatch):
     doc = fixture('monitor_wifi_managed_ap')
     for radio in doc['results'][0]['radio']:
         radio.pop('channel_utilization_timestamp', None)
-    ap = r.ap_overview(r.parse(r.MONITOR + 'managed_ap', doc)[0])
+    ap = r.ap_overview(r.parse(r.MONITOR + 'managed_ap', doc, services=_wifi_services(None))[0])
     assert all(radio['measurement_age_seconds'] is None for radio in ap['radios'])
     assert 'measurement_age_note' in ap
 

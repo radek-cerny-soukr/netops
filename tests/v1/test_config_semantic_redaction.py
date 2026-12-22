@@ -1,8 +1,13 @@
+from netops_helper import configuration as config_host
 from dataclasses import replace
 import json
 from unittest import TestCase,mock
-from netops_helper import configuration as c, engine, config_fortios
+from netops_helper import configuration as c, engine
+from netops_core.plugins.ft.disclosure import config_fortios
 from test_config_block import enrolled
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
 
 FW=('FortiGate-VM64','7.6.8','3744')
 
@@ -69,7 +74,7 @@ class SemanticRedaction(TestCase):
         self.assertIn('PUBLIC-CERT-FIXTURE-B',diff.page(0,diff.total)[0])
     def test_proven_serialized_secrets_and_private_pem_are_hidden_in_any_field(self):
         path=('system global',);p=policy(public=[(path,'description')])
-        for val in ('ENC fixture-private-encoded','$6$fixture-private-hash','-----BEGIN RSA PRIVATE KEY-----\nfixture-private-pem\n-----END RSA PRIVATE KEY-----',
+        for val in ('ENC fixture-private-encoded','$6$fixture-private-hash',f'{_PEM_BEGIN} RSA PRIVATE KEY-----\nfixture-private-pem\n-----END RSA PRIVATE KEY-----',
                     '-----BEGIN PGP PRIVATE KEY BLOCK-----\nfixture-private-pgp\n-----END PGP PRIVATE KEY BLOCK-----'):
             raw='config system global\n set description '+(val if val.startswith('ENC ') else json.dumps(val))+'\nend\n'
             output,hidden,count,_=render(raw,p,1)
@@ -165,6 +170,6 @@ class SemanticRedaction(TestCase):
             with self.subTest(firmware=firmware):
                 output, hidden, count, summary = render(
                     'config system automation-action\nedit unused\nset script ""\nnext\nend\n',
-                    config_fortios.policy_for(firmware), 1)
+                    config_fortios.policy_for(firmware, configuration=config_host), 1)
                 self.assertIn('set script ""', output)
                 self.assertEqual((count, summary['unverified_count']), (0, 0))

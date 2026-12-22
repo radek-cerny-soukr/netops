@@ -302,7 +302,7 @@ ACCOUNTS = [
      {"user01", "user02"}),
     ("juniper_junos", ADMIN + "junos_junos_config/config_hierarchical_admin.out", {"user01", "user02"}),
     ("exos", AUDITOR + "exos-switch-engine/4220-12P-4X__show-configuration.conf", {"user01", "user02", "user03", "user04"}),
-    ("extreme_exos", HELPER + "real/exos/switch-config-20261118/vm-running.out", {"fixture-user"}),
+    ("exos", HELPER + "real/exos/switch-config-20261118/vm-running.out", {"fixture-user"}),
 ]
 
 

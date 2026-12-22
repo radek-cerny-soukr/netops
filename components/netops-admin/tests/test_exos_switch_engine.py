@@ -18,9 +18,13 @@ from test_execute_exos import make_runtime, request
 from test_exos_switch_vlan_admin import args, preview_apply, setup
 from test_mcp_server import call
 
-from netops_admin import exec_exos, exos, execute, readiness
+from netops_admin import execute, readiness, plugin_host
 from netops_admin.errors import Rejected
 from netops_core import firmware_warnings
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 
 CAPTURES = Path(__file__).resolve().parents[2] / (

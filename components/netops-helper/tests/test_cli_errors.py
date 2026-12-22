@@ -18,9 +18,9 @@ from netops_helper import inventory
 
 
 @pytest.mark.parametrize("platform,output,code", [
-    ("extreme_exos", "This user does not have permissions for this command.\n", 254),
-    ("extreme_exos", "%% Invalid input detected at '^' marker.\n", 254),
-    ("extreme_exos", "Method is not implemented on this platform.\n\n", 250),
+    ("exos", "This user does not have permissions for this command.\n", 254),
+    ("exos", "%% Invalid input detected at '^' marker.\n", 254),
+    ("exos", "Method is not implemented on this platform.\n\n", 250),
     ("cisco_ios", 'Line has invalid autocommand "show env all"\r\n', 0),
     ("cisco_xe", 'Line has invalid autocommand "show interfaces status"\r\n', 0),
     ("arista_eos", "> show system environment all\n% Invalid input at line 1\n", 1),
@@ -91,8 +91,8 @@ def test_fortios_cli_refusal_after_a_verified_identity_is_failed_without_caching
 
 
 @pytest.mark.parametrize("platform,output,code", [
-    ("extreme_exos", "VLAN Interface with name Users created by user\n802.1Q Tag 10\n", 250),
-    ("extreme_exos", "Stacking support: Method is not implemented on this platform.\n", 250),
+    ("exos", "VLAN Interface with name Users created by user\n802.1Q Tag 10\n", 250),
+    ("exos", "Stacking support: Method is not implemented on this platform.\n", 250),
     ("fortinet", "Errors: 0\nLast error: Command fail. Return code -61\n", 0),
     ("linux", "Command fail. Return code -61\n", 0),
     ("cisco_xe", "% Route not found\r\n", 0),

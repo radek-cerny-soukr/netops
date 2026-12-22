@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import re
 
 from netops_core import api, platforms
+from netops_core.identity import image_banners
 from netops_core.read.triage_health import (
     REASONS, VERDICTS, _keep_unparsed, _key, _lines, _nonblank_lines, _once as _core_once, _utc, missing_read,
 )
@@ -18,19 +19,12 @@ from .fhrp import (  # noqa: F401
     _XE_TRACK_STATE, _XE_TRACK_TYPE, _xe_blocks, nxos_gateway_detail, xe_detail, xe_gateway_detail, xe_ip_sla,
     xe_redact_fhrp, xe_tracking,
 )
-from .fortiextender import (  # noqa: F401
-    EXTENDER_FIRMWARE_QUERY, EXTENDER_MODEM_QUERY, _MODEM_SIGNAL_FIELDS, fortiextender_firmware,
-    fortiextender_modem_status,
-)
 from .log_cisco import (  # noqa: F401
     EOS_SEVERITIES, _EOS_LOG_INTERFACE, _EOS_LOG_LINE, _EOS_LOG_LOCAL_FIELDS, _EOS_LOG_TAG, _HELPER_NOTE,
     _IOS_LOG_PAGER, _IOS_LOG_SEVERITY, _IOS_LOG_TIMESTAMP, _NXOS_LOG_ENTRY, _NXOS_LOG_IFACE, _NXOS_MONTHS,
     _XE_CLOCK_DATE, _XE_LOG_BUFFER, _XE_LOG_ENTRY, _XE_LOG_INTERFACE, _XE_MONTHS, _eos_log_local_interfaces,
     _xe_log_clock, _xe_log_stamp, eos_filter_log_interface, eos_log_summary, ios_log_warnings, nxos_log_history,
     nxos_logging_info, xe_log_history,
-)
-from .log_exos import (  # noqa: F401
-    _EXOS_LOG_LEVELS, _EXOS_LOG_PORT, _exos_log_records, exos_log_clock, exos_log_history, exos_log_oldest,
 )
 
 # The host itself binds these rules. Loading one must not construct the host again.
@@ -59,10 +53,10 @@ def vdom_scope(text):
 
     A status without exactly one VDOM mode and current VDOM line is unverified (never taken for no-VDOM).
     """
-    from .fortios_vdom import VdomRefused, scope
+    from . import plugin_host
     try:
-        return scope(text)
-    except VdomRefused as refused:
+        return plugin_host.plugin_call("vdom.scope", "fortinet", dict(status=text), services=_NO_HOST)
+    except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as refused:
         return refused.scope or {"vdom_mode": "unverified", "vdom": None}
 
 
@@ -240,8 +234,8 @@ def identity(text):
         found = tuple(platforms.version_record(text))
     except platforms.VersionRecordError:
         raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required") from None
-    from .fortios_diagnostics import well_formed
-    if not well_formed(found):
+    from . import plugin_host
+    if not plugin_host.read_catalogue().well_formed(found):
         raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required")
     if not found[0].startswith(platforms.PRODUCT_HARDWARE["fortios"]):
         raise UnsupportedPlatform("config_platform_not_supported: the target is not a FortiOS product")
@@ -250,8 +244,10 @@ def identity(text):
 
 def firmware_support(ident, tested, function):
     """firmware_support of a triage identity against its tested identities (netops_core.tested; never a refusal)."""
-    from .fortios_diagnostics import fortios_support
-    return fortios_support((ident["product"], ident["version"], ident["build"]), tested, function)
+    from . import plugin_host
+    family = plugin_host.capability("proxy.family", "fortios")
+    identity = (ident["product"], ident["version"], ident["build"])
+    return family.diagnostics(plugin_host.host()).fortios_support(identity, tested, function)
 
 
 def firmware_fields(support):
@@ -858,17 +854,17 @@ def exos_firmware(identity, version_text, function, builds=EXOS_HEALTH_TESTED):
     from netops_core import tested
 
     version = identity["os_version"]
-    image = re.escape(version)
-    patch = _exos_match(rf"^Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version {image}[ \t]+({image}-patch[\w.-]+)\b",
-                        version_text)
+    # The image banner through the Core identity interface: exactly one banner of this version with a patch build.
+    patches = [banner for banner in image_banners(api.Family.EXTREME, version_text)
+               if banner.version == version and banner.build]
     return firmware_fields(tested.support(
-        "Switch Engine", patch[1] if patch else version, builds, model=identity["model"], function=function,
+        "Switch Engine", f"{version}-{patches[0].build}" if len(patches) == 1 else version, builds,
+        model=identity["model"], function=function,
     ))
 
 
 def run_exos(read, clock):
-    from . import normalization
-    from .switch_mlag_exos import summarize_peer
+    from . import normalization, plugin_host
 
     captured_at = _utc(clock())
     fields, sources, missing, findings = {}, [], [], []
@@ -891,7 +887,7 @@ def run_exos(read, clock):
         unparsed = []
         if query == "version":
             try:
-                identity = normalization.parse_identity("extreme_exos", text)
+                identity = normalization.parse_identity("exos", text)
             except normalization.IdentityError:
                 missing.append({"step": query, "reason": "unparsed"})
                 _keep_unparsed(coverage, query, _nonblank_lines(text))
@@ -927,7 +923,7 @@ def run_exos(read, clock):
             record(query, data and any(node["state"] != "Active" or "O" in node["flags"]
                                        for node in data.get("nodes", [])), "stack_node_outside_active_topology")
         elif query == "mlag_peer":
-            data = summarize_peer(text)
+            data = plugin_host.xt_layer("read.switch_mlag_exos").summarize_peer(text)
             complete = data["state"] == "measured"
             record(query, any(peer["checkpoint_status"] == "Down" for peer in data["peers"]), "mlag_checkpoint_down")
         else:  # show ntp reports the global administrative state only.

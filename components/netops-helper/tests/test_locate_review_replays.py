@@ -114,7 +114,7 @@ def test_failed_hostname_supplement_is_cached_after_verified_identity(tmp_path, 
     from netops_helper import locate as correlation, endpoint_worker
     import test_proxy_contracts as c
     root = REAL / 'exos/exosvm_33.6.1.14'
-    target = device('core', 'extreme_exos', ['mac_table', 'switch'])
+    target = device('core', 'exos', ['mac_table', 'switch'])
     outputs = {'core': {'show version': (root / 'version.txt').read_text(), 'show fdb': '', 'show switch': None}}
     proxy, code, wire = configure(tmp_path, monkeypatch, [target], outputs)
     forwarded = proxy.request(c._request(1, 'locate_endpoint', {'targets': ['core'], 'endpoint': '00:00:5e:00:53:fe'}))

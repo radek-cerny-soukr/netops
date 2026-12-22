@@ -4,12 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_exos
 from netops_auditor import cli
 from netops_auditor import query
 from netops_auditor.engine import registered_checks, load_catalog, run
-from netops_auditor.l1_exos import parse
+from netops_auditor.plugin_host import xt_layer
 from netops_auditor.store import Store
+
+checks_exos = xt_layer("audit.checks_exos")
+parse = xt_layer("audit.l1_exos").parse
 
 FIXTURES = Path(__file__).parent / "fixtures"
 RULE_FIXTURES = FIXTURES / "rules"

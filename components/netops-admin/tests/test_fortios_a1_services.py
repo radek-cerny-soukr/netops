@@ -7,6 +7,8 @@ device and its clock are simulated.
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
+from netops_admin import plugin_host
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -17,7 +19,8 @@ from fake_fortios_tables import Table
 from test_fortios_tables_registry import (approved, ask, audit_events, readback_refused, runtime_for,  # noqa: F401
                                           ssh_sessions, undone)
 
-from netops_admin import engine, execute, fortios, fortios_tab_services, fortios_tables, profiles, readiness
+from netops_admin import engine, execute, profiles, readiness
+from netops_core.plugins.ft.plan import fortios, fortios_tab_services, fortios_tables
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_core import prompt
 
@@ -63,7 +66,7 @@ def captured(device, name):
     """The simulated lab FortiGate with the tables a lab capture of fixtures/fortios_a1 shows replaced by that capture
     (the real output of the check account, parsed by the production parser)."""
     header = "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=x\n"
-    parsed = fortios.Snapshot(header + (LAB / name).read_text())
+    parsed = fortios.Snapshot(header + (LAB / name).read_text(), requests=plugin_host.host().request)
     for table in (SERVER, DNS, SYSLOG):
         for key, entry in (parsed.entries(table) or {}).items():
             attrs = {attr: value.value() for attr, value in entry.attrs.items()}
@@ -156,7 +159,8 @@ def test_new_dhcp_service_on_a_vlan_in_three_steps_and_undo_in_the_opposite_orde
 def test_a_change_of_status_alone_passes_over_the_measured_server_shape(a1, runtime_for, tmp_path):
     # regression: the lab server 3 as shown (dhcp-server-empty.txt: timezone-option default, one range)
     shown = prompt.cleaned(EMPTY_SERVER.read_text(), "fortios")
-    parsed = fortios.Snapshot("#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=x\n" + shown)
+    parsed = fortios.Snapshot("#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=x\n" + shown,
+                 requests=plugin_host.host().request)
     entry = parsed.entries(SERVER)["3"]
     device = lab(server=False)
     device.interface_rows["quarantine"] = ("192.0.2.1 255.255.255.0", "static", "up")
@@ -166,7 +170,7 @@ def test_a_change_of_status_alone_passes_over_the_measured_server_shape(a1, runt
     ranges = {rid: {name: attr.value() for name, attr in node.attrs.items()}
               for rid, node in entry.section("ip-range").entries.items()}
     device.tables[SERVER].objects["3"] = {"attrs": attrs, "children": {"ip-range": ranges}}
-    simulated = fortios.Snapshot(device.snapshot())
+    simulated = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     assert simulated.entry_state(simulated.entries(SERVER)["3"]) == parsed.entry_state(entry)
     runtime = runtime_for(tmp_path, device)
     record, before = approved(runtime, ask(SERVER, "3", "update", {"status": "disable"}, endpoint_impact="3"))
@@ -372,7 +376,7 @@ def test_the_range_preview_without_a_readable_lease_list_says_the_count_is_unkno
 def test_the_range_lease_count_of_a_create_and_a_delete(a1):
     """The count over the real capture for a create (addresses of the new range the server has leased) and a
     delete (every lease of the range leaves it)."""
-    from netops_admin import fortios_lease
+    from netops_core.plugins.ft.plan import fortios_lease
     create = {"key": "7:2", "op": "create", "predicted": {"before": None, "after": {"start-ip": "192.0.2.100",
                                                                                     "end-ip": "192.0.2.110"}}}
     assert fortios_lease.range_leases(create, LEASES)[0]["already_leased_new"] == 1
@@ -390,7 +394,7 @@ def test_the_same_address_leased_by_servers_in_separate_vrfs_is_counted_per_serv
     address may be leased by two servers. The preview of a range counts the leases of its server, so it checks the
     uniqueness of the addresses only among them; the lease release, which names its target by address alone, still
     refuses such a list. The same address twice for one server leaves the count unknown."""
-    from netops_admin import fortios_lease
+    from netops_core.plugins.ft.plan import fortios_lease
     # server 1 (interface internal) leased 192.0.2.103 too, the address server 7 leased (the real capture otherwise)
     shared = LEASES.replace("198.51.100.112", "192.0.2.103")
     assert shared.count("192.0.2.103") == 2
@@ -402,7 +406,7 @@ def test_the_same_address_leased_by_servers_in_separate_vrfs_is_counted_per_serv
     assert fortios_lease.range_leases(dict(delete, key="1:1"), shared)[0] == {
         "server": "1", "range": "1", "read": "execute dhcp lease-list", "readable": True, "in_range": 1,
         "outside_after": 1, "already_leased_new": 0}
-    with pytest.raises(Rejected):
+    with pytest.raises(plugin_api.Rejected):
         fortios_lease.observation(shared)
     # one server that lists the same address twice: the list is not trusted for that server, the other still counts
     row = next(line for line in LEASES.splitlines() if "192.0.2.103" in line)
@@ -1009,7 +1013,7 @@ def test_the_lab_captures_parse_into_the_profile_state(a1):
         path = LAB / name
         if not path.exists():
             pytest.fail("missing lab capture %s" % name)
-        snapshot = fortios.Snapshot(header + path.read_text())
+        snapshot = fortios.Snapshot(header + path.read_text(), requests=plugin_host.host().request)
         table = SERVER if name.startswith("dhcp") else SYSLOG if name.startswith("syslog") else DNS
         entries = snapshot.entries(table)
         assert entries, name

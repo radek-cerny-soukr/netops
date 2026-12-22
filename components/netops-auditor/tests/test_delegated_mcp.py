@@ -23,12 +23,13 @@ from netops_core import security_modes
 from netops_core.disclosure_strict import strict_layer
 from test_channel_events_on_failure import CONSOLE, DEVICE, DUMP, LOGIN, stored, write_inventory, write_vault
 from test_fabric_engine_auditor import _fake_transport, _responses
-from netops_auditor import fabric_engine_collect as fabric
+from netops_auditor.plugin_host import xt_layer
 from test_fortinet_ssh_collection import LDAP_COMMAND, PUBLIC_KEY, READBACKS, _fake_client
 from test_fortios_delegated_profile import HIDDEN_RULES, SNAPSHOT, live_replies, restricted_client
 from test_linux_auditor import CANARY, LinuxHost, _canary_sources
 from test_schema_reports import fixture as schema_report_fixture
 
+fabric = xt_layer("audit.fabric_engine_collect")
 OWNER = "synthetic-owner-authentication-token-for-tests"
 COLLECTOR = "synthetic-collector-authentication-token-for-tests"
 OBSERVER = "synthetic-observer-authentication-token-for-tests"
@@ -141,7 +142,7 @@ def test_published_grants_require_read_only_group_access(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("case", ("scope", "revoked-before-ssh", "revoked-before-commit",
                                   "changed-collect", "revoked-before-delivery", "cancelled-rpc",
-                                  "catalog", "complete", "fabric-engine", "linux", "disclosure"))
+                                  "catalog", "complete", "fabric_engine", "linux", "disclosure"))
 def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplog, capsys, case):
     settings = _settings(tmp_path)
     profiles, grants = operator._delegation_document(settings, owner_record())
@@ -154,9 +155,9 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             "show full-configuration system admin": (READBACKS / "admin-full.conf").read_bytes(),
             LDAP_COMMAND: (READBACKS / "ldap-empty-full.conf").read_bytes(),
         })
-    if case == "fabric-engine":
+    if case == "fabric_engine":
         entry = profiles["collection"]["inventory"]["devices"][0]
-        entry.update(platform="voss")
+        entry.update(platform="fabric_engine")
         entry["auditor"]["required_sections"] = ["management"]
         fabric_replies = _responses()
         fabric_replies[fabric.fabric_engine.account_query(LOGIN)] = f"{LOGIN} ro\n".encode()
@@ -204,8 +205,8 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
         auditor_delegation.publish(state, json.dumps(grants).encode())
         if case == "catalog":
             write_private(private / "config.json", b'{"tenant":"default","catalog":" exos "}')
-        if case == "fabric-engine":
-            write_private(private / "config.json", b'{"tenant":"default","catalog":"fabric-engine"}')
+        if case == "fabric_engine":
+            write_private(private / "config.json", b'{"tenant":"default","catalog":"fabric_engine"}')
         if case == "linux":
             write_private(private / "config.json", b'{"tenant":"default","catalog":"linux"}')
         operator._prepare_delegated_profiles(private / auditor_delegation.PROFILE_DIR, profiles)
@@ -263,7 +264,7 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             if case == "scope":
                 assert '"auditor_caller":"collector"' in audit and '"auditor_caller":"observer"' in audit
                 assert '"interface":"[REDACTED]"' in audit
-            if case in ("fabric-engine", "linux"):
+            if case in ("fabric_engine", "linux"):
                 assert "audit_collect" in audit and "list_findings" in audit
                 assert PROFILE_PASSWORD not in caplog.text
             if case == "linux":
@@ -518,7 +519,7 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             assert findings and all(item["rule_id"] != cli.COMPLETENESS_RULE % "fortios" for item in findings)
             return
 
-        if case == "fabric-engine":
+        if case == "fabric_engine":
             receipt, failed = await call(COLLECTOR, "audit_collect", device=DEVICE)
             assert not failed and receipt["ok"] and not receipt["evaluation_complete"]
             assert PROFILE_PASSWORD not in json.dumps(receipt)

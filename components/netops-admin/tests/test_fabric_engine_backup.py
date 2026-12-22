@@ -12,9 +12,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import backup_fabric_engine as backup, fabric_engine_restore as restore
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
-from netops_core import fabric_engine as fe, hostkey, sftp, vault
+from netops_core import hostkey, sftp, vault
+from netops_core.plugins.xt.identity import fabric_engine as fe
+
+backup = plugin_host.xt_layer("adapter.backup_fabric_engine")
+restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fabric_engine_backup"
 RUNNING = (FIXTURES / "running.txt").read_bytes()

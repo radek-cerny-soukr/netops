@@ -6,6 +6,7 @@ import pytest
 
 from netops_helper import engine, server
 from test_network_overview import device, setup  # noqa: F401
+from conftest import IDENTITY_FIXTURES
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 CAPTURES = FIXTURES / 'docs/platform-redundancy'
@@ -17,11 +18,11 @@ VJUNOS_REFUSALS = [
 ]
 
 CASES = (
-    ('extreme_exos', 'stacking_detail', 'show stacking detail', 'exos-stacking-detail.out',
+    ('exos', 'stacking_detail', 'show stacking detail', 'exos-stacking-detail.out',
      ('current', 'Role'), 'Master'),
-    ('extreme_exos', 'stacking_ports', 'show stacking stack-ports', 'exos-stack-ports.out',
+    ('exos', 'stacking_ports', 'show stacking stack-ports', 'exos-stack-ports.out',
      ('speed',), '10G'),
-    ('extreme_exos', 'stack_slot_detail', 'show slot detail', 'exos-slot-detail.out',
+    ('exos', 'stack_slot_detail', 'show slot detail', 'exos-slot-detail.out',
      ('Image Booted',), 'secondary'),
     ('arista_eos', 'supervisor_redundancy', 'show redundancy status', 'eos-supervisor.out',
      ('peer_state',), 'STANDBY WARM'),
@@ -47,16 +48,16 @@ def read(setup, monkeypatch):
                identity_fixture=None):
         enrolled = ('version', query) if enabled else ('version',)
         entry = device('edge', 10, enabled=enrolled)
-        entry['helper']['ssh_platform'] = 'exos' if platform == 'extreme_exos' else platform
+        entry['helper']['ssh_platform'] = 'exos' if platform == 'exos' else platform
         if continuation is None:
             setup.configure(entry)
-        version = {'extreme_exos': 'show version', 'arista_eos': 'show version'}.get(
+        version = {'exos': 'show version', 'arista_eos': 'show version'}.get(
             platform, 'show version | no-more')
-        identity = (identity_fixture or (FIXTURES / 'identity' / f'{platform}.txt')).read_text()
+        identity = (identity_fixture or (FIXTURES / 'identity' / IDENTITY_FIXTURES.get(platform, f'{platform}.txt'))).read_text()
         answers = {version: identity, command: output}
         # An untested EXOS image (the identity fixture prints 21.1.2.6): ssh_read reads the model for the
         # firmware_untested warning from show switch.
-        model_read = platform == 'extreme_exos' and query != 'switch'
+        model_read = platform == 'exos' and query != 'switch'
         if model_read:
             answers['show switch'] = (FIXTURES / 'real/exos/x440g2-12p-10g4_33.7.1.6/switch.txt').read_text()
         setup.handlers['192.0.2.10'] = lambda read, _: answers[read]
@@ -107,7 +108,7 @@ def test_replication_reports_only_complete_captures(read, mode):
 
 def test_exos_slot_without_boot_details_is_incomplete(read):
     output = (CAPTURES / 'exos-slot-detail.out').read_text().split('Image Selected:', 1)[0]
-    reply = read('extreme_exos', 'stack_slot_detail', 'show slot detail', output)
+    reply = read('exos', 'stack_slot_detail', 'show slot detail', output)
     assert not reply['isError'], reply
     result = reply['structuredContent']
     assert result['status'] == 'unparsed' and not result['complete']
@@ -118,7 +119,7 @@ def test_exos_slot_pages_keep_records_from_the_same_snapshot(read):
     slot = (CAPTURES / 'exos-slot-detail.out').read_text()
     slot += 'Description:        Příložný přepínač\n'
     output = ''.join(slot.replace('Slot-1', f'Slot-{number}') for number in range(1, 7))
-    args = ('extreme_exos', 'stack_slot_detail', 'show slot detail')
+    args = ('exos', 'stack_slot_detail', 'show slot detail')
     records = []
     previous = None
     while True:
@@ -144,7 +145,7 @@ def test_exos_stack_ports_report_a_down_link_in_a_daisy_chain(read):
     output = (CAPTURES / 'exos-stack-ports.out').read_text().replace('a Ring', 'a Daisy-Chain')
     output = output.replace('Operational C-', 'Link Down   --', 1)
     output = output.replace('*1 ', '*- ')
-    reply = read('extreme_exos', 'stacking_ports', 'show stacking stack-ports', output)
+    reply = read('exos', 'stacking_ports', 'show stacking stack-ports', output)
     result = reply['structuredContent']
     assert result['status'] == 'ok' and result['complete'], reply
     assert [(row['slot'], row['state']) for row in result['chassis']['records'][:2]] == [

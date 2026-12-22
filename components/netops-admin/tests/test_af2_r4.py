@@ -11,7 +11,10 @@ import pytest
 
 from conftest import request_bytes
 from fake_fortios import FakeFortiOS
-from netops_admin import engine, fortios, fortios_redact
+from netops_admin import plugin_host
+from netops_admin import engine
+from netops_core.plugins.ft.plan import fortios
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import SNAPSHOT_SCOPE_UNSUPPORTED, Rejected, SnapshotRejected
 from netops_admin.request import parse_request
 from test_af2_fortios_redaction import HEADER, KEY, leaks
@@ -27,8 +30,8 @@ def _canaries(text) -> bool:
 def _refused(text):
     """The read is refused with the fixed message; otherwise the failure names where the canary went."""
     try:
-        public, marks, tags = fortios_redact.redact(text, KEY)
-    except SnapshotRejected as caught:
+        public, marks, tags = fortios_redact.redact(text, KEY, configuration=plugin_host.host().configuration)
+    except fortios_redact.SecretUnredacted as caught:
         assert caught.reason_codes == ["snapshot_secret_unredacted"]
         assert not _canaries(str(caught)) and "ENC" not in str(caught)
         return
@@ -77,7 +80,7 @@ def test_r4_1_a_valid_prompt_of_the_simulated_device_and_real_table_names_stay_r
     device = FakeFortiOS()
     answer = device.check_query('show firewall address "srv-web"')
     assert answer.startswith("FortiGate-60F $ config firewall address\n")
-    public = fortios_redact.public_text(answer, KEY)
+    public = fortios_redact.public_text(answer, KEY, configuration=plugin_host.host().configuration)
     assert public.startswith('config firewall address\n    edit "srv-web"\n') and "FortiGate-60F" not in public
     # A prompt with a context, measured sensitive table names and a table containing 802-1X.
     text = ('FortiGate-60F (global) # config system snmp community\n    edit 1\n'
@@ -85,7 +88,7 @@ def test_r4_1_a_valid_prompt_of_the_simulated_device_and_real_table_names_stay_r
             "config system password-policy\n    set status enable\nend\n"
             "config switch-controller security-policy 802-1X\n    edit \"p\"\n"
             "    next\nend\n")
-    public = fortios_redact.public_text(text, KEY)
+    public = fortios_redact.public_text(text, KEY, configuration=plugin_host.host().configuration)
     assert public.startswith("config system snmp community\n") and leaks(public) == []
     assert "config system password-policy\n" in public and "config switch-controller security-policy 802-1X\n" in public
     assert public.marks == {("system snmp community/=1", "name"): "plain"}
@@ -100,7 +103,7 @@ def test_r4_1_every_measured_table_name_of_the_helper_inventories_is_a_table_nam
     assert len(tables) > 1000 and "user tacacs+" in tables
     text = "".join('config %s\n    edit "x"\n        config %s\n        end\n    next\nend\n' % (table, table)
                    for table in tables)
-    assert fortios_redact.public_text(text, KEY) == text
+    assert fortios_redact.public_text(text, KEY, configuration=plugin_host.host().configuration) == text
 
 
 # --- 2: the scope refusal of fortios_service_scope comes before any step of the plan --------------------------------
@@ -116,7 +119,11 @@ def _no_step_after_rule_7(monkeypatch):
     def reached(*args, **kwargs):
         raise AssertionError("the plan went past rule 7")
 
-    monkeypatch.setattr(engine.fortios_tables, "check_profile", reached)
+    from unittest.mock import Mock
+
+    tables = Mock(wraps=engine.fortios_tables)
+    monkeypatch.setattr(engine, "fortios_tables", tables)
+    monkeypatch.setattr(tables, "check_profile", reached)
     monkeypatch.setattr(engine.fortios, "webhook_refusal", reached)
     monkeypatch.setattr(engine, "firmware_support", reached)
     monkeypatch.setattr(engine, "canonical_changes", reached)
@@ -125,7 +132,7 @@ def _no_step_after_rule_7(monkeypatch):
 def _server_plan(lines, changes):
     request = parse_request(request_bytes(table="system dhcp server", op="update", key="3", changes=changes))
     raw = (HEADER + SERVER_TEXT % lines).encode()
-    assert not _canaries(bytes(fortios_redact.public_bytes(raw)).decode())
+    assert not _canaries(bytes(fortios_redact.public_bytes(raw, configuration=plugin_host.host().configuration)).decode())
     with pytest.raises(Rejected) as caught:
         engine.build_plan("fortios", raw, request)
     message = str(caught.value) + repr(caught.value.reasons)
@@ -201,13 +208,13 @@ BARE = CLEAN + "ENC CANARY_42\n"
 
 
 def test_r4_3_n1_a_bare_secret_after_the_last_end_refuses_the_schema_snapshot_and_observation(monkeypatch):
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, BARE)._snapshot(False)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, BARE)._snapshot(False, raw=True)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, BARE)._observe(OBSERVED)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, BARE).query("show")
     # An ordinary reply is outside the composed configuration.
     unmarked = CLEAN + "Command fail: peer 192.0.2.42\n"
@@ -224,7 +231,7 @@ CERTIFICATE = ('config vpn certificate local\n    edit "c"\n        set password
 
 
 def _digest(text, **options):
-    return fortios_redact.public_text(text, KEY, **options).secret_digest
+    return fortios_redact.public_text(text, KEY, **options, configuration=plugin_host.host().configuration).secret_digest
 
 
 def test_r4_4_only_the_measured_vap_ciphertext_stays_out_of_the_secret_digest():
@@ -250,6 +257,7 @@ def test_r4_4_only_the_measured_vap_ciphertext_stays_out_of_the_secret_digest():
     # the comparison after a write keeps the firmware of the read
     guard = ('config system automation-action\n    edit "netops-sg-0123456789ab-a"\n'
              '        set action-type cli-script\n        set script "config firewall address"\n    next\nend\n')
-    observed = [fortios_redact.observed_digest(fortios_redact.public_text(HEADER + vap + guard, KEY),
+    observed = [fortios_redact.observed_digest(fortios_redact.public_text(HEADER + vap + guard, KEY,
+                                                   configuration=plugin_host.host().configuration),
                                                "0123456789ab" + "0" * 20) for vap in (one, two)]
     assert observed[0] == observed[1] == _digest(HEADER + one)

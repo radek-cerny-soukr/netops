@@ -1,0 +1,149 @@
+[
+  [
+    [
+      {
+        "interface": "wan1",
+        "ip": "2001:db8:1::2",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "wan1",
+        "ip": "fe80::10",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "wan2",
+        "ip": "fe80::11",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "root",
+        "ip": "::1",
+        "prefix_length": 128,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "host01",
+        "ip": "2001:db8:2::1",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "host01",
+        "ip": "fe80::12",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "vsys_ha",
+        "ip": "::1",
+        "prefix_length": 128,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "vsys_fgfm",
+        "ip": "::1",
+        "prefix_length": 128,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      }
+    ],
+    []
+  ],
+  [
+    [
+      {
+        "interface": "wan1",
+        "ip": "2001:db8:1::2",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "wan1",
+        "ip": "fe80::10",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "wan2",
+        "ip": "fe80::11",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "root",
+        "ip": "::1",
+        "prefix_length": 128,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "host01",
+        "ip": "2001:db8:2::1",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "host01",
+        "ip": "fe80::12",
+        "prefix_length": 64,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "vsys_ha",
+        "ip": "::1",
+        "prefix_length": 128,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      },
+      {
+        "interface": "vsys_fgfm",
+        "ip": "::1",
+        "prefix_length": 128,
+        "admin_status": null,
+        "oper_status": null,
+        "address_family": "ipv6"
+      }
+    ],
+    [
+      {
+        "line": 10,
+        "text": "unknown"
+      }
+    ]
+  ],
+  [
+    [],
+    []
+  ]
+]

@@ -122,5 +122,5 @@ def test_public_other_profile_gets_no_mlag_members(tmp_path, monkeypatch):
                                      queries=("version", "vpc_status"))
     answer = _ssh_read(contracts, gateway, 1, platform="cisco_nxos", query="vpc_status", offset=0)
     assert answer["ok"] and "vpc" in answer and "mlag_members" not in answer
-    for platform in ("cisco_nxos", "extreme_exos", "cisco_ios", "juniper_junos", "fortinet"):
+    for platform in ("cisco_nxos", "exos", "cisco_ios", "juniper_junos", "fortinet"):
         assert switch_mlag_eos.payload(platform, "mlag_interfaces", DOC, "ok") == {}

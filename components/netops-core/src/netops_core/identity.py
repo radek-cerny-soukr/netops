@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .api import Family
     from .registry import Registry
 
 
@@ -121,3 +122,15 @@ class PlatformMaps:
         if name in self.platforms or name in self.auditor_platforms:
             return name
         return self.aliases.get(name)
+
+
+def image_banners(family: Family, text: str) -> tuple:
+    """The software image banners of a device's version output, parsed by the one banner parser of its family.
+
+    The parser is the family plugin's identity layer "identity.banner", reached through the registry
+    (`registry.layer`); KeyError for a family without one. Each item tells the release, its build and whether the
+    banner is complete (see the layer for the fields); an empty tuple when the output has no banner.
+    """
+    from .registry import layer
+
+    return layer(family, "identity.banner").image_banners(text)

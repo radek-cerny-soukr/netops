@@ -6,9 +6,6 @@ import re
 from .triage_health import Unparsed, _lines
 from .triage_routing import policy_routes, route_lookup, vdom_mode
 
-# Tested identity: not a gate; another model or build runs with firmware_support "untested" and a warning
-# (the iprope lookup parser reports an unknown shape as unparsed). VDOMs disabled stays a real scope limit.
-IDENTITIES = frozenset({("FortiGate-80F", "8.0.2", "0251")})
 STEPS = ("system_status", "route_dst", "route_src", "policy_lookup", "session")
 PLANNED_READS = len(STEPS)
 PROTOCOLS = {"tcp": 6, "udp": 17, "icmp": 1}
@@ -168,10 +165,9 @@ def run(read, clock, flow, alias, read_sessions=None, *, policy_route_evidence=F
     """The FortiOS flow triage of the plugin. `read(query, parameters)` returns the read answer; `read_sessions(interface)`
     the session text or a reason string, `None` when the target does not enrol the session recipe. The role supplies the
     parsers of the reads (`triage_routing`), the identity check and the firmware verdict as `FlowServices`."""
-    from . import fortios_diagnostics
-    from .plugin_host import capability, host, triage_call
+    from .plugin_host import capability, host, read_catalogue, triage_call
     services = capability("triage_flow.FlowServices", "fortios")(
-        read, clock, route_lookup, policy_routes, vdom_mode, fortios_diagnostics.well_formed,
+        read, clock, route_lookup, policy_routes, vdom_mode, read_catalogue().well_formed,
         host().triage_health.firmware_support, read_sessions,
         policy_route_evidence=policy_route_evidence, policy_route_match=policy_route_match)
     return triage_call("triage_flow", dict(flow), services=services, target=alias)

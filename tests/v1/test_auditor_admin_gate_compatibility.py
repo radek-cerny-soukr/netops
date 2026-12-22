@@ -2,7 +2,11 @@ from pathlib import Path
 import unittest
 
 from netops_admin import audit_gate
-from netops_auditor import engine, l1_exos, l1_fortios, management
+from netops_auditor import engine, management
+from netops_auditor.plugin_host import xt_layer
+from netops_core.plugins.ft.identity import fortios as l1_fortios
+
+l1_exos = xt_layer("audit.l1_exos")
 
 
 # Byte copies of components/netops-auditor/tests/fixtures/{exos,fortios}_clean.conf: tests/v1 ships

@@ -110,7 +110,7 @@ def name_reads(auth, name):
         section = SimpleNamespace(ssh_platform=profile, device_types=auth.device_types, enabled_queries=queries,
                                   read_inventory={'interfaces': inventory.get('interfaces', ())})
         yield from fortinet('name_reads', auth=section)
-    if (profile == 'extreme_exos' and 'dns_lookup' in queries
+    if (profile == 'exos' and 'dns_lookup' in queries
             and name in inventory.get('diagnostic_names', ())):
         yield 'dns', 'dns_lookup', {'name': name}
 
@@ -650,7 +650,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
             # physical port. `show sharing` covers both static and LACP groups; an
             # empty `show lacp` alone cannot establish that a port is not aggregated.
             lag_ports, lag_complete = set(), True
-            if not serial and candidates and profile_of(auth) == 'extreme_exos':
+            if not serial and candidates and profile_of(auth) == 'exos':
                 if 'lag_summary' in auth.enabled_queries:
                     lag_rows, lag_complete = detail_capture(auth, 'lag', 'lag_summary')
                 else:

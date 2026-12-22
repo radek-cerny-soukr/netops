@@ -21,8 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import endpoint_neighbors, exec_eos, exec_exos, exec_junos
+from netops_admin import endpoint_neighbors, exec_eos, exec_junos, plugin_host
 from netops_admin.errors import Rejected
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 ADMIN = Path(__file__).resolve().parent / "fixtures"
 REAL = Path(__file__).resolve().parents[2] / "netops-helper" / "tests" / "fixtures" / "real"

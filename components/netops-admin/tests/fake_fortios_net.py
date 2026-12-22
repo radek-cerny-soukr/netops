@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fake_fortios import DeviceRefused, FakeFortiOS, quoted
 
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_net"
 TABLES = ("system interface", "router static")

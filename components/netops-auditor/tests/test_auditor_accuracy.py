@@ -1,9 +1,14 @@
 import json
 from pathlib import Path
 
-from netops_auditor import l1_exos, l1_fortios, management
+from netops_auditor import management
+from netops_auditor.plugin_host import xt_layer
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import evaluate, load_catalog
 from test_cli import invoke, run_args, write_config
+
+l1_exos = xt_layer("audit.l1_exos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "accuracy"
 EXOS_SAMPLE = (Path(__file__).resolve().parents[2] / "netops-admin" / "tests" / "golden" / "exos" / "33.7.1.6-patch1-11"

@@ -56,9 +56,10 @@ def _validate_helper_inventory(path, store):
                 error.diagnostic_index = list(entries).index(entry)
                 raise
             if section.fortios_rest_credential:
-                from netops_helper.wifi_rest import checked_token
+                from netops_helper import plugin_host
+                family = plugin_host.capability("proxy.family", "fortios", services=())
                 try:
-                    checked_token(store.credential(section.fortios_rest_credential).use())
+                    family.checked_token(store.credential(section.fortios_rest_credential).use())
                 except ValueError:
                     raise _configuration_message("helper-rest-token") from None
             warnings.extend(inventory.section_warnings(entry.name, section))
@@ -462,7 +463,7 @@ def save_auditor(settings, directory):
         raise _configuration_message("auditor-envelope")
     from netops_auditor.findings import checked_component
     from netops_auditor.mcp_server import ConfigurationError, _rules
-    from netops_auditor.platforms import PLATFORMS
+    from netops_auditor.platforms import rules_key
     from netops_auditor.findings import FingerprintError
     if not isinstance(settings["tenant"], str):
         raise _configuration_error(field="auditor.tenant", code="fingerprint-component")
@@ -470,8 +471,9 @@ def save_auditor(settings, directory):
         checked_component("tenant", settings["tenant"])
     except FingerprintError:
         raise _configuration_error(field="auditor.tenant", code="fingerprint-component") from None
-    catalog = settings["catalog"]
-    if not isinstance(catalog, str) or catalog not in PLATFORMS:
+    # The public Auditor ID or an accepted alias; the rule engine reads the catalogue key.
+    catalog = rules_key(settings["catalog"])
+    if catalog is None:
         raise _configuration_error(field="auditor.catalog", code="auditor-platform")
     try:
         _rules(catalog)

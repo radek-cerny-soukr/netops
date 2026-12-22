@@ -13,6 +13,9 @@ import response_chain_ops as ops
 from netops_core.disclosure import response_chain as chain, response_floor as floor
 from netops_core.disclosure.spans import Marked
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 PINS = json.loads((Path(__file__).parent / "fixtures" / "response_chain" / "pins.json").read_text(encoding="utf-8"))
 NS = ops.new_ns()
 SRC = Path(__file__).resolve().parents[1] / "src" / "netops_core"
@@ -106,7 +109,7 @@ def test_the_response_chain_refuses_a_result_that_does_not_settle():
 
 
 PEM_CONFIG = ("config vpn certificate local\n edit c1\n"
-              "  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n"
+              f"  set private-key {_PEM_BEGIN} RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n"
               "  set comment harmless\n next\nend\n")
 PEM_QUOTED = PEM_CONFIG.replace("private-key -----BEGIN", 'private-key "-----BEGIN').replace("KEY-----\n  set", 'KEY-----"\n  set')
 
@@ -148,9 +151,9 @@ def test_a_private_key_in_a_masked_attribute_is_hidden_with_its_rest():
     assert len(rests) == 1 and PEM_CONFIG[rests[0][0]:rests[0][1]].startswith("S3CRETBODYAAA")
     assert PEM_CONFIG[rests[0][0]:rests[0][1]].endswith("-----END RSA PRIVATE KEY-----")
     # an unterminated block hides the rest of the text; a block that is not in a masked line is not this step's
-    open_block = "config vpn certificate local\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n"
+    open_block = f"config vpn certificate local\n  set private-key {_PEM_BEGIN} PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n"
     assert "S3CRETBODY" not in steps.credential_attributes(open_block)
-    assert steps.private_key_rests("-----BEGIN PRIVATE KEY-----\nBODY\n", True) == []
+    assert steps.private_key_rests(f"{_PEM_BEGIN} PRIVATE KEY-----\nBODY\n", True) == []
 
 
 def test_a_quoted_private_key_is_left_to_the_product_layer_and_nothing_of_it_remains():

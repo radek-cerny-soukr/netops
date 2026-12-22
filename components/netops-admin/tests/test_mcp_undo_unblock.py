@@ -156,6 +156,29 @@ def test_secret_remove_undo_keeps_its_kind_in_the_mcp_response(served, monkeypat
     assert answer["kind"] == "secret-remove"
 
 
+@pytest.mark.parametrize("change_id", ["", "   ", "a" * 31, "A" * 32, "g" * 32, "a" * 32 + "\n", "0" * 32, "foreign"])
+def test_undo_requires_a_local_change_before_writing(served, tmp_path, monkeypatch, change_id):
+    device, rt = served
+    code = "invalid_change_id"
+    if change_id == "foreign":
+        change_id = approved_call(vlan())["change_id"]
+        assert rt.store.operation(change_id)["result"] == "confirmed"
+        other = tmp_path / "other"
+        other.mkdir()
+        device, rt = serve(other, monkeypatch, True)
+        code = "unknown_change_id"
+    elif change_id == "0" * 32:
+        code = "unknown_change_id"
+    before = list(device.applied_blocks), rt.store.records()
+    rejections = rt.store.rejections_since(0)
+    args = dict(change_id=change_id, reason="return")
+    for result in (call("admin_undo_preview", args), call("admin_undo", dict(args, expected_plan_sha256="0" * 64))):
+        assert result["result"] == "rejected"
+        assert result["reason_codes"] == [code]
+    assert (device.applied_blocks, rt.store.records()) == before
+    assert rt.store.rejections_since(0) == rejections
+
+
 def test_undo_bound_to_the_approved_undo_preview_returns_the_vlan(served, tmp_path):
     device, rt = served
     baseline = interfaces(device)

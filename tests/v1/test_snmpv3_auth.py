@@ -4,7 +4,7 @@ import json
 from unittest import TestCase
 
 from netops_core.hostkey import fingerprint_of
-from netops_core.snmp import validate_snmp_usm
+from netops_core.transport_snmp import validate_snmp_usm
 from netops_helper.auth import (
     AuthenticationContextError, AuthenticationMaterialError, TargetAuth,
 )

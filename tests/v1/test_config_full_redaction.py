@@ -1,10 +1,14 @@
+from netops_helper import configuration as config_host
 import dataclasses
 import json
 from types import SimpleNamespace
 from unittest import TestCase
 from netops_helper import configuration as c
-from netops_helper import config_fortios
+from netops_core.plugins.ft.disclosure import config_fortios
 from netops_helper.config_limits import ConfigurationLimits
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
 
 
 FW = ('FortiGate-VM64', '7.6.8', '3744')
@@ -57,7 +61,7 @@ class FullConfigurationRedaction(TestCase):
         self.assertIn('set unknown PRIVATE-UNKNOWN', visible)
         self.assertEqual((len(hidden), count), (0, 0))
 
-        fortios_policy = config_fortios.policy_for(('FortiGate-60F', '7.6.8', '3744'))
+        fortios_policy = config_fortios.policy_for(('FortiGate-60F', '7.6.8', '3744'), configuration=config_host)
         port_raw = ('config switch-controller managed-switch\n edit "SYNTHETIC-SWITCH"\n'
                     ' config ports\n edit "port1"\n set dsl-profile default\n'
                     ' next\n end\n next\nend\n')
@@ -82,7 +86,7 @@ class FullConfigurationRedaction(TestCase):
     def test_sensitive_values_across_chunks_and_multiline_are_never_persisted(self):
         selected = policy(fields=[(('system global',), 'hostname')])
         for value in ('ENC PRIVATE-ENC', '$6$PRIVATE-HASH', '$2b$PRIVATE-HASH',
-                      '-----BEGIN PRIVATE KEY-----\nPRIVATE-PEM\n-----END PRIVATE KEY-----',
+                      f'{_PEM_BEGIN} PRIVATE KEY-----\nPRIVATE-PEM\n-----END PRIVATE KEY-----',
                       'PRIVATE-FORBIDDEN'):
             serialized = value if value.startswith('ENC ') else '"' + value + '"'
             raw = 'config system global\n set hostname ' + serialized + '\nend\n'

@@ -18,7 +18,8 @@ from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
 from netops_core.read import overview as core_overview
-from netops_helper import audit, engine, proxy, server, wifi_rest
+from netops_helper import audit, engine, proxy, server
+from netops_core.plugins.ft.read import wifi_rest
 from netops_helper.overview import model, runner
 from conftest import FORTIOS_STATUS, HOST_KEY_BLOB, HOST_KEY_PIN
 import overview_fake_linux

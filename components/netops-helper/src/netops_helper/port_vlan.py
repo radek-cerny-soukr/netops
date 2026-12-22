@@ -8,7 +8,7 @@ IOS_VOICE_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
 SWITCHPORT = 'interface_switchport'
 BINDINGS = {**dict.fromkeys(CAMPUS, 'interfaces_trunk'),
             'juniper_junos_els': 'ethernet_switching_interfaces',
-            'extreme_exos': 'vlan_detail'}
+            'exos': 'vlan_detail'}
 FIELDS = ('port', 'mode', 'access_vlan', 'native_vlan', 'tagged_vlans', 'oper_status')
 
 
@@ -281,7 +281,7 @@ def parse(profile, query, text):
         return campus_interfaces(text) if query == 'interfaces' else trunks(text)
     if profile == 'juniper_junos_els':
         return junos(text)
-    if profile == 'extreme_exos':
+    if profile == 'exos':
         return exos(text)
     return [], []
 
@@ -320,14 +320,14 @@ def read(auth, read_query, interface=None):
         return tables.parse(profile, 'port_vlan', None, '', status='unsupported')
     result = read_query(query, 'port_vlan') if query in auth.enabled_queries else tables.parse(
         profile, 'port_vlan', query, '', status='permission_denied')
-    secondary = 'interfaces' if profile in CAMPUS else 'ports' if profile == 'extreme_exos' else None
+    secondary = 'interfaces' if profile in CAMPUS else 'ports' if profile == 'exos' else None
     joined = not secondary
     if secondary:
         if secondary in auth.enabled_queries:
             other = read_query(secondary, 'port_vlan' if profile in CAMPUS else 'interface')
             ports = {item['port']: item for item in result['records']}
             for item in other['records']:
-                if profile == 'extreme_exos':
+                if profile == 'exos':
                     if item['name'] in ports:
                         ports[item['name']]['oper_status'] = item['oper_status']
                 elif item['port'] in ports:

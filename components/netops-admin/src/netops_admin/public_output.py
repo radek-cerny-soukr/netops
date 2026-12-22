@@ -5,9 +5,10 @@ Always apply the current redaction rules to stored values before publication. Th
 change journal contents or the inputs of plan verification."""
 from __future__ import annotations
 
+from netops_admin import plugin_host
 from netops.redaction import SECRET_CLASS_FIELDS, VAULT_REFERENCE, redact_secret_class_values
 from netops_admin import junos_aaa
-from netops_admin.fortios_redact import SECRET
+SECRET = plugin_host.exports("fortios_redact").SECRET
 
 
 def public_text(text: str) -> str:

@@ -9,7 +9,10 @@ import re
 
 import pytest
 
-from netops_admin import engine, fortios_redact, schema_runtime
+from netops_admin import plugin_host
+from netops_admin import engine
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_core.plugins.ft.plan import schema_runtime
 from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.state import SECRET_TAG_FOUNDED, SECRET_TAG_KEY, Store
 from test_af2_fortios_redaction import HEADER, KEY, SNMP, RedactingFortiOS, _legacy_plan, _snapshot, canary_text, leaks
@@ -59,7 +62,8 @@ def test_l4_only_the_measured_encrypted_form_is_volatile_and_every_other_change_
                 '        set passphrase %s\n    next\nend\n')
 
     def digest(sae, passphrase):
-        return fortios_redact.public_text(template % (sae, passphrase), KEY).secret_digest
+        return fortios_redact.public_text(template % (sae, passphrase), KEY,
+                   configuration=plugin_host.host().configuration).secret_digest
 
     base = digest("ENC CANARY-SECRET-301", "ENC CANARY-SECRET-302")
     # the designed exception: FortiOS shows another ciphertext of the VAP sae-password on each show
@@ -68,8 +72,10 @@ def test_l4_only_the_measured_encrypted_form_is_volatile_and_every_other_change_
     assert digest("ENC CANARY-SECRET-301", "ENC CANARY-SECRET-304") != base
     assert digest('"CANARY-SECRET-305"', "ENC CANARY-SECRET-302") != base
     other = 'config user local\n    edit "u"\n        set sae-password ENC %s\n    next\nend\n'
-    assert (fortios_redact.public_text(other % "CANARY-SECRET-306", KEY).secret_digest
-            != fortios_redact.public_text(other % "CANARY-SECRET-307", KEY).secret_digest)
+    assert (fortios_redact.public_text(other % "CANARY-SECRET-306", KEY,
+                configuration=plugin_host.host().configuration).secret_digest
+            != fortios_redact.public_text(other % "CANARY-SECRET-307", KEY,
+                   configuration=plugin_host.host().configuration).secret_digest)
 
 
 # --- a state of 1.0.13 has no key binding to lose (rejected) ---------------------------------------------------
@@ -110,17 +116,17 @@ def test_n1_text_after_the_last_end_refuses_the_schema_snapshot_as_the_schema_qu
     # the control: the same composition without the trailing text reaches its end
     assert 'set hostname "fixture"' in _n1_access(monkeypatch, CLEAN)._snapshot(False)
     access = _n1_access(monkeypatch, TRAILING)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         access.query("show")
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         access._snapshot(False)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         access._snapshot(False, raw=True)
 
 
 def test_n1_text_after_the_last_end_refuses_the_schema_observation(monkeypatch):
     assert _n1_access(monkeypatch, CLEAN)._observe(OBSERVED) == {"objects": []}
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, TRAILING)._observe(OBSERVED)
 
 
@@ -145,9 +151,9 @@ def test_n3_a_gate_message_over_the_raw_device_text_names_no_hidden_value():
     canaries = sorted(set(re.findall(r"CANARY-SECRET-[0-9]+", raw)))
     assert canaries
     message = "predicted audit findings: " + ", ".join(canaries)
-    assert leaks(fortios_redact.scrub(message, raw)) == []
+    assert leaks(fortios_redact.scrub(message, raw, configuration=plugin_host.host().configuration)) == []
     # the fallback of the gate to the public snapshot only loses audit detail; that text holds no value either
-    assert leaks(fortios_redact.public_text(raw, KEY)) == []
+    assert leaks(fortios_redact.public_text(raw, KEY, configuration=plugin_host.host().configuration)) == []
 
 
 # --- a failing lock of the key is a controlled refusal ----------------------------------------------------------

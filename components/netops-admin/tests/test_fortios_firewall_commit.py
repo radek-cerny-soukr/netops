@@ -12,10 +12,11 @@ from fake_020 import FortiOS767
 from fake_fortios import DeviceRefused, quoted
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios, plugin_host
+from netops_admin import engine, execute, plugin_host
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_firewall_commit"
 ADDRESS, GROUP, POLICY = "firewall address", "firewall addrgrp", "firewall policy"
@@ -538,12 +539,13 @@ def test_rest_of_a_batch_step_ignores_the_volatile_ciphertext_and_the_order_of_m
                 "config wireless-controller vap\n    edit \"v\"\n        set sae-password ENC %s\n    next\nend\n"
                 "config firewall addrgrp\n    edit \"g\"\n        set member %s\n    next\nend\n" % (cipher, members))
 
-    one = fortios.load(text("AAAA", '"a" "b"'), None)
-    two = fortios.load(text("BBBB", '"b" "a"'), None)
+    one = fortios.load(text("AAAA", '"a" "b"'), None, requests=plugin_host.host().request)
+    two = fortios.load(text("BBBB", '"b" "a"'), None, requests=plugin_host.host().request)
     assert one.rest_digest(ADDRESS, "x", batch=True) == two.rest_digest(ADDRESS, "x", batch=True)
     # outside a batch the order of the values still counts, the ciphertext never did
     assert one.rest_digest(ADDRESS, "x") != two.rest_digest(ADDRESS, "x")
-    assert one.rest_digest(ADDRESS, "x") == fortios.load(text("CCCC", '"a" "b"'), None).rest_digest(ADDRESS, "x")
+    assert one.rest_digest(ADDRESS, "x") == fortios.load(text("CCCC", '"a" "b"'), None,
+                                                requests=plugin_host.host().request).rest_digest(ADDRESS, "x")
 
 
 def test_preview_does_not_hold_or_print_secrets(tmp_path):
@@ -604,7 +606,7 @@ def test_dialog_reports_the_send_only_after_the_line_was_written():
     import threading
     from unittest import mock
 
-    from netops_admin import fortinet_cli
+    from netops_core.plugins.ft.identity import fortinet_cli
     from netops_core.session import SessionError
 
     def shell():

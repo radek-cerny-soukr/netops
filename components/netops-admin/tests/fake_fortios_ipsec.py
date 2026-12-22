@@ -21,7 +21,7 @@ from pathlib import Path
 from fake_fortios_af34 import PHASE1, PHASE2, FakeFortiOSAF34, FakeFortiOSAF34Webhook, af34_tables
 from fake_fortios_tables import Table
 
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_ipsec_update"
 # comments follows auto-negotiate and precedes keylifeseconds in phase2-full-7.6.9.txt; FortiOS quotes it

@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import re
 
+from netops_core.read import counter_join
+
+from . import plugin_host
 from .normalization import normalize_port
 from .query_catalog import READ_QUERIES
 from .read_policy import _validate_slot, enrolled_interface
 
 FIELDS = ('port', 'rx_errors', 'crc', 'tx_errors', 'discards_in', 'discards_out',
           'last_flap', 'link_flaps', 'carrier_transitions')
-PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'extreme_exos',
+PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'exos',
             'juniper_junos', 'juniper_junos_els')
 IGNORED_COLUMNS = {'Align-Err', 'UnderSize', 'Single-Col', 'Multi-Col', 'Late-Col',
                    'Excess-Col', 'Exces-Col', 'Carri-Sen', 'Runts', 'Giants', 'Symbol', 'Align',
@@ -47,10 +50,10 @@ def request(profile, interface):
             normalize_port(interface)
         return None, {}, {}
     query = ('interface_details' if profile.startswith('juniper_') else
-             'ports_rx_errors' if profile == 'extreme_exos' else 'interfaces_counters_errors')
+             'ports_rx_errors' if profile == 'exos' else 'interfaces_counters_errors')
     filters, parameters = {}, {}
     if interface is not None:
-        if profile == 'extreme_exos':
+        if profile == 'exos':
             if not isinstance(interface, str) or not re.fullmatch(r'[1-9]\d*(?::[1-9]\d*){0,2}', interface):
                 raise ValueError('invalid Switch Engine port')
             value = interface
@@ -82,8 +85,17 @@ def _metadata(value):
             re.fullmatch(r'(?:[\w.-]+@)?[\w.-]+[#>]\s*', value))
 
 
+# Private key of a parsed row: the counters whose table rows conflict. finalize() turns it into warnings.
+_CONFLICTS = counter_join.CONFLICTS_KEY
+
+
 def tabular(profile, text):
-    rows, unknown, header = {}, [], None
+    join, unknown = _tabular(profile, text)
+    return list(join.rows.values()), unknown
+
+
+def _tabular(profile, text):
+    join, unknown, header = counter_join.Join(), [], None
     for number, raw in enumerate(text.splitlines(), 1):
         value = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw).strip()
         if not value or re.fullmatch(r'[-= ]+', value) or _metadata(value):
@@ -100,14 +112,12 @@ def tabular(profile, text):
             except ValueError:
                 row = None
             if row:
-                row = rows.setdefault(row['port'], row)
-                for label, item in zip(header, cells[1:]):
-                    field = COLUMNS.get(label)
-                    if field:
-                        row[field] = int(item) if item.isdigit() else None
+                # A dash is an unknown value of a counter this table contains, not its absence.
+                join.add(row, [(COLUMNS[label], int(item) if item.isdigit() else None)
+                               for label, item in zip(header, cells[1:]) if label in COLUMNS])
                 continue
         unknown.append({'line': number, 'text': raw})
-    return list(rows.values()), unknown
+    return join, unknown
 
 
 def exos(text):
@@ -388,12 +398,15 @@ def parse(profile, text, command=None):
         return ios_details(text, xe=profile == 'cisco_xe' and command != 'show interfaces')
     if profile == 'cisco_nxos' and command and re.fullmatch(r'show interface Ethernet[0-9/]+', command):
         return nxos_details(text)
-    if profile == 'extreme_exos':
+    if profile == 'exos':
         return exos(text)
     if profile.startswith('juniper_'):
         match = re.match(r'show interfaces (\S+) extensive', command or '')
         return junos(text, match[1] if match else None)
-    return tabular(profile, text)
+    join, unknown = _tabular(profile, text)
+    for port, counter in join.conflicts:
+        join.rows[port].setdefault(_CONFLICTS, []).append(counter)
+    return list(join.rows.values()), unknown
 
 
 def register(fields, optional, bindings, parsers):
@@ -406,35 +419,15 @@ def register(fields, optional, bindings, parsers):
         bindings[profile]['interface_errors'] = query
 
 
-def _merge(results):
-    """Preserve failed/partial sources, never turn a partial join into healthy data."""
-    result = dict(results[0])
-    rows = {}
-    for item in results:
-        for row in item['records']:
-            merged = rows.setdefault(row['port'], dict(row))
-            merged.update({k: v for k, v in row.items() if v is not None})
-    result['records'] = list(rows.values())
-    result['sources'] = [source for item in results for source in item['sources']]
-    result['unparsed'] = [line | {'query': item['sources'][0]['query'] if item['sources'] else None}
-                          for item in results for line in item['unparsed']]
-    result['warnings'] = list(dict.fromkeys(w for item in results for w in item['warnings']))
-    failures = [item for item in results if item['status'] not in ('ok', 'empty')]
-    result['status'] = failures[0]['status'] if failures else 'ok' if rows else 'empty'
-    # The reported status and its cause come from the same (first failed) source.
-    for key in ('error_code', 'error'):
-        result.pop(key, None)
-        if failures and key in failures[0]:
-            result[key] = failures[0][key]
-    result['ok'] = result['status'] in ('ok', 'empty')
-    result['coverage'] = {'complete': all(item['coverage']['complete'] for item in results),
-                          'parsed_records': len(rows), 'unparsed_lines': len(result['unparsed']),
-                          'missing_fields': sorted(set(f for item in results for f in item['coverage']['missing_fields']))}
-    return result
-
-
 def finalize(result):
-    """No ports means no counter evidence, even after a local port filter."""
+    """No ports means no counter evidence, even after a local port filter; conflicting rows are no evidence either."""
+    conflicts = [(row['port'], counter) for row in result['records'] for counter in row.pop(_CONFLICTS, ())]
+    if conflicts:
+        result['coverage']['complete'] = False
+        for pair in conflicts:
+            warning = counter_join.conflict_warning(*pair)
+            if warning not in result['warnings']:
+                result['warnings'].append(warning)
     if not result['records']:
         result['ok'] = False
         result['coverage']['complete'] = False
@@ -511,12 +504,12 @@ def read(auth, interface, query_read):
                                         if fallback_query != 'interface_errors' else 'details_unavailable_used_interface_errors')
             result = fallback
         else:
-            result = _merge([result, fallback])
-    elif profile == 'extreme_exos' and result['status'] in ('ok', 'empty', 'unparsed'):
-        result = _merge([result, fetch('ports_tx_errors')])
+            result = counter_join.merge([result, fallback], COUNTERS + TRAFFIC_FIELDS)
+    elif profile == 'exos':
+        result = plugin_host.xt_layer('read.exos_ports').read_errors(result, fetch, COUNTERS + TRAFFIC_FIELDS)
     elif profile == 'arista_eos' and result['status'] in ('ok', 'empty', 'unparsed'):
         if 'interfaces_counters_discards' in auth.enabled_queries:
-            result = _merge([result, fetch('interfaces_counters_discards')])
+            result = counter_join.merge([result, fetch('interfaces_counters_discards')], COUNTERS + TRAFFIC_FIELDS)
         else:
             result['warnings'].append('discards_query_not_enabled')
     if profile == 'cisco_xe' and bounded and any(row['port'] != filters['port'] for row in result['records']):
@@ -557,7 +550,7 @@ def bounded_queries(profile, interface, enabled_queries, inventory):
 
 
 def read_cost(profile, interface, enabled_queries):
-    return 1 + (profile == 'extreme_exos' or
+    return 1 + (profile == 'exos' or
                 profile == 'arista_eos' and 'interfaces_counters_discards' in enabled_queries or
                 profile in ('cisco_ios', 'cisco_xe'))
 

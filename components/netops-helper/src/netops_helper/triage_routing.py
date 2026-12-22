@@ -5,11 +5,6 @@ import re
 
 from .triage_health import Unparsed, UnsupportedPlatform, _lines
 
-# Tested identities: not a gate; another model or build runs with firmware_support "untested" and a warning.
-IDENTITIES = frozenset({
-    ("FortiGate-60F", "7.6.8", "3744"),
-    ("FortiGate-80F", "8.0.2", "0251"),
-})
 STEPS = ("system_status", "route_lookup", "policy_routes_ipv4", "sdwan_health", "arp_table")
 PLANNED_READS = len(STEPS)
 NOT_SIMULATED = (
@@ -33,8 +28,8 @@ def identity(text):
         found = tuple(platforms.version_record(text))
     except platforms.VersionRecordError:
         raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required") from None
-    from .fortios_diagnostics import well_formed
-    if not well_formed(found):
+    from . import plugin_host
+    if not plugin_host.read_catalogue().well_formed(found):
         raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required")
     if not found[0].startswith(platforms.PRODUCT_HARDWARE["fortios"]):
         raise UnsupportedPlatform("config_platform_not_supported: the target is not a FortiOS product")

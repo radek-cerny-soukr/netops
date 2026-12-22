@@ -2,7 +2,7 @@
 
 ## Scope
 
-Core supplies the standard-library-only `netops_core.fortios` parser and `netops_core.schema` runtime. Auditor keeps its existing `l1_fortios` import interface through the shared parser. Helper and Admin use the same schema identities and configuration instance traversal.
+Core supplies the standard-library-only `netops_core.fortios` parser and `netops_core.schema` runtime. Auditor reads the FortiOS syntax of the Fortinet plugin through its registry. Helper and Admin use the same schema identities and configuration instance traversal.
 
 Operators supply version-bound schema libraries separately and pin their bytes. NetOps contains neither a complete vendor schema catalogue nor schema-generation/calibration utilities.
 

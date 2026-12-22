@@ -14,7 +14,7 @@ import subprocess
 import types
 
 
-PROFILES = ('arista_eos', 'cisco_ios', 'cisco_nxos', 'cisco_xe', 'extreme_exos',
+PROFILES = ('arista_eos', 'cisco_ios', 'cisco_nxos', 'cisco_xe', 'exos',
             'fortiadc', 'fortinet', 'juniper_junos', 'juniper_junos_els', 'linux',
             'ruckus_unleashed', None)
 DEFAULT_REVISION = 'v1.0.7'

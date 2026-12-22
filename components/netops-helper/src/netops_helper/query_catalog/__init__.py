@@ -6,11 +6,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ..plugin_host import read_catalogue
+from ..plugin_host import read_catalogue, xt_layer
 from .arista import QUERIES as ARISTA_EOS_QUERIES
 from .cisco import IOS_QUERIES, IOS_XE_QUERIES, NXOS_QUERIES
-from .extreme import QUERIES as EXTREME_EXOS_QUERIES
-from .fabric_engine import QUERIES as FABRIC_ENGINE_QUERIES
 from .junos import ELS_QUERIES as JUNIPER_JUNOS_ELS_QUERIES
 from .junos import JUNOS_QUERIES as JUNIPER_JUNOS_QUERIES
 from .linux import QUERIES as LINUX_QUERIES
@@ -37,11 +35,39 @@ class _FortinetQueries(Mapping[str, Query]):
 
 FORTINET_QUERIES = _FortinetQueries("fortinet")
 FORTIADC_QUERIES = _FortinetQueries("fortiadc")
-READ_QUERIES: Mapping[str, Mapping[str, Query]] = MappingProxyType({
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Catalogue(Mapping[str, Mapping[str, Query]]):
+    """The platform map; the Extreme catalogues are the plugin's own QUERIES objects (through the registry), looked up
+    when a caller reads that platform, so importing the catalogue activates no plugin."""
+
+    platforms: Mapping[str, object]
+
+    def __getitem__(self, platform):
+        queries = self.platforms[platform]
+        return xt_layer(queries.layer).QUERIES if isinstance(queries, _ExtremeCatalogue) else queries
+
+    def __contains__(self, platform):
+        return platform in self.platforms
+
+    def __iter__(self):
+        return iter(self.platforms)
+
+    def __len__(self):
+        return len(self.platforms)
+
+
+@dataclass(frozen=True, slots=True)
+class _ExtremeCatalogue:
+    layer: str
+
+
+READ_QUERIES: Mapping[str, Mapping[str, Query]] = _Catalogue(MappingProxyType({
     "linux": LINUX_QUERIES,
     "fortinet": FORTINET_QUERIES,
-    "extreme_exos": EXTREME_EXOS_QUERIES,
-    "fabric_engine": FABRIC_ENGINE_QUERIES,
+    "exos": _ExtremeCatalogue("read.query_catalog.extreme"),
+    "fabric_engine": _ExtremeCatalogue("read.query_catalog.catalog_fabric_engine"),
     "cisco_ios": IOS_QUERIES,
     "cisco_xe": IOS_XE_QUERIES,
     "cisco_nxos": NXOS_QUERIES,
@@ -51,7 +77,7 @@ READ_QUERIES: Mapping[str, Mapping[str, Query]] = MappingProxyType({
     "ruckus_unleashed": RUCKUS_UNLEASHED_QUERIES,
     "ruckus_zoneflex": RUCKUS_ZONEFLEX_QUERIES,
     "fortiadc": FORTIADC_QUERIES,
-})
+}))
 
 
 # Fixed reads that the proxy authorizes through enrollment and the read policy, not through the general query list.

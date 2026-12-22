@@ -9,6 +9,8 @@ real recipe and its restore checks run unchanged.
 
 from __future__ import annotations
 
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_helper import plugin_host
 from contextlib import contextmanager
 from dataclasses import replace
 import json
@@ -19,7 +21,7 @@ import pytest
 
 from support.shells import patch_shell
 from netops_helper import engine
-from netops_helper import fortios_diagnostics as d
+from netops_core.plugins.ft.read import fortios_diagnostics as d
 from netops_helper import proxy
 from test_error_branches_helper_engine import _OpenSession, _assert_audit, _diagnostic_target, audit_log  # noqa: F401
 
@@ -84,7 +86,7 @@ def test_event_system_logs_set_a_session_filter_and_a_new_session_verifies_it() 
     session, shell = _shell("logs_system")
     fresh, reconnect = _fresh()
     support = []
-    result, timed_out, identity, domain = d.run(shell, "logs", "", INTERFACE, 3, 10, reconnect=reconnect,
+    result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "logs", "", INTERFACE, 3, 10, reconnect=reconnect,
                                                 support=support, log_category="event", log_subtype="system")
     assert session.sent[3:9] == ["execute log filter dump", "execute log filter category event",
                                  "execute log filter field subtype system", "execute log filter view-lines 5",
@@ -102,7 +104,7 @@ def test_event_system_logs_set_a_session_filter_and_a_new_session_verifies_it() 
 def test_event_logs_searched_completely_report_no_search_percentage(member, subtype, found) -> None:
     session, shell = _shell(member)
     fresh, reconnect = _fresh()
-    result = d.run(shell, "logs", "", INTERFACE, 3, 10, reconnect=reconnect, log_category="event",
+    result = _diagnostics(plugin_host.host()).run(shell, "logs", "", INTERFACE, 3, 10, reconnect=reconnect, log_category="event",
                    log_subtype=subtype)[0]
     assert "execute log filter view-lines 5" in session.sent  # view-lines takes 5-1000 (measured)
     assert result["state"] == "ok" and result["found"] == result["loaded"] == found
@@ -112,7 +114,7 @@ def test_event_logs_searched_completely_report_no_search_percentage(member, subt
 def test_traffic_logs_of_one_client_filter_srcip_on_the_device() -> None:
     session, shell = _shell("logs_traffic_src")
     fresh, reconnect = _fresh()
-    result = d.run(shell, "logs", CLIENT, INTERFACE, 3, 10, reconnect=reconnect, log_category="traffic")[0]
+    result = _diagnostics(plugin_host.host()).run(shell, "logs", CLIENT, INTERFACE, 3, 10, reconnect=reconnect, log_category="traffic")[0]
     assert "execute log filter field srcip " + CLIENT in session.sent
     assert result["state"] == "ok" and (result["found"], result["loaded"], result["matched"]) == (424, 5, 5)
     assert result["returned"] == 3 and result["output"].count("srcip=" + CLIENT + " ") == 3
@@ -123,7 +125,7 @@ def test_denied_traffic_of_a_client_with_nothing_found_in_a_partial_search_is_in
     # Measured: the 60F had no denied traffic in memory; 0 found at 30.6 % searched is not an empty log.
     session, shell = _shell("logs_deny")
     fresh, reconnect = _fresh()
-    result = d.run(shell, "logs", CLIENT, INTERFACE, 3, 10, reconnect=reconnect, log_category="traffic",
+    result = _diagnostics(plugin_host.host()).run(shell, "logs", CLIENT, INTERFACE, 3, 10, reconnect=reconnect, log_category="traffic",
                    log_action="deny")[0]
     assert session.sent[4:7] == ["execute log filter category traffic", "execute log filter field srcip " + CLIENT,
                                  "execute log filter field action deny"]
@@ -134,7 +136,7 @@ def test_denied_traffic_of_a_client_with_nothing_found_in_a_partial_search_is_in
 def test_logs_with_a_category_are_unverified_without_a_new_session() -> None:
     session, shell = _shell("logs_system")
     with pytest.raises(d.RestoreUnverified):
-        d.run(shell, "logs", "", INTERFACE, 3, 10, log_category="event", log_subtype="system")
+        _diagnostics(plugin_host.host()).run(shell, "logs", "", INTERFACE, 3, 10, log_category="event", log_subtype="system")
 
 
 def test_a_filter_the_device_does_not_show_is_refused_before_the_display() -> None:
@@ -145,7 +147,7 @@ def test_a_filter_the_device_does_not_show_is_refused_before_the_display() -> No
     session, shell = _shell("logs_system", lost_field)
     fresh, reconnect = _fresh()
     with pytest.raises(ValueError, match="did not show the requested log filter"):
-        d.run(shell, "logs", "", INTERFACE, 3, 10, reconnect=reconnect, log_category="event", log_subtype="system")
+        _diagnostics(plugin_host.host()).run(shell, "logs", "", INTERFACE, 3, 10, reconnect=reconnect, log_category="event", log_subtype="system")
     assert "execute log display" not in session.sent and fresh.sent[-1] == "execute log filter dump"
 
 
@@ -154,7 +156,7 @@ def test_a_filter_the_device_does_not_show_is_refused_before_the_display() -> No
 def test_sessions_of_a_client_to_a_port_through_a_policy() -> None:
     session, shell = _shell("sessions_client")
     support = []
-    output, timed_out, identity, domain = d.run(shell, "sessions", "", INTERFACE, 8, 10, support=support,
+    output, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "sessions", "", INTERFACE, 8, 10, support=support,
                                                 source_address=CLIENT, destination_port=443, policy_id=5)
     assert session.sent[4:7] == ["diagnose sys session filter src " + CLIENT + " " + CLIENT,
                                  "diagnose sys session filter dport 443 443", "diagnose sys session filter policy 5 5"]
@@ -168,7 +170,7 @@ def test_sessions_of_a_client_to_a_port_through_a_policy() -> None:
 
 def test_all_sessions_of_a_client_include_its_local_sessions() -> None:
     session, shell = _shell("sessions_src")
-    output = d.run(shell, "sessions", "", INTERFACE, 8, 10, source_address=CLIENT)[0]
+    output = _diagnostics(plugin_host.host()).run(shell, "sessions", "", INTERFACE, 8, 10, source_address=CLIENT)[0]
     text, complete, omitted = d.session_projection(output.replace("\r", ""), 8)
     assert complete and text.count("session proto=") >= 4
     assert "policy_id=4294967295" in text and "policy_id=5" in text and "proto=17" in text and "proto=6" in text
@@ -181,7 +183,7 @@ def test_a_session_filter_the_device_does_not_show_is_refused_and_cleared() -> N
 
     session, shell = _shell("sessions_client", ignored_policy)
     with pytest.raises(ValueError, match="did not show the requested session filter"):
-        d.run(shell, "sessions", "", INTERFACE, 8, 10, source_address=CLIENT, destination_port=443, policy_id=5)
+        _diagnostics(plugin_host.host()).run(shell, "sessions", "", INTERFACE, 8, 10, source_address=CLIENT, destination_port=443, policy_id=5)
     assert "diagnose sys session list" not in session.sent and "diagnose sys session filter clear" in session.sent
 
 
@@ -198,7 +200,7 @@ def test_a_session_filter_the_device_does_not_show_is_refused_and_cleared() -> N
 def test_sniffer_filters_on_the_60f(member, address, interface, kwargs, first) -> None:
     session, shell = _shell(member)
     support = []
-    output, timed_out, identity, domain = d.run(shell, "sniffer", address, interface, 3, 10, support=support, **kwargs)
+    output, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "sniffer", address, interface, 3, 10, support=support, **kwargs)
     assert session.sent[-1] == next(command for command in RECORDED["members"][member]["responses"]
                                     if command.startswith("diagnose sniffer packet"))
     assert first in output and support[0]["status"] == "tested"
@@ -213,7 +215,7 @@ def test_the_sniffer_on_any_is_refused_with_vdoms() -> None:
 
     session, shell = _shell("sniffer_any_arp", multi)
     with pytest.raises(d.ScopeRefused, match="interface any is available only without VDOMs"):
-        d.run(shell, "sniffer", "", "any", 3, 10, vdom="root", sniffer_filter="arp")
+        _diagnostics(plugin_host.host()).run(shell, "sniffer", "", "any", 3, 10, vdom="root", sniffer_filter="arp")
     assert session.sent == ["get system status"]
 
 
@@ -245,7 +247,7 @@ def test_sniffer_selectors(address, kwargs, selector) -> None:
     ("sniffer", PUBLIC, INTERFACE, {"sniffer_filter": "icmp"}),
 ])
 def test_valid_firewall_resources_requests(recipe, address, interface, kwargs) -> None:
-    d.validate(recipe, address, interface, 3, 10, 16000, **kwargs)
+    _diagnostics(plugin_host.host()).validate(recipe, address, interface, 3, 10, 16000, **kwargs)
 
 
 @pytest.mark.parametrize("recipe, address, interface, kwargs", [
@@ -273,7 +275,7 @@ def test_valid_firewall_resources_requests(recipe, address, interface, kwargs) -
 ])
 def test_invalid_firewall_resources_requests(recipe, address, interface, kwargs) -> None:
     with pytest.raises(ValueError):
-        d.validate(recipe, address, interface, 3, 10, 16000, **kwargs)
+        _diagnostics(plugin_host.host()).validate(recipe, address, interface, 3, 10, 16000, **kwargs)
 
 
 class _Auth:
@@ -288,16 +290,16 @@ class _Auth:
 
 
 def test_scope_of_an_empty_address_and_of_the_interface_any() -> None:
-    d.authorize(_Auth(), "logs", "", INTERFACE)
-    d.authorize(_Auth(addresses=(CLIENT,)), "sessions", "", INTERFACE, source_address=CLIENT)
-    d.authorize(_Auth(addresses=(PUBLIC,), interfaces=(INTERFACE, "any")), "sniffer", PUBLIC, "any")
-    d.authorize(_Auth(interfaces=(INTERFACE, "any")), "sniffer", "", "any")
+    _diagnostics(plugin_host.host()).authorize(_Auth(), "logs", "", INTERFACE)
+    _diagnostics(plugin_host.host()).authorize(_Auth(addresses=(CLIENT,)), "sessions", "", INTERFACE, source_address=CLIENT)
+    _diagnostics(plugin_host.host()).authorize(_Auth(addresses=(PUBLIC,), interfaces=(INTERFACE, "any")), "sniffer", PUBLIC, "any")
+    _diagnostics(plugin_host.host()).authorize(_Auth(interfaces=(INTERFACE, "any")), "sniffer", "", "any")
     for recipe, address, interface, source in (("sessions", "", INTERFACE, CLIENT), ("sniffer", PUBLIC, "any", None),
                                                ("sessions", PUBLIC, "any", None)):
         with pytest.raises(ValueError, match="^diagnostic scope is not enrolled for this target$"):
-            d.authorize(_Auth(), recipe, address, interface, source_address=source)
+            _diagnostics(plugin_host.host()).authorize(_Auth(), recipe, address, interface, source_address=source)
     with pytest.raises(ValueError, match="^diagnostic scope is not enrolled for this target$"):
-        d.authorize(_Auth(addresses=(PUBLIC,), interfaces=(INTERFACE, "any")), "sessions", PUBLIC, "any")
+        _diagnostics(plugin_host.host()).authorize(_Auth(addresses=(PUBLIC,), interfaces=(INTERFACE, "any")), "sessions", PUBLIC, "any")
 
 
 @pytest.mark.parametrize("recipe, kwargs, part", [
@@ -308,8 +310,8 @@ def test_scope_of_an_empty_address_and_of_the_interface_any() -> None:
 def test_another_identity_runs_the_firewall_resources_parts_as_untested(recipe, kwargs, part) -> None:
     named = d.filter_part(recipe, INTERFACE, **kwargs)
     assert named == part
-    assert d.firmware_support(SIXTY_F, recipe, filter_part=named)["status"] == "tested"
-    other = d.firmware_support(OTHER, recipe, filter_part=named)
+    assert _diagnostics(plugin_host.host()).firmware_support(SIXTY_F, recipe, filter_part=named)["status"] == "tested"
+    other = _diagnostics(plugin_host.host()).firmware_support(OTHER, recipe, filter_part=named)
     assert other["status"] == "untested" and other["message"] is None
     assert d.filter_part("sniffer", INTERFACE, sniffer_filter="icmp") is None
     assert d.filter_part("sniffer", "any") is not None
@@ -500,7 +502,7 @@ def test_finding_2_a_policy_the_device_does_not_show_with_the_tuple_is_refused_a
 
     session, shell = _shell("sessions_tuple_policy", ignored_policy)
     with pytest.raises(ValueError, match="did not show the requested session filter"):
-        d.run(shell, "sessions", PUBLIC, INTERFACE, 8, 10, policy_id=5, **TUPLE)
+        _diagnostics(plugin_host.host()).run(shell, "sessions", PUBLIC, INTERFACE, 8, 10, policy_id=5, **TUPLE)
     assert "diagnose sys session list" not in session.sent and "diagnose sys session filter clear" in session.sent
 
 
@@ -583,9 +585,9 @@ def test_finding_4_the_proxy_and_the_recipe_take_sdwan_and_a_log_policy(extra, a
     log_filters = {name: extra.get(name) for name in ("log_category", "log_subtype", "log_action", "policy_id")}
     if accepted:
         assert _proxy_call(**extra)["recipe"] == "logs"
-        d.validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **log_filters)
+        _diagnostics(plugin_host.host()).validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **log_filters)
     else:
         with pytest.raises(proxy.ToolArgumentsError):
             _proxy_call(**extra)
         with pytest.raises(ValueError):
-            d.validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **log_filters)
+            _diagnostics(plugin_host.host()).validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **log_filters)

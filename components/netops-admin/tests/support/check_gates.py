@@ -19,13 +19,58 @@ PLANNING_MODULES = frozenset((
     "__future__", "argparse", "dataclasses", "hashlib", "ipaddress", "json", "pathlib", "re", "sys",
 ))
 # netops_core.tested is a pure comparison of the device version with the tested versions: no I/O
-PLANNING_FROM = {"netops_auditor": frozenset(("l1_fortios", "l1_exos")), "importlib": frozenset(("resources",)),
-                 "netops_core": frozenset(("tested",))}
+PLANNING_FROM = {"importlib": frozenset(("resources",)), "netops_core": frozenset(("tested",))}
 EXECUTION_MODULES = PLANNING_MODULES | frozenset(("datetime", "fcntl", "os", "secrets", "stat", "time"))
 INPUTS = {"netops_core.inputs": frozenset(("InputError", "read_regular"))}
 VALIDATION = {"netops_core.validation": frozenset(("unprintable_character",))}
 ACLI_ERROR = {"netops_core.session": frozenset(("SessionError",))}
-FABRIC_CONFIG = {"netops_core.fabric_engine_config": frozenset(("Context", "Snapshot"))}
+# The Extreme plugin (P/xt). The role never imports it; it takes a layer through the Core registry with
+# plugin_host.xt_layer("<layer>"). The gate checks each call by the same allowances as the import it stands for:
+# xt_layer("identity.fabric_engine") is "from netops_core.plugins.xt.identity import fabric_engine" and
+# xt_layer("identity.fabric_engine_ssh").Result is "from netops_core.plugins.xt.identity.fabric_engine_ssh import Result".
+XT = "netops_core.plugins.xt"
+XT_MANAGEMENT_EXOS = {XT + ".audit": frozenset(("management_exos",))}
+XT_FABRIC_ENGINE = {XT + ".identity": frozenset(("fabric_engine",))}
+XT_FABRIC_PLANNERS = {XT + ".plan": frozenset(("fabric_engine_l2", "fabric_engine_l3"))}
+# Only the former write-layer imports and their individual members.
+XT_WRITE_IMPORTS = (
+    ("cli.py", "plan", ("exos_poe",)),
+    ("eos_cycle.py", "plan", ("exos_poe",)),
+    ("ios_cycle.py", "plan", ("exos_poe",)),
+    ("oneshot.py", "plan", ("exos_poe",)),
+    ("access.py", "plan.fabric_engine_fabric", ("ISIS_CONFIRMATION", "ISIS_DISABLE_WARNING", "ISIS_ENABLE")),
+    ("engine.py", "plan", ("fabric_engine_admin",)),
+    ("enrollment.py", "plan", ("fabric_engine_enrollment",)),
+    ("execute.py", "plan", ("exos_aaa", "exos_acl", "exos_poe", "exos_secrets", "exos_services",
+                            "fabric_engine_accounts",
+                            "fabric_engine_admin", "fabric_engine_enrollment", "fabric_engine_pair")),
+    ("legacy.py", "plan", ("fabric_engine_fabric", "fabric_engine_pair")),
+    ("mcp_server.py", "plan", ("exos_poe", "fabric_engine_pair")),
+    ("profiles.py", "plan", ("exos_aaa", "fabric_engine_accounts", "fabric_engine_fabric", "fabric_engine_services")),
+    ("readiness.py", "plan.fabric_engine_fabric", ("PAIR_PROFILES",)),
+    ("access.py", "adapter", ("exec_fabric_engine", "fabric_engine_save")),
+    ("access.py", "adapter.exec_fabric_engine", ("_require_config_commands",)),
+    ("access.py", "adapter.fabric_engine_save", ("read",)),
+    ("access.py", "adapter.backup_fabric_engine", ("read_startup",)),
+    ("cli.py", "adapter", ("backup_exos", "backup_fabric_engine", "exos_maintenance", "exos_restore",
+                           "fabric_engine_restore")),
+    ("engine.py", "adapter", ("exos_save",)),
+    ("enrollment.py", "adapter", ("fabric_engine_save",)),
+    ("execute.py", "adapter", ("backup_fabric_engine", "exec_exos", "exec_exos_acl", "exec_fabric_engine",
+                               "exos_maintenance", "exos_restore", "exos_save", "fabric_engine_execution",
+                               "fabric_engine_restore", "fabric_engine_save")),
+    ("legacy.py", "adapter", ("exos_save", "fabric_engine_save")),
+    ("legacy.py", "adapter.exos_save", ("exos_syntax",)),
+    ("legacy.py", "adapter.fabric_engine_save", ("voss",)),
+    ("readiness.py", "adapter", ("fabric_engine_save",)),
+    ("audit_gate.py", "plan", ("exos", "exos_vlan_vr")),
+    ("audit_gate.py", "audit.management_exos", ("declarations",)),
+    ("engine.py", "plan", ("exos_services", "exos_aaa", "exos_acl", "exos", "exos_g44", "exos_g46", "membership")),
+    ("prediction.py", "plan", ("exos_acl", "exos", "exos_g44", "exos_g46", "membership")),
+    ("readiness.py", "plan", ("exos",)),
+    ("request.py", "plan.exos", ("canonical_address",)),
+    ("request.py", "plan.membership", ("PORT_NUMBER",)),
+)
 FILE_RULES = {
     # The Admin gate (1.0.19): the mode of the call in a context variable, the operator input in the environment and
     # the Core decision of the security modes (resolve, accepted); no device I/O.
@@ -46,6 +91,7 @@ FILE_RULES = {
         "collections.abc": frozenset(("Callable", "Mapping")),
         "types": frozenset(("MappingProxyType",)),
         "netops_core": frozenset(("legacy",)),
+        "netops_core.profile_request": frozenset(("BATCH", "ProfileBatch", "Request")),
         "netops_core.api": frozenset(("CapabilityKind", "MissingOperation", "PluginResources")),
         "netops_core.domain": frozenset(("Operation", "Role")),
         "netops_core.registry": frozenset(("Registry",)),
@@ -59,17 +105,6 @@ FILE_RULES = {
     "public_output.py": (PLANNING_MODULES, {
         "netops.redaction": frozenset(("SECRET_CLASS_FIELDS", "VAULT_REFERENCE", "redact_secret_class_values")),
     }),
-    # Admin uses the packaged FortiOS policies and text masking shared with Helper.
-    "fortios_redact.py": (PLANNING_MODULES | {"hmac"}, {
-        "functools": frozenset(("lru_cache",)),
-        "logging": frozenset(("getLogger",)),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION",
-                                                 "URL_USERINFO", "_AUTHORIZATION_SCHEMES", "mask_url_userinfo",
-                                                 "mask_webhook_path_secrets")),
-        "netops_helper": frozenset(("config_fortios", "configuration")),
-        "netops.redaction": frozenset(("SECRET_FIELDS", "redact")),
-        "urllib.parse": frozenset(("unquote",)),
-    }),
     # the vault values of one write are tagged (HMAC-SHA256) and resolved in the transport; the
     # module reads no device and no file itself (the access reads the vault entry)
     "fortios_secrets.py": (PLANNING_MODULES | {"hmac"}, {}),
@@ -81,11 +116,15 @@ FILE_RULES = {
         EXECUTION_MODULES | {"errno"},
         {
             **VALIDATION,
+            "netops_core.host": frozenset(("role_callback",)),
             "contextlib": frozenset(("ExitStack", "contextmanager", "nullcontext")),
             "logging": frozenset(("getLogger",)),
-            "netops_core": frozenset(("fabric_engine_ssh", "firmware_warnings", "hostkey", "platforms", "prompt",
+            "netops_core": frozenset(("firmware_warnings", "hostkey", "platforms", "prompt",
                                       "ruckus_zoneflex_ssh", "session", "ssh", "vault", "schema", "fortios",
                                       "session_steps", "transport_access")),
+            XT + ".plan.fabric_engine_l2": frozenset(("Plan",)),
+            # the Fabric Engine (VOSS) SSH session of the Extreme plugin
+            XT + ".identity": frozenset(("fabric_engine_ssh",)),
             "netops_core.session_steps": frozenset((
                 "LINE_TIMEOUT_SECONDS", "LINGER_MAX_SECONDS", "PASSWORD_FRAGMENT_BYTES", "_answer", "_line_seconds",
                 "_linger_disconnect", "_login_anchor", "_where", "_without_secret",
@@ -115,15 +154,6 @@ FILE_RULES = {
         "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
         "netops.files": frozenset(("read_private", "sync_directory", "write_private")),
     }),
-    # Operator-only EXOS export. The adapter can only import the named SFTP download entry point.
-    "backup_exos.py": (PLANNING_MODULES | {"os"}, {
-        "hmac": frozenset(("compare_digest",)),
-        "xml.etree": frozenset(("ElementTree",)),
-        "netops.files": frozenset(("read_private", "write_private")),
-        "netops_core": frozenset(("hostkey", "legacy_ssh", "vault")),
-        "netops_core.sftp": frozenset(("DEFAULT_TIMEOUT_SECONDS", "EXOS_CONFIG_FILE", "EXOS_CONFIG_MAX_BYTES",
-                                      "SftpError", "read_exos_configuration")),
-    }),
     # Operator-only Junos export and restore (JUNOS-CONFIG): pinned SSH exec reads and one interactive configuration session.
     "backup_junos.py": (PLANNING_MODULES | {"os", "secrets", "time"}, {
         "hmac": frozenset(("compare_digest",)),
@@ -131,23 +161,33 @@ FILE_RULES = {
         "netops_core": frozenset(("hostkey", "session", "ssh", "tested", "vault")),
     }),
     "notify.py": (EXECUTION_MODULES | {"ssl", "urllib.error", "urllib.request", "subprocess"}, {**INPUTS, **VALIDATION}),
+    # The image banner of show version through the Core identity interface (the one banner parser; pure text, no I/O).
+    # The Switch Engine (EXOS) parser and VLAN/port model of the Extreme plugin.
+    "exos.py": (PLANNING_MODULES, {"netops_core.api": frozenset(("Family",)),
+                                   "netops_core.identity": frozenset(("image_banners",)),
+                                   XT + ".audit": frozenset(("l1_exos", "management_exos"))}),
     # firmware_warnings: the in-process observation of the firmware read by the same call (no I/O), as in
     # access.py and mcp_server.py; the core redaction of the secret classes (pure text rules, as in fortios_redact.py)
     # masks the error text of a failed step
-    "execute.py": (EXECUTION_MODULES, {**ACLI_ERROR,
+    # copy: run_maintenance gives the plugin a shallow copy of the runtime with the wrapped access_factory.
+    "execute.py": (EXECUTION_MODULES | {"copy"}, {**ACLI_ERROR,
+                                    "functools": frozenset(("cache",)),
+                                    "netops_core.host": frozenset(("role_callback",)),
                                     "contextlib": frozenset(("ExitStack", "contextmanager")),
                                     "netops.redaction": frozenset(("redact",)),
-                                    "netops_core": frozenset(("fabric_engine", "firmware_warnings")),
+                                    "netops_core": frozenset(("api", "firmware_warnings",)),
+                                    **XT_FABRIC_ENGINE,
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
     # firmware_warnings: the in-process observation of the firmware read by the same call (observed_model, no I/O)
     "engine.py": (PLANNING_MODULES, {
+        "typing": frozenset(("TYPE_CHECKING",)),
+        "functools": frozenset(("cache",)),
         "netops_core": frozenset(("api", "firmware_warnings", "plan_state")),
         "netops_core.config.policy": frozenset(("policy_digest",)),
         "netops_core.plan_state": frozenset(("MAX_SNAPSHOT_BYTES", "PLAN_FORMAT", "SECURITY_MODES",
                                              "_without_defaults", "is_isolated_plan", "tracks_policy_uuid")),
     }),
     "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
-    "exec_exos.py": (EXECUTION_MODULES, {}),
     "exec_eos.py": (EXECUTION_MODULES, {}),
     "exec_ios.py": (EXECUTION_MODULES, {}),
     "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
@@ -168,26 +208,37 @@ FILE_RULES = {
         "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS",)),
     }),
     # The NX-OS save diff masks secret values with the shared Cisco dialect rules (pure text rules).
-    "exec_nxos.py": (EXECUTION_MODULES, {"netops_helper.secret_syntax": frozenset(("cisco",))}),
+    "exec_nxos.py": (EXECUTION_MODULES, {"netops_core.disclosure": frozenset(("secret_syntax_cisco",))}),
     # Direct pool-member operations poll HA synchronization with a bounded delay.
     "fortiadc.py": (PLANNING_MODULES, {"netops_core": frozenset(("prompt",)),
                                      "time": frozenset(("sleep",))}),
-    "membership.py": (PLANNING_MODULES, {"netops_auditor.management": frozenset(("exos_model", "port_inventory", "ports"))}),
+    # The Switch Engine (EXOS) VLAN and port model comes from the Extreme plugin through plugin_host (registry layer
+    # audit.management_exos).
+    "membership.py": (PLANNING_MODULES, XT_MANAGEMENT_EXOS),
     # These helpers normalize local selector text for policy checks.
     "ios.py": (PLANNING_MODULES, {"netops_core.port_protection": frozenset(("IOS_PORT_NAMES",))}),
     "oneshot.py": (PLANNING_MODULES, {
+        "netops_core.host": frozenset(("role_callback",)),
         "netops_core.port_protection": frozenset(("port_name", "port_protected")),
     }),
     # the FortiADC rules and their snapshot context
-    "audit_gate.py": (PLANNING_MODULES, {"netops_core.rules": frozenset(("signature",)),
-                                         "netops_auditor": frozenset(("checks_exos", "checks_fortiadc", "checks_fortios",
-                                                                      "checks_fabric_engine", "l1_fabric_engine",
-                                                                      "management")),
-                                         "netops_auditor.platforms": frozenset(("AuditContext",)),
-                                         "netops_auditor.engine": frozenset(("EVALUATED", "NOT_EVALUATED", "SECTION_MISSING", "evaluate", "load_catalog")),
-                                         "netops_auditor.state": frozenset(("evaluation_complete",))}),
+    "audit_gate.py": (PLANNING_MODULES, {
+        "netops_core": frozenset(("domain_schema",)),
+        "netops_core.config.audit_policy": frozenset(("PORT_PROTECTION_PLATFORMS",)),
+        "netops_core.config.policy": frozenset(("PolicyError",)),
+        "netops_core.rules": frozenset(("AuditContext", "Catalog", "EVALUATED", "NOT_EVALUATED",
+                                         "POLICY_NOT_CONFIGURED", "RuleEngine", "SECTION_MISSING", "signature")),
+        "netops_auditor": frozenset(("management",)),
+        XT + ".audit": frozenset(("checks_exos", "checks_fabric_engine", "l1_exos", "l1_fabric_engine",
+                                  "management_exos")),
+    }),
     # Submission validation and request fingerprints stay on the MCP boundary.
+    # The direct entry points (python -m netops_admin, python -m netops_admin.mcp_server) are application boundaries:
+    # they supply the configuration group of the Admin host (the Helper's) from the application package, the one
+    # explicit exception to "Admin imports no Helper host"; plugin_host itself imports neither.
+    "__main__.py": (PLANNING_MODULES, {"netops.bootstrap": frozenset(("provide_admin_configuration",))}),
     "mcp_server.py": (EXECUTION_MODULES | {"functools", "threading", "typing"}, {
+        "netops.bootstrap": frozenset(("provide_admin_configuration",)),
         "fastmcp": frozenset(("FastMCP",)),
         "fastmcp.exceptions": frozenset(("ToolError",)),
         "hmac": frozenset(("compare_digest", "digest")),
@@ -195,7 +246,7 @@ FILE_RULES = {
         "jsonschema": frozenset(("ValidationError", "validate")),
         "netops_core.firmware_warnings": frozenset(("with_firmware_warnings",)),
         # the published schema of the admin_gate parameter (enum: enforce only)
-        "pydantic": frozenset(("WithJsonSchema",)),
+        "pydantic": frozenset(("Field", "WithJsonSchema")),
         # the device name of a journal record for the model of firmware_support (a plain attribute holder)
         "types": frozenset(("SimpleNamespace",)),
     }),
@@ -207,13 +258,17 @@ FILE_RULES = {
     "audit.py": (EXECUTION_MODULES | {"math"}, INPUTS),
     "config.py": (EXECUTION_MODULES, dict(INPUTS, **{
         **VALIDATION,
-        "netops_auditor.management": frozenset(("load_policy",)),
+        "functools": frozenset(("cache",)),
+        "netops_core.config": frozenset(("audit_policy",)),
+        "netops_core.platforms": frozenset(("AUDITOR_CATALOGS",)),
         "netops_core.hostkey": frozenset(("HostKeyError", "checked_public_key")),
     })),
     "cli.py": (EXECUTION_MODULES, {
+        "netops_core.host": frozenset(("role_callback",)),
         **INPUTS,
         "netops_core": frozenset(("schema",)),
         "netops_core.firmware_warnings": frozenset(("firmware_result",)),
+        **XT_MANAGEMENT_EXOS,
     }),
     "schema_request.py": (PLANNING_MODULES | {"copy"}, {}),
     "exec_schema_fortios.py": (EXECUTION_MODULES, {"netops_core": frozenset(("fortios",))}),
@@ -237,11 +292,15 @@ PATH_RULES = {
     "src/netops_admin/approval.py": (PLANNING_MODULES | {"secrets", "unicodedata"}, {}),
     # Offline journal inspection checks directory modes and supplies a store to the reader.
     "src/netops_admin/export_state.py": (PLANNING_MODULES | {"stat"}, {"types": frozenset(("SimpleNamespace",))}),
-    "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {"netops_core": frozenset(("readiness",))}),
+    "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {
+        "netops_core": frozenset(("readiness",)),
+        XT: frozenset(("plan",)),
+    }),
     "src/netops_admin/request.py": (PLANNING_MODULES, {
         "netops_core.profile_request": frozenset(("Request", "ProfileBatch")),
     }),
     "src/netops_admin/plugin_host.py": (PLANNING_MODULES | {"functools"}, {
+        "collections.abc": frozenset(("MutableMapping",)),
         "contextlib": frozenset(("nullcontext", "contextmanager")),
         "types": frozenset(("ModuleType", "SimpleNamespace")),
         "typing": frozenset(("TYPE_CHECKING", "get_type_hints")),
@@ -249,9 +308,8 @@ PATH_RULES = {
         "netops_core.api": frozenset(("PluginResources",)),
         "netops_core.domain": frozenset(("Operation", "Role")),
         "netops_core.host": frozenset(("AdminHost", "ConvertingObject", "bind_group", "converting_errors",
-                                      "operation_context")),
-        "netops_core.registry": frozenset(("Registry",)),
-        "netops_helper": frozenset(("configuration", "engine")),
+                                      "operation_context", "role_service")),
+        "netops_core.registry": frozenset(("Registry", "layer")),
         "cryptography.exceptions": frozenset(("InvalidTag",)),
         "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
     }),
@@ -275,75 +333,6 @@ PATH_RULES = {
     "src/netops_admin/linux_networkmanager.py": (PLANNING_MODULES | {"configparser", "uuid"},
                                                  {"collections": frozenset(("Counter",))}),
     "src/netops_admin/linux_network_io.py": (PLANNING_MODULES | {"shlex"}, {}),
-    # Fabric Engine backup opens pinned read channels. Restore planning only validates a local configuration path.
-    # The preview and the public plan text mask secret values with the shared VOSS dialect rules (pure text rules).
-    "src/netops_admin/backup_fabric_engine.py": (PLANNING_MODULES, {
-        "datetime": frozenset(("datetime", "timezone")),
-        "netops_core": frozenset(("fabric_engine", "fabric_engine_config", "fabric_engine_ssh", "hostkey", "session", "ssh")),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH", "SftpError", "read_fabric_engine_configuration")),
-        "netops_helper.secret_syntax": frozenset(("voss",)),
-    }),
-    "src/netops_admin/fabric_engine_restore.py": (PLANNING_MODULES | {"difflib"}, {
-        "collections.abc": frozenset(("Callable",)),
-        "hmac": frozenset(("compare_digest",)),
-        "netops.files": frozenset(("write_private",)),
-        "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH",)),
-    }),
-    # Execution uses the injected ACLI session. Planners admit parser types and constants only.
-    "src/netops_admin/exec_fabric_engine.py": (PLANNING_MODULES | {"time"}, {
-        **ACLI_ERROR,
-        "netops_core": frozenset(("fabric_engine",)),
-        "netops_core.fabric_engine_ssh": frozenset(("Prompt", "Result")),
-        "typing": frozenset(("Protocol",)),
-    }),
-    "src/netops_admin/fabric_engine_admin.py": (PLANNING_MODULES, {
-        **ACLI_ERROR,
-        "collections": frozenset(("Counter",)),
-        "netops_core": frozenset(("fabric_engine_config",)),
-        "os": frozenset(("environ",)),
-        "secrets": frozenset(("token_hex",)),
-    }),
-    "src/netops_admin/fabric_engine_enrollment.py": (PLANNING_MODULES, {
-        **ACLI_ERROR,
-        "netops_core": frozenset(("fabric_engine",)),
-    }),
-    "src/netops_admin/fabric_engine_execution.py": (PLANNING_MODULES, {
-        **ACLI_ERROR,
-        "netops_core.fabric_engine_ssh": frozenset(("Result",)),
-        "typing": frozenset(("Protocol",)),
-    }),
-    "src/netops_admin/fabric_engine_accounts.py": (PLANNING_MODULES, {
-        "netops_core": frozenset(("fabric_engine",)),
-        "netops_core.fabric_engine_ssh": frozenset(("Result",)),
-        "typing": frozenset(("ClassVar", "Protocol")),
-    }),
-    "src/netops_admin/fabric_engine_fabric.py": (PLANNING_MODULES, {
-        **FABRIC_CONFIG,
-        "collections": frozenset(("Counter",)),
-        "typing": frozenset(("Literal",)),
-    }),
-    "src/netops_admin/fabric_engine_l2.py": (PLANNING_MODULES, {
-        **FABRIC_CONFIG,
-        "netops_core.port_protection": frozenset(("FABRIC_ENGINE_PORT",)),
-    }),
-    "src/netops_admin/fabric_engine_l3.py": (PLANNING_MODULES, FABRIC_CONFIG),
-    "src/netops_admin/fabric_engine_pair.py": (PLANNING_MODULES, {
-        **ACLI_ERROR,
-        "collections": frozenset(("Counter",)),
-        "contextlib": frozenset(("ExitStack", "contextmanager")),
-        "netops_core.fabric_engine_config": frozenset(("Context",)),
-    }),
-    "src/netops_admin/fabric_engine_save.py": (PLANNING_MODULES, {
-        **ACLI_ERROR,
-        "difflib": frozenset(("SequenceMatcher",)),
-        "netops_core": frozenset(("fabric_engine_config",)),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_helper.secret_syntax": frozenset(("voss",)),
-    }),
-    "src/netops_admin/fabric_engine_services.py": (PLANNING_MODULES, {
-        "netops_core.fabric_engine_config": frozenset(("Snapshot",)),
-    }),
     # Cisco planners parse exact thresholds, cache profile dispatch and check protected selectors.
     "src/netops_admin/cisco_l2_guard.py": (PLANNING_MODULES, {"decimal": frozenset(("Decimal",))}),
     "src/netops_admin/cisco_routing.py": (PLANNING_MODULES, {"functools": frozenset(("lru_cache",))}),
@@ -410,9 +399,6 @@ PATH_RULES = {
         "netops_core.fortios": frozenset(("CONFIG_HEADER",)),
     }),
     "src/netops_admin/fortios_tab_admin.py": (PLANNING_MODULES, {"datetime": frozenset(("datetime",))}),
-    "src/netops_admin/fortios_tab_snmp.py": (PLANNING_MODULES, {
-        "netops_auditor.l1_fortios": frozenset(("Attr", "Node")),
-    }),
     "src/netops_admin/fortios_tab_webfilter.py": (PLANNING_MODULES, {
         "fnmatch": frozenset(("fnmatchcase",)),
     }),
@@ -440,51 +426,26 @@ PATH_RULES = {
         "uuid": frozenset(("uuid4",)),
     }),
     # Profile evidence validates calendar dates without reading external state.
-    "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {"netops_core": frozenset(("platforms",))}),
+    "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {
+        **XT_FABRIC_PLANNERS,
+        "netops_core": frozenset(("platforms",)),
+        XT: frozenset(("plan",)),
+    }),
     # Doctor derives disclosure coverage from the known identity and the packaged allowlist.
     "src/netops_admin/readiness.py": (PLANNING_MODULES, {
         "netops_core": frozenset(("api", "readiness")),
         "netops_core.disclosure_strict.reporting": frozenset(("disclosure_report",)),
-    }),
-    # EXOS tags use HMAC. Restore and maintenance compare approved hashes; only maintenance checks console proof
-    # against UTC. Restore shares the saved-file name validator with backup, without gaining SFTP access.
-    # The ExtremeXOS text redactor masks secret values with the shared EXOS dialect rules (pure text rules).
-    "src/netops_admin/exos_secrets.py": (PLANNING_MODULES, {"hmac": frozenset(("new",)),
-                                                           "netops_helper.secret_syntax": frozenset(("exos",))}),
-    # The public save diff masks secret values with the shared EXOS dialect rules (pure text rules) and names the
-    # snapshot input form of its redaction version (constants).
-    "src/netops_admin/exos_save.py": (PLANNING_MODULES, {
-        # the counted comparison shared with Helper and Auditor (pure text rules)
-        "netops_core": frozenset(("exos_config",)),
-        "netops_core.exos_config": frozenset(("comparison_command", "difference_lines")),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_helper.secret_syntax": frozenset(("exos",)),
-    }),
-    "src/netops_admin/exos_restore.py": (PLANNING_MODULES, {
-        "hmac": frozenset(("compare_digest",)),
-        "netops_core.sftp": frozenset(("EXOS_CONFIG_FILE",)),
-    }),
-    "src/netops_admin/exos_maintenance.py": (PLANNING_MODULES | {"datetime"}, {
-        "hmac": frozenset(("compare_digest",)),
-    }),
-    # ACL planning shares the policy limits. Only the execution adapter can transfer policy files.
-    "src/netops_admin/exos_acl.py": (PLANNING_MODULES | {"base64", "binascii"}, {
-        "netops_core.sftp": frozenset(("EXOS_POLICY_MAX_BYTES", "EXOS_POLICY_NAME")),
-    }),
-    "src/netops_admin/exec_exos_acl.py": (PLANNING_MODULES, {
-        "netops_core.sftp": frozenset(("SftpError", "put_exos_policy", "read_exos_policy",
-                                      "remove_exos_policy", "rename_exos_policy")),
     }),
     # IOS save computes a configuration diff in memory. The IOS and EOS save previews mask secret values with the
     # shared Cisco dialect rules (pure text rules) and name their redaction version.
     "src/netops_admin/ios_save.py": (PLANNING_MODULES, {
         "difflib": frozenset(("SequenceMatcher",)),
         "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_helper.secret_syntax": frozenset(("cisco",)),
+        "netops_core.disclosure": frozenset(("secret_syntax_cisco",)),
     }),
     "src/netops_admin/eos_save.py": (PLANNING_MODULES, {
         "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_helper.secret_syntax": frozenset(("cisco",)),
+        "netops_core.disclosure": frozenset(("secret_syntax_cisco",)),
     }),
     # Operator-only IOS export uses the pinned SSH client and the shared private archive helpers.
     "src/netops_admin/backup_ios.py": (PLANNING_MODULES | {"fcntl", "os"}, {
@@ -689,11 +650,176 @@ def _rules(relative: str):
     allowed_from = {key: set(value) for key, value in PLANNING_FROM.items()}
     for key, value in extra.items():
         allowed_from.setdefault(key, set()).update(value)
+    for caller, layer, members in XT_WRITE_IMPORTS:
+        if relative == "src/netops_admin/" + caller:
+            allowed_from.setdefault(XT + "." + layer, set()).update(members)
     return modules, allowed_from
 
 
+def _xt(module: str) -> bool:
+    return module == XT or module.startswith(XT + ".")
+
+
+@lru_cache
+def _registry_layers() -> set[str]:
+    path = ROOT.parent / "netops-core/src/netops_core/registry.py"
+    tree = ast.parse(path.read_bytes(), filename=str(path))
+    lookup = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "layer")
+    layers = set()
+    for branch in ast.walk(lookup):
+        match branch:
+            case ast.If(test=ast.Compare(left=ast.Name(id="name"), ops=[ast.Eq()],
+                                         comparators=[ast.Constant(value=str(name))])):
+                layers.add(name)
+    return layers
+
+
+def _bindings(nodes):
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    yield target, node.value
+
+
+@lru_cache(maxsize=8)
+def _error_pairs(source: str):
+    """Read the checked tree's table without executing the Admin host."""
+    pairs, errors = set(), []
+    for target, table in _bindings(ast.parse(source).body):
+        if target.id != "ERROR_PAIRS":
+            continue
+        if not isinstance(table, (ast.Tuple, ast.List)):
+            errors.append(f"plugin_host.py:{target.lineno} ERROR_PAIRS must be a literal table")
+            continue
+        for row in table.elts:
+            match row:
+                case ast.Tuple(elts=[ast.Constant(value=str(layer)), ast.Constant(value=str(member)), _]):
+                    if layer not in _registry_layers():
+                        errors.append(f"plugin_host.py:{row.lineno} ERROR_PAIRS has no registry branch for {layer!r}")
+                    pairs.add((layer, member))
+                case _:
+                    errors.append(f"plugin_host.py:{row.lineno} ERROR_PAIRS needs a literal layer and member")
+    return frozenset(pairs), tuple(errors)
+
+
+# These two existing FortiOS contexts predate the Extreme method boundary.
+# Match their full syntax so no other blocks in either file are exempt.
+_FORTIOS_CONTEXTS = {
+    "src/netops_admin/access.py": """with plugin_host.converting(), _read.fortios_context(shell, domain):
+    yield""",
+    "src/netops_admin/secret_object.py": """with plugin_host.converting():
+    try:
+        return plugin_host.native('admin.secret_object')._checked_bundle(bundle, plan)
+    except _ft.VaultValueInPlan as exc:
+        raise VaultValueInPlan(exc.reasons, reason_codes=exc.reason_codes, reason_details=exc.reason_details) from None""",
+}
+
+
+def _conversion_errors(relative, tree):
+    """The role handles errors only after leaving the plugin method call."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        for item in node.items:
+            match item.context_expr:
+                case ast.Call(func=ast.Attribute(value=ast.Name(id="plugin_host"), attr="converting")):
+                    pass
+                case _:
+                    continue
+            if (len(node.items) != 1 or len(node.body) != 1
+                    or not isinstance(node.body[0], (ast.Assign, ast.AnnAssign, ast.Expr, ast.Return))
+                    or not any(isinstance(part, ast.Call) for part in ast.walk(node.body[0]))):
+                if ast.unparse(node) == _FORTIOS_CONTEXTS.get(relative):
+                    continue
+                yield f"{relative}:{node.lineno} conversion block needs one simple statement with a call"
+
+
+def _xt_handler_errors(relative, tree, pairs):
+    """An unchanged exception such as Fabric Engine Refused keeps its identity across the boundary."""
+    bindings = {}
+    for target, value in _bindings(ast.walk(tree)):
+        match value:
+            case ast.Call(func=ast.Name(id="xt_layer") | ast.Attribute(attr="xt_layer"),
+                          args=[ast.Constant(value=str(name))], keywords=[]):
+                bindings[target.id] = name
+    if not bindings:
+        return
+    from netops_core import api, registry
+
+    for handler in ast.walk(tree):
+        if not isinstance(handler, ast.ExceptHandler) or handler.type is None:
+            continue
+        for item in ast.walk(handler.type):
+            if not (isinstance(item, ast.Attribute) and isinstance(item.value, ast.Name)
+                    and item.value.id in bindings):
+                continue
+            name = bindings[item.value.id]
+            if name not in _registry_layers():
+                yield f"{relative}:{handler.lineno} unknown registry layer {name!r}"
+                continue
+            kind = getattr(registry.layer(api.Family.EXTREME, name), item.attr, None)
+            if (name, item.attr) in pairs or (isinstance(kind, type) and issubclass(kind, api.PluginError)):
+                yield f"{relative}:{handler.lineno} catches converted error {ast.unparse(item)}"
+
+
+def _xt_layer_errors(relative: str, tree: ast.AST, allowed_from: dict) -> list:
+    """Each plugin_host.xt_layer("<layer>") call checked as the import it stands for (see XT); any other use of
+    xt_layer (a layer name that is not a string literal, a reference without a call) fails closed."""
+    errors = []
+    calls, taken = set(), {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            calls.add(id(node.func))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call):
+            taken[id(node.value)] = node.attr
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Name) and node.id == "xt_layer"
+                or isinstance(node, ast.Attribute) and node.attr == "xt_layer"):
+            continue
+        if id(node) not in calls:
+            errors.append("%s:%d uses xt_layer outside a call" % (relative, node.lineno))
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "xt_layer"
+                                                or getattr(node.func, "attr", None) == "xt_layer")):
+            continue
+        argument = node.args[0] if len(node.args) == 1 and not node.keywords else None
+        if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str) and argument.value):
+            errors.append("%s:%d calls xt_layer without one literal layer name" % (relative, node.lineno))
+            continue
+        layer = XT + "." + argument.value
+        module, name = (layer, taken[id(node)]) if id(node) in taken else layer.rsplit(".", 1)
+        if name not in allowed_from.get(module, set()):
+            errors.append("%s:%d takes %s from %s through xt_layer(%r)"
+                          % (relative, node.lineno, name, module, argument.value))
+    return errors
+
+
+def _registry_layer_errors(relative: str, tree: ast.Module) -> list:
+    """Only the two module-level host lookups may import and call the registry's layer function."""
+    errors = []
+    body = {statement for node in tree.body if isinstance(node, ast.FunctionDef)
+            and node.name in ("xt_layer", "_error_class") for statement in node.body}
+
+    def visit(node, inside=False):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            inside = False
+        if not inside:
+            if isinstance(node, ast.ImportFrom) and node.module == "netops_core.registry":
+                if any(alias.name == "layer" for alias in node.names):
+                    errors.append("%s:%d imports layer outside xt_layer or _error_class" % (relative, node.lineno))
+            if isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "layer"
+                                               or getattr(node.func, "attr", None) == "layer"):
+                errors.append("%s:%d calls layer outside xt_layer or _error_class" % (relative, node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, inside or child in body)
+
+    visit(tree)
+    return errors
+
+
 @lru_cache(maxsize=512)
-def _file_import_errors(relative: str, source: str) -> tuple[str, ...]:
+def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[str, ...]:
     errors = []
     modules, allowed_from = _rules(relative)
     tree = ast.parse(source, filename=relative)
@@ -704,6 +830,11 @@ def _file_import_errors(relative: str, source: str) -> tuple[str, ...]:
                     errors.append("%s:%d imports %s" % (relative, node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
+            if not node.level and _xt(module):
+                # The allowances of XT admit xt_layer calls only; the role never imports the plugin.
+                errors.extend("%s:%d imports %s from %s (the Extreme plugin only through plugin_host.xt_layer)"
+                              % (relative, node.lineno, alias.name, module) for alias in node.names)
+                continue
             if node.level or _own(module) or module in modules:
                 continue
             allowed = allowed_from.get(module, set())
@@ -714,15 +845,23 @@ def _file_import_errors(relative: str, source: str) -> tuple[str, ...]:
             errors.append("%s:%d uses %s" % (relative, node.lineno, node.id))
         elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
             errors.append("%s:%d calls %s" % (relative, node.lineno, node.attr))
+    if relative == "src/netops_admin/plugin_host.py":
+        errors.extend(_registry_layer_errors(relative, tree))
+    errors.extend(_xt_layer_errors(relative, tree, allowed_from))
+    errors.extend(_xt_handler_errors(relative, tree, pairs))
+    errors.extend(_conversion_errors(relative, tree))
     return tuple(errors)
 
 
 def import_errors(root: Path = ROOT) -> list:
     # Tests edit temporary copies of the tree. Base reuse on source contents
     # and relative paths, which also determine the import rules.
-    return [error
-            for path in sorted((root / "src" / PACKAGE).rglob("*.py"))
-            for error in _file_import_errors(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))]
+    package = root / "src" / PACKAGE
+    host = package / "plugin_host.py"
+    pairs, errors = _error_pairs(host.read_text(encoding="utf-8")) if host.exists() else (frozenset(), ())
+    return list(errors) + [error for path in sorted(package.rglob("*.py"))
+                           for error in _file_import_errors(path.relative_to(root).as_posix(),
+                                                            path.read_text(encoding="utf-8"), pairs)]
 
 
 def profile_errors(root: Path = ROOT) -> list:

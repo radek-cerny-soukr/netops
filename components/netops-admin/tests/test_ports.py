@@ -5,11 +5,13 @@ from conftest import request_bytes
 from fake_exos import FakeExos
 from test_execute_exos import make_runtime
 
-from netops_admin import exos, execute
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+exos = plugin_host.xt_layer("plan.exos")
 
 FIRMWARE = "33.7.1.6"
 

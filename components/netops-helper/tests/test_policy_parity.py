@@ -362,9 +362,9 @@ class PolicyParityTests(unittest.TestCase):
             "linux": "linux",
             "fortinet": "fortinet",
             "fortios": "fortinet",
-            "exos": "extreme_exos",
-            "extreme_exos": "extreme_exos",
-            "extreme_switch_engine": "extreme_exos",
+            "exos": "exos",
+            "extreme_exos": "exos",
+            "extreme_switch_engine": "exos",
             "fabric_engine": "fabric_engine",
             "extreme_fabric_engine": "fabric_engine",
             "fabric engine": "fabric_engine",
@@ -383,7 +383,7 @@ class PolicyParityTests(unittest.TestCase):
         expected_counts = {
             "linux": 17,
             "fortinet": 161,
-            "extreme_exos": 119,
+            "exos": 119,
             "fabric_engine": 97,
             "cisco_ios": 152,
             "cisco_xe": 179,
@@ -397,7 +397,7 @@ class PolicyParityTests(unittest.TestCase):
         }
         self.assertEqual(tuple(read_policy.PLATFORM_MAP.items()), tuple(expected_aliases.items()))
         self.assertEqual(helper_inventory.INVENTORY_PLATFORM_NAMES, (
-            "fortios", "extreme_exos", "fabric_engine", "linux", "cisco_ios", "cisco_xe", "cisco_nxos",
+            "fortios", "exos", "fabric_engine", "linux", "cisco_ios", "cisco_xe", "cisco_nxos",
             "arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed", "ruckus_zoneflex", "fortiadc",
         ))
         self.assertEqual(
@@ -441,8 +441,8 @@ class PolicyParityTests(unittest.TestCase):
 
     def test_saved_platform_names_and_rejected_aliases(self):
         for alias, stored, catalog in (("fortinet", "fortios", "fortinet"), ("fortios", "fortios", "fortinet"),
-                                       ("exos", "extreme_exos", "extreme_exos"),
-                                       ("extreme_switch_engine", "extreme_exos", "extreme_exos")):
+                                       ("exos", "exos", "exos"),
+                                       ("extreme_switch_engine", "exos", "exos")):
             device = canonical_device()
             device["platform"] = stored
             device["helper"].update(ssh_platform=alias, enabled_queries=[], read_inventory={})
@@ -518,7 +518,7 @@ class PolicyParityTests(unittest.TestCase):
                     device["platform"] = CANONICAL_PLATFORMS.get(platform, platform)
                     policy["ssh_platform"] = device["platform"]
                     policy["enabled_queries"] = [query_name]
-                    if query_name == "log_history" and platform not in {"cisco_nxos", "extreme_exos"}:
+                    if query_name == "log_history" and platform not in {"cisco_nxos", "exos"}:
                         policy["enabled_queries"].append("clock" if platform in {"cisco_ios", "cisco_xe"} else "uptime")
                     policy["read_inventory"] = inventory
                     if query.group:
@@ -530,9 +530,9 @@ class PolicyParityTests(unittest.TestCase):
                                       host_key_fingerprint=fingerprint_of(FABRIC_HOST_BLOB))
                         policy["sftp_roots"] = []
                         policy.pop("snmp_credential", None)
-                        from netops_helper.query_catalog.fabric_engine import PRIVILEGED_QUERIES
+                        from netops_helper import plugin_host
 
-                        if query_name in PRIVILEGED_QUERIES:
+                        if query_name in plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").PRIVILEGED_QUERIES:
                             policy.update(account_role="admin-bounded", role_boundary="catalogue")
 
                     entries, digest = loaded(device)
@@ -578,7 +578,7 @@ class PolicyParityTests(unittest.TestCase):
                     )
                     if platform in {"cisco_ios", "cisco_xe"} and query_name in {"mac_table_address", "c9800_client_detail"}:
                         expected_parameters = {"mac": "0000.5e00.531a"}
-                    if (platform, query_name) == ("extreme_exos", "log_history"):
+                    if (platform, query_name) == ("exos", "log_history"):
                         expected_parameters = {**parameters, "begin_date": "11/18/2026", "end_date": "11/18/2026"}
                     self.assertEqual(rendered, query.command.format_map(expected_parameters))
 
@@ -624,15 +624,15 @@ class PolicyParityTests(unittest.TestCase):
             ),
             (
                 "Extreme all",
-                "extreme_exos", "interface_details", "all",
+                "exos", "interface_details", "all",
             ),
             (
                 "Extreme range",
-                "extreme_exos", "interface_details", "1:1-1:48",
+                "exos", "interface_details", "1:1-1:48",
             ),
             (
                 "Extreme list",
-                "extreme_exos", "interface_details", "1:1,1:2",
+                "exos", "interface_details", "1:1,1:2",
             ),
             (
                 "EOS shorthand",

@@ -5,7 +5,8 @@ import pytest
 from fake_020 import FortiOS767, FortiOS800, table
 from fake_fortios import FakeFortiOS
 from fake_webhook import FakeFortiOSWebhook
-from netops_admin import execute, fortios, mcp_server, profiles
+from netops_admin import execute, mcp_server, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from test_execute import audit_lines, make_runtime, request
 from approved_apply import approved_apply

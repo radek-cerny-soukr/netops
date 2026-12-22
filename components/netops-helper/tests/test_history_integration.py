@@ -113,12 +113,12 @@ def test_the_units_and_the_plan_of_a_fortigate_are_the_pinned_ones(name, monkeyp
 
 def test_the_other_families_keep_their_own_rules():
     # No plugin is asked for a family that is not a FortiGate: the unit and the step follow the role.
-    exos = SimpleNamespace(platform="extreme_exos", read_inventory={}, enabled_queries=(), device_types=("switch",))
+    exos = SimpleNamespace(platform="exos", read_inventory={}, enabled_queries=(), device_types=("switch",))
     found = {(kind, serial): reason for kind, serial, reason in kinds.units(exos, {"kinds": [*kinds.KINDS]})}
     assert found[("interface", None)] is None and found[("route6", None)] == "unsupported_platform"
     assert found[("poe", None)] == found[("redundancy", None)] == "source_limit"
     assert all(serial is None for _, serial in found)
-    assert kinds.step(kinds.KINDS["mac"], profile="extreme_exos") == {
+    assert kinds.step(kinds.KINDS["mac"], profile="exos") == {
         "id": "mac", "tool": "switch_read", "arguments": {"table": "mac_entry"}}
     assert kinds.step(kinds.KINDS["wifi_clients"], profile="ruckus_unleashed")["tool"] == "ssh_read"
 
@@ -141,7 +141,7 @@ def test_the_unmeasured_sources_are_the_plugin_ones_and_the_other_families_ones(
     table = kinds.source_unmeasured()
     assert {key: sorted(value) for key, value in table.items() if key[0] == "fortinet"} == {
         tuple(key): value for key, value in PINS["incomplete_fortinet_table"]}
-    assert table[("extreme_exos", "dhcp_server")] == {"vlan_id", "hostname", "expiry"}
+    assert table[("exos", "dhcp_server")] == {"vlan_id", "hostname", "expiry"}
     assert table[("cisco_xe", "dhcp_snooping_binding")] == {"hostname", "expiry"}
     # The 1.0.23 table, entry by entry.
     assert {key: sorted(value) for key, value in table.items()} == {
@@ -183,7 +183,7 @@ def test_the_redundancy_read_of_a_fortigate_is_the_pinned_one(monkeypatch):
 
 
 def test_the_other_families_have_no_fortilink_reads():
-    exos = SimpleNamespace(platform="extreme_exos", read_inventory={}, enabled_queries=(), device_types=("switch",))
+    exos = SimpleNamespace(platform="exos", read_inventory={}, enabled_queries=(), device_types=("switch",))
     specs = topology.plan(exos, {})
     assert all(spec["arguments"].get("managed_switch") is None for spec in specs)
     assert [topology.snapshot_kind(spec) for spec in specs][:2] == [("lldp", None), ("interface", None)]

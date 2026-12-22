@@ -51,6 +51,22 @@ class AuditorImports(unittest.TestCase):
     def assert_clean_staging(self):
         self.assertEqual(list(self.root.rglob(".import-*")), [])
 
+    def test_fortios_bom_preserves_fingerprint_and_first_section(self):
+        from codecs import BOM_UTF8
+        from hashlib import sha256
+        from netops_auditor.collect import collect_file
+        from netops_core.plugins.ft.identity import fortios
+        from test_config_fortios_bom import captured_global
+
+        raw = captured_global()
+        for name, data in (("plain", raw), ("marked", BOM_UTF8 + raw)):
+            code, output, errors = self.invoke("import-snapshot", data, name=name)
+            self.assertEqual((code, errors), (0, ""))
+            snapshot, event = collect_file("example", "fortios", output.strip(), "default")
+            self.assertEqual(snapshot.sha256, sha256(data).hexdigest())
+            self.assertEqual(event.response_sha256, snapshot.sha256)
+            self.assertTrue(fortios.parse(snapshot.text) == fortios.parse(raw.decode()))
+
     def test_snapshot_is_byte_exact_private_and_persistent(self):
         data = b"# synthetic snapshot\n" + CANARY.encode() + b"\n"
         code, output, errors = self.invoke("import-snapshot", data)
@@ -258,6 +274,8 @@ class AuditorImports(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
         inputs.unlink()
         inputs.mkdir(mode=0o755)
+        inputs.chmod(0o755)
+        self.assertEqual(inputs.stat().st_mode & 0o777, 0o755)
         self.assertEqual(self.invoke("import-snapshot", b"changed")[0], 2)
         inputs.chmod(0o700)
         target = inputs / "example.conf"

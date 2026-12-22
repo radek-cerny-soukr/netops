@@ -1,7 +1,7 @@
 """Preview and verify an irreversible EOS copy from running-config to startup-config.
 
 The plan shows the whole running/startup diff. Every line is published as the device printed it; only the values
-of the secret classes are masked by the shared Cisco dialect rules (``netops_helper.secret_syntax.cisco``,
+of the secret classes are masked by the shared Cisco dialect rules (``netops_core.disclosure.secret_syntax_cisco``,
 docs/security/secret-classes.md). ``snapshot_input`` names that public form (``redacted-v2``); ``diff_sha256``
 is computed over the unredacted diff. The NX-OS save diff (exec_nxos) uses the same state shape.
 """
@@ -11,8 +11,8 @@ import hashlib
 import re
 
 from netops_admin.errors import Rejected
+from netops_core.disclosure import secret_syntax_cisco as cisco
 from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION
-from netops_helper.secret_syntax import cisco
 
 TABLE = "startup-config"
 KIND = "eos-save"

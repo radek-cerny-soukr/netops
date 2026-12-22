@@ -19,8 +19,6 @@ from .triage_health import (
     C9800_HA_QUERIES, REASONS, UnsupportedPlatform, _lines, _utc, firmware_fields, firmware_support, missing_read,
 )
 
-# Tested identity: not a gate; another model or build runs with firmware_support "untested" and a warning.
-IDENTITIES = frozenset({("FortiGate-80F", "8.0.2", "0251")})
 EVENT_LINES = 200
 HISTORY_LIMIT = 20
 MAX_RESULT_BYTES = 48_000
@@ -59,8 +57,8 @@ def identity(text: str) -> dict[str, str]:
         found = tuple(platforms.version_record(text))
     except platforms.VersionRecordError:
         raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required") from None
-    from .fortios_diagnostics import well_formed
-    if not well_formed(found):
+    from . import plugin_host
+    if not plugin_host.read_catalogue().well_formed(found):
         raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required")
     if not found[0].startswith(platforms.PRODUCT_HARDWARE["fortios"]):
         raise UnsupportedPlatform("config_platform_not_supported: the target is not a FortiOS product")

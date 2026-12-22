@@ -8,7 +8,8 @@ import time
 import pytest
 
 from fake_fortiadc_admin import FakeADC, measured
-from netops_admin import execute, fortiadc
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.fortinet_execution import fortiadc_counter_actions as counters, fortiadc_ha_action as ha
 from netops_admin.fortinet_execution import fortiadc_maintenance as maintenance
 from netops_admin.errors import Rejected

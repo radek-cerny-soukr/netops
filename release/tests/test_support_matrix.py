@@ -9,8 +9,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "release"))
-import support_matrix as sm  # noqa: E402
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+from release import support_matrix as sm  # noqa: E402
 
 
 def categories(findings):
@@ -45,6 +46,51 @@ def setUpModule():
 
 
 class SupportMatrixTest(unittest.TestCase):
+    def generated_support(self):
+        from release import support_records
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            support_records.generate(support_records.load(), output, receipts=support_records.HERE)
+            data = sm.load_evidence(output / "support-evidence.json")
+            return data, sm.render_role_section(data), (output / "support-details.md").read_text(encoding="utf-8")
+
+    def test_extreme_matrix_keys(self):
+        data, _, details = self.generated_support()
+        for os, models in (("exos", ("4220", "5320")), ("fabric_engine", ("4220", "5320", "vm"))):
+            for model in models:
+                key = f"{os}.{model}"
+                self.assertIn(key, data["platforms"])
+                self.assertIn(f"| {key} ", details)
+                self.assertTrue(any(key in row["build"] and key in row["platforms"] for row in data["evidence"]))
+
+    def test_extreme_matrix_last_live_release(self):
+        _, roles, details = self.generated_support()
+        for model in ("4220-12P-4X", "5320-48T-8XE"):
+            build = model + " 33.7.1.6-patch1-32"
+            rows = [line for line in roles.splitlines() if f"| {build} | live |" in line]
+            self.assertEqual(len(rows), 3)
+            for line in rows:
+                self.assertTrue(line.endswith("| previously verified with 1.0.18 |"), line)
+            self.assertIn(build + " was previously verified with 1.0.18", details)
+
+    def test_extreme_matrix_other_build_statuses(self):
+        data, roles, _ = self.generated_support()
+        fixture = Path(__file__).parent / "fixtures/extreme-build-status.tsv"
+        expected = [line.split("\t") for line in fixture.read_text(encoding="utf-8").splitlines()
+                    if not line.startswith("#")]
+        keys = {(row["platform"], sm.firmware_name(item)): ",".join(sorted(item["builds"]))
+                for row in data["devices"]["rows"] if row["platform"].startswith("Extreme ")
+                for item in row["firmware"]}
+        actual = []
+        table = roles.split(f"### {sm.ROLE_EVIDENCE_HEADING}", 1)[1]
+        for line in table.splitlines():
+            if line.startswith("| Extreme "):
+                platform, role, build, _, _, _, _, status = line[2:-2].split(" | ")
+                actual.append([platform, role, build, keys[platform, build], status])
+        self.maxDiff = None
+        self.assertCountEqual(actual, expected)
+
     @classmethod
     def setUpClass(cls):
         cls.data = sm.load_evidence()
@@ -196,8 +242,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
         hosts = sm.render_hosts(self.data, "1.0.23", ACCEPTED_RELEASE)
         self.assertNotIn("| current release |", hosts)
-        self.assertEqual(hosts.count("| previous release | 1.0.22 |"), 5)
-        self.assertIn("| previous release | 1.0.22 | 2026-12-13 | Claude Code |", hosts)
+        self.assertEqual(hosts.count("| last verified release | 1.0.22 |"), 5)
+        self.assertIn("| last verified release | 1.0.22 | 2026-12-13 | Claude Code |", hosts)
         rc, output = self.cli(root, enforce=True)
         self.assertEqual(rc, 0, output)
         self.assertIn("0 finding(s)", output)
@@ -217,7 +263,9 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
         hosts = sm.render_hosts(self.data, version, ACCEPTED_RELEASE)
         self.assertNotIn("| current release |", hosts)
-        self.assertIn(f"| previous release | {ACCEPTED_RELEASE} | 2026-12-13 | Claude Code |", hosts)
+        # The release in between has no evidence, so the newest qualified one is not called "previous".
+        self.assertNotIn("| previous release |", hosts)
+        self.assertIn(f"| last verified release | {ACCEPTED_RELEASE} | 2026-12-13 | Claude Code |", hosts)
         self.assertEqual({name: text.encode("utf-8") for name, text in sm.render_documents(root, self.data).items()},
                          {sm.README: (ROOT / sm.README).read_bytes(), sm.VERIFIED: (ROOT / sm.VERIFIED).read_bytes()})
         self.assertEqual(self.copies(root), [])
@@ -315,6 +363,7 @@ class SupportMatrixTest(unittest.TestCase):
             ("devices", "FortiSwitch: Auditor has no live or replay evidence on the listed builds"),
             ("devices", "FortiSwitch: Auditor is shown but the code registers no Auditor platform for it"),
             ("devices", "FortiADC: Admin is missing despite live evidence"),
+            ("devices", "FortiADC: scope note for Admin, which the row does not show"),
             ("devices", "FortiADC: the product registers Admin (fortiadc) but the overview omits it"),
             ("devices", "the code registers Auditor platform fortiswitch, but no overview row names it"),
         ])
@@ -339,7 +388,7 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertNotIn("Auditor", fortiswitch.get("awaiting_live", {}))
         cell, note = sm.role_cell(fortiswitch, "Auditor", sm.role_evidence(self.data))
         self.assertEqual(cell, "✓")
-        self.assertIn("The 108E result leaves six required port-role rules unproven", note)
+        self.assertIn("all six port-role rules of the 108E are evaluated", note)
         self.assertEqual(rows["Linux"], {"Helper", "Auditor", "Admin"})
 
     def test_device_roles_follow_the_code_registries(self):
@@ -390,19 +439,62 @@ class SupportMatrixTest(unittest.TestCase):
                       summary)
         self.assertIn("| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, "
                       "Proxmox VE 9.3.1 on Debian 13.8 |", summary)
-        self.assertNotIn(sm.ROLE_NOT_LIVE, "\n".join(lines.values()))
+        self.assertEqual([name for name, line in lines.items() if sm.ROLE_NOT_LIVE in line], ["FortiADC"])
+        self.assertTrue(lines["FortiADC"].startswith(f"| FortiADC | ✓ | ✓ | {sm.ROLE_NOT_LIVE}"), lines["FortiADC"])
         notes = [line for line in summary.splitlines() if line[:1] in "¹²³⁴⁵⁶⁷⁸⁹"]
         fortiswitch = next(note for note in notes if " FortiSwitch Admin: " in note)
         self.assertIn("FortiLink port bounce on 108E 7.4.9 build0946 and 224E-POE 8.0.2 build0107.", fortiswitch)
         self.assertTrue(fortiswitch.endswith("PoE cycle was measured on the 224E-POE only."), fortiswitch)
         auditor = next(note for note in notes if " FortiSwitch Auditor: " in note)
-        self.assertTrue(auditor.endswith("The 108E result leaves six required port-role rules unproven."), auditor)
+        self.assertTrue(auditor.endswith("(2026-12-21: two pass, four report findings)."), auditor)
         self.assertIn(sm.ROLE_LEGEND, summary)
         self.assertIn("Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0251, "
                       "224E-POE 8.0.1 build0069, X440-G2 33.7.1.6 and Proxmox VE on Debian 13.7 is listed in "
                       "[Role evidence by build]"
                       "(docs/verified-support.md#role-evidence-by-build).", summary)
         self.assertNotIn("Roles with recorded evidence", summary)
+
+    def test_fortiadc_new_build_shows_only_the_roles_with_recorded_live_evidence(self):
+        row = next(row for row in self.data["devices"]["rows"] if row["platform"] == "FortiADC")
+        build = "7.6.8 build0711"
+        item = next(item for item in row["firmware"] if item["version"] == build)
+        self.assertNotIn("awaiting_live", item)
+        found = sm.role_evidence(self.data)
+        for role, records in (("Helper", ["fortiadc.helper.identity-interfaces.0711"]),
+                              ("Auditor", ["fortiadc.auditor.ssh-collection.0711"])):
+            status, evidence = sm.item_evidence(item, role, found)
+            self.assertEqual((status, [record["id"] for record in evidence]), ("live", records))
+            self.assertEqual({record["release"] for record in evidence}, {"1.0.24"})
+            self.assertEqual(sm.role_cell(row, role, found), ("✓", ""))
+        # Admin ran only with 1.0.25, whose evidence is a scoped measurement outside this table.
+        self.assertEqual(sm.item_evidence(item, "Admin", found), (None, []))
+        cell, note = sm.role_cell(row, "Admin", found)
+        self.assertEqual(cell, sm.ROLE_NOT_LIVE)
+        self.assertIn("NetOps 1.0.25 verified creation, readback and undo of one `load-balance real-server`", note)
+        # The generated negative clause covers historical records only, as an exception to the legend.
+        self.assertIn("As an exception to the legend, “not verified live” and “none” for FortiADC Admin on build0711 "
+                      "mean only that no historical role record through NetOps 1.0.24 is available.", note)
+        self.assertTrue(note.endswith(". The rest of this note covers only historical role records through NetOps "
+                                      "1.0.24; no recorded evidence on FortiADC-KVM 7.6.8 build0711"), note)
+        self.assertEqual(note.count("no recorded evidence on"), 1)
+        # The live measurements of 1.0.25 that the note names exist, with their public receipts.
+        source = json.loads((ROOT / "release/support-records.json").read_text(encoding="utf-8"))
+        measured = [m for m in source["measurements"] if m["role"] == "Admin" and m["device"]["os"] == "fortiadc"]
+        self.assertEqual([m["kind"] for m in measured], ["write", "readback", "return"])
+        for m in measured:
+            self.assertEqual((m["release"], m["device"]["version"], m["device"]["build"], m["origin"], m["result"],
+                              m["function"], m["operation"]),
+                             ("1.0.25", "7.6.8", "0711", "device", "success", "load-balance real-server", "create"))
+            self.assertTrue((ROOT / "release" / m["link"]).is_file(), m["link"])
+        # The HA mode and the VDOM were read from both devices. A device with VDOMs disabled is recorded as
+        # root, the VDOM that the product reports for it. A managed switch carries the scope of its controller.
+        current = [m for m in source["measurements"] if m["release"] == "1.0.25"]
+        self.assertEqual(len(current), 11)
+        for m in current:
+            self.assertEqual((m["scope"]["vdom"], m["scope"]["ha"]), ("root", "standalone"), m["id"])
+        gaps = sm.live_role_gaps(self.data, "1.0.25")
+        for role in sm.ROLES:
+            self.assertIn(("FortiADC", role, "fortiadc-kvm", build), gaps)
 
     def test_role_cells_name_the_builds_without_live_evidence(self):
         """A grouped row names which builds have replay evidence and which have no evidence."""
@@ -422,8 +514,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(sm.role_cell(rows["FortiOS"], "Auditor", found), ("✓", ""))
         self.assertEqual(sm.role_cell(rows["Ruckus Unleashed"], "Auditor", found), ("✓", ""))
         self.assertEqual(sm.role_cell(rows["FortiSwitch"], "Auditor", found),
-                         ("✓", "FortiLink collection on each switch. The 108E result leaves six required "
-                          "port-role rules unproven"))
+                         ("✓", "FortiLink collection on each switch. With a complete uplink list all six "
+                          "port-role rules of the 108E are evaluated (2026-12-21: two pass, four report findings)"))
         # ✓ exactly when every current build has live evidence of the role.
         for row in self.data["devices"]["rows"]:
             for role in row["roles"]:
@@ -550,6 +642,12 @@ class SupportMatrixTest(unittest.TestCase):
         sm.check_evidence(self.data, findings, self.text.replace('"limits": null', f'"limits": "{machine}"', 1))
         self.assertTrue(any("lab identifier (vm number)" in message for _, message in findings), findings)
 
+        alias = "exos-" + "4220"
+        findings = sm.Findings()
+        sm.check_evidence(self.data, findings, self.text.replace('"limits": null', f'"limits": "{alias}"', 1))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("lab identifier (device alias)", findings[0][1])
+
     def test_operational_qualifications_reference_and_render_evidence(self):
         data = copy.deepcopy(self.data)
         row = next(item for item in data["evidence"] if item["id"] == "fortinet.interface")
@@ -593,7 +691,7 @@ class SupportMatrixTest(unittest.TestCase):
         text = "\n".join(message for _, message in findings)
         self.assertIn("cell linux/VLAN: linux does not register vlan", text)
         self.assertIn("cell juniper_junos_els/MAC: marked as not provided, but juniper_junos_els registers mac_entry", text)
-        self.assertIn("query no_such_query is not in the extreme_exos catalogue", text)
+        self.assertIn("query no_such_query is not in the exos catalogue", text)
 
     def test_swapped_live_evidence_is_rejected(self):
         root = self.check_tree()
@@ -609,9 +707,9 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_same_function_with_a_different_known_build_is_rejected(self):
         data = copy.deepcopy(self.data)
-        row = next(row for row in data["evidence"] if row["id"] == "extreme_exos.port_vlan.physical-acceptance")
+        row = next(row for row in data["evidence"] if row["id"] == "exos.port_vlan.physical-acceptance")
         row["build"]["x435"] = ["33.7.1.6"]
-        self.assert_cli_finding(self.check_tree(), "cell extreme_exos/Port VLAN: referenced evidence does not cover exactly the cell platform/build scope", data)
+        self.assert_cli_finding(self.check_tree(), "cell exos/Port VLAN: referenced evidence does not cover exactly the cell platform/build scope", data)
 
     def test_missing_nxos_trunk_catalogue_query_is_rejected(self):
         root = self.check_tree()
@@ -630,9 +728,9 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_missing_cell_kind_reports_a_finding_in_both_modes(self):
         data = copy.deepcopy(self.data)
-        exos = next(row for row in data["matrix"]["rows"] if row["key"] == "extreme_exos")
+        exos = next(row for row in data["matrix"]["rows"] if row["key"] == "exos")
         del exos["cells"][0]["kind"]
-        self.assert_cli_finding(self.check_tree(), "MISMATCH evidence: cell extreme_exos/Interfaces: no evidence kind", data)
+        self.assert_cli_finding(self.check_tree(), "MISMATCH evidence: cell exos/Interfaces: no evidence kind", data)
 
     def test_matrix_keeps_measurements_on_the_documented_variants(self):
         rows = {row["id"]: row for row in self.data["evidence"]}
@@ -647,8 +745,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn("rc 127", rows["linux.mac_entry.debian-proxmox-replay"]["limits"])
         self.assertEqual(rows["linux.locate_endpoint.dynamic-fdb-unit"]["kind"], ["unit"])
         self.assertIsNone(rows["fortiswitch.mac_entry"]["build"]["fortiswitch-224e-poe"][0])
-        self.assertEqual(rows["extreme_exos.port_vlan.physical-acceptance"]["commit"], "ad4ff3c")
-        self.assertEqual(rows["extreme_exos.port_vlan"]["build"]["x435"], ["33.7.1.6"])
+        self.assertEqual(rows["exos.port_vlan.physical-acceptance"]["commit"], "ad4ff3c")
+        self.assertEqual(rows["exos.port_vlan"]["build"]["x435"], ["33.7.1.6"])
         self.assertIn("Not verified live", matrix["juniper_junos"]["verified_on"])
         self.assertNotIn("live", {kind for cell in matrix["juniper_junos"]["cells"] for kind in cell["kind"]})
         block = sm.render_matrix(self.data)
@@ -741,9 +839,9 @@ def small_overview():
                          {"label": "X440-G2", "version": "33.7.1.6", "builds": {"x440-g2": ["33.7.1.6"]}}]}],
                     "unlisted": {}},
         "evidence": [
-            record("exos.read.patch", {"tool": "switch_read", "profile": "extreme_exos"},
+            record("exos.read.patch", {"tool": "switch_read", "profile": "exos"},
                    {"x435": ["33.7.1.6-patch1-11"], "x440-g2": ["33.7.1.6-patch1-11"]}, ["live"]),
-            record("exos.read.old", {"tool": "switch_read", "profile": "extreme_exos"}, {"x440-g2": ["33.7.1.6"]}, ["live"]),
+            record("exos.read.old", {"tool": "switch_read", "profile": "exos"}, {"x440-g2": ["33.7.1.6"]}, ["live"]),
             # Live Auditor evidence without a build: it never stands for a listed build.
             record("exos.auditor.null", {"profile": "exos"}, {"x435": [None], "x440-g2": [None]}, ["live"]),
             # Replay and unit Admin evidence on every build: never ✓.
@@ -1004,7 +1102,7 @@ class LiveRoleTest(unittest.TestCase):
             self.assertIn((role, "x440-g2", "33.7.2"), gaps)
         # Live evidence of the build recorded for that release closes its gap for the role.
         data["evidence"].append({"id": "exos.read.new", "platforms": ["x440-g2"], "build": {"x440-g2": ["33.7.2"]},
-                                 "function": {"tool": "switch_read", "profile": "extreme_exos"}, "kind": ["live"],
+                                 "function": {"tool": "switch_read", "profile": "exos"}, "kind": ["live"],
                                  "date": "2026-12-06", "release": "1.0.18", "commit": "abcdef2", "limits": "test"})
         gaps = {(role, platform, build) for _, role, platform, build in sm.live_role_gaps(data, "1.0.18")}
         self.assertNotIn(("Helper", "x440-g2", "33.7.2"), gaps)
@@ -1182,6 +1280,9 @@ class ReleaseScopeEvidenceTest(unittest.TestCase):
 
     def test_only_scope_builds_can_miss_1_0_19_evidence(self):
         data = sm.load_evidence()
+        # The historical matrix predates the build added in 1.0.25.
+        adc = next(row for row in data["devices"]["rows"] if row["platform"] == "FortiADC")
+        adc["firmware"] = [item for item in adc["firmware"] if item["version"] != "7.6.8 build0711"]
         gaps = sm.live_role_gaps(data, "1.0.19")
         self.assertTrue({(platform, build) for _, _, platform, build in gaps} <= self.INSIDE, gaps)
         # Outside the scope the 1.0.18 matrix covers every role; dropping it there gives MISSING.

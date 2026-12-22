@@ -28,7 +28,7 @@ Each refusal raises SandboxViolation (a PermissionError carrying the path) and i
 recorded, so a refusal that the code under test swallows still fails the test with the path
 in the message.
 
-The network part needs pytest-socket (requirements-release.in): connect() is allowed to
+The network part needs pytest-socket (requirements-test.lock): connect() is allowed to
 127.0.0.1 and ::1 and to Unix sockets only. The sandbox adds what pytest-socket does not
 cover: bind() to a non-loopback address (including the wildcard address), sendto() to a
 non-loopback address, name resolution of anything but a literal address or localhost, and
@@ -526,7 +526,7 @@ def pytest_configure(config):
         import pytest_socket
     except ImportError:
         raise pytest.UsageError(
-            "the test suite needs pytest-socket from requirements-release.lock to keep tests off the network"
+            "the test suite needs pytest-socket from requirements-test.lock to keep tests off the network"
         ) from None
     if not config.pluginmanager.is_registered(pytest_socket):
         raise pytest.UsageError("pytest-socket is installed but not loaded; do not disable the plugin")

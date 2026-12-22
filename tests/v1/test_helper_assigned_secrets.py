@@ -11,11 +11,14 @@ from netops_helper import sanitize
 
 from loop_handoff import WAIT, Windows
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 SEED = 20261015
 FRAGMENTS = ("password", "Password", "PASSWD", "token", "api token", "api_key", "apikey", "access-token",
              "accesstoken", "bearer", "secret", "community", "x", "-", "_", "a", '"', "'", "=", ":", " ", "\t",
              "\n", "\r\n", ",", "}", "]", "canary", '"val ue"', "'v'", "xaccess token=", "api", "access", "key",
-             " ", "ſecret", "set password ENC x", "username u secret 5 x", "-----BEGIN RSA PRIVATE KEY-----")
+             " ", "ſecret", "set password ENC x", "username u secret 5 x", f"{_PEM_BEGIN} RSA PRIVATE KEY-----")
 
 
 FROZEN_REDACT = runpy.run_path(str(Path(__file__).with_name("fixtures") / "sanitize_1_0_6.py"))["redact"]

@@ -9,9 +9,11 @@ import json
 import unittest
 from pathlib import Path
 
-from netops_auditor import checks_fortiadc, fortiadc_audit, l1_fortios
+from netops_auditor import checks_fortiadc, fortiadc_audit
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import evaluate, load_catalog
-from netops_helper import config_fortiadc
+from netops_core.plugins.ft.disclosure import config_fortiadc
 from netops_helper.config_buffers import Content
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

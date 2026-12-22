@@ -91,7 +91,8 @@ def test_iosxe_stackwise_virtual_link_is_refused(tmp_path, monkeypatch, action):
 
 def _session(platform, key, action):
     """Commands of the off step and the prompts of a session that answers every line."""
-    from netops_admin import exec_exos, exec_ios, exec_junos
+    from netops_admin import exec_ios, exec_junos, plugin_host
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     table = {"ios": action, "exos": action, "junos": "inline-power" if action == "poe-cycle" else action}[platform]
     profile = profiles.load_profiles()[platform, table]
@@ -116,7 +117,7 @@ def _session(platform, key, action):
         return command + rows.get(command, prompt)
 
     answers = [login] + [answer(command).encode() for command in commands]
-    return adapter.ONESHOT_DRIVER, commands, spec, answers
+    return oneshot.driver_for({"platform": platform}), commands, spec, answers
 
 
 BOUNDARY = {"ios": 2, "exos": 0, "junos": None}
@@ -340,9 +341,22 @@ def test_action_never_waits_longer_than_its_phase_limits(tmp_path, monkeypatch, 
     device, runtime, wanted, shown = approved(tmp_path, monkeypatch, platform, action)
     criteria = shown["oneshot"]["criteria"]
     assert criteria["off_seconds"] == 10 and 0 < criteria["pause_seconds"] <= 10 and 0 < criteria["on_seconds"] <= 60
-    driver = oneshot.driver_for({"platform": platform})
-    monkeypatch.setattr(driver, "off", lambda *_args: False)
-    monkeypatch.setattr(driver, "on", lambda *_args: False)
+    if platform == "exos":
+        # EXOS builds a fresh driver for apply. Keep the check account one write behind in both phases.
+        key = wanted["key"]
+        command = (f"show ports {key} configuration no-refresh" if action == "port-bounce"
+                   else f"show inline-power info detail ports {key}")
+        check = device.check_query
+
+        def delay_readback(switch, steps):
+            previous = check(command)
+            monkeypatch.setattr(switch, "check_query", lambda query: previous if query == command else check(query))
+
+        device.on_apply = delay_readback
+    else:
+        driver = oneshot.driver_for({"platform": platform})
+        monkeypatch.setattr(driver, "off", lambda *_args: False)
+        monkeypatch.setattr(driver, "on", lambda *_args: False)
     sending, send = [], device.apply
 
     def timed(*args, **kwargs):

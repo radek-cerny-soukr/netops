@@ -382,9 +382,9 @@ def _read_with(env, config):
     return _read(env)
 
 
-@pytest.mark.parametrize('env', ['cisco_ios', 'cisco_xe', 'extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['cisco_ios', 'cisco_xe', 'exos'], indirect=True)
 def test_refused_identity_read_is_device_refused(env):
-    refusal = (EXOS_REFUSAL if env['platform'] == 'extreme_exos'
+    refusal = (EXOS_REFUSAL if env['platform'] == 'exos'
                else 'Line has invalid autocommand "show version"')
     _identity(env, **{'show version': refusal})
     error = _error(_read(env))
@@ -397,7 +397,7 @@ def test_refused_identity_read_is_device_refused(env):
         engine.config_read(family._engine_auth(env), env['platform'], 'all', True, '', 0, 48000, 'full')
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 @pytest.mark.parametrize('rc', [254, 0])
 def test_exos_read_only_capture_refusal_is_device_refused(env, rc):
     # The live run reported exit status 254. Its redacted refusal text is reconstructed here.
@@ -420,7 +420,7 @@ EXOSVM = {'show version': (REAL / 'exos/exosvm_33.6.1.14/version.txt').read_text
 UNVERIFIABLE = {
     # DERIVED from the REAL EXOS-VM identity of verification: an indented line that is no patch after the booted
     # image keeps the identity inconclusive (verification; the image without a patch itself is read, see below).
-    'extreme_exos': ({'show version': EXOSVM['show version'],
+    'exos': ({'show version': EXOSVM['show version'],
                       'show switch': EXOSVM['show switch'].replace(
                           'Primary ver:      33.6.1.14               \n',
                           'Primary ver:      33.6.1.14               \n                  something-else\n')},
@@ -429,12 +429,12 @@ UNVERIFIABLE = {
 UNTESTED_REAL = {
     # IOSvL2 identity of verification and the X435 remain outside the tested profiles.
     'cisco_ios': {'show version': (REAL / 'cisco_ios/iosvl2_15.2.20200924/version.txt').read_text()},
-    'extreme_exos': {'show version': (REAL / 'exos/x435-8p-4s_33.7.1.6/version.txt').read_text(),
+    'exos': {'show version': (REAL / 'exos/x435-8p-4s_33.7.1.6/version.txt').read_text(),
                      'show switch': (REAL / 'exos/x435-8p-4s_33.7.1.6/switch.txt').read_text()},
 }
 
 
-@pytest.mark.parametrize('env', ['cisco_ios', 'extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['cisco_ios', 'exos'], indirect=True)
 def test_untested_real_identity_is_read_without_a_warning(env):
     _identity(env, **UNTESTED_REAL[env['platform']])
     result = _read(env)
@@ -446,7 +446,7 @@ def test_untested_real_identity_is_read_without_a_warning(env):
     assert _config_commands(env)
 
 
-@pytest.mark.parametrize('env', ['extreme_exos'], indirect=True)
+@pytest.mark.parametrize('env', ['exos'], indirect=True)
 def test_unverifiable_identity_is_config_platform_not_supported(env):
     identity, text = UNVERIFIABLE[env['platform']]
     _identity(env, **identity)

@@ -1,8 +1,10 @@
+from netops_helper import configuration as config_host
 import hashlib
 import json
 from unittest import TestCase
 
-from netops_helper import configuration as c, config_fortios
+from netops_helper import configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios
 
 from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
@@ -55,7 +57,7 @@ class EmbeddedOperationalActual802(RenderMixin, TestCase):
         for script, secret in cases:
             for firmware in FIRMWARES:
                 with self.subTest(script=script, firmware=firmware):
-                    stream = c.StreamRedactor((secret,), 'all', policy=config_fortios.policy_for(firmware))
+                    stream = c.StreamRedactor((secret,), 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
                     try:
                         self.assertIsNone(stream._embedded_cli([script]))
                     finally:
@@ -72,7 +74,7 @@ class EmbeddedOperationalActual802(RenderMixin, TestCase):
     def test_actual_802_forms_are_not_accepted_as_top_level_configuration(self):
         for firmware in FIRMWARES:
             with self.subTest(firmware=firmware):
-                stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware))
+                stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
                 try:
                     with self.assertRaises(c.ConfigurationRedactionError):
                         stream.feed(ACTUAL_802.encode())
@@ -83,7 +85,7 @@ class EmbeddedOperationalActual802(RenderMixin, TestCase):
     def test_policy_identifier_changes_with_embedded_cli_semantics(self):
         for firmware in FIRMWARES:
             with self.subTest(firmware=firmware):
-                policy = config_fortios.policy_for(firmware)
+                policy = config_fortios.policy_for(firmware, configuration=config_host)
                 material = (policy.platform, sorted(policy.public_fields), sorted(policy.public_edit_sections),
                             sorted(policy.opaque_sections), sorted(policy.header_keys), policy.allow_vdom,
                             sorted(policy.secret_fields), sorted(policy.unverified_fields), 'embedded-cli-6',

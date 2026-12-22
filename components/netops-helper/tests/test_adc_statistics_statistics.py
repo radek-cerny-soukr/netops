@@ -6,7 +6,8 @@ import pytest
 
 from conftest import _target
 from netops_core import prompt
-from netops_helper import engine, read_policy, triage_slb
+from netops_helper import engine, read_policy
+from netops_core.plugins.ft.read import triage_slb
 from netops_helper.query_catalog import READ_QUERIES
 
 FIXTURES = Path(__file__).parent / 'fixtures/real/fortiadc/fortiadc-kvm_7.6.7_adc_statistics_20261117'

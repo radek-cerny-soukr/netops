@@ -324,22 +324,6 @@ BLIND_INSTALL_ROW = re.compile(r"blind-install-([a-z0-9]+)-(amd64|arm64)")
 # The checks of a blind installation report, the same eight that the release signing tool requires.
 BLIND_INSTALL_CHECKS = ("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate",
                         "unauthenticated-401", "mcp-tools-list", "audit-without-token")
-# Common minimum for the Actions reports since 1.0.13. Engine and
-# installation requirements are selected separately by the release version.
-ACTION_CHECKS = {
-    "blackbox": ("plain-http-refused", "system-trust-rejects", "hostname-verified",
-                 "legacy-tls-refused-TLSv1.1", "legacy-tls-refused-TLSv1", "auth-no-token",
-                 "auth-wrong-token", "auth-empty-token", "auth-token-in-query", "auth-token-in-query-access_token",
-                 "ca-name-constraints", "ca-pathlen-zero", "leaf-certificate", "mcp-initialize-and-list"),
-    "redteam": ("container-profile", "process-profile", "no-setuid-files", "token-not-leaked", "role-isolation",
-                "audit-redaction-and-escaping", "init-idempotent", "restart-keeps-identity", "token-rotation", "startup-stop"),
-    "device": ("device-configure", "device-read", "device-host-key-pin", "device-query-opt-in", "device-audit", "device-unenroll"),
-    "failclosed": ("audit-fail-closed",),
-    "syslog": ("syslog-untrusted-receiver", "syslog-delivery"),
-    "token-output": ("token-output-bytes",),
-}
-REQUIRED_CHECKS = {"actions-%s-%s" % (arch, suite): names for arch in ARCHES for suite, names in ACTION_CHECKS.items()}
-REQUIRED_CHECKS["code-review"] = ("independent-review-of-diff", "no-critical-or-high-finding")
 PROBE_ROW = re.compile(r"probe-(amd64|arm64)")
 OPTIONAL_INSTALLS = {"blind-install-fedora-amd64", "blind-install-debian-arm64"}
 # Private procedures contribute only a named result and a hash of the protocol.
@@ -870,6 +854,77 @@ def transfer_pair():
     return TransferPair((previous, commit, name + "@" + index), target, name + "@" + amd64)
 
 
+class TransferMeasurementError(ValueError):
+    """Only trusted step and field names may appear in public diagnostics."""
+
+
+# transfer_fixture.prepare seals BACKUP separately from the variable-sized export.
+TRANSFER_BACKUP_BYTES = 301
+
+
+def validate_transfer_measurements(completed, pair, run):
+    """Check the ordered steps against transfer_fixture.exercise and the same export throughout."""
+    expected = {
+        "source": {},
+        "export": dict(blocked_export_rc=2),
+        "import": dict(missing_key_rc=2, wrong_key_rc=2, repeat_import_rc=2, pending_enrollments=1),
+        "start1": dict(instance_starts=1),
+        "enroll": dict(enrolled=True),
+        "roles": dict(enrolled=True),
+        "restore": dict(restored_bytes=TRANSFER_BACKUP_BYTES),
+        "start2": dict(instance_starts=2),
+        "artifacts": dict(instance_starts=2, sealed_instances=2),
+        "cleanup": dict(removed_volume=run),
+    }
+    for step, body in completed:
+        def fail(field):
+            raise TransferMeasurementError(f"invalid transfer measurement {step}.{field}")
+
+        try:
+            values = json.loads(body)
+        except (ValueError, RecursionError):
+            fail("log")
+        if not isinstance(values, dict):
+            fail("log")
+        fields = expected[step]
+        if step != "cleanup":
+            fields.update(version=pair.source[0] if step in ("source", "export") else pair.target,
+                          roles=4, devices=1)
+            elapsed = values.get("elapsed_ms")
+            if not integer(elapsed) or elapsed < 0:
+                fail("elapsed_ms")
+            fields["elapsed_ms"] = elapsed
+        if step == "export":
+            size = values.get("export_bytes")
+            if not integer(size) or size <= 0:
+                fail("export_bytes")
+        if step not in ("source", "cleanup"):
+            fields.update(export_schema=1, export_bytes=size)
+        if step == "roles":
+            # helper_read verifies both the started and successful audit events.
+            events = values.get("helper_events")
+            if not integer(events) or events < 2:
+                fail("helper_events")
+            fields["helper_events"] = events
+        for key, target in fields.items():
+            value = values.get(key)
+            if type(value) is not type(target) or value != target:
+                fail(key)
+        if any(values[key] != "[REDACTED]" for key in values.keys() - fields.keys()):
+            fail("log")
+
+
+def transfer_details(checks):
+    logs = {item["check"]: item["log"] for item in checks}
+    return {
+        "source-instance": "\n".join(logs[k] for k in ("source", "export")),
+        "target-instance": "\n".join(logs[k] for k in ("import", "enroll", "roles", "restore", "artifacts")),
+        "start1": logs["start1"], "start2": logs["start2"],
+        "steps": "\n".join(f"{c['check']} rc={c['rc']} {c['status']}" for c in checks),
+        "results": "\n".join(c["log_sha256"] for c in checks),
+    }
+
+
 def transfer_findings(accepted, report):
     """Match the collector's pins and the ordered UTF-8 transcripts checked by Get-TransferProblem."""
     try:
@@ -905,6 +960,16 @@ def transfer_findings(accepted, report):
             fields.append(item["log_sha256"])
     if hashlib.sha256("\n".join(fields).encode("utf-8")).hexdigest() != report["protocol_sha256"]:
         return ["transfer protocol digest mismatch"]
+    completed = [(item["check"], item["log"].split("\n", 1)[1]) for item in report["checks"]]
+    try:
+        validate_transfer_measurements(completed, pair, run)
+    except TransferMeasurementError as error:
+        return [str(error)]
+    details = transfer_details(report["checks"])
+    for item in report["protocols"]:
+        name = item["check"]
+        if item["log"].split("\n", 1)[1] != details[name]:
+            return [f"invalid transfer protocol {name}.log"]
     return []
 
 
@@ -1048,7 +1113,19 @@ def admin_shards_findings(report):
     return found
 
 
-def scope_findings(accepted, rows, clients):
+def acceptance_requirements(release_type):
+    """Expand the same release policy as CheckOnly. Inspection keeps the full set."""
+    policy = read_json(os.path.join(HERE, "acceptance-sets.json"))
+    selected = policy["sets"][policy["release_types"][release_type]]
+    checks = {"actions-%s-%s" % (arch, suite): policy["checks"][suite]
+              for arch in ARCHES for suite in selected["actions"]}
+    rows = set(selected["rows"])
+    if "code-review" in rows:
+        checks["code-review"] = policy["checks"]["code-review"]
+    return rows | checks.keys(), checks
+
+
+def scope_findings(accepted, rows, clients, release_type):
     """Derive the exact signed rows from the declaration, never from the reports supplied."""
     scope = accepted.manifest.get("scope")
     if not isinstance(scope, dict) or set(scope) != {"mode", "candidate_commit", "steps"} \
@@ -1058,8 +1135,8 @@ def scope_findings(accepted, rows, clients):
     if not isinstance(steps, list) or not all(isinstance(s, str) and s in SCOPE_STEPS for s in steps) \
             or len(set(steps)) != len(steps) or scope["mode"] != ("extended" if steps else "standard"):
         return ["invalid acceptance scope mode or steps"]
-    expected = {*REQUIRED_CHECKS, *engine_rows(accepted.version), *CLIENT_ROWS, TRANSFER_ROW,
-                "blind-install-debian-amd64", *(set(steps) & (RECEIPT_STEPS | OPTIONAL_INSTALLS))}
+    expected, _ = acceptance_requirements(release_type)
+    expected.update(set(steps) & (RECEIPT_STEPS | OPTIONAL_INSTALLS))
     if "probe" in steps:
         expected.update("probe-" + arch for arch in ARCHES)
     found = ["required scope report missing: " + row for row in sorted(expected - rows)]
@@ -1071,7 +1148,7 @@ def scope_findings(accepted, rows, clients):
     return found
 
 
-def acceptance_findings(accepted, required, historical=False):
+def acceptance_findings(accepted, required, historical=False, release_type="major"):
     """Structural findings of the signed acceptance set, as (file, kind) pairs.
 
     historical: the published 1.0.13 set (see release_addendum.py): its blind installation reports precede the
@@ -1095,6 +1172,11 @@ def acceptance_findings(accepted, required, historical=False):
     probe_measurements = {}
     engines = engine_rows(accepted.version)
     version = tuple(map(int, accepted.version.split(".")))
+    if release_type is None:
+        # The addendum uses the signed manifest. Earlier releases always used the full set.
+        release_type = "major" if version < (1, 0, 25) else field(accepted.release, "release_type")
+        if release_type not in ("minor", "major"):
+            return findings + [(release_name, "missing or invalid release_type")]
     scoped = version >= (1, 0, 24)
     requires_transfer = version > (1, 0, 22)
     if requires_transfer and (field(accepted.release, "schema") != "netops-release-candidate/1"
@@ -1153,7 +1235,7 @@ def acceptance_findings(accepted, required, historical=False):
             and probe_measurements["amd64"] != probe_measurements["arm64"]:
         findings.append((manifest_name, "the image probes of the platforms ran different measurements"))
     if scoped:
-        findings.extend((manifest_name, kind) for kind in scope_findings(accepted, rows, clients))
+        findings.extend((manifest_name, kind) for kind in scope_findings(accepted, rows, clients, release_type))
         return findings
     if requires_transfer:
         if TRANSFER_ROW not in rows:
@@ -1178,7 +1260,7 @@ def acceptance_findings(accepted, required, historical=False):
     return findings
 
 
-def inspect_directory(directory, acceptance=False, historical=False):
+def inspect_directory(directory, acceptance=False, historical=False, release_type="major"):
     """Return the parsed acceptance set and the report gate findings as output lines."""
     markers = privacy_rules()
     names = sorted(os.listdir(directory))
@@ -1209,16 +1291,16 @@ def inspect_directory(directory, acceptance=False, historical=False):
     accepted = None
     try:
         accepted = load_acceptance_set(directory, names)
-        structure = acceptance_findings(accepted, acceptance, historical)
+        structure = acceptance_findings(accepted, acceptance, historical, release_type)
     except (OSError, UnicodeDecodeError, ValueError):
         structure = [("acceptance", "unreadable acceptance set")]
     lines.extend("FAIL %s: %s" % (name, kind) for name, kind in structure)
     return accepted, lines
 
 
-def gate(directory, acceptance=False, historical=False):
+def gate(directory, acceptance=False, historical=False, release_type="major"):
     """All findings of the report gate for a directory, as output lines without the final verdict."""
-    accepted, lines = inspect_directory(directory, acceptance, historical)
+    accepted, lines = inspect_directory(directory, acceptance, historical, release_type)
     # Inspection and the release addendum can represent an honest failure.
     # The explicit signing gate also requires a successful result.
     if acceptance and not historical and not lines:
@@ -1227,7 +1309,8 @@ def gate(directory, acceptance=False, historical=False):
             if result != "PASS":
                 kind = "overall" if "overall" in report else "release result"
                 lines.append("FAIL acceptance-%s.json: %s %s" % (row, kind, result))
-        for row, required in REQUIRED_CHECKS.items():
+        _, required_checks = acceptance_requirements(release_type)
+        for row, required in required_checks.items():
             report = accepted.reports.get(row)
             if report is None:
                 lines.append("FAIL %s: required report missing: %s" % (accepted.manifest_name, row))
@@ -1246,8 +1329,12 @@ def main():
                              "blind installation, transfer-amd64 from the preceding release, declared scope from 1.0.24, engine-amd64-<role> from 1.0.18, the Admin "
                              "row with the admin_shards of merge_admin_reports.py; actions-<arch>-engine-<role> before); a directory with an acceptance manifest is always "
                              "checked this way. Use it for every set that is signed or published.")
+    parser.add_argument("--release-type", choices=("minor", "major"),
+                        help="select the required report set (required with --acceptance)")
     args = parser.parse_args()
-    lines = gate(args.directory, args.acceptance)
+    if args.acceptance and args.release_type is None:
+        parser.error("--release-type is required with --acceptance")
+    lines = gate(args.directory, args.acceptance, release_type=args.release_type if args.acceptance else "major")
     for line in lines:
         print(line)
     print("report_gate=%s" % ("FAIL" if lines else "PASS"))

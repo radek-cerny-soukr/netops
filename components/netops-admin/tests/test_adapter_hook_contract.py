@@ -2,7 +2,7 @@
 
 import pytest
 
-from netops_admin import execute
+from netops_admin import execute, plugin_host
 
 
 BOOL_HOOKS = {
@@ -27,8 +27,9 @@ NON_HOOK_NAMES = {"TIMER_TOLERANCE_SECONDS", "FIRING_OBSERVED", "REVERT_NOW", "I
 
 
 @pytest.mark.parametrize("platform,adapter", [*execute.ADAPTERS.items(),
+                                            ("fabric_engine", plugin_host.xt_layer("adapter.exec_fabric_engine")),
                                             ("fortios-schema", execute.exec_schema_fortios)],
-                         ids=[*execute.ADAPTERS, "fortios-schema"])
+                         ids=[*execute.ADAPTERS, "fabric_engine", "fortios-schema"])
 def test_adapter_hook_contract(platform, adapter):
     attributes = vars(adapter)
     unknown = {name for name in attributes if name.startswith(HOOK_PREFIXES)} - HOOKS - NON_HOOK_NAMES

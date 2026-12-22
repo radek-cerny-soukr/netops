@@ -1,0 +1,2585 @@
+{
+ "admin": {
+  "empty-answer": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_admin.access.AccessError",
+    "snapshot collection failed: audit-ro@198.51.100.10 show configuration returned an empty answer"
+   ]
+  },
+  "exit-status": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_admin.access.AccessError",
+    "snapshot collection failed: audit-ro@198.51.100.10 show configuration ended with exit status 1; the auditor reads a snapshot only from a command that reported success"
+   ]
+  },
+  "invalid-utf8": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "error": [
+    "netops_admin.access.AccessError",
+    "snapshot collection failed: snapshot is not valid UTF-8 (audit-ro@198.51.100.10): invalid start byte"
+   ]
+  },
+  "read-only-without-intent": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_admin.access.AccessError",
+    "snapshot collection failed: audit-ro@198.51.100.10 show configuration ended with exit status 254; the auditor reads a snapshot only from a command that reported success"
+   ]
+  },
+  "switch-engine-5320": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "size": 7246,
+   "text": "14522deda275ead566079920"
+  },
+  "switch-engine-cut": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "size": 7215,
+   "text": "ade4e0f8a8ceff6f26577ccd"
+  },
+  "transport-error": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_admin.access.AccessError",
+    "snapshot collection failed: audit-ro@198.51.100.10 show configuration: ssh to 198.51.100.10 did not finish within 180.0 seconds"
+   ]
+  },
+  "x440-g2": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "size": 4558,
+   "text": "60a261b8b5bb69ff294a76fc"
+  }
+ },
+ "auditor": {
+  "empty-answer": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_auditor.plugin_host.CollectError",
+    "audit-ro@198.51.100.10 show configuration returned an empty answer"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "failed",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     0
+    ]
+   ]
+  },
+  "exit-status": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_auditor.plugin_host.CollectError",
+    "audit-ro@198.51.100.10 show configuration ended with exit status 1; the auditor reads a snapshot only from a command that reported success"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "failed",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     0
+    ]
+   ]
+  },
+  "exos-vm-compare-saved": {
+   "audit": {
+    "finding_count": 12,
+    "finding_digest": "f1ccd0859738d95e724b8f68",
+    "findings": [
+     "exos.logging.no-syslog-target",
+     "exos.management.port-native",
+     "exos.management.port-policy",
+     "exos.management.vlan-policy",
+     "exos.mgmt.http-enabled",
+     "exos.mgmt.unsaved-configuration",
+     "exos.time.no-sntp-client"
+    ],
+    "state_digest": "7944d45153f926d751e5b9d2",
+    "states": {
+     "evaluated": 14,
+     "not-evaluated": 13
+    }
+   },
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch",
+    "show configuration difference primary context 256 | count"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "3c9ed0a4ed56b3a0e1b367ba907645ae9317aa3665447d7047d2cf827845423b",
+     5341
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "6865e524aa297792a6e804458f12dbcecd7364180523ec7de32d04d1c70d2ae8",
+     684
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "a300f7693400d55a0728c13eb9a7aa4f2a9db03101b85044188468e76ed10601",
+     171
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration difference primary context 256 | count",
+     "ok",
+     "e4d8825fe791f774b2de94216ef90d777b98a1b4b4562068e2c4a85c1ffcc1de",
+     161
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "97b3939720b1e38a0ddfc7bb",
+    "channel": "ssh",
+    "complete": true,
+    "device": "switch-example",
+    "identity": [
+     "exos",
+     "EXOS-VM",
+     "33.6.1.14",
+     "Build.NOT_APPLICABLE"
+    ],
+    "integrity_reason": "",
+    "inventory_platform": "exos",
+    "modules": [
+     "devmgr",
+     "vlan",
+     "mcmgr",
+     "otm",
+     "fdb",
+     "rtmgr",
+     "policy",
+     "aaa",
+     "acl",
+     "bfd",
+     "bgp",
+     "cfgmgr",
+     "dnsAnalytics",
+     "dosprotect",
+     "dot1ag",
+     "eaps",
+     "edp",
+     "elrp",
+     "ems",
+     "epm",
+     "erps",
+     "esrp",
+     "ethoam",
+     "etmon",
+     "exsshd",
+     "hal",
+     "idMgr",
+     "ipSecurity",
+     "iqagent",
+     "isis",
+     "lacp",
+     "lldp",
+     "mrp",
+     "msdp",
+     "netDb",
+     "netLogin",
+     "netTools",
+     "nodealias",
+     "ntp",
+     "ospf",
+     "ospfv3",
+     "pim",
+     "poe",
+     "rip",
+     "ripng",
+     "snmpMaster",
+     "stp",
+     "techSupport",
+     "telnetd",
+     "tftpd",
+     "thttpd",
+     "twamp",
+     "upm",
+     "vmt",
+     "vrrp",
+     "vsm",
+     "vpex"
+    ],
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "aaa": [
+      "visible",
+      "verified-profile"
+     ],
+     "acl": [
+      "visible",
+      "verified-profile"
+     ],
+     "bfd": [
+      "visible",
+      "verified-profile"
+     ],
+     "bgp": [
+      "visible",
+      "verified-profile"
+     ],
+     "cfgmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "devmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "dnsAnalytics": [
+      "visible",
+      "verified-profile"
+     ],
+     "dosprotect": [
+      "visible",
+      "verified-profile"
+     ],
+     "dot1ag": [
+      "visible",
+      "verified-profile"
+     ],
+     "eaps": [
+      "visible",
+      "verified-profile"
+     ],
+     "edp": [
+      "visible",
+      "verified-profile"
+     ],
+     "elrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ems": [
+      "visible",
+      "verified-profile"
+     ],
+     "epm": [
+      "visible",
+      "verified-profile"
+     ],
+     "erps": [
+      "visible",
+      "verified-profile"
+     ],
+     "esrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ethoam": [
+      "visible",
+      "verified-profile"
+     ],
+     "etmon": [
+      "visible",
+      "verified-profile"
+     ],
+     "exsshd": [
+      "visible",
+      "verified-profile"
+     ],
+     "fdb": [
+      "visible",
+      "verified-profile"
+     ],
+     "hal": [
+      "visible",
+      "verified-profile"
+     ],
+     "idMgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipSecurity": [
+      "visible",
+      "verified-profile"
+     ],
+     "iqagent": [
+      "visible",
+      "verified-profile"
+     ],
+     "isis": [
+      "visible",
+      "verified-profile"
+     ],
+     "lacp": [
+      "visible",
+      "verified-profile"
+     ],
+     "lldp": [
+      "visible",
+      "verified-profile"
+     ],
+     "mcmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "mrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "msdp": [
+      "visible",
+      "verified-profile"
+     ],
+     "netDb": [
+      "visible",
+      "verified-profile"
+     ],
+     "netLogin": [
+      "visible",
+      "verified-profile"
+     ],
+     "netTools": [
+      "visible",
+      "verified-profile"
+     ],
+     "nodealias": [
+      "visible",
+      "verified-profile"
+     ],
+     "ntp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospf": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospfv3": [
+      "visible",
+      "verified-profile"
+     ],
+     "otm": [
+      "visible",
+      "verified-profile"
+     ],
+     "pim": [
+      "visible",
+      "verified-profile"
+     ],
+     "poe": [
+      "visible",
+      "verified-profile"
+     ],
+     "policy": [
+      "visible",
+      "verified-profile"
+     ],
+     "rip": [
+      "visible",
+      "verified-profile"
+     ],
+     "ripng": [
+      "visible",
+      "verified-profile"
+     ],
+     "rtmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "saved configuration": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "snmpMaster": [
+      "visible",
+      "verified-profile"
+     ],
+     "stp": [
+      "visible",
+      "verified-profile"
+     ],
+     "techSupport": [
+      "visible",
+      "verified-profile"
+     ],
+     "telnetd": [
+      "visible",
+      "verified-profile"
+     ],
+     "tftpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "thttpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "twamp": [
+      "visible",
+      "verified-profile"
+     ],
+     "upm": [
+      "visible",
+      "verified-profile"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "vlan": [
+      "visible",
+      "verified-profile"
+     ],
+     "vmt": [
+      "visible",
+      "verified-profile"
+     ],
+     "vrrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "vsm": [
+      "visible",
+      "verified-profile"
+     ]
+    },
+    "sha256": "3c9ed0a4ed56b3a0e1b367ba907645ae9317aa3665447d7047d2cf827845423b",
+    "size_bytes": 5341,
+    "source": "audit-ro@198.51.100.10",
+    "text": "581e286a0ed07f20bdefab06"
+   }
+  },
+  "invalid-utf8": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "error": [
+    "netops_auditor.plugin_host.CollectError",
+    "snapshot is not valid UTF-8 (audit-ro@198.51.100.10): invalid start byte"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "failed",
+     "003de55bbdc3b836a6f89a634e4738737fd9d829ce5ba93e279ab5a4b10fdf4b",
+     7274
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "8b4dd02f37aa1dd59ca8baa12e2324f347051483aa48ff1d7e3d7243b556cf80",
+     433
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "37cc123942abf764659b268d2fbcb498a5e45d3819b4002ce8bc5cf0433adeae",
+     1023
+    ]
+   ]
+  },
+  "model-in-version": {
+   "audit": {
+    "finding_count": 11,
+    "finding_digest": "20224b6dcb8b88aaf6f0b565",
+    "findings": [
+     "exos.logging.no-syslog-target",
+     "exos.management.port-native",
+     "exos.management.port-policy",
+     "exos.management.vlan-policy",
+     "exos.mgmt.http-enabled",
+     "exos.time.no-sntp-client"
+    ],
+    "state_digest": "a7fc1d87285d85eb5d45799b",
+    "states": {
+     "evaluated": 13,
+     "not-evaluated": 14
+    }
+   },
+   "commands": [
+    "show configuration",
+    "show version"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "3c9ed0a4ed56b3a0e1b367ba907645ae9317aa3665447d7047d2cf827845423b",
+     5341
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "d3bf298fb7e1ad5a11df3528bdb4625d5d12527d43bdd44adcf8000760c33c0a",
+     706
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": true,
+    "device": "switch-example",
+    "identity": [
+     "exos",
+     "EXOS-VM",
+     "33.6.1.14",
+     "Build.NOT_APPLICABLE"
+    ],
+    "integrity_reason": "",
+    "inventory_platform": "exos",
+    "modules": [
+     "devmgr",
+     "vlan",
+     "mcmgr",
+     "otm",
+     "fdb",
+     "rtmgr",
+     "policy",
+     "aaa",
+     "acl",
+     "bfd",
+     "bgp",
+     "cfgmgr",
+     "dnsAnalytics",
+     "dosprotect",
+     "dot1ag",
+     "eaps",
+     "edp",
+     "elrp",
+     "ems",
+     "epm",
+     "erps",
+     "esrp",
+     "ethoam",
+     "etmon",
+     "exsshd",
+     "hal",
+     "idMgr",
+     "ipSecurity",
+     "iqagent",
+     "isis",
+     "lacp",
+     "lldp",
+     "mrp",
+     "msdp",
+     "netDb",
+     "netLogin",
+     "netTools",
+     "nodealias",
+     "ntp",
+     "ospf",
+     "ospfv3",
+     "pim",
+     "poe",
+     "rip",
+     "ripng",
+     "snmpMaster",
+     "stp",
+     "techSupport",
+     "telnetd",
+     "tftpd",
+     "thttpd",
+     "twamp",
+     "upm",
+     "vmt",
+     "vrrp",
+     "vsm",
+     "vpex"
+    ],
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "aaa": [
+      "visible",
+      "verified-profile"
+     ],
+     "acl": [
+      "visible",
+      "verified-profile"
+     ],
+     "bfd": [
+      "visible",
+      "verified-profile"
+     ],
+     "bgp": [
+      "visible",
+      "verified-profile"
+     ],
+     "cfgmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "devmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "dnsAnalytics": [
+      "visible",
+      "verified-profile"
+     ],
+     "dosprotect": [
+      "visible",
+      "verified-profile"
+     ],
+     "dot1ag": [
+      "visible",
+      "verified-profile"
+     ],
+     "eaps": [
+      "visible",
+      "verified-profile"
+     ],
+     "edp": [
+      "visible",
+      "verified-profile"
+     ],
+     "elrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ems": [
+      "visible",
+      "verified-profile"
+     ],
+     "epm": [
+      "visible",
+      "verified-profile"
+     ],
+     "erps": [
+      "visible",
+      "verified-profile"
+     ],
+     "esrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ethoam": [
+      "visible",
+      "verified-profile"
+     ],
+     "etmon": [
+      "visible",
+      "verified-profile"
+     ],
+     "exsshd": [
+      "visible",
+      "verified-profile"
+     ],
+     "fdb": [
+      "visible",
+      "verified-profile"
+     ],
+     "hal": [
+      "visible",
+      "verified-profile"
+     ],
+     "idMgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipSecurity": [
+      "visible",
+      "verified-profile"
+     ],
+     "iqagent": [
+      "visible",
+      "verified-profile"
+     ],
+     "isis": [
+      "visible",
+      "verified-profile"
+     ],
+     "lacp": [
+      "visible",
+      "verified-profile"
+     ],
+     "lldp": [
+      "visible",
+      "verified-profile"
+     ],
+     "mcmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "mrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "msdp": [
+      "visible",
+      "verified-profile"
+     ],
+     "netDb": [
+      "visible",
+      "verified-profile"
+     ],
+     "netLogin": [
+      "visible",
+      "verified-profile"
+     ],
+     "netTools": [
+      "visible",
+      "verified-profile"
+     ],
+     "nodealias": [
+      "visible",
+      "verified-profile"
+     ],
+     "ntp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospf": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospfv3": [
+      "visible",
+      "verified-profile"
+     ],
+     "otm": [
+      "visible",
+      "verified-profile"
+     ],
+     "pim": [
+      "visible",
+      "verified-profile"
+     ],
+     "poe": [
+      "visible",
+      "verified-profile"
+     ],
+     "policy": [
+      "visible",
+      "verified-profile"
+     ],
+     "rip": [
+      "visible",
+      "verified-profile"
+     ],
+     "ripng": [
+      "visible",
+      "verified-profile"
+     ],
+     "rtmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "snmpMaster": [
+      "visible",
+      "verified-profile"
+     ],
+     "stp": [
+      "visible",
+      "verified-profile"
+     ],
+     "techSupport": [
+      "visible",
+      "verified-profile"
+     ],
+     "telnetd": [
+      "visible",
+      "verified-profile"
+     ],
+     "tftpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "thttpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "twamp": [
+      "visible",
+      "verified-profile"
+     ],
+     "upm": [
+      "visible",
+      "verified-profile"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "vlan": [
+      "visible",
+      "verified-profile"
+     ],
+     "vmt": [
+      "visible",
+      "verified-profile"
+     ],
+     "vrrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "vsm": [
+      "visible",
+      "verified-profile"
+     ]
+    },
+    "sha256": "3c9ed0a4ed56b3a0e1b367ba907645ae9317aa3665447d7047d2cf827845423b",
+    "size_bytes": 5341,
+    "source": "audit-ro@198.51.100.10",
+    "text": "581e286a0ed07f20bdefab06"
+   }
+  },
+  "read-only-readbacks": {
+   "commands": [
+    "show configuration",
+    "show switch",
+    "show configuration difference primary context 256 | count",
+    "show inline-power info detail ports 5"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "failed",
+     "af7432ce0b939c4efcf103db3953ebdabfed51f053327c337fcc88371f81ee88",
+     54
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "a300f7693400d55a0728c13eb9a7aa4f2a9db03101b85044188468e76ed10601",
+     171
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration difference primary context 256 | count",
+     "ok",
+     "e4d8825fe791f774b2de94216ef90d777b98a1b4b4562068e2c4a85c1ffcc1de",
+     161
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show inline-power info detail ports 5",
+     "ok",
+     "f8aec9aca4d52a95156843ccbf4c22bb8c331ac405d59fde69d28260a2116b49",
+     77
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "09c900f5a90f9c1df402ee7f",
+    "channel": "ssh",
+    "complete": false,
+    "device": "switch-example",
+    "identity": null,
+    "integrity_reason": "permission-denied",
+    "inventory_platform": "exos",
+    "modules": null,
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "PoE admin state 5": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "saved configuration": [
+      "visible",
+      "auxiliary-output"
+     ]
+    },
+    "sha256": "af7432ce0b939c4efcf103db3953ebdabfed51f053327c337fcc88371f81ee88",
+    "size_bytes": 54,
+    "source": "audit-ro@198.51.100.10",
+    "text": "12ae32cb1ec02d01eda3581b"
+   }
+  },
+  "read-only-without-intent": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_auditor.plugin_host.CollectError",
+    "audit-ro@198.51.100.10 show configuration ended with exit status 254; the auditor reads a snapshot only from a command that reported success"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "failed",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     0
+    ]
+   ]
+  },
+  "switch-engine-4220": {
+   "audit": {
+    "finding_count": 3,
+    "finding_digest": "c5d1f2357f9c0280dc8839ef",
+    "findings": [
+     "exos.logging.no-syslog-target",
+     "exos.management.port-native",
+     "exos.management.port-policy"
+    ],
+    "state_digest": "a7fc1d87285d85eb5d45799b",
+    "states": {
+     "evaluated": 13,
+     "not-evaluated": 14
+    }
+   },
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "db46dd23bfd788c7a57d29d4b167fa5c952110e173ab13baa887ba5334a9c289",
+     4533
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "edaad9dd05a8d08c7b17f3724fff57a53e000b2ed289a7b17106f43eaff990f7",
+     432
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "e5ea43879b7ce6be5a0bd214a711b245570586615b2ff59f7c1644c68dfaa24c",
+     1022
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": true,
+    "device": "switch-example",
+    "identity": [
+     "exos",
+     "4220-12P-4X-SwitchEngine",
+     "33.7.1.6-patch1-32",
+     "Build.NOT_APPLICABLE"
+    ],
+    "integrity_reason": "",
+    "inventory_platform": "exos",
+    "modules": [
+     "devmgr",
+     "vlan",
+     "mcmgr",
+     "fdb",
+     "rtmgr",
+     "policy",
+     "aaa",
+     "acl",
+     "cfgmgr",
+     "dnsAnalytics",
+     "dosprotect",
+     "dot1ag",
+     "eaps",
+     "edp",
+     "elrp",
+     "ems",
+     "epm",
+     "erps",
+     "esrp",
+     "etmon",
+     "exsshd",
+     "hal",
+     "ipSecurity",
+     "iqagent",
+     "lldp",
+     "mrp",
+     "msdp",
+     "netLogin",
+     "netTools",
+     "nodealias",
+     "ntp",
+     "ospf",
+     "pim",
+     "poe",
+     "rip",
+     "snmpMaster",
+     "stp",
+     "techSupport",
+     "telnetd",
+     "tftpd",
+     "thttpd",
+     "twamp",
+     "upm",
+     "vrrp",
+     "vsm"
+    ],
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "aaa": [
+      "visible",
+      "verified-profile"
+     ],
+     "acl": [
+      "visible",
+      "verified-profile"
+     ],
+     "cfgmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "devmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "dnsAnalytics": [
+      "visible",
+      "verified-profile"
+     ],
+     "dosprotect": [
+      "visible",
+      "verified-profile"
+     ],
+     "dot1ag": [
+      "visible",
+      "verified-profile"
+     ],
+     "eaps": [
+      "visible",
+      "verified-profile"
+     ],
+     "edp": [
+      "visible",
+      "verified-profile"
+     ],
+     "elrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ems": [
+      "visible",
+      "verified-profile"
+     ],
+     "epm": [
+      "visible",
+      "verified-profile"
+     ],
+     "erps": [
+      "visible",
+      "verified-profile"
+     ],
+     "esrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "etmon": [
+      "visible",
+      "verified-profile"
+     ],
+     "exsshd": [
+      "visible",
+      "verified-profile"
+     ],
+     "fdb": [
+      "visible",
+      "verified-profile"
+     ],
+     "hal": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipSecurity": [
+      "visible",
+      "verified-profile"
+     ],
+     "iqagent": [
+      "visible",
+      "verified-profile"
+     ],
+     "lldp": [
+      "visible",
+      "verified-profile"
+     ],
+     "mcmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "mrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "msdp": [
+      "visible",
+      "verified-profile"
+     ],
+     "netLogin": [
+      "visible",
+      "verified-profile"
+     ],
+     "netTools": [
+      "visible",
+      "verified-profile"
+     ],
+     "nodealias": [
+      "visible",
+      "verified-profile"
+     ],
+     "ntp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospf": [
+      "visible",
+      "verified-profile"
+     ],
+     "pim": [
+      "visible",
+      "verified-profile"
+     ],
+     "poe": [
+      "visible",
+      "verified-profile"
+     ],
+     "policy": [
+      "visible",
+      "verified-profile"
+     ],
+     "rip": [
+      "visible",
+      "verified-profile"
+     ],
+     "rtmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "snmpMaster": [
+      "visible",
+      "verified-profile"
+     ],
+     "stp": [
+      "visible",
+      "verified-profile"
+     ],
+     "techSupport": [
+      "visible",
+      "verified-profile"
+     ],
+     "telnetd": [
+      "visible",
+      "verified-profile"
+     ],
+     "tftpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "thttpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "twamp": [
+      "visible",
+      "verified-profile"
+     ],
+     "upm": [
+      "visible",
+      "verified-profile"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "vlan": [
+      "visible",
+      "verified-profile"
+     ],
+     "vrrp": [
+      "visible",
+      "verified-profile"
+     ]
+    },
+    "sha256": "db46dd23bfd788c7a57d29d4b167fa5c952110e173ab13baa887ba5334a9c289",
+    "size_bytes": 4533,
+    "source": "audit-ro@198.51.100.10",
+    "text": "f2d0278827162c9c65317431"
+   }
+  },
+  "switch-engine-5320": {
+   "audit": {
+    "finding_count": 3,
+    "finding_digest": "c5d1f2357f9c0280dc8839ef",
+    "findings": [
+     "exos.logging.no-syslog-target",
+     "exos.management.port-native",
+     "exos.management.port-policy"
+    ],
+    "state_digest": "a7fc1d87285d85eb5d45799b",
+    "states": {
+     "evaluated": 13,
+     "not-evaluated": 14
+    }
+   },
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "fdda384ceda8f5c2365dbb2b002296835026fcab92eeb407c9cbd610a01faf7c",
+     7246
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "8b4dd02f37aa1dd59ca8baa12e2324f347051483aa48ff1d7e3d7243b556cf80",
+     433
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "37cc123942abf764659b268d2fbcb498a5e45d3819b4002ce8bc5cf0433adeae",
+     1023
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": true,
+    "device": "switch-example",
+    "identity": [
+     "exos",
+     "5320-48T-8XE-SwitchEngine",
+     "33.7.1.6-patch1-32",
+     "Build.NOT_APPLICABLE"
+    ],
+    "integrity_reason": "",
+    "inventory_platform": "exos",
+    "modules": [
+     "devmgr",
+     "vlan",
+     "mcmgr",
+     "otm",
+     "fdb",
+     "rtmgr",
+     "policy",
+     "aaa",
+     "acl",
+     "bfd",
+     "bgp",
+     "cfgmgr",
+     "dnsAnalytics",
+     "dosprotect",
+     "dot1ag",
+     "eaps",
+     "edp",
+     "elrp",
+     "ems",
+     "epm",
+     "erps",
+     "esrp",
+     "ethoam",
+     "etmon",
+     "exsshd",
+     "gptp",
+     "hal",
+     "idMgr",
+     "ipSecurity",
+     "ipfix",
+     "iqagent",
+     "isis",
+     "lldp",
+     "mrp",
+     "msdp",
+     "netDb",
+     "netLogin",
+     "netTools",
+     "nodealias",
+     "ntp",
+     "ospf",
+     "ospfv3",
+     "pim",
+     "poe",
+     "rip",
+     "ripng",
+     "snmpMaster",
+     "stp",
+     "techSupport",
+     "telnetd",
+     "tftpd",
+     "thttpd",
+     "twamp",
+     "upm",
+     "vmt",
+     "vrrp",
+     "vsm",
+     "vpex"
+    ],
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "aaa": [
+      "visible",
+      "verified-profile"
+     ],
+     "acl": [
+      "visible",
+      "verified-profile"
+     ],
+     "bfd": [
+      "visible",
+      "verified-profile"
+     ],
+     "bgp": [
+      "visible",
+      "verified-profile"
+     ],
+     "cfgmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "devmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "dnsAnalytics": [
+      "visible",
+      "verified-profile"
+     ],
+     "dosprotect": [
+      "visible",
+      "verified-profile"
+     ],
+     "dot1ag": [
+      "visible",
+      "verified-profile"
+     ],
+     "eaps": [
+      "visible",
+      "verified-profile"
+     ],
+     "edp": [
+      "visible",
+      "verified-profile"
+     ],
+     "elrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ems": [
+      "visible",
+      "verified-profile"
+     ],
+     "epm": [
+      "visible",
+      "verified-profile"
+     ],
+     "erps": [
+      "visible",
+      "verified-profile"
+     ],
+     "esrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ethoam": [
+      "visible",
+      "verified-profile"
+     ],
+     "etmon": [
+      "visible",
+      "verified-profile"
+     ],
+     "exsshd": [
+      "visible",
+      "verified-profile"
+     ],
+     "fdb": [
+      "visible",
+      "verified-profile"
+     ],
+     "gptp": [
+      "visible",
+      "verified-profile"
+     ],
+     "hal": [
+      "visible",
+      "verified-profile"
+     ],
+     "idMgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipSecurity": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipfix": [
+      "visible",
+      "verified-profile"
+     ],
+     "iqagent": [
+      "visible",
+      "verified-profile"
+     ],
+     "isis": [
+      "visible",
+      "verified-profile"
+     ],
+     "lldp": [
+      "visible",
+      "verified-profile"
+     ],
+     "mcmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "mrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "msdp": [
+      "visible",
+      "verified-profile"
+     ],
+     "netDb": [
+      "visible",
+      "verified-profile"
+     ],
+     "netLogin": [
+      "visible",
+      "verified-profile"
+     ],
+     "netTools": [
+      "visible",
+      "verified-profile"
+     ],
+     "nodealias": [
+      "visible",
+      "verified-profile"
+     ],
+     "ntp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospf": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospfv3": [
+      "visible",
+      "verified-profile"
+     ],
+     "otm": [
+      "visible",
+      "verified-profile"
+     ],
+     "pim": [
+      "visible",
+      "verified-profile"
+     ],
+     "poe": [
+      "visible",
+      "verified-profile"
+     ],
+     "policy": [
+      "visible",
+      "verified-profile"
+     ],
+     "rip": [
+      "visible",
+      "verified-profile"
+     ],
+     "ripng": [
+      "visible",
+      "verified-profile"
+     ],
+     "rtmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "snmpMaster": [
+      "visible",
+      "verified-profile"
+     ],
+     "stp": [
+      "visible",
+      "verified-profile"
+     ],
+     "techSupport": [
+      "visible",
+      "verified-profile"
+     ],
+     "telnetd": [
+      "visible",
+      "verified-profile"
+     ],
+     "tftpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "thttpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "twamp": [
+      "visible",
+      "verified-profile"
+     ],
+     "upm": [
+      "visible",
+      "verified-profile"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "vlan": [
+      "visible",
+      "verified-profile"
+     ],
+     "vmt": [
+      "visible",
+      "verified-profile"
+     ],
+     "vrrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "vsm": [
+      "visible",
+      "verified-profile"
+     ]
+    },
+    "sha256": "fdda384ceda8f5c2365dbb2b002296835026fcab92eeb407c9cbd610a01faf7c",
+    "size_bytes": 7246,
+    "source": "audit-ro@198.51.100.10",
+    "text": "14522deda275ead566079920"
+   }
+  },
+  "switch-engine-cut": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "7c62ce1309e059789a78c1225da0c04298775264021ee53f44896b41e5477b47",
+     7215
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "8b4dd02f37aa1dd59ca8baa12e2324f347051483aa48ff1d7e3d7243b556cf80",
+     433
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "37cc123942abf764659b268d2fbcb498a5e45d3819b4002ce8bc5cf0433adeae",
+     1023
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": false,
+    "device": "switch-example",
+    "identity": null,
+    "integrity_reason": "truncated",
+    "inventory_platform": "exos",
+    "modules": null,
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ]
+    },
+    "sha256": "7c62ce1309e059789a78c1225da0c04298775264021ee53f44896b41e5477b47",
+    "size_bytes": 7215,
+    "source": "audit-ro@198.51.100.10",
+    "text": "ade4e0f8a8ceff6f26577ccd"
+   }
+  },
+  "switch-engine-error-line": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "eba96f66cea866a06620a53c1a8ebbcdb10a642f990d0c601fb2cb92a5881076",
+     7271
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "8b4dd02f37aa1dd59ca8baa12e2324f347051483aa48ff1d7e3d7243b556cf80",
+     433
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "37cc123942abf764659b268d2fbcb498a5e45d3819b4002ce8bc5cf0433adeae",
+     1023
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": false,
+    "device": "switch-example",
+    "identity": null,
+    "integrity_reason": "truncated",
+    "inventory_platform": "exos",
+    "modules": null,
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ]
+    },
+    "sha256": "eba96f66cea866a06620a53c1a8ebbcdb10a642f990d0c601fb2cb92a5881076",
+    "size_bytes": 7271,
+    "source": "audit-ro@198.51.100.10",
+    "text": "b96ecf35850fcab88642b49b"
+   }
+  },
+  "switch-engine-pager": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "bfcd25ded9504541f70accd4c911b82bda5d48224f83ba9b59a4fa579cc11c91",
+     7255
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "8b4dd02f37aa1dd59ca8baa12e2324f347051483aa48ff1d7e3d7243b556cf80",
+     433
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "37cc123942abf764659b268d2fbcb498a5e45d3819b4002ce8bc5cf0433adeae",
+     1023
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": false,
+    "device": "switch-example",
+    "identity": null,
+    "integrity_reason": "pager",
+    "inventory_platform": "exos",
+    "modules": null,
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ]
+    },
+    "sha256": "bfcd25ded9504541f70accd4c911b82bda5d48224f83ba9b59a4fa579cc11c91",
+    "size_bytes": 7255,
+    "source": "audit-ro@198.51.100.10",
+    "text": "0d2158dc338d33e23b6438c4"
+   }
+  },
+  "switch-engine-unmeasured-model": {
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "fdda384ceda8f5c2365dbb2b002296835026fcab92eeb407c9cbd610a01faf7c",
+     7246
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "8b4dd02f37aa1dd59ca8baa12e2324f347051483aa48ff1d7e3d7243b556cf80",
+     433
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "bffbf4dcecbbe973385bc3a32b0cf8829bee4391a03bb52a8d400850f0ffe43d",
+     1024
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": false,
+    "device": "switch-example",
+    "identity": null,
+    "integrity_reason": "unknown-end-format",
+    "inventory_platform": "exos",
+    "modules": null,
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ]
+    },
+    "sha256": "fdda384ceda8f5c2365dbb2b002296835026fcab92eeb407c9cbd610a01faf7c",
+    "size_bytes": 7246,
+    "source": "audit-ro@198.51.100.10",
+    "text": "14522deda275ead566079920"
+   }
+  },
+  "transport-error": {
+   "commands": [
+    "show configuration"
+   ],
+   "error": [
+    "netops_auditor.plugin_host.CollectError",
+    "audit-ro@198.51.100.10 show configuration: ssh to 198.51.100.10 did not finish within 120.0 seconds"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "failed",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     0
+    ]
+   ]
+  },
+  "version-timeout": {
+   "commands": [
+    "show configuration",
+    "show version"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "fdda384ceda8f5c2365dbb2b002296835026fcab92eeb407c9cbd610a01faf7c",
+     7246
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "failed",
+     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     0
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": false,
+    "device": "switch-example",
+    "identity": null,
+    "integrity_reason": "unknown-end-format",
+    "inventory_platform": "exos",
+    "modules": null,
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "version": [
+      "incomplete",
+      "timeout"
+     ]
+    },
+    "sha256": "fdda384ceda8f5c2365dbb2b002296835026fcab92eeb407c9cbd610a01faf7c",
+    "size_bytes": 7246,
+    "source": "audit-ro@198.51.100.10",
+    "text": "14522deda275ead566079920"
+   }
+  },
+  "x435-poe": {
+   "audit": {
+    "finding_count": 5,
+    "finding_digest": "32d70fa2eb6b790c1eb2cbb5",
+    "findings": [
+     "exos.logging.no-syslog-target",
+     "exos.management.port-native",
+     "exos.management.port-policy",
+     "exos.mgmt.http-enabled",
+     "exos.ports.poe-admin-state"
+    ],
+    "state_digest": "9f18859815c4f1a52db81f1c",
+    "states": {
+     "evaluated": 14,
+     "not-evaluated": 13
+    }
+   },
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch",
+    "show inline-power info detail ports 8"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "7ce0f4991e389d88479ee5037a1d887542b63b9a5f8cf05dab69a982daadf9b0",
+     3558
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "943b38fd1f485ccf27eb4155d9acb75b605f92282598fa3ae780c32057b453c4",
+     407
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "112e0202cc21e98a4fb6c9d99b133aac86e6aa453377159acd433fba1513c758",
+     1183
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show inline-power info detail ports 8",
+     "ok",
+     "fb1083cd1e65bc093f6cb87af3965562d19eaa9df1e9220ac890c33382e822c6",
+     499
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "e3114a7ce0e0a79cbaf22ec1",
+    "channel": "ssh",
+    "complete": true,
+    "device": "switch-example",
+    "identity": [
+     "exos",
+     "X435-8P-4S",
+     "33.7.1.6-patch1-11",
+     "Build.NOT_APPLICABLE"
+    ],
+    "integrity_reason": "",
+    "inventory_platform": "exos",
+    "modules": [
+     "devmgr",
+     "vlan",
+     "mcmgr",
+     "fdb",
+     "rtmgr",
+     "policy",
+     "aaa",
+     "acl",
+     "cfgmgr",
+     "dnsAnalytics",
+     "dosprotect",
+     "dot1ag",
+     "eaps",
+     "edp",
+     "elrp",
+     "ems",
+     "epm",
+     "erps",
+     "esrp",
+     "etmon",
+     "exsshd",
+     "hal",
+     "ipSecurity",
+     "iqagent",
+     "lldp",
+     "mrp",
+     "netLogin",
+     "netTools",
+     "ntp",
+     "poe",
+     "snmpMaster",
+     "stp",
+     "techSupport",
+     "telnetd",
+     "thttpd",
+     "twamp",
+     "upm"
+    ],
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "PoE admin state 8": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "aaa": [
+      "visible",
+      "verified-profile"
+     ],
+     "acl": [
+      "visible",
+      "verified-profile"
+     ],
+     "cfgmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "devmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "dnsAnalytics": [
+      "visible",
+      "verified-profile"
+     ],
+     "dosprotect": [
+      "visible",
+      "verified-profile"
+     ],
+     "dot1ag": [
+      "visible",
+      "verified-profile"
+     ],
+     "eaps": [
+      "visible",
+      "verified-profile"
+     ],
+     "edp": [
+      "visible",
+      "verified-profile"
+     ],
+     "elrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ems": [
+      "visible",
+      "verified-profile"
+     ],
+     "epm": [
+      "visible",
+      "verified-profile"
+     ],
+     "erps": [
+      "visible",
+      "verified-profile"
+     ],
+     "esrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "etmon": [
+      "visible",
+      "verified-profile"
+     ],
+     "exsshd": [
+      "visible",
+      "verified-profile"
+     ],
+     "fdb": [
+      "visible",
+      "verified-profile"
+     ],
+     "hal": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipSecurity": [
+      "visible",
+      "verified-profile"
+     ],
+     "iqagent": [
+      "visible",
+      "verified-profile"
+     ],
+     "lldp": [
+      "visible",
+      "verified-profile"
+     ],
+     "mcmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "mrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "netLogin": [
+      "visible",
+      "verified-profile"
+     ],
+     "netTools": [
+      "visible",
+      "verified-profile"
+     ],
+     "ntp": [
+      "visible",
+      "verified-profile"
+     ],
+     "poe": [
+      "visible",
+      "verified-profile"
+     ],
+     "policy": [
+      "visible",
+      "verified-profile"
+     ],
+     "rtmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "snmpMaster": [
+      "visible",
+      "verified-profile"
+     ],
+     "stp": [
+      "visible",
+      "verified-profile"
+     ],
+     "techSupport": [
+      "visible",
+      "verified-profile"
+     ],
+     "telnetd": [
+      "visible",
+      "verified-profile"
+     ],
+     "thttpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "twamp": [
+      "visible",
+      "verified-profile"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "vlan": [
+      "visible",
+      "verified-profile"
+     ]
+    },
+    "sha256": "7ce0f4991e389d88479ee5037a1d887542b63b9a5f8cf05dab69a982daadf9b0",
+    "size_bytes": 3558,
+    "source": "audit-ro@198.51.100.10",
+    "text": "c5e6f98eb112f306fb1a31f0"
+   }
+  },
+  "x440-g2": {
+   "audit": {
+    "finding_count": 4,
+    "finding_digest": "81c0d2f4765d71e521dd0a93",
+    "findings": [
+     "exos.logging.no-syslog-target",
+     "exos.management.port-native",
+     "exos.management.port-policy",
+     "exos.mgmt.http-enabled"
+    ],
+    "state_digest": "a7fc1d87285d85eb5d45799b",
+    "states": {
+     "evaluated": 13,
+     "not-evaluated": 14
+    }
+   },
+   "commands": [
+    "show configuration",
+    "show version",
+    "show switch"
+   ],
+   "events": [
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show configuration",
+     "ok",
+     "911da45e26149d9ee03ad1df9ee1835dd7b1f0683e8c2a345c9a1d25ec74c382",
+     4558
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show version",
+     "ok",
+     "c0413d6837d886dff4089f1d93aa8123ee457a7be15c10d178e6f3436462fcbc",
+     462
+    ],
+    [
+     "switch-example",
+     "ssh",
+     "audit-ro@198.51.100.10 show switch",
+     "ok",
+     "67e9adae209fac2938be2c1213d75332f578162588dbd90bd51cc498669d09ce",
+     1160
+    ]
+   ],
+   "snapshot": {
+    "auxiliary": "44136fa355b3678a1146ad16",
+    "channel": "ssh",
+    "complete": true,
+    "device": "switch-example",
+    "identity": [
+     "exos",
+     "X440G2-12p-10G4",
+     "33.7.1.6-patch1-11",
+     "Build.NOT_APPLICABLE"
+    ],
+    "integrity_reason": "",
+    "inventory_platform": "exos",
+    "modules": [
+     "devmgr",
+     "vlan",
+     "mcmgr",
+     "otm",
+     "fdb",
+     "rtmgr",
+     "policy",
+     "aaa",
+     "acl",
+     "bfd",
+     "bgp",
+     "cfgmgr",
+     "dnsAnalytics",
+     "dosprotect",
+     "dot1ag",
+     "eaps",
+     "edp",
+     "elrp",
+     "ems",
+     "epm",
+     "erps",
+     "esrp",
+     "ethoam",
+     "etmon",
+     "exsshd",
+     "gptp",
+     "hal",
+     "idMgr",
+     "ipSecurity",
+     "ipfix",
+     "iqagent",
+     "lldp",
+     "mrp",
+     "msdp",
+     "netDb",
+     "netLogin",
+     "netTools",
+     "nodealias",
+     "ntp",
+     "ospf",
+     "ospfv3",
+     "pim",
+     "poe",
+     "rip",
+     "ripng",
+     "snmpMaster",
+     "stp",
+     "techSupport",
+     "telnetd",
+     "tftpd",
+     "thttpd",
+     "twamp",
+     "upm",
+     "vmt",
+     "vrrp",
+     "vsm",
+     "vpex"
+    ],
+    "platform": "exos",
+    "profile": "audit-ro",
+    "sections": {
+     "aaa": [
+      "visible",
+      "verified-profile"
+     ],
+     "acl": [
+      "visible",
+      "verified-profile"
+     ],
+     "bfd": [
+      "visible",
+      "verified-profile"
+     ],
+     "bgp": [
+      "visible",
+      "verified-profile"
+     ],
+     "cfgmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "devmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "dnsAnalytics": [
+      "visible",
+      "verified-profile"
+     ],
+     "dosprotect": [
+      "visible",
+      "verified-profile"
+     ],
+     "dot1ag": [
+      "visible",
+      "verified-profile"
+     ],
+     "eaps": [
+      "visible",
+      "verified-profile"
+     ],
+     "edp": [
+      "visible",
+      "verified-profile"
+     ],
+     "elrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ems": [
+      "visible",
+      "verified-profile"
+     ],
+     "epm": [
+      "visible",
+      "verified-profile"
+     ],
+     "erps": [
+      "visible",
+      "verified-profile"
+     ],
+     "esrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ethoam": [
+      "visible",
+      "verified-profile"
+     ],
+     "etmon": [
+      "visible",
+      "verified-profile"
+     ],
+     "exsshd": [
+      "visible",
+      "verified-profile"
+     ],
+     "fdb": [
+      "visible",
+      "verified-profile"
+     ],
+     "gptp": [
+      "visible",
+      "verified-profile"
+     ],
+     "hal": [
+      "visible",
+      "verified-profile"
+     ],
+     "idMgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipSecurity": [
+      "visible",
+      "verified-profile"
+     ],
+     "ipfix": [
+      "visible",
+      "verified-profile"
+     ],
+     "iqagent": [
+      "visible",
+      "verified-profile"
+     ],
+     "lldp": [
+      "visible",
+      "verified-profile"
+     ],
+     "mcmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "model": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "mrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "msdp": [
+      "visible",
+      "verified-profile"
+     ],
+     "netDb": [
+      "visible",
+      "verified-profile"
+     ],
+     "netLogin": [
+      "visible",
+      "verified-profile"
+     ],
+     "netTools": [
+      "visible",
+      "verified-profile"
+     ],
+     "nodealias": [
+      "visible",
+      "verified-profile"
+     ],
+     "ntp": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospf": [
+      "visible",
+      "verified-profile"
+     ],
+     "ospfv3": [
+      "visible",
+      "verified-profile"
+     ],
+     "otm": [
+      "visible",
+      "verified-profile"
+     ],
+     "pim": [
+      "visible",
+      "verified-profile"
+     ],
+     "poe": [
+      "visible",
+      "verified-profile"
+     ],
+     "policy": [
+      "visible",
+      "verified-profile"
+     ],
+     "rip": [
+      "visible",
+      "verified-profile"
+     ],
+     "ripng": [
+      "visible",
+      "verified-profile"
+     ],
+     "rtmgr": [
+      "visible",
+      "verified-profile"
+     ],
+     "snmpMaster": [
+      "visible",
+      "verified-profile"
+     ],
+     "stp": [
+      "visible",
+      "verified-profile"
+     ],
+     "techSupport": [
+      "visible",
+      "verified-profile"
+     ],
+     "telnetd": [
+      "visible",
+      "verified-profile"
+     ],
+     "tftpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "thttpd": [
+      "visible",
+      "verified-profile"
+     ],
+     "twamp": [
+      "visible",
+      "verified-profile"
+     ],
+     "upm": [
+      "visible",
+      "verified-profile"
+     ],
+     "version": [
+      "visible",
+      "auxiliary-output"
+     ],
+     "vlan": [
+      "visible",
+      "verified-profile"
+     ],
+     "vmt": [
+      "visible",
+      "verified-profile"
+     ],
+     "vrrp": [
+      "visible",
+      "verified-profile"
+     ],
+     "vsm": [
+      "visible",
+      "verified-profile"
+     ]
+    },
+    "sha256": "911da45e26149d9ee03ad1df9ee1835dd7b1f0683e8c2a345c9a1d25ec74c382",
+    "size_bytes": 4558,
+    "source": "audit-ro@198.51.100.10",
+    "text": "60a261b8b5bb69ff294a76fc"
+   }
+  }
+ },
+ "sections": {
+  "switch-engine-5320": [
+   "snmp",
+   "not-a-module"
+  ],
+  "unterminated-quote": [
+   "netops_auditor.plugin_host.CollectError",
+   "the snapshot cannot be split into statements: line 1: unterminated quoted value"
+  ]
+ }
+}

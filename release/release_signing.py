@@ -5,14 +5,14 @@ The workflow runs on the push of a release tag v1.0.N. It signs the checksum lis
 with the identity of the workflow and attests the release assets. These checks bind the draft to the tag, to the
 candidate run named by the release manifest and to the files that run produced. Every finding prints a FAIL line on
 standard error and the command exits with 1; nothing is signed after a failed check. Standard output carries only
-the run_id line of the manifest command.
+the run_id and release_type lines of the manifest command.
 
     release_signing.py draft --releases FILE --tag TAG
         FILE holds the JSON list of the repository releases, drafts included. Requires exactly one draft release of
         TAG, no published release of TAG and no Sigstore bundle in the draft yet.
     release_signing.py manifest --assets DIR --version V --commit SHA --repository OWNER/NAME
         The release manifest of the draft names version V, the commit and repository of the tag; prints
-        run_id=<candidate run> for $GITHUB_OUTPUT.
+        run_id=<candidate run> and release_type=<minor|major> for $GITHUB_OUTPUT.
     release_signing.py runs --run FILE --ci-runs FILE --run-id N --commit SHA --repository OWNER/NAME
         FILE (--run) is the candidate run N, FILE (--ci-runs) the list of ci.yml runs of the commit. The candidate run
         of candidate.yml completed successfully on the commit, and ci.yml passed on a push of the commit.
@@ -91,16 +91,16 @@ def check_draft(releases, tag):
 
 
 def check_manifest(assets, version, commit, repository):
-    """(findings, candidate run id) of the release manifest of the draft."""
+    """(findings, candidate run id, release type) of the release manifest of the draft."""
     if not TAG.fullmatch("v" + version) or not COMMIT.fullmatch(commit) or not REPOSITORY.fullmatch(repository):
-        return ["version, commit or repository malformed"], None
+        return ["version, commit or repository malformed"], None, None
     name = "netops-%s-manifest.json" % version
     try:
         manifest = read_json(os.path.join(assets, name))
     except (OSError, ValueError):
-        return ["%s is missing or not JSON" % name], None
+        return ["%s is missing or not JSON" % name], None, None
     if not isinstance(manifest, dict):
-        return ["%s is not a JSON object" % name], None
+        return ["%s is not a JSON object" % name], None, None
     findings = []
     source = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
     if manifest.get("version") != version:
@@ -114,7 +114,10 @@ def check_manifest(assets, version, commit, repository):
     if not isinstance(run_id, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", run_id):
         findings.append("%s has no candidate run (build.workflow_run_id)" % name)
         run_id = None
-    return findings, run_id
+    release_type = manifest.get("release_type")
+    if release_type not in ("minor", "major"):
+        findings.append("%s has no valid release_type" % name)
+    return findings, run_id, release_type
 
 
 def check_runs(run, ci_runs, run_id, commit, repository):
@@ -213,9 +216,10 @@ def main(argv=None):
         if args.command == "draft":
             return report(check_draft(read_json(args.releases), args.tag), "release_signing_draft")
         if args.command == "manifest":
-            findings, run_id = check_manifest(args.assets, args.version, args.commit, args.repository)
+            findings, run_id, release_type = check_manifest(args.assets, args.version, args.commit, args.repository)
             if not findings:
                 print("run_id=%s" % run_id)
+                print("release_type=%s" % release_type)
             return report(findings, "release_signing_manifest")
         if args.command == "runs":
             return report(check_runs(read_json(args.run), read_json(args.ci_runs), args.run_id, args.commit, args.repository),

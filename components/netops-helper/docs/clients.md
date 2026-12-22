@@ -9,4 +9,4 @@
 
 Pass `vlan_id` to keep only attachments in that VLAN. IP and name observations still cover the MAC across the selected targets. Use `mac` to narrow the inventory to one address.
 
-Rows are sorted by MAC. For the next page, repeat the selection and filters (including `new_since`) with the returned `next_offset`, `as_of`, and `selection_sha256`. Restart from the first page if `page_selection_changed` is returned. A report beyond the snapshot read budget returns `output_limit`.
+Rows are sorted by MAC. For the next page, repeat the selection and filters (including `new_since`) with the returned `next_offset`, `as_of`, and `selection_sha256`. Restart from the first page if `page_selection_changed` is returned. In `as_of` and `new_since`, seconds are 00 to 59; 60 and 61 are refused as an argument error. The returned `as_of` is RFC 3339 UTC with microseconds and a four-digit year, also before 1970 (for example `1969-12-31T23:59:59.500000Z`). A report beyond the snapshot read budget returns `output_limit`.

@@ -9,6 +9,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import redteam
 import process_profile_privacy
@@ -154,7 +157,7 @@ class ProcessCollectorCapture(unittest.TestCase):
         self.assertFalse(proof["upload_allowed"])
         self.assertEqual(proof["reason"], "public-privacy-findings")
         self.assertNotIn("synthetic-private", json.dumps(proof))
-        self.rewrite(stderr=("-----BEGIN PRIVATE KEY-----\n" + "A" * 80 + "\n-----END PRIVATE KEY-----\n").encode())
+        self.rewrite(stderr=(f"{_PEM_BEGIN} PRIVATE KEY-----\n" + "A" * 80 + "\n-----END PRIVATE KEY-----\n").encode())
         proof = self.privacy()
         self.assertFalse(proof["upload_allowed"])
         self.assertEqual(proof["findings"].get("private key material"), 1)

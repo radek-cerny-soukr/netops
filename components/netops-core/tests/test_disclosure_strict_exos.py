@@ -3,7 +3,7 @@
 import pytest
 
 from netops_core.disclosure_strict import default_layer, layer_id, markers, project
-from netops_core.disclosure_strict.tables.exos import TABLES
+from netops_core.plugins.xt.disclosure.tables.table_exos import TABLES
 
 MARKER = markers.EXOS_MARKER
 

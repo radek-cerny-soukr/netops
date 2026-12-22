@@ -6,7 +6,7 @@ import pytest
 from conftest import FORTIADC_STATUS, LOOPBACK, PORT, _fortinet_wire, _plain_query, _target
 from netops_core.ssh import Result
 import netops_helper.engine as engine
-from netops_helper import triage_slb
+from netops_core.plugins.ft.read import triage_slb
 from netops_helper.read_policy import READ_QUERIES
 
 
@@ -120,16 +120,16 @@ LEGAL_EMPTY = {
     ("cisco_xe", "tacacs_statistics"): {},
     ("cisco_xe", "etherchannel_detail"): {"group_id": "1"},
     ("cisco_xe", "lacp_internal"): {},
-    ("extreme_exos", "ospf_neighbors"): {},
-    ("extreme_exos", "ospf_interfaces"): {},
-    ("extreme_exos", "ospf_lsdb"): {},
-    ("extreme_exos", "bfd_sessions"): {},
-    ("extreme_exos", "arp_table"): {},
-    ("extreme_exos", "ipv6_neighbors"): {},
-    ("extreme_exos", "mac_table"): {},
-    ("extreme_exos", "lldp_neighbors"): {},
-    ("extreme_exos", "lldp_neighbors_detail"): {},
-    ("extreme_exos", "access_list_counters"): {},
+    ("exos", "ospf_neighbors"): {},
+    ("exos", "ospf_interfaces"): {},
+    ("exos", "ospf_lsdb"): {},
+    ("exos", "bfd_sessions"): {},
+    ("exos", "arp_table"): {},
+    ("exos", "ipv6_neighbors"): {},
+    ("exos", "mac_table"): {},
+    ("exos", "lldp_neighbors"): {},
+    ("exos", "lldp_neighbors_detail"): {},
+    ("exos", "access_list_counters"): {},
     ("arista_eos", 'ospf_neighbors_detail'): {},
     ("arista_eos", 'ospf_neighbors_detail_vrf'): {'vrf': 'default'},
     ("arista_eos", 'ospf_interface_detail'): {'interface': 'Vlan10'},
@@ -247,7 +247,7 @@ def test_whitespace_only_output_is_an_empty_failure(wire, monkeypatch, platform,
 
 
 @pytest.mark.parametrize(("platform", "query", "rc"), [
-    ("extreme_exos", "stacking_detail", 250),
+    ("exos", "stacking_detail", 250),
     ("cisco_ios", "clock", 2),
     ("cisco_xe", "clock", 2),
     ("cisco_nxos", "clock", 2),
@@ -286,7 +286,7 @@ def test_only_catalogue_documented_queries_allow_empty_output():
                for name, query in queries.items() if query.empty_allowed}
     # The public log history tests have a real buffer, device clock and a
     # filter that can legitimately return zero rows.
-    log_history_profiles = ("cisco_ios", "cisco_xe", "extreme_exos", "juniper_junos", "juniper_junos_els")
+    log_history_profiles = ("cisco_ios", "cisco_xe", "exos", "juniper_junos", "juniper_junos_els")
     # IOS warning reads can legitimately select no messages from a nonempty buffer.
     warning_profiles = ("cisco_ios", "cisco_xe")
     allowed_legacy = {(platform, name) for platform, name in allowed if platform != "fabric_engine"}

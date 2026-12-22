@@ -1,0 +1,1709 @@
+#!/usr/bin/env python3
+"""Replay the captured fixtures through the previous release and the candidate, and compare them.
+
+Release tool, not product code. Each tree runs in its own process with its own source on PYTHONPATH
+(`worker`); the tool never copies a parser, it calls the public read path of the tree it runs in:
+
+* `helper_read`: a capture whose manifest (index.json, optionally with the text in captures.json) names the
+  file, the command and the exit status. The worker finds the catalogue query of its tree that renders exactly
+  this command and runs the Helper read rules over the text (the functions of
+  `release/tests/support/parity_record.py`: policy `read_policy.render_read_query`, masking
+  `sanitize.redact_response`, state `normalization.output_status`, refusals and the table parsers `tables.parse`).
+* `auditor_rule`: a rule fixture of the Auditor (`rules/<rule>/<case>.conf`, with `<case>.policy.json` when
+  present), audited like `auditor run --config --policy` (`cli._load_rules`, `cli._audit`, `cli._rule_status`).
+* `collector`: a captured FortiSwitch collector session (one directory per SSH session, one file per answer), once per
+  managed switch of the session, through the public `auditor collect --json` with a scripted ssh client on PATH that
+  answers each command with the session file whose echoed command it is (as the collector tests pair them). Derived
+  steps (`derived/`) and live LLDP answers (`live-ro/`) replace their step in a base session of the same controller.
+* `identity`: a `get system status` capture (one `Version: Forti...` record) through `verify_identity` and
+  `firmware_support` of the tree; for FortiADC also through the Helper `triage_slb` identity step (the plugin
+  `config.verify_identity` and the catalogue rule `firmware_support`), all later reads not captured.
+
+With --family xt, replay the indexed EXOS and Fabric Engine reads, offline rule cases, paired identities
+and Auditor collectors (using the test transports of each tree). The named Switch Engine evidence includes
+Core copies without a vendor token. --list always follows the disjoint path buckets. Other families use the
+same inventory and report any inputs without bindings by name.
+
+Aspects (plan 6.1): command, parser, state, completeness, rejection, masking, audit, firmware_support. An aspect
+the read path of a kind does not produce is recorded as not evaluated (with the reason) in both trees; the report
+lists it as a gap ("aspects not compared"), never as a match. A Helper capture gets audit and firmware_support when
+an identity capture lies in its directory (the same session); otherwise both are gaps.
+
+An exception counts as an observed refusal only when it is raised inside the product code of the tree and its class
+is not a harness error (TypeError, AttributeError, NameError, ImportError, LookupError, ...); anything else is a
+harness error and leaves the input incomplete (rc 1).
+
+The only source of declared differences is the reviewed declaration of the release pair (`--pair OLD NEW`), read
+with `api_changes.declaration_path` and `api_changes.read` (its `behavior` section).
+A difference is declared when an entry has the same aspect, operation (`ssh_read`, `auditor_run`, `auditor_collect`,
+`firmware_support`), point (the
+query, the table or the rule) and, when it lists families, the OS of the input; when `before`/`after` are objects,
+their keys that the aspect also has (at least one) must hold the observed values; any other value must equal the
+observed one. Anything else is an undeclared difference.
+
+Results per input: match, declared, undeclared, incomplete (a tree produced no complete record: worker error,
+missing result or a missing aspect; never counted as a match) and unreplayable (with the reason, from the plan or
+from the worker when no catalogue query renders the command in either tree).
+
+Usage:
+  ft_replay.py run --old TREE --new TREE --pair OLD NEW --out DIR [--python PY] [--family FAMILY]
+                   [--commits OLD_SHA NEW_SHA]  (for archives without Git metadata)
+  ft_replay.py [--family FAMILY] --list [--root TREE]   (default ft, all includes mixed and unclassified)
+  ft_replay.py inventory --root TREE
+  ft_replay.py plan --root TREE --out FILE
+  ft_replay.py worker --root TREE --plan FILE --inputs TREE --out FILE
+  ft_replay.py compare --plan FILE --old FILE --new FILE --declared FILE --out DIR   (FILE: absolute path)
+Exit status: 0 no undeclared difference and no incomplete input, 1 otherwise, 2 usage or input error.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import traceback
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+from enum import Enum
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest import mock
+
+TOOL = Path(__file__).resolve()
+SUPPORT = TOOL.parent / "tests" / "support"
+SOURCE_ROOTS = ("src", "components/netops-core/src", "components/netops-helper/src",
+                "components/netops-auditor/src", "components/netops-admin/src")
+ASPECTS = ("command", "parser", "state", "completeness", "rejection", "masking", "audit", "firmware_support")
+OPERATION = {"helper_read": "ssh_read", "auditor_run": "auditor_run", "auditor_rule": "auditor_run",
+             "collector": "auditor_collect", "identity": "firmware_support"}
+NOT_EVALUATED = "not_evaluated"
+
+# --------------------------------------------------------------------------- inventory (files only)
+
+# Vendor tokens below components/netops-X/. A single match selects the family.
+FAMILY_TOKENS = {
+    "ft": r"forti\w*|fg\d*|fortinet",
+    "xt": r"exos|fabric_engine|fabric-engine|voss|edp|extreme",
+    "cs": r"cisco|ios|iosxe|nxos|xe|c9800|cdp|fhrp|vpc",
+    "ar": r"eos|arista",
+    "ju": r"junos|juniper",
+    "ru": r"ruckus|zoneflex|unleashed",
+    "lx": r"linux",
+}
+TOKEN = {k: re.compile(r"(^|[_/.\-])(%s)($|[_/.\-])" % v, re.I) for k, v in FAMILY_TOKENS.items()}
+PLUGIN_DIR = re.compile(r"/netops_core/plugins/([^/]+)/")
+# Fixtures live in the product trees only (task and plan material outside them is never a fixture).
+PRODUCT_ROOTS = ("components/", "tests/", "release/", "src/")
+
+
+def is_fixture(path):
+    parts = path.split("/")
+    rest = "/".join(parts[2:]) if parts[0] == "components" else path
+    if "/src/" in "/" + rest:
+        return False
+    in_tests = rest.startswith("tests/") or path.startswith("tests/") or "/tests/" in path
+    return in_tests and not path.endswith(".py")
+
+
+def fixture_family(path):
+    tail = "/".join(path.split("/")[2:]) if path.startswith("components/") else path
+    hits = [k for k, rx in TOKEN.items() if rx.search(tail)]
+    return hits[0] if len(hits) == 1 else ("mixed:" + "+".join(hits) if hits else "unclassified")
+
+
+def is_fortinet(path):
+    return not PLUGIN_DIR.search(path) and fixture_family(path) == "ft"
+
+
+def tree_files(root):
+    """Tracked files of a checkout. An export, or a checkout where git is not installed (product image), is walked:
+    a clean tree gives the same list."""
+    root = Path(root)
+    files = None
+    if (root / ".git").exists():
+        try:
+            out = subprocess.run(["git", "-C", str(root), "ls-files"], check=True, capture_output=True, text=True).stdout
+            files = out.splitlines()
+        except FileNotFoundError:
+            pass
+    if files is None:
+        files = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() or p.is_symlink()]
+    return sorted(f for f in files if f.startswith(PRODUCT_ROOTS))
+
+
+def inventory(root, selected="ft", *, evidence=False):
+    def include(path):
+        if selected == "ft":
+            return is_fortinet(path)
+        # Core copies of the named Switch Engine captures do not have a vendor token.
+        if evidence and selected == "xt" and SWITCH_ENGINE in path:
+            return True
+        return selected == "all" or fixture_family(path) == selected
+
+    return [f for f in tree_files(root) if is_fixture(f) and include(f)]
+
+
+def family(path, os_id):
+    if os_id in ("exos", "fabric_engine"):
+        return os_id
+    low = path.lower()
+    if os_id == "fortiadc":
+        return "FortiADC"
+    if os_id == "fortiswitch" or "fortiswitch" in low:
+        return "FortiSwitch"
+    if "extender" in low:
+        return "FEX"
+    if re.search(r"(^|[_/.\-])(wifi|wtp|fortiap|ap|managed-ap|wireless)($|[_/.\-])", low):
+        return "FortiAP"
+    return "FortiOS"
+
+
+def os_of(path):
+    low = path.lower()
+    if fixture_family(path) == "xt" or SWITCH_ENGINE in path:
+        return "fabric_engine" if re.search(r"fabric[-_]engine|voss", low) else "exos"
+    if "fortiadc" in low or "/adc" in low:
+        return "fortiadc"
+    if "fortiswitch" in low:
+        return "fortiswitch"
+    return "fortios"
+
+
+# --------------------------------------------------------------------------- plan: bindings and reasons
+
+REASONS = {
+    "documentation": "Description of a capture (README/PROVENANCE), not an input of a read path.",
+    "checksum_list": "Checksum list of a fixture directory (SHA256SUMS), not an input of a read path.",
+    "stored_expectation": "Stored expected output of a test (expected.json, catalogue.json), not an input.",
+    "manifest": "Manifest of the captures of its directory; replayed as metadata of the bound inputs.",
+    "manifest_unused": "Manifest without a complete binding (command, exit status, file) of any file.",
+    "binding_incomplete": "A manifest names the capture but lacks the command or the exit status.",
+    "binding_unreliable": "The manifest entry and the file disagree (line count) or the file is missing.",
+    "capture_without_command": "Helper capture without a recorded command: no manifest and no echoed command in "
+                               "the capture (the query would have to be guessed from the file name or PROVENANCE "
+                               "text; FortiExtender captures name only an anonymized <serial>).",
+    "echo_capture_without_manifest": "Helper capture whose first line is the echoed command, but without a manifest "
+                                     "of the exit status, the account and the query parameters.",
+    "help_probe": "Session without a step of a managed switch (the CLI help listings that checked the allowlist, "
+                  "the line erased after `?`); there is no switch to collect from it.",
+    "collector_unbound": "File of a collector capture directory that is neither a step of a session nor a derived "
+                         "step with an echoed command of a base session.",
+    "admin_write_path": "Input of an Admin write, backup or undo path (device answers of a plan), not a read.",
+    "auditor_other": "Auditor input outside the rule fixtures (collector, REST or test scenario) without a manifest "
+                     "of the public audit call.",
+    "core_corpus": "Core corpus of a unit test (redaction, plugin parity) without a manifest of a public call.",
+    "other_unbound": "Fixture without a machine-readable binding to a public read path.",
+    "query_not_in_catalogue": "No catalogue query of either tree renders the manifest command (also anonymized "
+                              "placeholders such as <serial>).",
+    "query_ambiguous": "Several catalogue queries render the manifest command; the query would be guessed.",
+    "query_sequence": "The query is a fixed sequence of commands and the capture is one of its answers.",
+}
+RULE_CASE = re.compile(r"components/netops-auditor/tests/fixtures/rules/(?P<rule>(?P<os>fortios|fortiadc|fortiswitch|exos|fabric-engine)"
+                       r"\.[^/]+)/(?P<case>[^/]+?)(?P<policy>\.policy\.json|\.conf)$")
+HELPER_REAL = re.compile(r"components/netops-helper/tests/fixtures/real/(?P<dir>fortinet|fortiadc|fortios|exos|extreme_exos)/")
+PROFILE = {"fortinet": "fortinet", "fortios": "fortinet", "fortiadc": "fortiadc",
+           "exos": "extreme_exos", "extreme_exos": "extreme_exos"}
+
+
+def _json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def _lines(data):
+    return len(data.decode("utf-8", "replace").splitlines())
+
+
+def helper_bindings(root, files):
+    """Inputs bound by index.json (key -> command, rc, lines|file); text in <key>.txt/.out or captures.json."""
+    root = Path(root)
+    inputs, reasons, used = [], {}, set()
+    present = set(files)
+    for manifest in sorted(f for f in files if f.endswith("/index.json") and HELPER_REAL.match(f)):
+        directory = manifest.rsplit("/", 1)[0]
+        index = _json(root / manifest)
+        if not isinstance(index, dict) or "captures" in index:
+            continue
+        captures = _json(root / directory / "captures.json")
+        for key, item in sorted(index.items()):
+            if not isinstance(item, dict):
+                continue
+            named = item.get("file")
+            candidates = [named] if named else [key + ".txt", key + ".out"]
+            path = next((f"{directory}/{c}" for c in candidates if f"{directory}/{c}" in present), None)
+            if path is None and isinstance(captures, dict) and isinstance(captures.get(key), str):
+                path, inline = f"{directory}/captures.json", key
+            else:
+                inline = None
+            if path is None:
+                continue
+            if "command" not in item or "rc" not in item or not isinstance(item.get("command"), str):
+                reasons.setdefault(path, "binding_incomplete")
+                continue
+            if inline is None and not named:
+                data = (root / path).read_bytes()
+                if item.get("lines") != _lines(data):
+                    reasons.setdefault(path, "binding_unreliable")
+                    continue
+            os_id = "fortiadc" if "/real/fortiadc/" in path else os_of(path)
+            inputs.append({
+                "id": path + ("#" + inline if inline else ""), "kind": "helper_read", "files": [path, manifest],
+                "path": path, "key": inline, "profile": PROFILE[HELPER_REAL.match(path)["dir"]], "os": os_id,
+                "family": family(path, os_id), "command": item["command"], "rc": item["rc"], "manifest": manifest,
+            })
+            used.update((path, manifest))
+    return inputs, reasons, used
+
+
+def rule_bindings(files):
+    inputs, used = {}, set()
+    for path in files:
+        match = RULE_CASE.fullmatch(path)
+        if not match or match["policy"] != ".conf":
+            continue
+        policy = path[:-len(".conf")] + ".policy.json"
+        entry = {"id": path, "kind": "auditor_rule", "path": path, "os": match["os"], "rule": match["rule"],
+                 "case": match["case"], "policy": policy if policy in files else None,
+                 "family": family(path, match["os"])}
+        entry["files"] = [path] + ([policy] if entry["policy"] else [])
+        if entry["os"] == "fabric-engine":
+            entry.update(os="fabric_engine", family="fabric_engine")
+        inputs[path] = entry
+        used.update(entry["files"])
+    return list(inputs.values()), used
+
+
+ECHO_COMMAND = re.compile(r"^(?:\S+ [#$] )?(?:get|show|diagnose|execute|fnsysctl) \S")
+
+
+def _first_line(root, path):
+    try:
+        with open(Path(root) / path, "rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return ""
+    return _echo(head)
+
+
+def unbound_reason(path, root=None):
+    name = path.rsplit("/", 1)[-1]
+    if name.endswith(".md"):
+        return "documentation"
+    if name == "SHA256SUMS":
+        return "checksum_list"
+    if name in ("expected.json", "catalogue.json") or name.startswith("expected"):
+        return "stored_expectation"
+    if name in ("index.json", "index-extra.json", "captures.json", "commands.json", "capture-manifest.json"):
+        return "manifest_unused"
+    if path.startswith(COLLECTOR_ROOT):
+        return "collector_unbound"
+    if path.startswith("components/netops-admin/") or "/ft_admin/" in path:
+        return "admin_write_path"
+    if path.startswith("components/netops-auditor/"):
+        return "auditor_other"
+    if path.startswith("components/netops-helper/"):
+        if root is not None and ECHO_COMMAND.match(_first_line(root, path)):
+            return "echo_capture_without_manifest"
+        return "capture_without_command"
+    if path.startswith("components/netops-core/"):
+        return "core_corpus"
+    return "other_unbound"
+
+
+# Collector sessions of the Auditor (FortiSwitch through a FortiGate): one directory per SSH session, one file per
+# answer (echoed command, answer, next prompt), `00-login.txt` the first prompt (see the PROVENANCE of the directory).
+COLLECTOR_ROOT = "components/netops-auditor/tests/fixtures/fortiswitch/"
+STEP_FILE = re.compile(r"\d{3}-[^/]+\.txt")
+MANAGED_SWITCH_ECHO = re.compile(r"^show full-configuration switch-controller managed-switch (\S+)$")
+LLDP_SUMMARY = "diagnose switch-controller switch-info lldp neighbors-summary "
+LLDP_DETAIL = "diagnose switch-controller switch-info lldp neighbors-detail "
+LIVE_FILE = re.compile(r"lldp_neighbors_(?P<kind>summary|detail)_serial(?P<n>\d)(?P<rest>[^/]*)\.txt")
+BASE_SESSIONS = ("good/ro", "good/sa", "bad/sa")
+LOGIN = "<login>"  # the first prompt of a session, written before any command
+
+
+def _echo(data):
+    """The echoed command of an answer: its first line without the echo-wrap artefact (as the collector tests)."""
+    head = data.split(b"\n", 1)[0].split(b"\r", 1)[0]
+    return head.replace(b" \x08", b"").decode("utf-8", "replace").strip()
+
+
+def _prompt_of(data):
+    return data[data.rfind(b"\n") + 1:]
+
+
+def collector_sessions(root, files):
+    """Session directories under COLLECTOR_ROOT -> {"steps": [file], "login": file, "echoes": {echo: file}}."""
+    root = Path(root)
+    sessions = defaultdict(lambda: {"steps": [], "login": None})
+    for path in files:
+        if not path.startswith(COLLECTOR_ROOT):
+            continue
+        directory, name = path.rsplit("/", 1)
+        if name == "00-login.txt":
+            sessions[directory]["login"] = path
+        elif STEP_FILE.fullmatch(name):
+            sessions[directory]["steps"].append(path)
+    out = {}
+    for directory, item in sessions.items():
+        if item["login"] is None or not item["steps"]:
+            continue
+        echoes, echo_of = {}, {}
+        for path in sorted(item["steps"]):
+            echo_of[path] = _echo((root / path).read_bytes())
+            echoes.setdefault(echo_of[path], path)
+        out[directory] = dict(item, steps=sorted(item["steps"]), echoes=echoes, echo_of=echo_of)
+    return out
+
+
+def _serials(session):
+    return sorted({m.group(1) for echo in session["echoes"] for m in [MANAGED_SWITCH_ECHO.match(echo)] if m})
+
+
+def collector_bindings(root, files):
+    """Sessions (one input per managed switch), derived steps and live LLDP answers replayed in a base session."""
+    root = Path(root)
+    present = set(files)
+    sessions = collector_sessions(root, files)
+    inputs, reasons, used = [], {}, set()
+
+    def controller_of(directory):
+        return directory[len(COLLECTOR_ROOT):].split("/", 1)[0]
+
+    def serves(session, serial, live, replace):
+        """{file: command whose answer the file supplies in session_answers, LOGIN, or None when the file is bound
+        but never served (a later step with the echo of an earlier one, or a step replaced by the input)}."""
+        replaced = replace["echo"] if replace else None
+        out = {session["login"]: LOGIN}
+        for path in session["steps"]:
+            echo = session["echo_of"][path]
+            out[path] = echo if session["echoes"][echo] == path and echo != replaced else None
+        if live:
+            summary = session["echoes"].get(LLDP_SUMMARY + serial)
+            detail = LLDP_DETAIL + serial
+            refused = summary is not None and b"Unknown action 0" in (root / summary).read_bytes().partition(
+                b"\r\r\n")[2]
+            out[live] = detail if summary and not refused and detail not in session["echoes"] else None
+        if replace:
+            out[replace["file"]] = replace["echo"]
+        return out
+
+    def entry(input_id, directory, serial, serials, replace=None, files_=()):
+        session = sessions[directory]
+        live = f"{COLLECTOR_ROOT}{controller_of(directory)}/live-ro/lldp_neighbors_detail_serial{serial[-1]}.txt"
+        live = live if live in present and "/ha-secondary/" not in directory else None
+        return {"id": input_id, "kind": "collector", "os": "fortiswitch", "family": "FortiSwitch",
+                "session": directory, "login": session["login"], "steps": session["steps"], "serial": serial,
+                "known": [s for s in serials if s != serial], "live_detail": live, "replace": replace,
+                "files": sorted({session["login"], *session["steps"], *([live] if live else []), *files_}),
+                "serves": serves(session, serial, live, replace)}
+
+    for directory, session in sorted(sessions.items()):
+        serials = _serials(session)
+        if not serials:
+            for path in (session["login"], *session["steps"]):
+                reasons[path] = "help_probe"
+            continue
+        for serial in serials:
+            item = entry(f"{directory}#{serial}", directory, serial, serials)
+            inputs.append(item)
+            used.update(item["files"])
+    bases = {d: s for d, s in sessions.items() if _serials(s)}
+    for path in files:
+        if not path.startswith(COLLECTOR_ROOT) or path in used or path in reasons:
+            continue
+        rest = path[len(COLLECTOR_ROOT):]
+        parts = rest.split("/")
+        if parts[0] == "derived" and len(parts) == 3:
+            controller, data = parts[1], (root / path).read_bytes()
+            echo, prompt = _echo(data), _prompt_of(data)
+            candidates = [f"{COLLECTOR_ROOT}{controller}/{b}" for b in BASE_SESSIONS]
+            candidates = [d for d in candidates if d in bases and echo in bases[d]["echoes"]]
+            same_prompt = [d for d in candidates
+                           if _prompt_of((root / bases[d]["login"]).read_bytes()).strip() == prompt.strip()]
+            base = (same_prompt or candidates or [None])[0]
+            if base is None:
+                continue
+            serials = _serials(bases[base])
+            serial = next((s for s in serials if s in echo), serials[0] if serials else None)
+            if serial is None:
+                continue
+            item = entry(path, base, serial, serials, {"echo": echo, "file": path, "how": "step"}, [path])
+            inputs.append(item)
+            used.add(path)
+        elif len(parts) == 3 and parts[1] == "live-ro" and LIVE_FILE.fullmatch(parts[2]):
+            match = LIVE_FILE.fullmatch(parts[2])
+            if match["kind"] != "summary":
+                continue  # the detail answers are part of the sessions (see `entry`)
+            base = f"{COLLECTOR_ROOT}{parts[0]}/good/ro"
+            if base not in bases:
+                continue
+            serials = _serials(bases[base])
+            serial = next((s for s in serials if s.endswith(match["n"])), None)
+            if serial is None or LLDP_SUMMARY + serial not in bases[base]["echoes"]:
+                continue
+            item = entry(path, base, serial, serials, {"echo": LLDP_SUMMARY + serial, "file": path, "how": "live"},
+                         [path])
+            inputs.append(item)
+            used.add(path)
+    return inputs, reasons, used
+
+
+# Identity captures (`get system status`): replayed through verify_identity and firmware_support of each tree.
+IDENTITY_NAME = re.compile(r"(?:^|[-_])(?:status|system[-_]status|get[-_]system[-_]status|version)\.(?:txt|out)$")
+VERSION_RECORD = re.compile(r"Version:\s*(Forti[A-Za-z]+)[-\w]* v\d")
+
+
+def identity_text(root, path):
+    """The identity capture of a file (one `Version: Forti…` record), or None."""
+    if not IDENTITY_NAME.search(path.rsplit("/", 1)[-1]):
+        return None
+    try:
+        text = (Path(root) / path).read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return None
+    records = VERSION_RECORD.findall(text)
+    return text if len(records) == 1 else None
+
+
+def identity_bindings(root, files, taken):
+    inputs = []
+    for path in files:
+        if path in taken or path.startswith(COLLECTOR_ROOT):
+            continue
+        text = identity_text(root, path)
+        if text is None:
+            continue
+        product = VERSION_RECORD.search(text).group(1)
+        os_id = "fortiadc" if product == "FortiADC" else "fortios"
+        inputs.append({"id": path, "kind": "identity", "path": path, "os": os_id, "files": [path],
+                       "family": family(path, os_id), "product": product})
+    return inputs
+
+
+def directory_identity(root, files, path):
+    """An identity capture in the directory of a Helper capture (the same session), or None."""
+    directory = path.rsplit("/", 1)[0]
+    for other in sorted(files):
+        if other.rsplit("/", 1)[0] == directory and other != path and identity_text(root, other) is not None:
+            return other
+    return None
+
+
+SWITCH_ENGINE = "/switch-engine_33.7.1.6-patch1-32/"
+XT_CORE = "components/netops-core/tests/fixtures/"
+XT_HELPER = "components/netops-helper/tests/fixtures/"
+XT_AUDITOR = "components/netops-auditor/tests/fixtures/"
+XT_LOG = ("show log messages nvram severity warning starting date 12/05/2026 time 00:00:00 "
+          "ending date 12/05/2026 time 23:59:59")
+
+
+def _fabric_captures(data, keys=()):
+    if isinstance(data, dict):
+        if isinstance(data.get("command"), str) and isinstance(data.get("text"), str):
+            yield keys, data["command"]
+        else:
+            for key, value in data.items():
+                yield from _fabric_captures(value, (*keys, key))
+
+
+def xt_bindings(root, files, reasons):
+    """Pairs and commands documented by the Switch Engine and Fabric Engine capture sets."""
+    inputs = []
+
+    def add(kind, os_id, paths, suffix="", **fields):
+        if files.issuperset(paths):
+            inputs.append(dict(id=paths[0] + suffix, kind=kind, os=os_id, family=os_id,
+                               path=paths[0], files=list(dict.fromkeys(paths)), **fields))
+
+    for path in sorted(files):
+        if path.startswith(XT_HELPER + "real/switch_services_exos_") and path.endswith("/commands.json"):
+            for key, item in (_json(Path(root) / path) or {}).items():
+                answer = path.removesuffix("commands.json") + key + ".out"
+                if answer not in files:
+                    continue
+                if not isinstance(item, dict) or not isinstance(item.get("command"), str) or "rc" not in item:
+                    reasons[answer] = "binding_incomplete"
+                elif item.get("bytes") != (Path(root) / answer).stat().st_size:
+                    reasons[answer] = "binding_unreliable"
+                else:
+                    add("helper_read", "exos", [answer, path], command=item["command"], rc=item["rc"],
+                        profile="extreme_exos")
+        if path.startswith(XT_HELPER + "fabric_engine/") and path.endswith(".json"):
+            for keys, command in _fabric_captures(_json(Path(root) / path)):
+                add("helper_read", "fabric_engine", [path], "#" + "/".join(keys), keys=list(keys),
+                    profile="fabric_engine", command=command, rc=0)
+        if path.startswith(XT_HELPER + "real/exos/") and path.endswith("/version.txt"):
+            add("identity", "exos", [path, path.removesuffix("version.txt") + "switch.txt"], "#identity")
+        if path.startswith(XT_CORE + "fabric-engine-") and re.search(r"/sys-info(-4220)?\.txt$", path):
+            add("identity", "fabric_engine", [path, path.replace("sys-info", "software")])
+    for directory in (XT_CORE.rstrip("/") + SWITCH_ENGINE, XT_HELPER + "real/exos" + SWITCH_ENGINE):
+        for model in ("4220", "5320"):
+            version, switch = (directory + model + name for name in ("-version.out", "-switch.out"))
+            add("identity", "exos", [version, switch], "#identity")
+            commands = {version: "show version", switch: "show switch"}
+            if model == "4220":
+                # Same negative transport case as the public log_history test.
+                commands.update({directory + name: XT_LOG
+                                 for name in ("4220-log-nvram-warning.out", "log-iso-date-refused.out")})
+            for path, command in commands.items():
+                add("helper_read", "exos", [path, version, switch], command=command, rc=0,
+                    profile="extreme_exos", identity=version, switch=switch)
+            if directory.startswith(XT_HELPER):
+                for dump in sorted(files):
+                    if dump.startswith(XT_AUDITOR + "exos-switch-engine/" + model) and dump.endswith(".conf"):
+                        add("collector", "exos", [dump, version, switch])
+    core = XT_CORE + "fabric-engine-9.3.1.0/"
+    live = XT_AUDITOR + "fabric-engine/"
+    add("collector", "fabric_engine",
+        [live + f for f in ("running-defaults.conf", "running-verbose.conf", "ntp-down.txt", "vist-empty.txt",
+                            "access-policy-disabled.txt")] +
+        [core + f for f in ("sys-info.txt", "software.txt", "cli-info.txt", "boot-flags.txt")])
+    return inputs
+
+
+def make_plan(root, selected="ft"):
+    files = inventory(root, selected, evidence=True)
+    present = set(files)
+    helper, reasons, used = helper_bindings(root, files)
+    for entry in helper:
+        if entry["os"] == "exos":
+            directory = entry["path"].rsplit("/", 1)[0]
+            version = directory + "/version.txt"
+            entry["identity"] = version if version in present else None
+        else:
+            entry["identity"] = directory_identity(root, files, entry["path"])
+        if entry["identity"]:
+            entry["files"] = sorted(set(entry["files"]) | {entry["identity"]})
+    rules, rule_files = rule_bindings(present)
+    used |= rule_files
+    collector, collector_reasons, collector_files = collector_bindings(root, files)
+    used |= collector_files
+    reasons.update(collector_reasons)
+    identities = identity_bindings(root, [f for f in files if is_fortinet(f)], used)
+    if selected in ("xt", "all"):
+        extra = xt_bindings(root, present, reasons)
+        used.update(f for e in extra for f in e["files"])
+        identities.extend(extra)
+    used |= {entry["path"] for entry in identities}
+    unreplayable = {}
+    for path in files:
+        if path in used:
+            continue
+        unreplayable[path] = reasons.get(path) or unbound_reason(path, root)
+    # A manifest that bound an input is part of it; captures.json bound by key is the input file itself.
+    inputs = helper + rules + collector + identities
+    plan = {"files": files, "inputs": sorted(inputs, key=lambda e: e["id"]), "unreplayable": unreplayable}
+    if selected != "ft":
+        plan["family"] = selected
+    return plan
+
+
+# --------------------------------------------------------------------------- worker (runs inside one tree)
+
+def sha(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+                                     default=str).encode()).hexdigest()
+
+
+ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
+
+
+def stable(value, depth=0):
+    """A JSON form of a parsed result that does not depend on object identity."""
+    if depth > 60:
+        return "<deep>"
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Enum):
+        return stable(value.value, depth + 1)
+    if isinstance(value, bytes):
+        return {"bytes_sha256": hashlib.sha256(value).hexdigest()}
+    if isinstance(value, dict):
+        return {str(k): stable(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [stable(v, depth + 1) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((stable(v, depth + 1) for v in value), key=lambda v: json.dumps(v, sort_keys=True, default=str))
+    fields = getattr(value, "__dataclass_fields__", None)
+    if fields is not None:
+        return {"__type__": type(value).__name__, **{k: stable(getattr(value, k, None), depth + 1) for k in fields}}
+    slots = getattr(type(value), "__slots__", None)
+    if hasattr(value, "__dict__") or slots:
+        names = list(vars(value)) if hasattr(value, "__dict__") else list(slots)
+        return {"__type__": type(value).__name__, **{k: stable(getattr(value, k, None), depth + 1) for k in names}}
+    return ADDRESS.sub("", repr(value))
+
+
+def _error(exc):
+    return {"error": type(exc).__name__, "error_sha256": hashlib.sha256(str(exc).encode()).hexdigest()}
+
+
+# Errors of a call itself (a changed signature, a missing attribute or module, a lookup bug): never a refusal of the
+# product, always a harness error (the input is incomplete, rc 1).
+HARNESS_ERRORS = (TypeError, AttributeError, NameError, ImportError, AssertionError, LookupError, RecursionError,
+                  SyntaxError)
+HARNESS_ERROR_NAMES = frozenset(cls.__name__ for cls in HARNESS_ERRORS) | {
+    "KeyError", "IndexError", "ModuleNotFoundError", "UnboundLocalError"}
+_PRODUCT_ROOTS = []
+
+
+class HarnessError(Exception):
+    """A failure of the replay harness (not of the product): the input is incomplete."""
+
+
+def product_roots(root):
+    return [str((Path(root) / r).resolve()) + os.sep for r in SOURCE_ROOTS]
+
+
+def refusal(exc, roots=None):
+    """The record of a product refusal: an error raised inside the product code of this tree whose class is not a
+    harness error. Anything else raises HarnessError, so a broken call is never counted as a matching refusal."""
+    roots = _PRODUCT_ROOTS if roots is None else roots
+    if isinstance(exc, HARNESS_ERRORS) or not isinstance(exc, Exception):
+        raise HarnessError("%s in the harness call" % type(exc).__name__) from exc
+    frames = traceback.extract_tb(exc.__traceback__)
+    origin = str(Path(frames[-1].filename).resolve()) if frames else ""
+    if not any(origin.startswith(root) for root in roots):
+        raise HarnessError("%s raised outside the product code" % type(exc).__name__) from exc
+    return _error(exc)
+
+
+def _text(inputs_root, entry):
+    data = (Path(inputs_root) / entry["path"]).read_bytes()
+    if "keys" in entry:
+        item = json.loads(data)
+        for key in entry["keys"]:
+            item = item[key]
+        return item["text"]
+    if entry.get("key"):
+        return json.loads(data)[entry["key"]]
+    return data.decode("utf-8", "replace")
+
+
+def _query_for(pr, profile, command):
+    from netops_helper.query_catalog import READ_QUERIES
+    from netops_helper.query_catalog.model import SequenceQuery
+    catalog = READ_QUERIES[profile]
+    match = [m for m in pr.najdi_dotaz(catalog, command) if not m[2] and pr.vykresli(profile, m[0], m[1])[0] == command]
+    if len(match) > 1:
+        match = [m for m in match if not m[1]] or match
+    if not match:
+        sequence = [m for m in pr.najdi_dotaz(catalog, command) if m[2]]
+        return None, "query_sequence" if sequence else "query_not_in_catalogue"
+    if len(match) > 1:
+        return None, "query_ambiguous"
+    if isinstance(catalog[match[0][0]], SequenceQuery):
+        return None, "query_sequence"
+    return match[0], None
+
+
+def _harness_in(records):
+    """Errors that the shared read rules recorded as results; a harness error class is never a result."""
+    for item in records:
+        if isinstance(item, dict) and item.get("error") in HARNESS_ERROR_NAMES:
+            raise HarnessError("%s recorded by the read rules" % item["error"])
+
+
+def identity_support(os_id, status):
+    """verify_identity + firmware_support of this tree for a `get system status` capture."""
+    if os_id == "fortiadc":
+        from netops_core.plugins.ft.disclosure import config_fortiadc as config
+    else:
+        from netops_core.plugins.ft.disclosure import config_fortios as config
+    try:
+        found, identity = config.verify_identity(status)
+    except Exception as exc:
+        return {"verify_identity": {"refused": refusal(exc)}}
+    try:
+        support = config.firmware_support(found)
+    except Exception as exc:
+        support = {"refused": refusal(exc)}
+    return {"verify_identity": {"found": stable(found), "identity": stable(identity)},
+            "firmware_support": stable(support)}
+
+
+IDENTITY_COMMAND = "get system status"
+
+
+def query_path(pr, entry, query, parameters, text, identity):
+    """The Helper read path (`read_visibility.ssh_read`: policy, read, redaction, audit, firmware_support) with the
+    transport answering the identity capture of the session and the capture itself; nothing else is answered."""
+    from netops_core import security_modes
+    from netops_helper import disclosure, engine, read_visibility
+    version_command = "show version" if entry["os"] == "exos" else IDENTITY_COMMAND
+    replies = {version_command: (0, identity), entry["command"]: (entry["rc"], text)}
+    if "switch_text" in entry:
+        replies["show switch"] = (0, entry["switch_text"])
+        replies["show log messages nvram"] = (0, text)
+    asked, audit = [], []
+
+    def transport(_auth, _profile, command, **_kwargs):
+        asked.append(command)
+        if command not in replies:
+            raise TimeoutError("replay: the session has no capture of this command")
+        return replies[command]
+
+    def record(event, **fields):
+        if entry["os"] == "exos" and fields.get("platform") == entry["profile"]:
+            fields["platform"] = {"same_as_normalized_profile": True}
+        audit.append({"event": event, "keys": sorted(fields),
+                      "fields_sha256": pr.sha_obj(pr.normalizuj(json.loads(json.dumps(fields, default=str))))})
+
+    boundary = "_exec_read" if entry["os"] == "exos" else "read_from_device"
+    saved = getattr(engine, boundary), engine.record
+    setattr(engine, boundary, transport)
+    engine.record = record
+    try:
+        target = pr._cil(entry["profile"], query, parameters)
+        with disclosure.use(disclosure.Input({"schema": security_modes.SCHEMA, "disclosure": "standard"})):
+            page = read_visibility.ssh_read(target, "wire-test", entry["profile"], query, parameters or None, 0,
+                                            pr.STRANKA_BAJTU, None)
+    except Exception as exc:
+        failure = refusal(exc)
+        return {"asked": asked, "events": audit, "refused": failure}, {"refused": failure}
+    finally:
+        setattr(engine, boundary, saved[0])
+        engine.record = saved[1]
+    first = pr.normalizuj(json.loads(json.dumps(page, default=str)))
+    if entry["os"] == "exos":
+        entry["read_state"] = {"result_platform": first.get("platform"), "read_status": first.get("status"),
+                               "read_complete": first.get("complete")}
+    return ({"asked": asked if entry["os"] == "exos" else sorted(set(asked)), "events": audit,
+             "ok": first.get("ok"), "error_code": first.get("error_code")},
+            first.get("firmware_support"))
+
+
+def replay_helper(pr, entry, text, inputs_root):
+    if entry["command"] == XT_LOG:
+        found = ("log_history", {"source": "nvram", "severity": "warning", "begin_date": "2026-12-05",
+                                 "begin_time": "00:00:00", "end_date": "2026-12-05", "end_time": "23:59:59"}, False)
+    else:
+        found, reason = _query_for(pr, entry["profile"], entry["command"])
+    if found is None:
+        return {"unreplayable": reason}
+    query, parameters, _ = found
+    identity = (Path(inputs_root) / entry["identity"]).read_bytes().decode("utf-8", "replace") \
+        if entry.get("identity") else None
+    tables = pr.tabulky_dotazu(entry["profile"], query)
+    if entry["os"] == "exos":
+        # BINDINGS includes query selectors. The parser takes the public table, not a selector.
+        from netops_helper import sanitize, tables as table_api
+        public = {"route_all": "route", "route_v6": "route", "neighbor_l3_v6": "neighbor_l3"}
+        out = pr.zpracuj(entry["profile"], query, parameters, entry["command"], entry["rc"], [], text)
+        masked = sanitize.redact_response(text, ())
+        for table in sorted({public.get(t, t) for t in tables}):
+            parsed = pr.normalizuj(table_api.parse(entry["profile"], table, query, masked,
+                                                  rc=entry["rc"], command=entry["command"]))
+            # The profile ID is compared separately under state.normalized_profile.
+            if parsed.get("profile") == entry["profile"]:
+                parsed["profile"] = {"same_as_normalized_profile": True}
+            out["parse"].append({"table": table, "status": parsed.get("status"),
+                                 "complete": (parsed.get("coverage") or {}).get("complete"),
+                                 "result_sha256": pr.sha_obj(parsed)})
+    else:
+        out = pr.zpracuj(entry["profile"], query, parameters, entry["command"], entry["rc"], tables, text)
+    _harness_in(out["parse"])
+    gap = {NOT_EVALUATED: "no identity capture (`get system status`) in the directory of the capture: the read "
+                          "path writes its audit event and firmware_support only after a verified identity"}
+    state = {"status": out["status"], "parse_status": [p.get("status") for p in out["parse"]]}
+    if entry["os"] in ("exos", "fabric_engine"):
+        state["normalized_profile"] = entry["profile"]
+        gap = {NOT_EVALUATED: "no paired identity capture for this query"}
+    if identity is None:
+        audit, support = gap, gap
+    elif entry["os"] == "exos":
+        from netops_core import firmware_warnings
+        if entry.get("switch"):
+            entry["switch_text"] = (Path(inputs_root) / entry["switch"]).read_text()
+        with firmware_warnings.firmware_result() as finish:
+            audit, support = query_path(pr, entry, query, parameters, text, identity)
+            support = {"read": support, "warnings": finish({}).get("warnings", [])}
+        state.update(entry.get("read_state", {}))
+    else:
+        audit, read_support = query_path(pr, entry, query, parameters, text, identity)
+        support = dict(identity_support(entry["os"], identity), read=stable(read_support))
+    return {"point": query, "aspects": {
+        "command": {"query": query, "parameters": parameters, "policy": out["policy"]},
+        "parser": [{k: v for k, v in item.items() if k != "complete"} for item in out["parse"]],
+        "state": state,
+        "completeness": {"complete": [p.get("complete") for p in out["parse"]]},
+        "rejection": out["refusal"],
+        "masking": out["masking"],
+        "audit": audit,
+        "firmware_support": support,
+    }}
+
+
+def replay_rule(entry, text, inputs_root):
+    from netops_auditor import cli, management, platforms
+    platform = "fabric-engine" if entry["os"] == "fabric_engine" else entry["os"]
+    rules, version = cli._load_rules(platform)
+    policy, intent = (None, {})
+    rejection = {"refused": False}
+    if entry.get("policy"):
+        try:
+            policy, intent = management.load_audit_policy(Path(inputs_root) / entry["policy"], platform)
+        except Exception as exc:  # the product refusal of the policy is the observed rejection
+            rejection = {"refused": True, "policy": refusal(exc)}
+    try:
+        parsed = platforms.PLATFORMS[platform].parser.parse(text)
+        parser = {"tree_sha256": sha(stable(parsed))}
+    except Exception as exc:  # a product parse refusal is observed; a harness error leaves the input incomplete
+        parser = refusal(exc)
+    not_command = {NOT_EVALUATED: "a file audit sends no command"}
+    not_masking = {NOT_EVALUATED: "a file audit returns findings, not device text"}
+    not_support = {NOT_EVALUATED: "no device identity in a file audit"}
+    try:
+        context = platforms.AuditContext(intent, None, False, policy)
+        findings, states = cli._audit(platform, text, "example", entry["rule"], rules, policy, context)
+        status = cli._rule_status(platform, rules, states, policy)
+    except Exception as exc:
+        failure = refusal(exc)
+        return {"point": entry["rule"], "aspects": {
+            "command": not_command, "parser": parser,
+            "state": failure, "completeness": failure, "rejection": dict(rejection, refused=True, audit=failure),
+            "masking": not_masking, "audit": failure, "firmware_support": not_support}}
+    hits = sorted(({"rule": f.rule_id, "object": stable(getattr(f, "object_key", None)),
+                    "fingerprint": f.fingerprint(), "finding_sha256": sha(stable(f))} for f in findings),
+                  key=lambda h: (h["rule"], h["fingerprint"]))
+    rule_states = {rule: list(value) for rule, value in sorted(states.items())}
+    return {"point": entry["rule"], "aspects": {
+        "command": not_command,
+        "parser": parser,
+        "state": {"rule_status_sha256": sha(stable(status)), "own_rule": stable(status.get(entry["rule"]))},
+        "completeness": {"states": rule_states},
+        "rejection": rejection,
+        "masking": not_masking,
+        "audit": _audit_fields(platform, hits),
+        "firmware_support": not_support,
+    }}
+
+
+# --- identity captures
+
+class _SlbAuth:
+    """A read-only FortiADC target of triage_slb (the fields the triage reads)."""
+    alias = "replay-adc"
+    port = 22
+    login = "reader"
+    legacy_ssh = None
+    secrets = ()
+    ssh_platform = "fortiadc"
+    account_role = "read-only"
+
+    def __init__(self):
+        from types import SimpleNamespace
+        self.egress = SimpleNamespace(allow_icmp=False)
+        self.read_inventory = {"config_access": ("read",), "adc_virtual_servers": ("VS_REPLAY",),
+                               "adc_vdoms": ("root",), "adc_health_checks": (), "addresses": (),
+                               "diagnostic_recipes": ()}
+
+    def require_tcp_port(self, port):
+        return None
+
+
+def replay_triage_slb(status):
+    """triage_slb of this tree with a scripted device: the identity step answers the capture, every later read is
+    not captured (an OSError of the transport). The identity step calls verify_identity and firmware_support."""
+    from netops_helper import engine
+    calls, events = [], []
+
+    def identity(_auth, _platform, command, **_kwargs):
+        calls.append(command)
+        if command != "get system status":
+            raise OSError("replay: not captured")
+        return 0, status
+
+    def not_captured(*args, **_kwargs):
+        calls.append(" ".join(str(a) for a in args[2:4]))
+        raise OSError("replay: not captured")
+
+    def record(event, **fields):
+        events.append({"event": event, "keys": sorted(fields)})
+
+    saved = {name: getattr(engine, name) for name in ("read_from_device", "config_read", "ssh_read", "record")}
+    for name, value in (("read_from_device", identity), ("config_read", not_captured), ("ssh_read", not_captured),
+                        ("record", record)):
+        setattr(engine, name, value)
+    try:
+        result = engine.triage_slb(_SlbAuth(), "VS_REPLAY", "root")
+    except Exception as exc:
+        return {"refused": refusal(exc)}, calls, events
+    finally:
+        for name, value in saved.items():
+            setattr(engine, name, value)
+    first = (result.get("missing") or [{}])[0]
+    return {"ok": result.get("ok"), "error_code": result.get("error_code"), "failed_step": result.get("failed_step"),
+            "firmware_support": stable(result.get("firmware_support")), "verdict": result.get("verdict"),
+            "first_missing": {k: first.get(k) for k in ("step", "reason", "error_code")}}, calls, events
+
+
+def replay_identity(entry, text):
+    support = identity_support(entry["os"], text)
+    aspects = {
+        "command": {NOT_EVALUATED: "the identity rules read a capture, they send no command"},
+        "parser": support["verify_identity"],
+        "state": {"verified": "found" in support["verify_identity"]},
+        "completeness": {NOT_EVALUATED: "an identity record is one line, there is nothing to complete"},
+        "rejection": {"refused": "refused" in support["verify_identity"]},
+        "masking": {NOT_EVALUATED: "the identity rules return no device text"},
+        "audit": {NOT_EVALUATED: "verify_identity and firmware_support write no audit event"},
+        "firmware_support": {"rules": support.get("firmware_support")},
+    }
+    if entry["os"] == "fortiadc":
+        # The Helper call of firmware_support (triage_slb: plugin config.verify_identity, then firmware_support).
+        triage, calls, events = replay_triage_slb(text)
+        aspects["firmware_support"]["triage_slb"] = triage
+        aspects["command"] = {"triage_slb": calls}
+        aspects["audit"] = {"triage_slb": events}
+    return {"point": "system_status", "aspects": aspects}
+
+
+# --- collector sessions (Auditor `collect` with a scripted ssh client)
+
+FAKE_SSH = r"""
+import base64, json, os, sys, tty
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DATA = json.loads((HERE / "session.json").read_text())
+
+
+def record(value):
+    with open(HERE / "client.log", "a") as log:
+        log.write(value + "\n")
+
+
+def write(data):
+    while data:
+        data = data[os.write(1, data):]
+
+
+name = Path(sys.argv[0]).name
+record(name)
+if name == "ssh-keyscan":
+    sys.exit(99)
+record("strict_host_key_checking=%s" % ("StrictHostKeyChecking=yes" in sys.argv))
+answers = {key: base64.b64decode(value) for key, value in DATA["answers"].items()}
+prompt = base64.b64decode(DATA["prompt"])
+tty.setraw(0)
+write(base64.b64decode(DATA["login"]))
+line = b""
+while True:
+    byte = os.read(0, 1)
+    if not byte:
+        break
+    line += byte
+    if not line.endswith(b"\n"):
+        continue
+    command, line = line[:-1], b""
+    if not command:
+        write(b"\r\r\n" + prompt)
+        continue
+    text = command.decode("utf-8", "replace")
+    record("command: " + text)
+    if text not in answers:
+        record("unanswered: " + text)
+        sys.exit(3)
+    write(answers[text])
+"""
+REPLAY_HOST = "198.51.100.10"
+REPLAY_KEY_BLOB = __import__("base64").b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(32))).decode()
+REPLAY_KEY = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nreplay-not-a-key\n-----END " + "OPENSSH PRIVATE KEY-----\n"
+# Report fields that name the time or the store of one run, not the result: removed only at their place in the
+# collect report (its top level and the collection metadata), never by name deeper in findings, coverage or warnings.
+VOLATILE_PLACES = ((), ("collection",))
+VOLATILE = frozenset(("run_id", "started_at", "finished_at", "collected_at", "created_at", "generated_at",
+                      "timestamp", "time", "duration", "duration_ms", "duration_seconds", "elapsed", "first_seen",
+                      "last_seen", "age_seconds", "store", "database", "recorded_at", "observed_at", "at", "since",
+                      "until", "audited_at", "run_at", "captured_at"))
+MASK_MARK = re.compile(r"<[a-z][a-z-]*-redacted>|ENC <[^>]*>|\*{3,}|<redacted[^>]*>")
+
+
+def _scrub(value, work, place=()):
+    if isinstance(value, dict):
+        drop = VOLATILE if place in VOLATILE_PLACES else ()
+        return {k: _scrub(v, work, place + (k,)) for k, v in value.items() if k not in drop}
+    if isinstance(value, list):
+        return [_scrub(v, work, place + (None,)) for v in value]
+    if isinstance(value, str):
+        return value.replace(work, "<work>")
+    return value
+
+
+def session_answers(inputs_root, entry):
+    """{command: answer bytes} of a session, matched by the echoed command; the derived steps of PROVENANCE."""
+    root = Path(inputs_root)
+    answers = {}
+    for path in entry["steps"]:
+        data = (root / path).read_bytes()
+        answers.setdefault(_echo(data), data)
+    status = next((data for echo, data in answers.items() if echo == "get system status"), b"")
+    prompt = _prompt_of(status) or _prompt_of((root / entry["login"]).read_bytes())
+    serial = entry["serial"]
+    summary = answers.get(LLDP_SUMMARY + serial)
+    if summary is not None and "/ha-secondary/" not in entry["session"]:
+        # The neighbors-detail step came after the captures (PROVENANCE): the session's own refusal of the summary,
+        # or the live answer of the same switch between the echo and the session's prompt.
+        command = LLDP_DETAIL + serial
+        rest = summary.partition(b"\r\r\n")[2]
+        if b"Unknown action 0" in rest:
+            answers.setdefault(command, command.encode() + b"\r\r\n" + rest)
+        elif entry.get("live_detail"):
+            live = (root / entry["live_detail"]).read_bytes()
+            summary_prompt = _prompt_of(summary)
+            answers.setdefault(command, command.encode() + b"\r\r\n"
+                               + live[:live.rindex(b"\n") + 1].replace(b"\n", b"\r\n") + summary_prompt)
+    replace = entry.get("replace")
+    if replace:
+        data = (root / replace["file"]).read_bytes()
+        if replace["how"] == "live":
+            old = answers[replace["echo"]]
+            data = (replace["echo"].encode() + b"\r\r\n" + data[:data.rindex(b"\n") + 1].replace(b"\n", b"\r\n")
+                    + _prompt_of(old))
+        answers[replace["echo"]] = data
+    return answers, (root / entry["login"]).read_bytes(), prompt
+
+
+def replay_collector(entry, inputs_root, work):
+    import base64
+    import contextlib
+    import io
+    from netops_auditor import cli
+    from netops_core.hostkey import fingerprint_of
+    answers, login, prompt = session_answers(inputs_root, entry)
+    place = Path(tempfile.mkdtemp(prefix="collect-", dir=work))
+    bin_dir = place / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "session.json").write_text(json.dumps({
+        "answers": {k: base64.b64encode(v).decode() for k, v in answers.items()},
+        "login": base64.b64encode(login).decode(), "prompt": base64.b64encode(prompt).decode()}))
+    for name in ("ssh", "ssh-keyscan"):
+        client = bin_dir / name
+        client.write_text("#!%s\n%s" % (sys.executable, FAKE_SSH))
+        client.chmod(0o700)
+    pin = fingerprint_of(REPLAY_KEY_BLOB)
+    devices = [{"name": "fgt", "platform": "fortios", "address": REPLAY_HOST, "port": 22, "role": "lab",
+                "credential": "fgt-audit", "host_key_fingerprint": pin, "host_key": "ssh-ed25519 " + REPLAY_KEY_BLOB,
+                "legacy_ssh": None, "helper": None,
+                "auditor": {"channel": "ssh", "source": None, "required_sections": ["system status"],
+                            "tls_fingerprint": None}}]
+    for index, serial in enumerate([entry["serial"], *entry["known"]]):
+        devices.append({"name": "fsw-%d" % index, "platform": "fortiswitch", "address": None, "port": None,
+                        "role": "lab", "credential": "fsw-audit", "host_key_fingerprint": None, "legacy_ssh": None,
+                        "helper": None,
+                        "auditor": {"channel": "ssh", "source": None,
+                                    "required_sections": ["switch-controller managed-switch"],
+                                    "tls_fingerprint": None, "fortilink": {"controller": "fgt", "serial": serial}}})
+    (place / "inventory.json").write_text(json.dumps({"version": 2, "devices": devices}))
+    vault = place / "vault.json"
+    vault.write_text(json.dumps({"version": 2, "credentials": {
+        name: {"kind": "ssh-key", "login": "audit-ro", "value": REPLAY_KEY} for name in ("fgt-audit", "fsw-audit")}}))
+    os.chmod(vault, 0o600)
+    argv = ["collect", "--inventory", str(place / "inventory.json"), "--vault", str(vault), "--device", "fsw-0",
+            "--tenant", "replay", "--store", str(place / "audit.sqlite"), "--json"]
+    out, err = io.StringIO(), io.StringIO()
+    saved_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(bin_dir)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(argv)
+    except SystemExit as exc:
+        raise HarnessError("the collect CLI exited (%s)" % exc.code) from None
+    except Exception as exc:
+        code, report = None, {"refused": refusal(exc)}
+    finally:
+        os.environ["PATH"] = saved_path
+    log = (bin_dir / "client.log").read_text().splitlines() if (bin_dir / "client.log").exists() else []
+    work_text = str(place)
+    if code is not None:
+        text = out.getvalue()
+        try:
+            report = json.loads(text) if text.strip() else {}
+        except ValueError:
+            raise HarnessError("the collect CLI printed no JSON report") from None
+    report = _scrub(report, work_text)
+    error = _scrub(err.getvalue(), work_text).strip()
+    if code is not None and not report and not error:
+        raise HarnessError("the collect CLI returned neither a report nor an error")
+    report_text = json.dumps(report, sort_keys=True)
+    return {"point": "collect:" + entry["os"], "aspects": {
+        "command": {"sent": [line[len("command: "):] for line in log if line.startswith("command: ")],
+                    "unanswered": [line[len("unanswered: "):] for line in log if line.startswith("unanswered: ")],
+                    "clients": [line for line in log if line in ("ssh", "ssh-keyscan")],
+                    "strict_host_key_checking": sorted({line for line in log if line.startswith("strict_")})},
+        "parser": {"snapshot_sha256": report.get("snapshot_sha256"), "collection": report.get("collection")},
+        "state": {"exit": code, "rule_status": report.get("rule_status")},
+        "completeness": {"coverage": report.get("coverage"), "summary": report.get("summary")},
+        "rejection": {"exit": code, "error": error or None, "refused": report.get("refused")},
+        "masking": {"marks": sorted(Counter(MASK_MARK.findall(report_text)).items())},
+        "audit": {"findings": sorted(report.get("findings") or [], key=lambda f: json.dumps(f, sort_keys=True))},
+        "firmware_support": {"warnings": report.get("warnings") or []},
+    }}
+
+
+def _audit_fields(platform, hits):
+    fields = {"findings": hits}
+    if platform == "fabric-engine":
+        from netops_auditor import platforms
+        # The previous CLI printed its catalogue key directly.
+        fields["report_platform"] = platforms.public_id(platform) if hasattr(platforms, "public_id") else platform
+    return fields
+
+
+def xt_identity(entry, inputs_root):
+    from netops_core.disclosure import classes
+    first, second = [(Path(inputs_root) / path).read_text() for path in entry["files"]]
+    masking = {NOT_EVALUATED: "identity returns no device text"}
+    if entry["os"] == "exos":
+        try:
+            from netops_core.plugins.xt.disclosure import config_exos_adapter as config
+        except ModuleNotFoundError:
+            from netops_helper import config_exos_adapter as config
+        try:
+            found, metadata = config.verify_identity(first, second)
+            support = config.firmware_support(found)
+            parsed = {"found": stable(found), "metadata": metadata}
+        except Exception as exc:
+            parsed, support = {"refused": refusal(exc)}, None
+    else:
+        try:
+            from netops_core.plugins.xt.identity import fabric_engine
+        except ModuleNotFoundError:
+            from netops_core import fabric_engine
+        found = fabric_engine.identity(first, second)
+        parsed = {"found": stable(found)} if found else {"refused": True}
+        support = found.firmware_support() if found else None
+        key, = (k for k in classes.PLATFORMS if k in ("voss", "fabric_engine"))
+        masking = {"masking_table_key": key}
+    gap = {NOT_EVALUATED: "offline identity check"}
+    return {"point": "identity", "aspects": {
+        "command": gap, "parser": parsed, "state": {"verified": "found" in parsed},
+        "completeness": gap, "rejection": {"refused": "refused" in parsed}, "masking": masking,
+        "audit": gap, "firmware_support": stable(support)}}
+
+
+def marks_without_pytest():
+    """The scripted transports are defined in pytest modules. Where pytest is not installed (product image), only
+    the marks those modules apply on import are supplied; any other use of pytest still fails."""
+    try:
+        import pytest  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if exc.name != "pytest":
+            raise
+        marks = ModuleType("pytest")
+        marks.mark = SimpleNamespace(parametrize=lambda *args, **kwargs: lambda test: test)
+        sys.modules["pytest"] = marks
+
+
+def xt_collect(entry, inputs_root):
+    """Reuse the Auditor's scripted SSH transports. Both trees consume the same candidate answers."""
+    from netops_auditor import cli, platforms
+    from netops_core import firmware_warnings
+    data = [(Path(inputs_root) / path).read_bytes() for path in entry["files"]]
+    platform = platforms.catalog_key(entry["os"])
+    marks_without_pytest()
+    with firmware_warnings.firmware_result() as finish:
+        if platform == "exos":
+            from test_multiplatform_collect import Transport, EXOS_SHOW, EXOS_SWITCH, EXOS_VERSION
+            transport = Transport(EXOS_SHOW, data[0], {EXOS_VERSION: data[1], EXOS_SWITCH: data[2]})
+            snap, _ = transport.collect("exos")
+            commands = transport.commands
+        else:
+            import test_fabric_engine_auditor as fe
+            c, f = fe.capture, fe.fe
+            steps = (c.RUNNING, c.VERBOSE, c.NTP, c.VIST, c.ACCESS_POLICY, f.SYS_INFO, f.SOFTWARE,
+                     f.CLI_INFO, f.BOOT_FLAGS)
+            replies = dict(zip(steps, data, strict=True))
+            replies[f.account_query("example-user")] = b"example-user ro\n"
+            with ExitStack() as undo:
+                patch = SimpleNamespace(setattr=lambda *args: undo.enter_context(mock.patch.object(*args)))
+                commands = fe._fake_transport(patch, replies)
+                snap, _ = fe._collect()
+        warnings = finish({}).get("warnings", [])
+    rules, version = cli._load_rules(platform)
+    context = platforms.AuditContext(snapshot=snap.metadata, live=True)
+    findings, states = cli._audit(platform, snap.text, "example", "device", rules, context=context)
+    meta = snap.metadata
+    return {"point": "collect:" + platform, "aspects": {
+        "command": {"sent": commands},
+        "parser": {"tree_sha256": sha(stable(meta.tree)), "snapshot_sha256": sha(snap.text)},
+        "state": {"states": stable(states), "version": version},
+        "completeness": {"complete": meta.complete, "sections": stable(meta.sections)},
+        "rejection": {"reason": meta.integrity_reason},
+        "masking": {NOT_EVALUATED: "collector returns no device text to the operator"},
+        "audit": _audit_fields(platform, [sha(stable(f)) for f in findings]),
+        "firmware_support": {"identity": stable(meta.identity), "auxiliary": stable(meta.auxiliary.get("identity")),
+                             "warnings": stable(warnings)}}}
+
+
+def replay_xt(pr, entry, inputs_root, root):
+    if entry["kind"] == "identity":
+        return xt_identity(entry, inputs_root)
+    if entry["kind"] == "collector":
+        tests = str(Path(root) / "components/netops-auditor/tests")
+        sys.path.insert(0, tests)
+        try:
+            return xt_collect(entry, inputs_root)
+        finally:
+            sys.path.remove(tests)
+    from netops_helper import read_policy
+    profile = read_policy.normalize_platform(entry["profile"])
+    return replay_helper(pr, dict(entry, profile=profile), _text(inputs_root, entry), inputs_root)
+
+
+def worker(root, plan, inputs_root):
+    """Replay every input of the plan with the product of `root` (imported from PYTHONPATH)."""
+    sys.path.insert(0, str(SUPPORT))
+    _PRODUCT_ROOTS[:] = product_roots(root)
+    import parity_record as pr
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="ft-replay-") as work:
+        for entry in plan["inputs"]:
+            try:
+                if entry["os"] in ("exos", "fabric_engine") and entry["kind"] != "auditor_rule":
+                    results[entry["id"]] = replay_xt(pr, entry, inputs_root, root)
+                    continue
+                if entry["kind"] == "collector":
+                    results[entry["id"]] = replay_collector(entry, inputs_root, work)
+                    continue
+                text = _text(inputs_root, entry)
+                if entry["kind"] == "helper_read":
+                    results[entry["id"]] = replay_helper(pr, entry, text, inputs_root)
+                elif entry["kind"] == "identity":
+                    results[entry["id"]] = replay_identity(entry, text)
+                else:
+                    results[entry["id"]] = replay_rule(entry, text, inputs_root)
+            except HarnessError as exc:
+                cause = exc.__cause__ if exc.__cause__ is not None else exc
+                results[entry["id"]] = {"harness_error": dict(_error(cause), detail=str(exc))}
+            except Exception as exc:  # a harness failure leaves the input incomplete
+                results[entry["id"]] = {"harness_error": _error(exc)}
+    return {"root": str(root), "results": results}
+
+
+# --------------------------------------------------------------------------- compare (pure)
+
+def _api_changes():
+    sys.path.insert(0, str(TOOL.parent))
+    import api_changes
+    return api_changes
+
+
+def load_declared(path):
+    """The behaviour section of a declaration file, validated by the shared reader."""
+    return _api_changes().read(None, str(Path(path).resolve())).get("behavior", [])
+
+
+def declaration_of(tree, old, new):
+    return Path(tree).resolve() / _api_changes().declaration_path(old, new)
+
+
+def _consistent(expected, observed):
+    """A declared value covers an observed one: objects by the keys they share (at least one), anything else (a
+    scalar, a list, objects without a shared key) only when equal."""
+    if isinstance(expected, dict) and isinstance(observed, dict):
+        shared = set(expected) & set(observed)
+        if shared:
+            return all(expected[k] == observed[k] for k in shared)
+    return expected == observed
+
+
+def declared_entry(declared, entry, aspect, point, old, new):
+    operation = OPERATION[entry["kind"]]
+    if entry["os"] in ("exos", "fabric_engine"):
+        # Only the exact changed fields of the reviewed ID transition may vary.
+        if not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys():
+            return None
+        changed = {key for key in old if old[key] != new[key]}
+        if entry["kind"] == "collector" and aspect == "audit":
+            operation = "auditor_run"
+        if entry["kind"] == "identity" and aspect == "masking":
+            operation = "secret_classes"
+        # Paired by the structured fields alone (the reason text is never a key): operation, aspect, a platform
+        # or key point, the family and the declared before/after values of every changed field.
+        for item in declared:
+            if (item["operation"] != operation or item["aspect"] != aspect
+                    or entry["os"] not in item.get("families", ()) or item.get("point") not in ("platform", "key")):
+                continue
+            if changed and all(isinstance(item[side], dict) and changed <= item[side].keys()
+                               and all(item[side][k] == observed[k] for k in changed)
+                               for side, observed in (("before", old), ("after", new))):
+                return item
+        return None
+    for item in declared:
+        if item.get("aspect") != aspect or item.get("operation") != operation or item.get("point") != point:
+            continue
+        if "families" in item and entry["os"] not in item["families"]:
+            continue
+        if _consistent(item["before"], old) and _consistent(item["after"], new):
+            return item
+    return None
+
+
+def not_compared(value):
+    """The reason when a tree recorded the aspect as not evaluated (a gap of the replay, never a match)."""
+    if isinstance(value, dict) and set(value) == {NOT_EVALUATED}:
+        return value[NOT_EVALUATED]
+    return None
+
+
+def compare_input(entry, old, new, declared):
+    """-> (status, details, gaps): match | declared | undeclared | incomplete | unreplayable; gaps are the aspects
+    that neither tree evaluated ({aspect: reason}); a match covers only the compared aspects."""
+    for side, result in (("previous", old), ("candidate", new)):
+        if result is None:
+            return "incomplete", {"reason": f"no result from {side}"}, {}
+        if "harness_error" in result:
+            return "incomplete", {"reason": f"harness error in {side}", **result["harness_error"]}, {}
+    if "unreplayable" in old and "unreplayable" in new:
+        return "unreplayable", {"reason": new["unreplayable"]}, {}
+    if ("unreplayable" in old) != ("unreplayable" in new):
+        before = old.get("unreplayable") or old.get("point")
+        after = new.get("unreplayable") or new.get("point")
+        point = old.get("point") or new.get("point")
+        item = declared_entry(declared, entry, "command", point, {"query": before}, {"query": after})
+        detail = {"aspect": "command", "point": point, "before": before, "after": after}
+        return ("declared", [dict(detail, reason=item["reason"])], {}) if item else ("undeclared", [detail], {})
+    missing = [a for a in ASPECTS if a not in old["aspects"] or a not in new["aspects"]]
+    if missing:
+        return "incomplete", {"reason": "aspects missing", "aspects": missing}, {}
+    differences, undeclared, gaps = [], [], {}
+    for aspect in ASPECTS:
+        before, after = old["aspects"][aspect], new["aspects"][aspect]
+        if before == after:
+            reason = not_compared(before)
+            if reason is not None:
+                gaps[aspect] = reason
+            continue
+        point = new.get("point") or old.get("point")
+        item = declared_entry(declared, entry, aspect, point, before, after)
+        detail = {"aspect": aspect, "point": point, "before_sha256": sha(before), "after_sha256": sha(after)}
+        if item is None:
+            undeclared.append(detail)
+        else:
+            if entry["os"] in ("exos", "fabric_engine"):
+                detail["declaration"] = {k: item[k] for k in ("operation", "aspect", "point")}
+                detail["changed"] = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
+            differences.append(dict(detail, reason=item["reason"]))
+    if undeclared:
+        return "undeclared", undeclared + differences, gaps
+    if differences:
+        return "declared", differences, gaps
+    if len(gaps) == len(ASPECTS):
+        return "incomplete", {"reason": "no aspect evaluated"}, gaps
+    return "match", [], gaps
+
+
+STATUSES = ("match", "declared", "undeclared", "incomplete", "unreplayable")
+FAMILIES = ("FortiOS", "FortiADC", "FortiSwitch", "FortiAP", "FEX")
+
+
+def compare(plan, old, new, declared):
+    rows = []
+    for entry in plan["inputs"]:
+        status, details, gaps = compare_input(entry, old["results"].get(entry["id"]),
+                                              new["results"].get(entry["id"]), declared)
+        rows.append({"id": entry["id"], "kind": entry["kind"], "family": entry["family"], "os": entry["os"],
+                     "status": status, "details": details, "files": entry["files"], "not_compared": gaps})
+    # A file takes the worst status of the inputs it belongs to; unbound files keep their plan reason.
+    rank = {s: i for i, s in enumerate(("match", "declared", "unreplayable", "incomplete", "undeclared"))}
+    files, unused = {}, defaultdict(set)
+    for entry, row in zip(plan["inputs"], rows):
+        sent = set()
+        for result in (old["results"].get(entry["id"]), new["results"].get(entry["id"])):
+            command = ((result or {}).get("aspects") or {}).get("command")
+            if isinstance(command, dict) and isinstance(command.get("sent"), list):
+                sent.update(command["sent"])
+        for path in row["files"]:
+            current = files.get(path)
+            if current is None or rank[row["status"]] > rank[current["status"]]:
+                reason = row["details"].get("reason") if isinstance(row["details"], dict) else None
+                files[path] = dict(current or {}, status=row["status"], family=row["family"], reason=reason)
+            # Bound to an input is not the same as consumed: a collector step counts only when the session served
+            # its answer to a command that the product sent (in either tree); other inputs read all their files.
+            served = (entry.get("serves") or {}).get(path, LOGIN) if entry["kind"] == "collector" else LOGIN
+            if served == LOGIN or served in sent:
+                files[path]["consumed"] = True
+            else:
+                unused[path].add("duplicate_echo" if served is None else "step_not_sent")
+    for path, item in files.items():
+        if not item.get("consumed"):
+            item["consumed"] = False
+            item["not_consumed"] = sorted(unused[path])
+    for path, reason in plan["unreplayable"].items():
+        bucket = fixture_family(path)
+        label = family(path, os_of(path)) if bucket in ("ft", "xt") or SWITCH_ENGINE in path else bucket
+        files[path] = {"status": "unreplayable", "family": label, "reason": reason,
+                       "consumed": False}
+    result = {"inputs": rows, "files": dict(sorted(files.items()))}
+    if "family" in plan:
+        suites = defaultdict(Counter)
+        for row in rows:
+            suites[row["kind"]][row["status"]] += 1
+        result.update(suites=dict(suites), summary=Counter(row["status"] for row in rows))
+    return result
+
+
+def table(counts, label, gaps=None, consumed=None):
+    """consumed: {family: replayed files whose answer the product consumed}; given only for the files table."""
+    head = ("| %s | replayed | %smatch | declared | undeclared | incomplete | aspects not compared | unreplayable |"
+            % (label, "" if consumed is None else "answer consumed | "))
+    lines = [head, "|---|---:|" + ("" if consumed is None else "---:|") + "---:|---:|---:|---:|---:|---:|"]
+    total, total_gaps, total_consumed = Counter(), 0, 0
+    for fam in (FAMILIES if set(counts) <= set(FAMILIES) else sorted(counts)):
+        c = counts.get(fam, Counter())
+        gap = (gaps or {}).get(fam, 0)
+        replayed = c["match"] + c["declared"] + c["undeclared"]
+        total.update(c)
+        total_gaps += gap
+        used = "" if consumed is None else "%d | " % consumed.get(fam, 0)
+        total_consumed += 0 if consumed is None else consumed.get(fam, 0)
+        lines.append("| %s | %d | %s%d | %d | %d | %d | %s | %d |" % (
+            fam, replayed, used, c["match"], c["declared"], c["undeclared"], c["incomplete"],
+            "-" if gaps is None else gap, c["unreplayable"]))
+    replayed = total["match"] + total["declared"] + total["undeclared"]
+    used = "" if consumed is None else "%d | " % total_consumed
+    lines.append("| **total** | %d | %s%d | %d | %d | %d | %s | %d |" % (
+        replayed, used, total["match"], total["declared"], total["undeclared"], total["incomplete"],
+        "-" if gaps is None else total_gaps, total["unreplayable"]))
+    return lines
+
+
+def report(result, plan, commits=None):
+    by_input = defaultdict(Counter)
+    gaps_by_family = Counter()
+    for row in result["inputs"]:
+        by_input[row["family"]][row["status"]] += 1
+        gaps_by_family[row["family"]] += len(row.get("not_compared") or {})
+    by_file, consumed = defaultdict(Counter), Counter()
+    reasons, family_reasons = Counter(), defaultdict(Counter)
+    for path, item in result["files"].items():
+        by_file[item["family"]][item["status"]] += 1
+        if item["status"] in ("match", "declared", "undeclared") and item.get("consumed"):
+            consumed[item["family"]] += 1
+        if item["status"] == "unreplayable":
+            reasons[item["reason"]] += 1
+            family_reasons[item["family"]][item["reason"]] += 1
+    label = plan.get("family", "Fortinet")
+    lines = [f"# {label} fixture replay: previous release -> candidate", ""]
+    if commits and label != "Fortinet":
+        lines += [f"{name}: `{commits[name] or 'unknown'}`" for name in ("old", "new")] + [""]
+    lines += [
+             f"{label} fixture files in the candidate: {len(plan['files'])}; bound inputs: {len(plan['inputs'])}.",
+             "", "A match means that every compared aspect is equal in both trees. Aspects that neither tree "
+             "evaluated for an input are gaps (\"aspects not compared\", listed below), never a match.", "",
+             "## Files by family", "", "Aspects are compared per input (next table); a file takes the worst "
+             "status of the inputs it belongs to. \"replayed\" counts files bound to a compared input; \"answer "
+             "consumed\" counts only those whose content the product actually read: a collector session step counts "
+             "when the session served its answer to a command the product sent (files bound but not consumed are "
+             "listed below).", ""] + table(by_file, "family (files)", consumed=consumed) + [
+             "", "## Inputs by family", ""] + table(by_input, "family (inputs)", gaps_by_family) + [
+             "", "## Inputs by kind", "", "| kind | inputs | match | declared | undeclared | incomplete | unreplayable |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
+    kinds = defaultdict(Counter)
+    for row in result["inputs"]:
+        kinds[row["kind"]][row["status"]] += 1
+    for kind, c in sorted(kinds.items()):
+        lines.append("| %s | %d | %d | %d | %d | %d | %d |" % (kind, sum(c.values()), c["match"], c["declared"],
+                                                               c["undeclared"], c["incomplete"], c["unreplayable"]))
+    lines += ["", "## Aspects compared and not compared (inputs)", "",
+              "| aspect | compared | not compared | reasons (kind: inputs) |", "|---|---:|---:|---|"]
+    for aspect in ASPECTS:
+        compared, missing = 0, Counter()
+        for row in result["inputs"]:
+            if row["status"] not in ("match", "declared", "undeclared"):
+                continue
+            reason = (row.get("not_compared") or {}).get(aspect)
+            if reason is None:
+                compared += 1
+            else:
+                missing[(row["kind"], reason)] += 1
+        text = "; ".join("%s: %d (%s)" % (kind, n, reason) for (kind, reason), n in sorted(missing.items()))
+        lines.append("| %s | %d | %d | %s |" % (aspect, compared, sum(missing.values()), text or "-"))
+    lines += ["", "## Unreplayable files by reason", "", "| reason | files | meaning |", "|---|---:|---|"]
+    for reason, count in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0])):
+        lines.append("| %s | %d | %s |" % (reason, count, REASONS.get(reason, reason)))
+    lines += ["", "## Unreplayable files by family and reason", "", "| family | reason | files |", "|---|---|---:|"]
+    for fam in (FAMILIES if "family" not in plan else sorted(family_reasons)):
+        for reason, count in sorted(family_reasons.get(fam, Counter()).items(), key=lambda kv: (-kv[1], kv[0])):
+            lines.append("| %s | %s | %d |" % (fam, reason, count))
+    bad = [row for row in result["inputs"] if row["status"] in ("undeclared", "incomplete")]
+    lines += ["", "## Undeclared differences and incomplete inputs", ""]
+    if not bad:
+        lines.append("None.")
+    for row in bad:
+        lines.append("- %s `%s`: %s" % (row["status"], row["id"], json.dumps(row["details"], sort_keys=True)))
+    declared = [row for row in result["inputs"] if row["status"] == "declared"]
+    lines += ["", "## Declared differences", ""]
+    if not declared:
+        lines.append("None.")
+    for row in declared:
+        lines.append("- `%s`: %s" % (row["id"], "; ".join("%s %s" % (d["aspect"], d["point"]) for d in row["details"])))
+    lines += ["", "## Aspects not compared per input", ""]
+    for row in result["inputs"]:
+        if row.get("not_compared"):
+            lines.append("- `%s` (%s): %s" % (row["id"], row["kind"], ", ".join(sorted(row["not_compared"]))))
+    lines += ["", "## Replayed files whose answer was not consumed", ""]
+    idle = [(path, item) for path, item in result["files"].items()
+            if item["status"] in ("match", "declared", "undeclared") and not item.get("consumed")]
+    if not idle:
+        lines.append("None.")
+    for path, item in idle:
+        lines.append("- `%s`: %s" % (path, ", ".join(item.get("not_consumed") or ["-"])))
+    lines += ["", "## Unreplayable files", ""]
+    for path, item in result["files"].items():
+        if item["status"] == "unreplayable":
+            lines.append("- `%s`: %s" % (path, item["reason"]))
+    if label == "xt":
+        policies = [(e["policy"], e["path"]) for e in plan["inputs"] if e.get("policy")]
+        if policies:
+            lines += ["", "### Auditor policies that cannot be replayed independently", "",
+                      "These files supply policy settings for a configuration. Each is counted with its case.", ""]
+            for policy, config in policies:
+                lines.append(f"- `{policy}`: policy only, loaded with `{config}`")
+    return "\n".join(lines) + "\n"
+
+
+def write_compare(plan, old, new, declared, out, *, commits=None):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    result = compare(plan, old, new, declared)
+    (out / "replay-result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if commits is not None:
+        # Keep the default Fortinet report, result, plan and stdout byte-stable.
+        (out / "replay-metadata.json").write_text(json.dumps(commits, indent=1) + "\n", encoding="utf-8")
+    text = report(result, plan, commits)
+    (out / "replay-report.md").write_text(text, encoding="utf-8")
+    failed = [r for r in result["inputs"] if r["status"] in ("undeclared", "incomplete")]
+    return result, text, 1 if failed else 0
+
+
+# --------------------------------------------------------------------------- run (both trees)
+
+def tree_commit(tree):
+    """HEAD of a checkout, None when it is not known (an export, or git is not installed)."""
+    if not (Path(tree) / ".git").exists():
+        return None
+    try:
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "--verify", "HEAD"],
+                              capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    return head.stdout.strip() if head.returncode == 0 else None
+
+
+def commit_sha(value):
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value):
+        raise argparse.ArgumentTypeError("expected a full Git commit SHA")
+    return value
+
+
+def run_worker(python, tree, plan_path, inputs_root, out_path, state=None):
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PYTHONPATH"] = os.pathsep.join(str(Path(tree) / r) for r in SOURCE_ROOTS)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if state is not None:
+        env["NETOPS_STATE_DIR"] = state
+    command = [python, "-B", str(TOOL), "worker", "--root", str(tree), "--plan", str(plan_path),
+               "--inputs", str(inputs_root), "--out", str(out_path)]
+    return subprocess.run(command, cwd=str(tree), env=env).returncode
+
+
+def main(argv=None):
+    selection = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    selection.add_argument("--family", choices=(*FAMILY_TOKENS, "all"), default="ft")
+    selection.add_argument("--list", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0], parents=[selection])
+    options, argv = selection.parse_known_args(argv)
+    if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
+        argv.insert(0, "inventory" if options.list else "run")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("inventory")
+    p.add_argument("--root", default=".")
+    p = sub.add_parser("plan")
+    p.add_argument("--root", required=True)
+    p.add_argument("--out", required=True)
+    p = sub.add_parser("worker")
+    for name in ("--root", "--plan", "--inputs", "--out"):
+        p.add_argument(name, required=True)
+    p = sub.add_parser("compare")
+    for name in ("--plan", "--old", "--new", "--declared", "--out"):
+        p.add_argument(name, required=True)
+    p = sub.add_parser("run")
+    p.add_argument("--old", required=True)
+    p.add_argument("--new", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--pair", nargs=2, required=True, metavar=("OLD", "NEW"))
+    p.add_argument("--commits", nargs=2, type=commit_sha, metavar=("OLD_SHA", "NEW_SHA"),
+                   help="source commits for exported trees (default: Git HEAD of each checkout)")
+    p.add_argument("--python", default=sys.executable)
+    args = parser.parse_args(argv)
+    if options.list and args.command not in ("inventory", "run"):
+        parser.error("--list requires inventory or run")
+    try:
+        if args.command == "inventory" or options.list:
+            for path in inventory(args.root if args.command == "inventory" else args.new, options.family):
+                print(path)
+            return 0
+        if args.command == "plan":
+            Path(args.out).write_text(json.dumps(make_plan(args.root, options.family), indent=1, sort_keys=True) + "\n")
+            return 0
+        if args.command == "worker":
+            plan = json.loads(Path(args.plan).read_text())
+            Path(args.out).write_text(json.dumps(worker(args.root, plan, args.inputs), indent=1, sort_keys=True) + "\n")
+            return 0
+        if args.command == "compare":
+            plan, old, new = (json.loads(Path(p).read_text()) for p in (args.plan, args.old, args.new))
+            _, text, rc = write_compare(plan, old, new, load_declared(args.declared), args.out)
+            print(text)
+            return rc
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        commits = {}
+        for i, name in enumerate(("old", "new")):
+            head = tree_commit(getattr(args, name))
+            if args.commits and head and args.commits[i] != head:
+                parser.error(f"{name} commit differs from Git HEAD")
+            commits[name] = head or (args.commits[i] if args.commits else None)
+        plan = make_plan(args.new, options.family)
+        old_files = inventory(args.old, options.family, evidence=True)
+        plan["old_files"] = old_files
+        (out / "plan.json").write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n")
+        with tempfile.TemporaryDirectory(prefix="replay-state-") as work:
+            # Both workers must use the same ephemeral pseudonym root for failed-login log entries.
+            state = work if options.family in ("xt", "all") else None
+            if state:
+                (Path(state) / "helper").mkdir(mode=0o700)
+            for name, tree in (("old", args.old), ("new", args.new)):
+                rc = run_worker(args.python, tree, out / "plan.json", args.new, out / f"{name}.json", state)
+                if rc:
+                    print(f"worker {name} failed rc={rc}", file=sys.stderr)
+                    return 2
+        old, new = (json.loads((out / f"{n}.json").read_text()) for n in ("old", "new"))
+        declared = load_declared(declaration_of(args.new, *args.pair))
+        _, text, rc = write_compare(plan, old, new, declared, out, commits=commits)
+        added = sorted(set(plan["files"]) - set(old_files))
+        removed = sorted(set(old_files) - set(plan["files"]))
+        print(text)
+        print(f"{plan.get('family', 'Fortinet')} fixtures: previous {len(old_files)}, candidate {len(plan['files'])}, "
+              f"added {len(added)}, removed {len(removed)}")
+        for path in added:
+            print(f"  added: {path} ({plan['unreplayable'].get(path, 'replayed')})")
+        for path in removed:
+            print(f"  removed: {path}")
+        return rc
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"ft_replay: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

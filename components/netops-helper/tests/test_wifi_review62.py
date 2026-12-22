@@ -1,9 +1,11 @@
 """Regressions for the Wi-Fi review: failed snapshots never revive old errors."""
+from netops_helper.engine import _wifi_services
 from datetime import timedelta
 
 import pytest
 
-from netops_helper import triage_wifi as t, wifi_rest as r
+from netops_helper import triage_wifi as t
+from netops_core.plugins.ft.read import wifi_rest as r
 from test_wifi_diagnostic import triage, live_answer
 from test_wifi_history_selection import event
 from test_triage_wifi import NOW
@@ -154,7 +156,7 @@ def test_documentation_review_contracts_and_whitespace():
     assert 'identity_trust: client_supplied' in overview
     common = (root / 'components/netops-helper/src/netops_helper/wifi_common.py').read_text()
     assert common.endswith('\n') and not common.endswith('\n\n')
-    rest = (root / 'components/netops-helper/src/netops_helper/wifi_rest.py').read_text()
+    rest = (root / 'components/netops-core/src/netops_core/plugins/ft/read/wifi_rest.py').read_text()
     assert '\n\n\n\n_AP_OVERVIEW' not in rest
 
 
@@ -169,8 +171,8 @@ def test_interfering_observer_uses_matching_rogue_spectrum_and_own_signal():
     interfering = copy.deepcopy(fixture('monitor_wifi_interfering_ap'))
     interfering['results'] = [interfering['results'][0]]
     interfering['results'][0]['wtps'] = [{'wtp_id': AP2, 'radio': 2, 'signal': -42}]
-    answer = {'ok': True, 'rogue': r.parse(r.MONITOR+'rogue_ap', rogue),
-              'interfering': r.parse(r.MONITOR+'interfering_ap', interfering), 'sources': []}
+    answer = {'ok': True, 'rogue': r.parse(r.MONITOR+'rogue_ap', rogue, services=_wifi_services(None)),
+              'interfering': r.parse(r.MONITOR+'interfering_ap', interfering, services=_wifi_services(None)), 'sources': []}
     result = triage(neighbor_read=lambda: answer)
     assert result['chain']['neighbors']['strongest_relevant_dbm'] == -42
     assert any(f['id'] == 'F-WIFI-STRONG-COCHANNEL-NEIGHBOR' for f in result['findings'])

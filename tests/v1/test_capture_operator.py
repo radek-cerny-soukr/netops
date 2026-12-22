@@ -68,10 +68,11 @@ class ConfigurationCapture(unittest.TestCase):
                         tool = incoming["params"]["name"]
                         calls.append(tool)
                         if tool == "target_scope":
-                            structured = {"ssh_platform": "extreme_exos",
+                            structured = {"ssh_platform": "exos",
                                           "read_inventory": {"config_access": ["read", "compare"]}}
                         else:
-                            structured = {"ok": True, "status": status, "snapshot_id": "cfg_example"}
+                            structured = {"ok": True, "target": "example", "status": status,
+                                          "snapshot_id": "cfg_" + "e" * 32}
                             if reason:
                                 structured["reason"] = reason
                         result = {"structuredContent": structured}
@@ -82,6 +83,6 @@ class ConfigurationCapture(unittest.TestCase):
                 self.assertEqual(calls, ["target_scope", "config_backup"])
                 self.assertEqual(rc, exit_code)
                 self.assertEqual(json.loads(output.getvalue())["units"], [{
-                    "target": "example", "kind": "config", "status": unit_status, "snapshot_id": "cfg_example",
+                    "target": "example", "kind": "config", "status": unit_status, "snapshot_id": "cfg_" + "e" * 32,
                     **({"reason": reason} if reason else {}),
                 }])

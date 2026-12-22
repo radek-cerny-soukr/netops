@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_admin import plugin_host
 from netops_admin import cisco_accounts, cisco_port_auth, cisco_snmp_profile as snmp, execute, exec_ios, exec_nxos
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
@@ -639,7 +640,8 @@ def test_snmp_user_rejects_stale_secret_slots(subject):
 def test_sensitive_cisco_ssh_answers_are_fully_suppressed():
     from types import SimpleNamespace
     from uuid import uuid4
-    from netops_admin import access, fortios_secrets, profiles
+    from netops_admin import access, profiles
+    from netops_core.plugins.ft.plan import fortios_secrets
     from test_access import Shell, device_access
 
     refs = dict(zip(snmp.USER_SLOTS, ("DEMO_AUTH", "DEMO_PRIV"), strict=True))
@@ -647,7 +649,7 @@ def test_sensitive_cisco_ssh_answers_are_fully_suppressed():
     profile = profiles.find_profile("ios", snmp.USER, "15.9(3)M12")
     bundle = fortios_secrets.SecretBundle.load(SimpleNamespace(secret_value=values.__getitem__), {
         attribute: (ref, profile.attributes[attribute + "-ref"]) for attribute, ref in refs.items()
-    })
+    }, profiles=plugin_host.host().profiles)
     command = snmp.user_command("ios", "telemetry", "readers", refs)
     plan = {"commands": ["configure terminal", command, "end"], "secret_refs": refs}
     spec = snmp.UserSpec(exec_ios.prompt_spec("switch"), plan, bundle)

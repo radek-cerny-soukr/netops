@@ -5,7 +5,7 @@ import pytest
 from netops_helper import normalization as n
 from netops_helper import engine
 from netops_helper.query_catalog import READ_QUERIES
-from conftest import _target
+from conftest import IDENTITY_FIXTURES, _target
 
 FIXTURES = Path(__file__).parent / 'fixtures/identity'
 
@@ -16,27 +16,27 @@ def quiet_audit(monkeypatch):
 
 
 def version(profile):
-    return (FIXTURES / (profile + '.txt')).read_text()
+    return (FIXTURES / IDENTITY_FIXTURES.get(profile, profile + '.txt')).read_text()
 
 
 def fixture(name):
     return (FIXTURES / (name + '.txt')).read_text()
 
 
-@pytest.mark.parametrize('profile', ['extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos', 'juniper_junos_els'])
+@pytest.mark.parametrize('profile', ['exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos', 'juniper_junos_els'])
 def test_identity_fields_and_wrong_os(profile):
     record = n.parse_identity(profile, version(profile))
     assert set(record) == set(n.IDENTITY_FIELDS)
     assert record['os_version']
     if not profile.startswith('juniper'):
         assert record['serial_number'].startswith('LAB')
-    for other in ['extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos']:
+    for other in ['exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos']:
         if other != profile and not (other.startswith('juniper') and profile.startswith('juniper')):
             with pytest.raises(n.IdentityError):
                 n.parse_identity(profile, version(other))
 
 
-@pytest.mark.parametrize('profile', ['extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos', 'juniper_junos_els'])
+@pytest.mark.parametrize('profile', ['exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos', 'juniper_junos_els'])
 def test_preflight_stops_query_on_wrong_identity(monkeypatch, profile):
     calls = []
     def read(auth, platform, command):
@@ -125,7 +125,7 @@ def test_cidr_and_inventory_boundary(monkeypatch):
             p._validate_slot(value, 'ip_literal', lookup_only=True)
 
 
-@pytest.mark.parametrize('profile,body', [('extreme_exos', 'This user does not have permissions for this command.'), ('cisco_ios', "% Invalid input detected at '^' marker."), ('cisco_xe', '% Authorization failed.'), ('cisco_nxos', '% Permission denied for the role'), ('arista_eos', '% Authorization denied'), ('juniper_junos', 'error: permission denied: system')])
+@pytest.mark.parametrize('profile,body', [('exos', 'This user does not have permissions for this command.'), ('cisco_ios', "% Invalid input detected at '^' marker."), ('cisco_xe', '% Authorization failed.'), ('cisco_nxos', '% Permission denied for the role'), ('arista_eos', '% Authorization denied'), ('juniper_junos', 'error: permission denied: system')])
 def test_permission_denied_preflight(monkeypatch, profile, body):
     monkeypatch.setattr(engine, 'read_from_device', lambda *a: (0, body))
     result = engine.ssh_read(_target(profile, 'version'), profile, 'version', {}, 0, 16000)
@@ -277,7 +277,7 @@ def test_identity_version_and_cidr_are_literals():
 
 def test_refusal_patterns_do_not_cross_os_boundaries():
     assert not engine._cli_refused('juniper_junos', "%% Unrecognized command\n")
-    assert not engine._cli_refused('extreme_exos', 'error: permission denied: system\n')
+    assert not engine._cli_refused('exos', 'error: permission denied: system\n')
     assert not engine._cli_refused('juniper_junos', 'error: unknown command: x\rY\n')
     assert engine._cli_refused('cisco_xe', '% Authorization failed.\n')
 
@@ -286,7 +286,7 @@ def test_refusal_patterns_do_not_cross_os_boundaries():
     ('cisco_ios', 'full_cisco_ios_3660', dict(model='3660', os_version='12.3(4)T', serial_number='LAB00000011', hostname='lab-ios-router', uptime='1 week, 3 days, 6 hours, 41 minutes')),
     ('cisco_nxos', 'full_cisco_nxos_n5548', dict(model='Nexus5548', os_version='5.1(3)N2(1)', serial_number='LAB00000012', hostname='lab-n5k', uptime='7 day(s), 22 hour(s), 50 minute(s), 34 second(s)')),
     ('arista_eos', 'full_arista_eos_dcs7150', dict(model='DCS-7150S-64-CL-F', os_version='4.13.2F', serial_number='LAB00000013', uptime='16 hours and 39 minutes')),
-    ('extreme_exos', 'full_extreme_exos', dict(os_version='31.1.0.631', serial_number='LAB00000014')),
+    ('exos', 'full_extreme_exos', dict(os_version='31.1.0.631', serial_number='LAB00000014')),
     ('juniper_junos', 'full_juniper_junos_mx480', dict(model='mx480', os_version='24.4R1.9', hostname='lab-mx480')),
     ('juniper_junos_els', 'full_juniper_junos_mx480', dict(model='mx480', os_version='24.4R1.9')),
     ('cisco_xe', 'synthetic_cisco_xe_stack_16', dict(model='C9300-48P', os_version='16.12.04', serial_number='LAB00000015', hostname='lab-xe')),
@@ -532,7 +532,7 @@ def test_pager_marks_count_at_the_end_of_the_capture(text, status):
     ('Port  Display String\n2     %% not an error\n', True),
 ])
 def test_exos_error_marks_count_only_at_the_start_of_a_line(text, complete):
-    assert n.exos_exit_250('extreme_exos', 250, text) is complete
+    assert n.exos_exit_250('exos', 250, text) is complete
 
 
 @pytest.mark.parametrize('prefix', ['data row ', 'x', 'data row\nnext ', 'data row\r'])
@@ -545,15 +545,15 @@ def test_appended_pager_requires_no_following_newline(prefix, mark, suffix):
 
 
 @pytest.mark.parametrize("profile", ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
-                                     "juniper_junos", "juniper_junos_els", "extreme_exos"])
+                                     "juniper_junos", "juniper_junos_els", "exos"])
 def test_scoped_identity_preserves_the_platform_of_the_verified_read(profile):
     from netops_core import platforms
 
     text = version(profile)
-    if profile == "extreme_exos":
+    if profile == "exos":
         text = (FIXTURES.parent / "real/exos/switch-engine_33.7.1.6-patch1-32/4220-version.out").read_text()
     record = n.parse_identity(profile, text)
-    expected = "33.7.1.6-patch1-32" if profile == "extreme_exos" else record["os_version"]
+    expected = "33.7.1.6-patch1-32" if profile == "exos" else record["os_version"]
     with engine._scope_capture() as scope:
         engine._check_identity(_target(profile, "version"), profile, lambda *_: (0, text))
     assert scope["device_identity"] == platforms.device_identity(profile, expected, record["model"])

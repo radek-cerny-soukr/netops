@@ -1,0 +1,27 @@
+# Derived once from ae7f1895d: docs/verified-support.md (Build status) and release/support-records.json (build keys).
+# Renamed five platform keys. Only the two Switch Engine patch1-32 builds changed status for all three roles.
+# Platform	Role	Build	Platform keys	Build status
+Extreme Switch Engine (EXOS)	Helper	EXOS-VM 33.6.1.14	exos-vm	current
+Extreme Switch Engine (EXOS)	Helper	X435/X440-G2 33.7.1.6-patch1-11	x435,x440-g2	current
+Extreme Switch Engine (EXOS)	Helper	4220-12P-4X 33.7.1.6-patch1-32	exos.4220	previously verified with 1.0.18
+Extreme Switch Engine (EXOS)	Helper	5320-48T-8XE 33.7.1.6-patch1-32	exos.5320	previously verified with 1.0.18
+Extreme Switch Engine (EXOS)	Helper	X440-G2 33.7.1.6	x440-g2	historical
+Extreme Switch Engine (EXOS)	Auditor	EXOS-VM 33.6.1.14	exos-vm	current
+Extreme Switch Engine (EXOS)	Auditor	X435/X440-G2 33.7.1.6-patch1-11	x435,x440-g2	current
+Extreme Switch Engine (EXOS)	Auditor	4220-12P-4X 33.7.1.6-patch1-32	exos.4220	previously verified with 1.0.18
+Extreme Switch Engine (EXOS)	Auditor	5320-48T-8XE 33.7.1.6-patch1-32	exos.5320	previously verified with 1.0.18
+Extreme Switch Engine (EXOS)	Auditor	X440-G2 33.7.1.6	x440-g2	historical
+Extreme Switch Engine (EXOS)	Admin	EXOS-VM 33.6.1.14	exos-vm	current
+Extreme Switch Engine (EXOS)	Admin	X435/X440-G2 33.7.1.6-patch1-11	x435,x440-g2	current
+Extreme Switch Engine (EXOS)	Admin	4220-12P-4X 33.7.1.6-patch1-32	exos.4220	previously verified with 1.0.18
+Extreme Switch Engine (EXOS)	Admin	5320-48T-8XE 33.7.1.6-patch1-32	exos.5320	previously verified with 1.0.18
+Extreme Switch Engine (EXOS)	Admin	X440-G2 33.7.1.6	x440-g2	historical
+Extreme Fabric Engine (VOSS)	Helper	Virtual 9.3.1.0	fabric_engine.vm	current
+Extreme Fabric Engine (VOSS)	Helper	5320-48T-8XE 9.3.3.0	fabric_engine.5320	current
+Extreme Fabric Engine (VOSS)	Helper	4220-12P-4X 9.3.3.0	fabric_engine.4220	current
+Extreme Fabric Engine (VOSS)	Auditor	Virtual 9.3.1.0	fabric_engine.vm	current
+Extreme Fabric Engine (VOSS)	Auditor	5320-48T-8XE 9.3.3.0	fabric_engine.5320	current
+Extreme Fabric Engine (VOSS)	Auditor	4220-12P-4X 9.3.3.0	fabric_engine.4220	current
+Extreme Fabric Engine (VOSS)	Admin	Virtual 9.3.1.0	fabric_engine.vm	current
+Extreme Fabric Engine (VOSS)	Admin	5320-48T-8XE 9.3.3.0	fabric_engine.5320	current
+Extreme Fabric Engine (VOSS)	Admin	4220-12P-4X 9.3.3.0	fabric_engine.4220	current

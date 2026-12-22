@@ -1,5 +1,7 @@
+from netops_helper import configuration as config_host
 from unittest import TestCase
-from netops_helper import configuration as c, config_fortios
+from netops_helper import configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios
 
 CASES = ((('load-balance persistence',),'sess-keyword','custom'),
          (('load-balance persistence',),'cookie-custom-attr','enable'),
@@ -15,7 +17,7 @@ class ExactPublicFieldExceptions(TestCase):
         self.assertEqual(len(hidden),0)
         return text.page(0,text.total)[0]
     def test_semantic_public_fields_are_exact_path_and_firmware_bound(self):
-        fortios = config_fortios.policy_for(('FortiGate-60F', '7.6.8', '3744'))
+        fortios = config_fortios.policy_for(('FortiGate-60F', '7.6.8', '3744'), configuration=config_host)
         for path,field,value in CASES:
             with self.subTest(field=field):
                 self.assertIn('set '+field+' '+value+'\n',self.render('fortiadc',path,field,value))

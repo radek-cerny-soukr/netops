@@ -116,7 +116,7 @@ OPTIONS = tool_options.OptionRules(
     read_command=_read_command, filter_arguments=_filter_arguments)
 
 
-OTHER_FAMILIES = {"extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos",
+OTHER_FAMILIES = {"exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos",
                   "juniper_junos_els", "ruckus_unleashed"}
 
 

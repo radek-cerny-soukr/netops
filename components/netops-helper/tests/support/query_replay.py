@@ -4,8 +4,10 @@ import inspect
 import json
 from pathlib import Path
 
+from netops_core.platforms import HELPER_CATALOGS
 from netops_helper import read_policy, read_visibility, tables
 from netops_helper.query_catalog import READ_QUERIES
+from support.k_parity import as_recorded
 
 ROOT = Path(__file__).resolve().parents[4]
 # Use the recorder's transport, normalization and projections without changing sys.path.
@@ -13,6 +15,12 @@ _spec = importlib.util.spec_from_file_location("parity_record", ROOT / "release/
 record = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(record)
 FIXTURES = ROOT / record.FIXTURES / "zaznamy"
+
+
+def _profile(binding):
+    """The current profile of a recorded binding: the recordings keep their 1.0.23 platform names (extreme_exos), the
+    reader normalizes them through the one platform table (xt-id)."""
+    return HELPER_CATALOGS.get(binding["platform"], binding["platform"])
 
 
 class InterfaceError(ValueError):
@@ -45,7 +53,7 @@ def check_interface(binding):
         except (AttributeError, TypeError, ValueError):
             raise InterfaceError(f"Changed Helper interface: {module.__name__}.{name}") from None
 
-    profile, query = binding["platform"], binding["query"]
+    profile, query = _profile(binding), binding["query"]
     if query not in READ_QUERIES.get(profile, {}):
         raise InterfaceError(f"{profile}/{query}: missing catalog query")
     if record.tabulky_dotazu(profile, query) != binding["tables"]:
@@ -88,7 +96,7 @@ def _observe(case, captures):
         if variant == "zamitnuty_pozadavek":
             return _policy_without_inventory(case)
         if variant == "zamitnuty_zarizenim":
-            text, rc = record.ODMITNUTI_ZARIZENI[binding["platform"]]
+            text, rc = record.ODMITNUTI_ZARIZENI[_profile(binding)]
             if rc != binding["rc"]:
                 raise ValueError(f"{case['id']}: changed refusal rc")
         else:
@@ -100,12 +108,43 @@ def _observe(case, captures):
     # refusal, masking and parsers, and records why ssh_read is unavailable.
     path = base["binding"]["identity_path"]
     identity = _capture(captures[path]["input"]) if path else None
-    return record.zpracuj(binding["platform"], binding["query"], dict(binding["parameters"]),
+    return record.zpracuj(_profile(binding), binding["query"], dict(binding["parameters"]),
                           binding["command"], binding["rc"], binding["tables"], text, identity)
 
 
+# The two recorded cases whose strict page now keeps normalized.profile: the device output contains the
+# short profile name (exos) but not the 1.0.23 spelling (extreme_exos). The release declares this ssh_read state
+# change in its reviewed declaration of API changes. Every other difference stays visible.
+STRICT_PROFILE_ON_PAGE = frozenset({
+    "components/netops-helper/tests/fixtures/real/switch_services_exos_20261117/x435/version.out",
+    "components/netops-helper/tests/fixtures/real/switch_services_exos_20261117/x440/version.out",
+})
+
+
 def replay(case, captures):
-    actual = _observe(case, captures)
+    recorded, current = case["binding"]["platform"], _profile(case["binding"])
+
+    # Restore the spelling in the private recorder, before computing every digest.
+    normalize = record.normalizuj
+
+    def recorded_value(value):
+        item = as_recorded(normalize(value), current, recorded)
+        # In strict mode only values found on the delivered page survive _normalized_page.
+        # A page may contain the short profile name but not its original spelling.
+        if (case["id"] in STRICT_PROFILE_ON_PAGE and isinstance(item, dict)
+                and "strict_coverage" in item and "untrusted_device_output" in item):
+            parsed = item.get("normalized")
+            if (isinstance(parsed, dict) and parsed.get("profile") == recorded
+                    and recorded not in item["untrusted_device_output"]):
+                del parsed["profile"]
+        return item
+
+    try:
+        if recorded != current:
+            record.normalizuj = recorded_value
+        actual = _observe(case, captures)
+    finally:
+        record.normalizuj = normalize
     expected = {k: v for k, v in case.items() if k not in ("id", "input", "binding")}
     # Compare every field, including reasons and coverage, even if a stored digest is stale.
     # Never include device text, parameter values or exception messages in the failure report.

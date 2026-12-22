@@ -4,10 +4,14 @@ import threading
 
 import pytest
 
-from netops_auditor import cli, collect, engine, l1_exos, management, sarif
+from netops_auditor import cli, collect, engine, management, sarif
+from netops_auditor.plugin_host import xt_layer
 from netops_auditor.engine import load_catalog
 from netops_auditor.store import Store
 from test_cli import TENANT, DEVICE, clean_text, complete, file_inventory, gather, invoke, run_args, write_config
+
+l1_exos = xt_layer("audit.l1_exos")
+management_exos = xt_layer("audit.management_exos")
 
 EXOS_BASE = (
     "#\n# Module snmpMaster configuration.\n#\n"
@@ -75,11 +79,11 @@ def test_port_inventory_of_the_snapshot_resolves_all_and_slot_ranges(tmp_path, c
     found = sorted((f["rule_id"], f["object_key"]) for f in report["findings"] if f["rule_id"] in MEMBERSHIP)
     assert found == [("exos.management.port-policy", "ports/1:3/tagged/v10")]
     inventory = {"1:1", "1:2", "1:3", "1:4", "2:1", "2:2", "2:3", "2:4"}
-    assert management.ports("all", inventory) == inventory
-    assert management.ports("1:3-2:2", inventory) == {"1:3", "1:4", "2:1", "2:2"}
+    assert management_exos.ports("all", inventory) == inventory
+    assert management_exos.ports("1:3-2:2", inventory) == {"1:3", "1:4", "2:1", "2:2"}
     for bad in ("1:3-2:9", "1-2:2", "all"):
         with pytest.raises(management.PolicyError):
-            management.ports(bad, inventory if bad != "all" else None)
+            management_exos.ports(bad, inventory if bad != "all" else None)
 
 
 UPM_ACTIVE = (

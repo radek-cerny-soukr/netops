@@ -1,11 +1,11 @@
-"""The Admin's host for the Fortinet plugin, and the Admin's access to plugin capabilities through the Core registry.
+"""The Admin's host for native plugins, and the Admin's access to plugin capabilities through the Core registry.
 
 A role never imports a plugin. The Admin reaches a plugin capability only through its process registry
 (`legacy.registry`, the Core `Registry` with the adapted families): it selects the one variant of
 (Role.ADMIN, OS, operation), pins it with `PluginResources` whose services are the operation context of this host
 (`operation_context`), and calls the handler once. The host is `AdminHost` of `netops_core.host`; each group is
-bound to the Admin module behind it (the configuration group to the Helper's configuration redaction, as the
-Admin uses it for its snapshots). Host and registry are assembled lazily, once per process; nothing else is kept
+bound to the Admin module behind it (the configuration group, the Helper's configuration redaction as the Admin
+uses it for its snapshots, is supplied by the application boundary through provide_configuration). Host and registry are assembled lazily, once per process; nothing else is kept
 between calls.
 
 Target and session of a call: a preview, an execution or an undo passes its own target (the inventory name),
@@ -27,7 +27,7 @@ well; `converting()` does the same for any other block of calls.
 
 from __future__ import annotations
 
-import functools
+from collections.abc import MutableMapping
 from contextlib import contextmanager, nullcontext
 from functools import cache
 from types import ModuleType, SimpleNamespace
@@ -36,15 +36,28 @@ from typing import TYPE_CHECKING, get_type_hints
 from netops_core import api, rules
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
-from netops_core.host import AdminHost, ConvertingObject, bind_group, converting_errors, operation_context
+from netops_core.host import (AdminHost, ConvertingObject, bind_group,
+                              converting_errors, operation_context, role_service)
+
+from . import errors
+from .errors import SnapshotRejected
 
 if TYPE_CHECKING:
     from netops_core.registry import Registry
 
 DEFAULT_TARGET = "admin"
-HELPER_ENGINE_MEMBERS = ("read_from_device", "cli_refused", "transport_cause", "transport_failure")
 # Members whose Admin name is not the member name with or without a leading underscore.
 RENAMED = {"execute": {"preview_plan": "_preview", "device_lock": "_target_lock"}}
+
+
+ERROR_PAIRS = (("plan.exos", "NotInlinePower", errors.NotInlinePower),)
+
+
+def _error_class(layer_name: str, member: str) -> type[BaseException]:
+    """Resolve a plugin exception lazily when converting an ERROR_PAIRS entry."""
+    from netops_core.registry import layer
+
+    return getattr(layer(api.Family.EXTREME, layer_name), member)
 
 
 def _copy_codes(converted, error):
@@ -54,8 +67,11 @@ def _copy_codes(converted, error):
 
 def to_api(error: BaseException) -> BaseException:
     """An Admin error as the api error with the same fields; any other error unchanged."""
-    from . import access, audit_gate, errors, gate, oneshot
+    from . import access, audit_gate, gate, oneshot
 
+    for name, member, kind in ERROR_PAIRS:
+        if isinstance(error, kind):
+            return _copy_codes(_error_class(name, member)(error.reasons), error)
     if isinstance(error, (errors.BudgetExhausted, errors.DeviceBusy)):
         return error
     if isinstance(error, errors.SnapshotRejected):
@@ -78,19 +94,29 @@ def to_api(error: BaseException) -> BaseException:
     return error
 
 
+class UnknownTable(SnapshotRejected):
+    """The snapshot contains a table without a redaction policy."""
+
+
+class SecretUnredacted(SnapshotRejected):
+    """The snapshot cannot be safely redacted."""
+
+
 def to_role(error: BaseException) -> BaseException:
     """An api error as the Admin error with the same fields; any other error unchanged."""
-    from . import access, audit_gate, errors, gate, oneshot
+    from . import access, audit_gate, gate, oneshot
 
+    for name, member, kind in ERROR_PAIRS:
+        if isinstance(error, api.Rejected) and isinstance(error, _error_class(name, member)):
+            return _copy_codes(kind(error.reasons), error)
     if isinstance(error, api.SnapshotRejected):
-        from . import fortios_redact
         redact = exports("fortios_redact")
+        kind = errors.SnapshotRejected
         if isinstance(error, redact.UnknownTable):
-            converted = fortios_redact.UnknownTable()
+            kind = UnknownTable
         elif isinstance(error, redact.SecretUnredacted):
-            converted = fortios_redact.SecretUnredacted(error.category, reason=error.reasons[0])
-        else:
-            converted = errors.SnapshotRejected(error.reasons, error.category)
+            kind = SecretUnredacted
+        converted = kind(error.reasons, error.category)
     elif isinstance(error, api.Refused):
         converted = gate.Refused.__new__(gate.Refused)
         errors.Rejected.__init__(converted, error.reasons)
@@ -129,49 +155,125 @@ def _service(function):
     if function is None:
         return None
 
-    @functools.wraps(function)
-    def call(*args, **kwargs):
-        try:
-            # A reader passed back by the plugin must raise Admin errors inside the role.
-            args = tuple(_role_argument(value) for value in args)
-            kwargs = {name: _role_argument(value) for name, value in kwargs.items()}
-            result = function(*args, **kwargs)
-        except Exception as error:
-            converted = to_api(error)
-            if converted is error:
-                raise
-            raise converted from error
-        return to_api(result) if isinstance(result, Exception) else result
-    return call
+    return role_service(function, to_api, role_argument=_role_argument)
+
+
+# The configuration group (Core HelperConfiguration) that the application boundary supplies (provide_configuration).
+_CONFIGURATION: list = []
+
+
+def provide_configuration(supplier) -> None:
+    """Install the supplier (a callable without arguments) of the configuration group of the Admin host: the Core
+    HelperConfiguration group (the Helper's configuration redaction, as the Admin uses it for its snapshots). The
+    application boundary installs it when it starts the Admin role; host() calls it once, when it assembles the host.
+    The Admin never imports the Helper or the application package itself."""
+    _CONFIGURATION[:] = [supplier]
+    host.cache_clear()
+
+
+class ConfigurationNotProvided(RuntimeError):
+    """The Admin host has no configuration group: the process did not start through the application boundary."""
 
 
 @cache
 def host() -> AdminHost:
-    """The Admin host: every group of AdminHost bound to its Admin module, members converting Admin errors."""
-    from netops_helper import configuration, engine as helper_engine
+    """The Admin host: every group of AdminHost bound to its Admin module, members converting Admin errors.
 
-    from . import (access, admin_accounts, audit_gate, engine, enrollment, errors, execute, gate, port_guard,
-                   profiles, request, state)
+    The configuration group is the one installed by provide_configuration; without it the group stays absent, so
+    operation_context refuses a plugin call and reading host().configuration raises ConfigurationNotProvided."""
+    from . import (access, admin_accounts, audit_gate, backup, endpoint_neighbors, engine, enrollment, execute,
+                   gate, live_admin_builds, oneshot, port_guard, prediction, profiles, public_output, request, state)
 
-    modules = dict(access=access, admin_accounts=admin_accounts, audit_gate=audit_gate, configuration=configuration,
-                   engine=engine, enrollment=enrollment, errors=errors, execute=execute, gate=gate,
-                   port_guard=port_guard, profiles=profiles, request=request, state=state)
-    sources = dict.fromkeys(HELPER_ENGINE_MEMBERS, helper_engine)
-    bound = SimpleNamespace(**{
+    modules = dict(access=access, admin_accounts=admin_accounts, audit_gate=audit_gate, backup=backup,
+                   configuration=_CONFIGURATION[0]() if _CONFIGURATION else None,
+                   endpoint_neighbors=endpoint_neighbors, engine=engine, enrollment=enrollment, errors=errors,
+                   execute=execute, gate=gate, live_builds=live_admin_builds,
+                   oneshot=oneshot, port_guard=port_guard, prediction=prediction, profiles=profiles,
+                   public_output=public_output, request=request, state=state)
+    bound = _Host(**{
         name: bind_group(protocol, modules[name], renamed=RENAMED.get(name),
-                         sources=sources if name == "configuration" else None, wrap=_service)
-        for name, protocol in get_type_hints(AdminHost).items()})
+                         wrap=_service)
+        for name, protocol in get_type_hints(AdminHost).items() if modules[name] is not None})
     # The plugin catches this specific refusal before api.Rejected.
     bound.audit_gate.Incomplete = exports("schema_runtime").Incomplete
     return bound
 
 
+class _Host(SimpleNamespace):
+    def __getattr__(self, name):
+        # Only reached for an absent group (SimpleNamespace attributes are found first).
+        if name == "configuration":
+            raise ConfigurationNotProvided("the Admin host has no configuration group: start the Admin role through "
+                                           "the application boundary, which provides it")
+        raise AttributeError(name)
+
+
 @cache
 def registry() -> Registry:
     """The Admin process registry: the Fortinet plugin and the adapted families."""
-    from .legacy import registry as build
+    from . import legacy
 
-    return build()
+    return legacy.registry()
+
+
+# The Admin sees each Extreme write module and secret grammar as one ConvertingObject.
+XT_WRITE_LAYERS = ("adapter", "plan")
+XT_SECRET_SYNTAX = {"exos": "disclosure.secret_syntax_exos", "fabric_engine": "disclosure.voss"}
+_XT_OBJECTS: dict[str, ConvertingObject] = {}
+
+
+def xt_layer(name: str) -> ModuleType | ConvertingObject:
+    """A layer module of the Extreme plugin (P/xt) through the Core registry (`registry.layer`); the role never
+    imports the plugin. `name` is relative to the plugin, e.g. "identity.fabric_engine".
+
+    Adapter and plan modules and the secret grammars come as stable objects (`xt_write_object`): plugin errors
+    of their functions leave as Admin errors. Other modules come unchanged."""
+    from netops_core.registry import layer
+
+    module = layer(api.Family.EXTREME, name)
+    if name.partition(".")[0] in XT_WRITE_LAYERS or name in XT_SECRET_SYNTAX.values():
+        return xt_write_object(name, module)
+    return module
+
+
+def xt_write_object(name: str, module: ModuleType) -> ConvertingObject:
+    """Keep one ConvertingObject per module name, shared by module-level bindings and later lookups."""
+    found = _XT_OBJECTS.get(name)
+    if found is None:
+        view = ConvertingObject(module, to_role, to_api=to_api, host=host, role=Role.ADMIN)
+        # Expose the same grammar through the save adapter and secret_syntax without changing the plugin module.
+        if name == "adapter.exos_save":
+            view.exos_syntax = xt_write_object(XT_SECRET_SYNTAX["exos"], module.exos_syntax)
+        elif name == "adapter.fabric_engine_save":
+            view.voss = xt_write_object(XT_SECRET_SYNTAX["fabric_engine"], module.voss)
+        found = _XT_OBJECTS.setdefault(name, view)
+    return found
+
+
+class Adapters(MutableMapping):
+    """Platform adapters with a factory for each runtime binding. Tests can replace a single entry."""
+
+    def __init__(self, fixed, **factories):
+        self._factories = {key: lambda value=value: value for key, value in fixed.items()}
+        self._factories.update(factories)
+
+    def __getitem__(self, key):
+        return self._factories[key]()
+
+    def __contains__(self, key):
+        return key in self._factories
+
+    def __iter__(self):
+        return iter(self._factories)
+
+    def __len__(self):
+        return len(self._factories)
+
+    def __setitem__(self, key, value):
+        self._factories[key] = lambda: value
+
+    def __delitem__(self, key):
+        del self._factories[key]
 
 
 def _refused(platform: object) -> Exception:
@@ -180,14 +282,14 @@ def _refused(platform: object) -> Exception:
     return Rejected(["unknown platform %r" % (platform,)])
 
 
-def converting():
+def converting(host_supplier=host):
     """A block of calls in which plugin errors become Admin errors."""
-    return converting_errors(to_role)
+    return converting_errors(to_role, to_api=to_api, host=host_supplier, role=Role.ADMIN)
 
 
 def plugin_call(name: str, platform: str, request: object = None, *, target: str = DEFAULT_TARGET,
                 device: object = None, session: object = None, model: str | None = None,
-                version: str | None = None, build: str | None = None, ssh_identity=None) -> object:
+                version: str | None = None, build: str | None = None, ssh_identity=None, runtime=None) -> object:
     """Select the variant of operation `name` for the platform (an Admin platform such as "fortios"), and call it
     once with `request` in the context of this host."""
     view = registry()
@@ -196,16 +298,22 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
         raise _refused(platform)
     operation = Operation(Role.ADMIN, os, name)
     try:
-        view.select(operation, model=model, version=version, build=build)
+        selected = view.select(operation, model=model, version=version, build=build)
     except api.OperationError:
         raise _refused(platform) from None
+    if os in ("exos", "fabric_engine"):
+        from .legacy import extreme_request
+
+        request = extreme_request(operation, selected.kind, target, runtime, request)
     current = operation_host(name, platform)
     if name == "backup" and ssh_identity is not None:
         current.ssh_identity = _service(ssh_identity)
     resources = PluginResources(target, device, session, operation_context(operation, current))
-    with converting():
+    with converting(host_supplier=lambda: current):
         with view.pin(operation, nullcontext(resources), model=model, version=version, build=build) as invoke:
             result = invoke(request)
+    if name == "secret_syntax" and os in XT_SECRET_SYNTAX:
+        return xt_write_object(XT_SECRET_SYNTAX[os], result)
     return ConvertingObject(result, to_role) if isinstance(result, (ModuleType, SimpleNamespace)) else result
 
 
@@ -286,12 +394,20 @@ class PluginAccess:
 
     def __getattr__(self, name):
         value = getattr(self._access, name)
-        if name in ("line_guard", "line_sent", "line_answered"):
+        if not callable(value):
             return value
-        return _service(value) if callable(value) else value
+        member = role_service(value, to_api, role_argument=_role_argument, access_member=True)
+        member._access_owner = self
+        return member
 
     def __setattr__(self, name, value):
+        # Restoring a saved callback must not install its plugin wrapper on the role.
+        if callable(value) and getattr(value, "_access_owner", None) is self:
+            value = value.__wrapped__
         setattr(self._access, name, value)
+
+    def __delattr__(self, name):
+        delattr(self._access, name)
 
 
 def as_api(access):
@@ -304,37 +420,3 @@ def resources(name, platform, target, **services):
     operation = Operation(Role.ADMIN, platform, name)
     current = SimpleNamespace(**vars(operation_host(name, platform)), **services)
     return PluginResources(target, None, None, operation_context(operation, current))
-
-
-def shim(module, platform="fortios", *, services=None, readers=None):
-    """Resolve legacy module attributes through the registered export.
-
-    Only bind services at call time. Import-time constants must be available
-    before the role's host (and its profile catalogue) can be assembled.
-    """
-    adapter = exports(module, platform)
-
-    @cache
-    def lookup(name):
-        function = getattr(adapter, name)
-        service = (services or {}).get(name)
-        reader = (readers or {}).get(name)
-        if not callable(function) or isinstance(function, type):
-            return function
-
-        @functools.wraps(function)
-        def invoke(*args, **kwargs):
-            if reader:
-                index, parameter = reader
-                if len(args) > index:
-                    args = (*args[:index], as_api(args[index]), *args[index + 1:])
-                elif parameter in kwargs:
-                    kwargs[parameter] = as_api(kwargs[parameter])
-            if service:
-                group = "request" if service == "requests" else service
-                kwargs[service] = host() if service == "host" else getattr(host(), group)
-            result = function(*args, **kwargs)
-            return to_role(result) if isinstance(result, api.PluginError) else result
-
-        return invoke
-    return lookup

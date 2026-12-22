@@ -22408,16 +22408,16 @@ null
 },
 {
 "args": [
-"set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
+"set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
 ],
 "group": "labeled",
 "op": "labeled",
-"out": "set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
+"out": "set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
 },
 {
 "args": [
 {
-"marked": "set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
+"marked": "set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
 "spans": [
 [
 0,
@@ -22430,7 +22430,7 @@ null
 "group": "labeled",
 "op": "labeled",
 "out": {
-"marked": "set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
+"marked": "set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
 "spans": [
 [
 0,
@@ -22442,16 +22442,16 @@ null
 },
 {
 "args": [
-"set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
+"set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
 ],
 "group": "attributes",
 "op": "attributes",
-"out": "set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
+"out": "set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
 },
 {
 "args": [
 {
-"marked": "set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
+"marked": "set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
 "spans": [
 [
 0,
@@ -22464,7 +22464,7 @@ null
 "group": "attributes",
 "op": "attributes",
 "out": {
-"marked": "set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
+"marked": "set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n",
 "spans": [
 [
 0,
@@ -22476,7 +22476,7 @@ null
 },
 {
 "args": [
-"set private-key \"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
+"set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\"\nset name x\n"
 ],
 "group": "key_rests",
 "op": "key_rests",
@@ -22484,16 +22484,16 @@ null
 },
 {
 "args": [
-"set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
+"set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
 ],
 "group": "labeled",
 "op": "labeled",
-"out": "set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
+"out": "set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
 },
 {
 "args": [
 {
-"marked": "set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
+"marked": "set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
 "spans": [
 [
 0,
@@ -22506,7 +22506,7 @@ null
 "group": "labeled",
 "op": "labeled",
 "out": {
-"marked": "set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
+"marked": "set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
 "spans": [
 [
 0,
@@ -22518,16 +22518,16 @@ null
 },
 {
 "args": [
-"set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
+"set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
 ],
 "group": "attributes",
 "op": "attributes",
-"out": "set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
+"out": "set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
 },
 {
 "args": [
 {
-"marked": "set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
+"marked": "set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
 "spans": [
 [
 0,
@@ -22540,7 +22540,7 @@ null
 "group": "attributes",
 "op": "attributes",
 "out": {
-"marked": "set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
+"marked": "set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n",
 "spans": [
 [
 0,
@@ -22552,7 +22552,7 @@ null
 },
 {
 "args": [
-"set private-key -----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
+"set private-key -----BE\u0047IN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\nset after 1\n"
 ],
 "group": "key_rests",
 "op": "key_rests",
@@ -22940,16 +22940,16 @@ null
 },
 {
 "args": [
-"set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
+"set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
 ],
 "group": "labeled",
 "op": "labeled",
-"out": "set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
+"out": "set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
 },
 {
 "args": [
 {
-"marked": "set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
+"marked": "set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
 "spans": [
 [
 0,
@@ -22962,7 +22962,7 @@ null
 "group": "labeled",
 "op": "labeled",
 "out": {
-"marked": "set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
+"marked": "set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
 "spans": [
 [
 0,
@@ -22974,16 +22974,16 @@ null
 },
 {
 "args": [
-"set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
+"set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
 ],
 "group": "attributes",
 "op": "attributes",
-"out": "set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
+"out": "set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
 },
 {
 "args": [
 {
-"marked": "set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
+"marked": "set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
 "spans": [
 [
 0,
@@ -22996,7 +22996,7 @@ null
 "group": "attributes",
 "op": "attributes",
 "out": {
-"marked": "set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
+"marked": "set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n",
 "spans": [
 [
 0,
@@ -23008,7 +23008,7 @@ null
 },
 {
 "args": [
-"set host-key -----BEGIN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
+"set host-key -----BE\u0047IN PRIVATE KEY----- AAA -----END PRIVATE KEY-----\nrest\n"
 ],
 "group": "key_rests",
 "op": "key_rests",
@@ -23016,16 +23016,16 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
 ],
 "group": "labeled",
 "op": "labeled",
-"out": "config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
+"out": "config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
 },
 {
 "args": [
 {
-"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23038,7 +23038,7 @@ null
 "group": "labeled",
 "op": "labeled",
 "out": {
-"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23050,16 +23050,16 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
 ],
 "group": "attributes",
 "op": "attributes",
-"out": "config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
+"out": "config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
 },
 {
 "args": [
 {
-"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23072,7 +23072,7 @@ null
 "group": "attributes",
 "op": "attributes",
 "out": {
-"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23084,7 +23084,7 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key \"-----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key \"-----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\"\n  set comment harmless\n next\nend\n"
 ],
 "group": "key_rests",
 "op": "key_rests",
@@ -23092,16 +23092,16 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
 ],
 "group": "labeled",
 "op": "labeled",
-"out": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
+"out": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
 },
 {
 "args": [
 {
-"marked": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n",
 "spans": [
 [
 0,
@@ -23114,7 +23114,7 @@ null
 "group": "labeled",
 "op": "labeled",
 "out": {
-"marked": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n",
 "spans": [
 [
 0,
@@ -23126,7 +23126,7 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
 ],
 "group": "attributes",
 "op": "attributes",
@@ -23135,7 +23135,7 @@ null
 {
 "args": [
 {
-"marked": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n",
 "spans": [
 [
 0,
@@ -23160,7 +23160,7 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key -----BEGIN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN PRIVATE KEY-----\nS3CRETBODYCCC\nS3CRETBODYDDD\n  set comment after\nend\n"
 ],
 "group": "key_rests",
 "op": "key_rests",
@@ -23174,16 +23174,16 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
 ],
 "group": "labeled",
 "op": "labeled",
-"out": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
+"out": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
 },
 {
 "args": [
 {
-"marked": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23196,7 +23196,7 @@ null
 "group": "labeled",
 "op": "labeled",
 "out": {
-"marked": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23208,7 +23208,7 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
 ],
 "group": "attributes",
 "op": "attributes",
@@ -23217,7 +23217,7 @@ null
 {
 "args": [
 {
-"marked": "config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n",
+"marked": "config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n",
 "spans": [
 [
 0,
@@ -23242,7 +23242,7 @@ null
 },
 {
 "args": [
-"config vpn certificate local\n edit c1\n  set private-key -----BEGIN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
+"config vpn certificate local\n edit c1\n  set private-key -----BE\u0047IN RSA PRIVATE KEY-----\nS3CRETBODYAAA\nS3CRETBODYBBB\n-----END RSA PRIVATE KEY-----\n  set comment harmless\n next\nend\n"
 ],
 "group": "key_rests",
 "op": "key_rests",

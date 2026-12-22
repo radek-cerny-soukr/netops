@@ -48,6 +48,27 @@ def test_identity_without_a_version_warns(platform, command, version_prefix):
     )
 
 
+@pytest.mark.parametrize("version,build,status", [
+    ("7.6.8", "0711", "tested"),
+    ("7.6.8", "0700", "untested"),
+    ("7.6.9", "0711", "untested"),
+])
+def test_fortiadc_connection_requires_the_exact_version_and_build(version, build, status):
+    # Derive the banner from the original capture, changing only the version and build.
+    capture = (FIXTURES / IDENTITIES["fortiadc"]).read_text()
+    output = capture.replace("v7.6.7,build0676", f"v{version},build{build}")
+    firmware = f"{version} build{build}"
+    assert tested.device_firmware("fortiadc", firmware)["status"] == status
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "fortiadc", "get system status", 0, output)
+        result = finish({})
+    if status == "tested":
+        assert "warnings" not in result
+    else:
+        [warning] = result["warnings"]
+        assert (warning["code"], warning["device_version"]) == ("firmware_untested", firmware)
+
+
 def test_nxos_warning_retains_an_untested_version_without_a_model():
     capture = (FIXTURES / IDENTITIES["cisco_nxos"]).read_text()
     output = "".join(line for line in capture.splitlines(keepends=True)
@@ -76,7 +97,10 @@ def test_junos_identity_without_a_version_record(monkeypatch, platform, register
     output = (FIXTURES / IDENTITIES[platform]).read_bytes()
     monkeypatch.delitem(warnings._VERSION_RECORDS, platform)
     if not registered:
-        monkeypatch.delitem(tested.VERIFIED_FIRMWARE, platform)
+        # A copy without the platform: deleting from the process dict and restoring it would move the platform
+        # to the end and change the release order that other tests read.
+        monkeypatch.setattr(tested, "VERIFIED_FIRMWARE",
+                            {os: builds for os, builds in tested.VERIFIED_FIRMWARE.items() if os != platform})
 
     with warnings.firmware_result() as finish:
         warnings.observe_cli("device", platform, "show version | no-more", 0, output)
@@ -180,8 +204,8 @@ def test_equivalent_exos_banners_and_separate_targets():
     old = version.replace("Extreme Networks Switch Engine", "ExtremeXOS")
     switch = (SWITCH_ENGINE / "5320-switch.out").read_text()
     with warnings.firmware_result() as finish:
-        warnings.observe_cli("a", "extreme_switch_engine", "show version", 0, version)
-        warnings.observe_cli("b", "extreme_exos", "show version", 0, old)
+        warnings.observe_cli("a", "exos", "show version", 0, version)
+        warnings.observe_cli("b", "exos", "show version", 0, old)
         a = warnings.observed_identity("a")
         assert a.model is None and a.key == warnings.observed_identity("b").key
         assert a.version == "33.7.1.6-patch1-32"
@@ -197,7 +221,7 @@ def test_equivalent_exos_banners_and_separate_targets():
 
 
 def test_fabric_engine_release_survives_unknown_image_without_changing_warning():
-    from netops_core import fabric_engine
+    from netops_core.plugins.xt.identity import fabric_engine
 
     info = "SysDescr : 5520-24T-FabricEngine (9.3.1.0)"
     with warnings.firmware_result() as finish:
@@ -257,7 +281,7 @@ def test_managed_switch_observation_does_not_replace_controller_firmware():
 @pytest.mark.parametrize("software", [None, "", "Active Image: FEGNS3.9.3.1.0.GA",
                                       "Active Image: FEGNS3.9.3.1.0.OTHER"])
 def test_fabric_image_warning_matches_original_observe_call(software):
-    from netops_core import fabric_engine
+    from netops_core.plugins.xt.identity import fabric_engine
 
     info = "SysDescr : 5520-24T-FabricEngine (9.3.1.0)"
     identity = None if software is None else fabric_engine.identity(info, software)

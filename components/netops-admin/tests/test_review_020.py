@@ -1,11 +1,14 @@
 import json
 import pytest
-from netops_admin import audit, execute, exec_exos
+from netops_admin import plugin_host
+from netops_admin import audit, execute
 from test_execute import make_runtime, request
 from fake_fortios import FakeFortiOS
 from fake_exos import FakeExos
 from test_execute_exos import make_runtime as exos_runtime, request as exos_request
 from approved_apply import approved_apply
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 
 @pytest.mark.parametrize("updates", [
@@ -60,10 +63,10 @@ def test_recover_confirmation_must_save_the_restored_configuration(tmp_path, mon
         assert runtime.store.blocked("sw")
 
 def test_randomized_secret_ciphertext_does_not_hide_structural_or_admin_changes():
-    from netops_admin.fortios import Snapshot
+    from netops_core.plugins.ft.plan.fortios import Snapshot
     header = "#config-version=FGT60F-7.6.7-FW-build3704-260601:opmode=0:vdom=0\n"
     original = header + 'config vpn certificate local\nedit example\nset password ENC synthetic-a\nset comments original\nnext\nend\n'
-    digest = lambda text: Snapshot(text).rest_digest("firewall address", "not-present")
+    digest = lambda text: Snapshot(text, requests=plugin_host.host().request).rest_digest("firewall address", "not-present")
     assert digest(original) == digest(original.replace("synthetic-a", "synthetic-b"))
     assert digest(original) != digest(original.replace("comments original", "comments changed"))
     assert digest(original) != digest(original.replace("set password ENC synthetic-a\n", ""))
@@ -71,7 +74,7 @@ def test_randomized_secret_ciphertext_does_not_hide_structural_or_admin_changes(
     assert digest(admin) != digest(admin.replace("synthetic-a", "synthetic-b"))
 
 def test_exos_absence_requires_complete_inventory_when_detail_is_ambiguous():
-    from netops_admin import exos
+    exos = plugin_host.xt_layer("plan.exos")
     text = "Name VID Protocol Addr Flags Ports\nusers 20 --- ANY 0 /0 VR-Default\nTotal number of VLAN(s) : 1\n"
     assert exos.vlan_absent_from_list(text, "guest")
     assert not exos.vlan_absent_from_list(text, "users")
@@ -79,7 +82,8 @@ def test_exos_absence_requires_complete_inventory_when_detail_is_ambiguous():
     assert not exos.vlan_absent_from_list("Permission denied", "guest")
 
 def test_live_grouping_syntax_protects_lag_members_and_allows_an_unrelated_port(tmp_path):
-    from netops_admin import membership, exos
+    membership = plugin_host.xt_layer("plan.membership")
+    exos = plugin_host.xt_layer("plan.exos")
     from test_operations_020 import runtime_for
     runtime, target, name = runtime_for(tmp_path, "exos")
     text = target.snapshot() + "\nenable sharing 12 grouping 12-13 algorithm address-based L3_L4 lacp\n"
@@ -101,23 +105,23 @@ def test_large_member_list_is_bounded_in_the_exported_audit():
     assert audit.summarized_changes(profile, {"member": value}) == {"member": "128 object names"}
 
 def test_membership_table_with_standalone_untagged_column_header():
-    from netops_admin.membership import shown
+    shown = plugin_host.xt_layer("plan.membership").shown
     text = "         Untagged  \nPort     /Tagged   VLAN Name(s)\n-------- --------  ---------------\n10       Untagged  users\n"
     assert shown(text, "10") == {"untagged": "users", "tagged": ""}
 
 def test_foreign_ordered_policy_tables_are_not_sorted_away():
-    from netops_admin.fortios import Snapshot
+    from netops_core.plugins.ft.plan.fortios import Snapshot
     header = "#config-version=FGT60F-7.6.7-FW-build3704-260601:opmode=0:vdom=0\n"
     first = "edit 1\nset action accept\nnext\n"
     second = "edit 2\nset action deny\nnext\n"
     def digest(rows):
         text = header + "config firewall local-in-policy\n" + rows + "end\n"
-        return Snapshot(text).rest_digest("firewall address", "unused")
+        return Snapshot(text, requests=plugin_host.host().request).rest_digest("firewall address", "unused")
     assert digest(first + second) != digest(second + first)
 
 def test_access_profile_permissions_are_part_of_the_enrollment_identity():
-    from netops_admin.fortios import admin_fingerprint
-    from netops_admin.errors import Rejected
+    from netops_core.plugins.ft.plan.fortios import admin_fingerprint
+    from netops_core.api import Rejected
     admins = 'config system admin\nedit example\nset accprofile operator-example\nnext\nend\n'
     profile = 'config system accprofile\nedit operator-example\nset netgrp read\nnext\nend\n'
     assert admin_fingerprint(admins, profile) != admin_fingerprint(admins, profile.replace("netgrp read", "netgrp read-write"))
@@ -125,7 +129,8 @@ def test_access_profile_permissions_are_part_of_the_enrollment_identity():
         admin_fingerprint(admins, "")
 
 def test_upm_membership_must_restore_persistable_state_not_only_live_state(tmp_path, monkeypatch):
-    from netops_admin import execute, exos, engine
+    from netops_admin import execute, engine
+    from netops_core.plugins.xt.plan import exos
     from test_operations_020 import runtime_for, request
     runtime, target, name = runtime_for(tmp_path, "exos")
     monkeypatch.setattr(exos, "safeguard_script", lambda inverse: list(inverse))
@@ -156,7 +161,7 @@ def test_partial_native_move_still_attempts_every_inverse_command(tmp_path):
 def test_exos_vlan_row_never_joins_the_next_line():
     # int-a9: with \s+ a cut row "DATA            20" consumed the line break and counted the next line as its rest,
     # so an incomplete listing matched its total. A row is a name, spaces or tabs, the tag and the rest of one line.
-    from netops_admin import exos
+    exos = plugin_host.xt_layer("plan.exos")
     head = "Name VID Protocol Addr Flags Ports\nDefault 1 --- ANY 0 /0 VR-Default\n"
     cut = head + "DATA            20\n---------------------------------------------\nTotal number of VLAN(s) : 2\n"
     assert not exos.vlan_absent_from_list(cut, "Mgmt")

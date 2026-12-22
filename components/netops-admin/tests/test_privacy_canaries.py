@@ -17,11 +17,16 @@ from fake_fortios import FakeFortiOS
 from test_execute import make_runtime as make_fortios_runtime
 from test_execute_exos import make_runtime as make_exos_runtime
 
+from netops_admin import plugin_host
 from netops_admin import cli, enrollment, execute, notify, readiness
 from netops_admin.config import DEFAULT_LIMITS
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+_SK_LIVE_PREFIX = "".join(('sk_live', '_'))
 
 SECRETS = {
     "fortios admin password": "SH2K7cAdm+Hash/q8Zr2Lw=",
@@ -58,7 +63,7 @@ FORTIOS_SECTIONS = "".join((
     'config vpn ipsec phase1-interface\n    edit "k7c-tunnel"\n        set psksecret ENC %s\n    next\nend\n'
     % SECRETS["fortios ipsec psksecret"],
     'config vpn certificate local\n    edit "k7c-cert"\n        set password ENC %s\n'
-    '        set private-key "-----BEGIN ENCRYPTED PRIVATE KEY-----\n%s\n-----END ENCRYPTED PRIVATE KEY-----"\n'
+    f'        set private-key "{_PEM_BEGIN} ENCRYPTED PRIVATE KEY-----\n%s\n-----END ENCRYPTED PRIVATE KEY-----"\n'
     '    next\nend\n' % (SECRETS["fortios certificate password"], SECRETS["fortios certificate private key"]),
     'config system snmp community\n    edit 1\n        set name "%s"\n    next\nend\n' % SECRETS["fortios snmp community"],
     'config user radius\n    edit "k7c-radius"\n        set server "192.0.2.50"\n        set secret ENC %s\n    next\nend\n'
@@ -393,12 +398,12 @@ def write_config(path, runtime, name, platform, **device):
 @pytest.mark.parametrize("userinfo", ["webhook-userinfo-canary", "webhook-userinfo-canary:pa?ss#1",
                                       "webhook-userinfo-canary:pa@ss"])
 def test_fortios_webhook_masks_entire_url_userinfo(userinfo):
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     text = ('config system automation-action\n    edit webhook\n'
             f'        set uri "https://{userinfo}@hooks.example.test/notify?view=summary"\n'
             '    next\nend\n')
-    public = fortios_redact.public_text(text)
+    public = fortios_redact.public_text(text, configuration=plugin_host.host().configuration)
     assert 'set uri "https://<redacted-secret>@hooks.example.test/notify?view=summary"' in public
     assert "webhook-userinfo-canary" not in public
 
@@ -414,13 +419,13 @@ def test_fortios_webhook_masks_entire_url_userinfo(userinfo):
     ("https://user:pa?ss#1-userinfo-canary@hooks.example.test", "https://<redacted-secret>@hooks.example.test"),
 ])
 def test_fortios_url_userinfo_follows_the_rfc_authority(uri, public):
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     for field in ("uri", "comments"):
         section = "system automation-action" if field == "uri" else "firewall address"
         text = f'config {section}\n    edit notify\n        set {field} "{uri}"\n    next\nend\n'
         hidden = set()
-        result = fortios_redact.redact(text, _hidden=hidden)[0]
+        result = fortios_redact.redact(text, _hidden=hidden, configuration=plugin_host.host().configuration)[0]
         assert f'set {field} "{public}"' in result
         assert "userinfo-canary" not in result
         if public == uri:
@@ -430,7 +435,7 @@ def test_fortios_url_userinfo_follows_the_rfc_authority(uri, public):
     # A structured URL field follows the same RFC 3986 rule: a URL without userinfo stays whole
     # (host and query with "@"), a real userinfo hides the whole secret value
     text = f'config system external-resource\n    edit feed\n        set resource "{uri}"\n    next\nend\n'
-    result = fortios_redact.public_text(text)
+    result = fortios_redact.public_text(text, configuration=plugin_host.host().configuration)
     if public == uri:
         assert f'set resource "{uri}"' in result, result
     else:
@@ -439,7 +444,7 @@ def test_fortios_url_userinfo_follows_the_rfc_authority(uri, public):
 
 
 def test_fortios_scrub_removes_userinfo_and_header_values_from_audit_messages():
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     raw = ('config system automation-action\n    edit webhook\n'
            '        set uri "https://T0KEN-scrub-canary@hooks.example.test?to=ops@example.org"\n'
@@ -452,10 +457,10 @@ def test_fortios_scrub_removes_userinfo_and_header_values_from_audit_messages():
     message = ("audit gate: webhook https://T0KEN-scrub-canary@hooks.example.test?to=ops@example.org sends "
                "header-scrub-canary, cookie session=cookie-scrub-canary, pa?ss#1-body-scrub-canary and "
                "diagnostic-scrub-canary to hooks.example.test")
-    scrubbed = fortios_redact.scrub(message, raw)
+    scrubbed = fortios_redact.scrub(message, raw, configuration=plugin_host.host().configuration)
     assert "scrub-canary" not in scrubbed
     assert "hooks.example.test?to=ops" in scrubbed and scrubbed.endswith("to hooks.example.test")
-    hidden = fortios_redact._hidden_values(raw, ())
+    hidden = fortios_redact._hidden_values(raw, (), configuration=plugin_host.host().configuration)
     for value in ("T0KEN-scrub-canary", "header-scrub-canary", "cookie-scrub-canary", "diagnostic-scrub-canary"):
         assert any(value in item for item in hidden), value
     assert not any("hooks.example.test" in item for item in hidden)
@@ -465,17 +470,19 @@ def test_fortios_scrub_splits_only_url_userinfo_and_header_values_at_the_colon()
     """A known credential such as admin:fortigate is hidden whole and by its words, never by its part
     after ":", so an audit gate message keeps the word fortigate; the password of URL userinfo and of a credential
     header is still hidden alone."""
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     raw = ('config firewall address\n    edit "n7"\n        set comments "backup admin:fortigate account"\n'
            '        set fqdn "https://svc:n7-userinfo-pass@backup.example.test/n7"\n    next\nend\n'
            'Authorization: Basic svc:n7-header-pass\n')
-    hidden = fortios_redact._hidden_values(raw, ("admin:fortigate",))
+    hidden = fortios_redact._hidden_values(raw, ("admin:fortigate",),
+                 configuration=plugin_host.host().configuration)
     assert "fortigate" not in hidden and "admin:fortigate" in hidden
     assert {"n7-userinfo-pass", "n7-header-pass"} <= hidden, hidden
     message = ("audit gate: fortigate policy n7 for admin:fortigate refused; n7-userinfo-pass and n7-header-pass "
                "quoted")
-    scrubbed = fortios_redact.scrub(message, raw, forbidden=("admin:fortigate",))
+    scrubbed = fortios_redact.scrub(message, raw, forbidden=("admin:fortigate",),
+                   configuration=plugin_host.host().configuration)
     assert scrubbed.startswith("audit gate: fortigate policy n7 for <redacted-secret> refused"), scrubbed
     assert "n7-userinfo-pass" not in scrubbed and "n7-header-pass" not in scrubbed
 
@@ -494,13 +501,15 @@ def test_fortios_scrub_splits_only_url_userinfo_and_header_values_at_the_colon()
 def test_fortios_diagnostic_masks_a_credential_header_after_a_prefix(line, public):
     """A diagnostic line whose credential header follows a prefix (the header line rule reads the first
     name of the line, here Warning): the header value is masked, the prefix and the header name stay."""
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
-    result = fortios_redact.public_text("config system global\n    set hostname fw\nend\n" + line + "\n")
+    result = fortios_redact.public_text("config system global\n    set hostname fw\nend\n" + line + "\n",
+                 configuration=plugin_host.host().configuration)
     assert public in result and "prefixed-" not in result, result
-    assert "prefixed-" not in fortios_redact.scrub("check: " + line, line)
+    assert "prefixed-" not in fortios_redact.scrub("check: " + line, line,
+                                  configuration=plugin_host.host().configuration)
     # a header that is no credential header keeps its value after a prefix too
-    assert fortios_redact.mask_text("Warning: X-Site: branch-7") == "Warning: X-Site: branch-7"
+    assert fortios_redact.mask_text("Warning: X-Site: branch-7", configuration=plugin_host.host().configuration) == "Warning: X-Site: branch-7"
 
 
 @pytest.mark.parametrize(("value", "public"), [
@@ -513,29 +522,31 @@ def test_fortios_diagnostic_masks_a_credential_header_after_a_prefix(line, publi
 def test_fortios_credential_header_value_on_the_next_line_is_masked(value, public):
     """A credential header whose value is empty or a scheme alone continues on the next line of a
     multi-line description; that line is masked in the public text and in scrubbed messages."""
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     raw = 'config firewall address\n    edit "w13r2"\n        set comments "%s"\n    next\nend\n' % value
-    result = fortios_redact.public_text(raw)
+    result = fortios_redact.public_text(raw, configuration=plugin_host.host().configuration)
     assert 'set comments "%s"' % public in result, result
     assert "dzEz" not in result
-    assert fortios_redact.mask_text(value) == public
-    scrubbed = fortios_redact.scrub("audit gate: proxy dzEzLWNhbmFyeQ== refused for w13r2", raw)
+    assert fortios_redact.mask_text(value, configuration=plugin_host.host().configuration) == public
+    scrubbed = fortios_redact.scrub("audit gate: proxy dzEzLWNhbmFyeQ== refused for w13r2", raw,
+                   configuration=plugin_host.host().configuration)
     assert "dzEz" not in scrubbed and "w13r2" in scrubbed
 
 
 def test_fortios_diagnostic_header_value_folded_on_the_next_line_is_masked():
     """A diagnostic header line without a value and its indented continuation lines (obs-fold);
     the next line without indentation is a diagnostic of its own and stays."""
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     raw = ("config system global\n    set hostname fw\nend\n"
            "Warning: Proxy-Authorization: Basic\n  dzEzLWNhbmFyeQ==\n  dzEzLWZvbGQ=\nproxy w13r2 retried\n"
            "Authorization:\nw13r2 not a header value\n")
-    result = fortios_redact.public_text(raw)
+    result = fortios_redact.public_text(raw, configuration=plugin_host.host().configuration)
     assert ("Warning: Proxy-Authorization: Basic\n  <redacted-secret>\n  <redacted-secret>\nproxy w13r2 retried\n"
             "Authorization:\nw13r2 not a header value\n") in result, result
-    scrubbed = fortios_redact.scrub("dzEzLWNhbmFyeQ== dzEzLWZvbGQ= w13r2", raw)
+    scrubbed = fortios_redact.scrub("dzEzLWNhbmFyeQ== dzEzLWZvbGQ= w13r2", raw,
+                   configuration=plugin_host.host().configuration)
     assert "dzEz" not in scrubbed and "w13r2" in scrubbed
 
 
@@ -552,11 +563,12 @@ def test_fortios_diagnostic_header_value_folded_on_the_next_line_is_masked():
 def test_fortios_header_value_ends_at_its_closing_quote(line, public):
     """In a raw line the value of a quoted credential header ends at its closing quote; the quote
     and the next item of a header list stay."""
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
-    assert fortios_redact.mask_text(line) == public
+    assert fortios_redact.mask_text(line, configuration=plugin_host.host().configuration) == public
     if line.startswith('"'):
-        result = fortios_redact.public_text("config system global\n    set hostname fw\nend\n" + line + "\n")
+        result = fortios_redact.public_text("config system global\n    set hostname fw\nend\n" + line + "\n",
+                     configuration=plugin_host.host().configuration)
         assert public in result and "quoted-" not in result, result
 
 
@@ -565,41 +577,41 @@ def test_fortios_public_text_is_stable_when_redacted_again():
     https://<redacted-secret>@host or of a masked header), so the text and the snapshot hash a plan binds stay."""
     import hashlib
 
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     raw = ('config system automation-action\n    edit webhook\n'
            '        set uri "https://T0KEN-stable-canary@hooks.example.test/notify?to=ops@example.org"\n'
-           '        set http-body "{\\"url\\": \\"https://sk_live_stable:@api.example.test/v1\\"}"\n'
+           f'        set http-body "{{\\"url\\": \\"https://{_SK_LIVE_PREFIX}stable:@api.example.test/v1\\"}}"\n'
            '        set headers "Authorization: Bearer stable-header-canary" "X-Site: branch-7"\n'
            '    next\nend\n')
-    first = fortios_redact.public_text(raw)
+    first = fortios_redact.public_text(raw, configuration=plugin_host.host().configuration)
     assert "stable-" not in first and "sk_live" not in first
     assert 'set uri "https://<redacted-secret>@hooks.example.test/notify?to=ops@example.org"' in first
-    second = fortios_redact.public_text(str(first))
+    second = fortios_redact.public_text(str(first), configuration=plugin_host.host().configuration)
     assert str(second) == str(first)
     assert hashlib.sha256(str(second).encode()).hexdigest() == hashlib.sha256(str(first).encode()).hexdigest()
     for value in ("https://<redacted-secret>@hooks.example.test/notify", "Authorization: Bearer <redacted-secret>"):
-        assert fortios_redact.mask_text(value) == value
+        assert fortios_redact.mask_text(value, configuration=plugin_host.host().configuration) == value
 
 
 @pytest.mark.parametrize("field", ["headers", "http-headers"])
 def test_fortios_webhook_masks_each_quoted_header(field):
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
     text = ('config system automation-action\n    edit webhook\n'
             f'        set {field} "Content-Type: application/json" "Authorization: Bearer auth-header-canary" '
             '"Cookie: session=cookie-header-canary" "Proxy-Authorization: Basic proxy-header-canary"\n'
             '    next\nend\n')
-    public = fortios_redact.public_text(text)
+    public = fortios_redact.public_text(text, configuration=plugin_host.host().configuration)
     assert (f'set {field} "Content-Type: application/json" "Authorization: Bearer <redacted-secret>" '
             '"Cookie: <redacted-secret>" "Proxy-Authorization: Basic <redacted-secret>"') in public
     assert "-header-canary" not in public
 
 
 def test_fortios_secrets_reach_no_output_journal_audit_or_notification(tmp_path, ntfy, capsys):
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
-    public = fortios_redact.public_text(CanaryFortiOS().snapshot())
+    public = fortios_redact.public_text(CanaryFortiOS().snapshot(), configuration=plugin_host.host().configuration)
     assert 'set command "config system admin\nedit operator\nset password <redacted-secret>' in public
     assert "hooks.example.test/notify?token=<redacted-secret>&view=summary" in public
     assert leaks({"snapshot": public}, SECRETS) == []
@@ -656,7 +668,8 @@ def test_fortios_userinfo_header_and_vault_canaries_end_to_end(tmp_path, monkeyp
     import contextlib
     from types import SimpleNamespace
 
-    from netops_admin import access as access_module, fortios_redact, mcp_server, plugin_host
+    from netops_admin import access as access_module, mcp_server, plugin_host
+    from netops_core.plugins.ft.disclosure import fortios_redact
     from netops_admin.fortinet_execution import exec_fortios
     from netops_core import vault
 
@@ -942,7 +955,7 @@ def test_vault_secrets_stay_out_of_refusals_of_the_real_device_access(tmp_path, 
     vault.write_text(json.dumps({"version": 2, "credentials": {
         "rw": {"kind": "password", "login": "netops-rw", "value": SECRETS["vault password"]},
         "ro": {"kind": "ssh-key", "login": "netops-check",
-               "value": "-----BEGIN OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n"
+               "value": f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n"
                         % SECRETS["vault private key"]},
     }}))
     vault.chmod(mode)

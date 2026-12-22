@@ -19,10 +19,12 @@ from fake_fortios import FakeFortiOS
 from test_execute import SECRET, audit_lines, make_runtime, request as fortios_address_request, steps
 from test_mcp_server import arguments, call, mcp_server
 
+from netops_admin import plugin_host
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.errors import StateUnreadable
 from netops_admin import access as transport
-from netops_admin import audit_gate, enrollment, engine, execute, fortios, oneshot, readiness
+from netops_admin import audit_gate, enrollment, engine, execute, oneshot, readiness
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.config import Notify
 from netops_admin.errors import Rejected
@@ -964,7 +966,7 @@ def test_legacy_fortios_safeguard_uses_legacy_recover(tmp_path, monkeypatch):
     plan["inverse"] = plan.pop("oneshot")["steps"][-1]["commands"]
     # a safeguarded plan of a former build has no rest scope (1.0.20) and hashes the whole rest
     plan.pop(engine.REST_SCOPE, None)
-    plan["rest_sha256"] = fortios.load(switch.snapshot(), plan["firmware"]).rest_digest(plan["table"], plan["key"])
+    plan["rest_sha256"] = fortios.load(switch.snapshot(), plan["firmware"], requests=plugin_host.host().request).rest_digest(plan["table"], plan["key"])
     plan["predicted"]["after"] = {**plan["predicted"]["before"], "status": "down"}
     plan["safeguard_id"] = record["change_id"]
     plan["plan_sha256"] = engine.plan_digest(plan)

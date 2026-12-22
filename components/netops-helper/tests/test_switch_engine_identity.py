@@ -1,7 +1,7 @@
 """Extreme Switch Engine images (5320, 4220) through the public Helper reads, with real captures at the SSH boundary.
 
 The universal hardware prints ``Image : Extreme Networks Switch Engine version <base> <build>`` where the older
-switches print ``ExtremeXOS version``; both banners identify the same ``extreme_exos`` profile.
+switches print ``ExtremeXOS version``; both banners identify the same ``exos`` profile.
 """
 
 import asyncio
@@ -10,13 +10,14 @@ from pathlib import Path
 import pytest
 
 from netops import worker
-from netops_helper import config_exos_adapter, engine, normalization, proxy, server, triage_health
+from netops_helper import engine, normalization, proxy, server, triage_health
+from netops_core.plugins.xt.disclosure import config_exos_adapter
 from test_proxy_contracts import _device, _egress, _inventory, _write
 
 
 FIXTURES = Path(__file__).parent / "fixtures/real/exos/switch-engine_33.7.1.6-patch1-32"
 X440 = Path(__file__).parent / "fixtures/real/exos/switch-health"
-PROFILE = "extreme_exos"
+PROFILE = "exos"
 BUILD = "33.7.1.6-patch1-32"
 MODELS = {"5320": "5320-48T-8XE-SwitchEngine", "4220": "4220-12P-4X-SwitchEngine"}
 LOG = ("show log messages nvram severity warning starting date 12/05/2026 time 00:00:00 "

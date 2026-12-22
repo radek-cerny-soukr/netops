@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
-from netops_helper import engine, fortios_vdom, proxy, read_policy, tables
+from netops_helper import engine, proxy, read_policy, tables
+from netops_core.plugins.ft.read import fortios_vdom
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.query_catalog.model import Slot
 from netops_helper.read_policy import _validate_query_command

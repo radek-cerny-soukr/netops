@@ -5,10 +5,15 @@ from pathlib import Path
 import pytest
 
 from conftest import FORTIOS_STATUS, _target
-from netops_helper import engine, fortiswitch_ports as ports, port_vlan, tables
+from netops_helper import engine, port_vlan, tables
+from netops_core.plugins.ft.read import fortiswitch_ports as ports
+from netops_helper import read_policy
+from functools import partial
 from netops_helper.auth import PolicyScopeError
 
 REAL = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0251/captures_20261110'
+read_vlan = partial(ports.read_vlan, tables=tables, port_vlan=port_vlan, validate_slot=read_policy._validate_slot,
+                    PolicyScopeError=PolicyScopeError)
 SERIAL = 'S000SSSS00000001'
 FSW_802 = Path(__file__).parent / 'fixtures/real/fortinet/fortiswitch_224e_8.0.2_build0107/port-stats-port3.out'
 
@@ -52,7 +57,7 @@ def test_real_config_membership_resolves_names_and_marks_source():
     def read(query, table, parameters):
         calls.append((query, parameters))
         return tables.parse('fortinet', table, query, fixture('managed_ports_config' if query == ports.CONFIG else 'vlan_config'))
-    result = ports.read_vlan(auth, {'managed_switch': SERIAL}, read)
+    result = read_vlan(auth, {'managed_switch': SERIAL}, read)
     assert result['status'] == 'ok' and result['source'] == 'configuration'
     assert len(result['sources']) == 2 and not result['coverage']['complete']
     row = next(r for r in result['records'] if r['port'] == 'port3')
@@ -63,7 +68,7 @@ def test_real_config_membership_resolves_names_and_marks_source():
     assert calls == [(ports.CONFIG, {'managed_switch': SERIAL}), (ports.VLAN_IDS, None)]
     # Add a real named VLAN to allowed, preserving the two independently untagged VLANs.
     text = fixture('managed_ports_config').replace('set allowed-vlans "quarantine"', 'set allowed-vlans "quarantine" "voice"')
-    with_tagged = ports.read_vlan(auth, {'managed_switch': SERIAL}, lambda q,t,p: tables.parse(
+    with_tagged = read_vlan(auth, {'managed_switch': SERIAL}, lambda q,t,p: tables.parse(
         'fortinet',t,q,text if q == ports.CONFIG else fixture('vlan_config')))
     assert port_vlan.membership(with_tagged['records'][2],4091)['tagging'] == 'tagged'
 
@@ -72,14 +77,14 @@ def test_unresolved_or_refused_configuration_never_promises_membership():
     auth = replace(_target('fortinet', ports.CONFIG), enabled_queries=(ports.CONFIG, ports.VLAN_IDS),
                    read_inventory={'managed_switches': (SERIAL,)})
     for value in ('Permission denied\n', fixture('vlan_config').replace('edit "ap-mgmt"', 'edit "other"')):
-        result = ports.read_vlan(auth, {'managed_switch': SERIAL}, lambda q,t,p: tables.parse(
+        result = read_vlan(auth, {'managed_switch': SERIAL}, lambda q,t,p: tables.parse(
             'fortinet',t,q,fixture('managed_ports_config') if q == ports.CONFIG else value,
             status='permission_denied' if q == ports.VLAN_IDS and value == 'Permission denied\n' else None))
         assert result['status'] in ('unsupported','ok')
         row = next(r for r in result['records'] if r['port'] == 'port3')
         assert port_vlan.membership(row,100)['carries_vlan'] is None or result['status'] == 'unsupported'
     calls = []
-    result = ports.read_vlan(replace(auth, enabled_queries=()), {'managed_switch':SERIAL}, lambda *a: calls.append(a))
+    result = read_vlan(replace(auth, enabled_queries=()), {'managed_switch':SERIAL}, lambda *a: calls.append(a))
     assert result['status'] == 'unsupported' and result['reason'] and not calls
 
 

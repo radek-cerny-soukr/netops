@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from disclosure_modules import CLASS_MODULES, CORE_MODULES, OUTPUT_MODULES, STRICT_MODULES, VIEW_MODULES
+from disclosure_modules import (CLASS_MODULES, CORE_MODULES, GRAMMAR_MODULES, OUTPUT_MODULES, STRICT_MODULES,
+                                VIEW_MODULES)
 from netops_core import secret_classes
 from netops_core.disclosure import strict_log, strict_markers, strict_projection, strict_subset
 from netops_core.disclosure.strict_markers import CLASS_ONLY, LOG_BODY, OPAQUE_LINE, MarkerRegistry
@@ -50,10 +51,18 @@ def _imports(path: Path):
 
 
 def test_every_disclosure_module_has_an_import_policy():
-    declared = set(CORE_MODULES).union(CLASS_MODULES, OUTPUT_MODULES, VIEW_MODULES)
+    declared = set(CORE_MODULES).union(CLASS_MODULES, OUTPUT_MODULES, VIEW_MODULES, GRAMMAR_MODULES)
     assert {path.stem for path in PACKAGE.glob("*.py")} == declared
     assert sorted(path.stem for path in PACKAGE.glob("strict_*.py")) == sorted(STRICT_MODULES)
     assert not [path for path in PACKAGE.iterdir() if path.is_dir() and path.name != "__pycache__"]
+
+
+@pytest.mark.parametrize("module", GRAMMAR_MODULES)
+def test_the_dialect_rules_import_only_the_standard_library(module):
+    problems = [f"{module}.py:{line} imports {name or '.'}"
+                for line, level, name in _imports(PACKAGE / (module + ".py"))
+                if level != 0 or name.split(".")[0] not in sys.stdlib_module_names]
+    assert problems == []
 
 
 @pytest.mark.parametrize("module", CORE_MODULES)

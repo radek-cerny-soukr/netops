@@ -3,7 +3,7 @@ X440-G2-12p-10G4, firmware 33.7.1.6-patch1-11; device identities are generic).
 
 Every test reads the byte-exact output of a real 'show ...' command (stored
 in tests/golden/exos/<firmware>/<model>/<command-slug>/<device>__<variant>.conf, metadata in golden_meta.py)
-and checks that the production parser in netops_admin.exos / netops_admin.membership / exec_exos
+and checks that the production parser in the Switch Engine (EXOS) plan layer / exec_exos
 returns the shape of a real device -- without the FakeExos simulator.
 """
 from __future__ import annotations
@@ -14,8 +14,11 @@ import pathlib
 
 import pytest
 
-from netops_admin import exos, membership
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+exos = plugin_host.xt_layer("plan.exos")
+membership = plugin_host.xt_layer("plan.membership")
 
 GOLDEN_BASE = pathlib.Path(__file__).parent / "golden"
 GOLDEN_ROOT = GOLDEN_BASE / "exos" / "33.7.1.6-patch1-11"
@@ -68,14 +71,14 @@ def test_show_switch_clock_matches_capture_time(device):
 
 
 # ---------------------------------------------------------------------------
-# show version -> exos.switch_field(exos.IMAGE_VERSION, ...), used by
-# exec_exos.prechecks() to compare with the expected device firmware
+# show version -> exos.image_versions(), the base release and the exact build of the
+# image banner (read through the Core identity interface)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("device", ["X435-8P-4S", "X440-G2-12p-10G4"])
 def test_show_version_matches_device_firmware(device):
     text = golden(device, "show-version", "normal")
-    assert exos.switch_field(exos.IMAGE_VERSION, text, "software version") == "33.7.1.6"
+    assert exos.image_versions(text) == ("33.7.1.6", "33.7.1.6-patch1-11")
 
 
 # ---------------------------------------------------------------------------

@@ -10,25 +10,33 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from functools import partial
 
-from netops_core import completeness, exos_config, fabric_engine, firmware_warnings, hostkey, prompt, ssh
+from netops_core import completeness, firmware_warnings, hostkey, prompt, ssh
 from netops_core import transport_rest as rest, transport_ssh
 from netops_core.audit_events import ChannelEvent
+from netops_core.api import Family
+from netops_core.identity import image_banners
 from netops_core.completeness import COMPLETENESS_SECTION, auxiliary_visibility as _auxiliary_visibility
 from netops_core.transport_ssh import (SSH_PORT, SSH_TIMEOUT_SECONDS, SSH_MAX_RESPONSE_BYTES, SSH_IDLE_TIMEOUT_SECONDS,
                                        field as _field)
 from netops_core import legacy_ssh as legacy
 from netops_core.ruckus_zoneflex import PLATFORM as ZONEFLEX_PLATFORM
 from netops_core.platforms import MANIFEST, device_identity
-from netops_core.port_protection import EXOS_PORT
 from netops_core.session import SessionError
 
-from . import exos_readback, l1_cli, l1_exos, l1_fabric_engine, l1_junos, l1_linux, l1_ruckus, platforms
+from . import l1_cli, l1_junos, l1_linux, l1_ruckus, platforms
 from .platforms import (
     HIDDEN, INCOMPLETE, UNPROVEN, VISIBLE,
     SectionVisibility, SnapshotMetadata, SSHStep,
 )
 from .inputs import InputError, read_regular
-from .plugin_host import CollectError, bind_collection, capability, converting, plugin_call
+from .plugin_host import CollectError, bind_collection, capability, converting, plugin_call, xt_layer
+from .plugin_host import host as _host_services
+
+fabric_engine = xt_layer("identity.fabric_engine")
+# The Switch Engine (EXOS) steps of this collector are in the audit layer of the Extreme plugin (through the
+# registry); they get the collection services of this host and its platform key.
+exos_collect = xt_layer("audit.exos_collect")
+l1_fabric_engine = xt_layer("audit.l1_fabric_engine")
 
 CHANNEL_FILE = "file"
 CHANNEL_REST = "fortios-rest"
@@ -170,11 +178,7 @@ JUNOS_INHERITANCE = "show configuration | display inheritance | display set | no
 
 SSH_STEPS = {
     PLATFORM_FORTIOS: capability("ssh_steps", PLATFORM_FORTIOS),
-    PLATFORM_EXOS: (
-        SSHStep(command="show configuration", snapshot=True, prompt=True),
-        SSHStep("show version", section="version"),
-        SSHStep("show switch", section="model"),
-    ),
+    PLATFORM_EXOS: exos_collect.SSH_STEPS,
     "cisco-ios": (
         SSHStep(RUNNING, snapshot=True), SSHStep("show privilege", section="privilege"),
         SSHStep("show parser view", section="cli view"), SNMP_USERS,
@@ -359,15 +363,19 @@ def collect_ssh(
         identity = device_identity(os, fields["version"], fields["model"])
         return replace(snapshot, metadata=replace(snapshot.metadata, identity=identity)), events
     if platform == PLATFORM_FABRIC_ENGINE:
-        from .fabric_engine_collect import collect_fabric_engine
+        # The Fabric Engine read plan of the Extreme plugin's audit layer; it gets the collection services of this
+        # host and its errors become this module's CollectError.
+        collect_fabric_engine = xt_layer("audit.fabric_engine_collect").collect_fabric_engine
         rest.checked_credential(credential)
         target = types.SimpleNamespace(
             platform=fabric_engine.PLATFORM, address=address, port=port, legacy_ssh=legacy_ssh,
             host_key_fingerprint=host_key_fingerprint, host_key=host_key,
         )
-        return collect_fabric_engine(device, target, credential, rest.checked_timeout(timeout),
-                                     rest.checked_budget(max_response_bytes), rest.clock(now), before_open, delegated,
-                                     inventory_platform or fabric_engine.PLATFORM)
+        with converting():
+            return collect_fabric_engine(device, target, credential, rest.checked_timeout(timeout),
+                                         rest.checked_budget(max_response_bytes), rest.clock(now), before_open,
+                                         delegated, inventory_platform or fabric_engine.PLATFORM,
+                                         _host_services().collect, PLATFORM_FABRIC_ENGINE)
     modern = platform in EXEC_PLATFORMS or platform == PLATFORM_LINUX
     remaining = rest.checked_budget(max_response_bytes)
     seconds = rest.checked_timeout(timeout)
@@ -518,12 +526,14 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
     events, payload, taken, marked = [], b"", None, False
     answers, visibility = {}, {}
     exos_operational_readbacks = platform == PLATFORM_EXOS and (
-        exos_intent.get("compare_saved") is True or bool(exos_readback.poe_ports(exos_intent))
+        exos_intent.get("compare_saved") is True or bool(xt_layer("audit.exos_readback").poe_ports(exos_intent))
     )
     for step in steps:
         if platform == PLATFORM_EXOS and step.section == "model":
             version = answers.get("version", "")
-            if len(set(EXOS_VERSION.findall(version))) != 1 or EXOS_MODEL.search(version):
+            # the release numbers of the image banners (the Core identity interface): one, and no model in them
+            releases = {banner.number for banner in image_banners(Family.EXTREME, version) if banner.number}
+            if len(releases) != 1 or exos_collect.MODEL.search(version):
                 continue
         request = "%s %s" % (source, transport_ssh.checked_command(step.command))
         if step.section and not step.snapshot:
@@ -546,8 +556,8 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
             events.append(event)
             if exos_read_only and reason == "permission-denied":
                 auxiliary = {}
-                _exos_readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
-                                auxiliary, events)
+                exos_collect.readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
+                                       auxiliary, events, _host_services().collect)
                 snapshot = replace(snapshot, metadata=replace(snapshot.metadata, sections=visibility,
                                                                auxiliary=auxiliary))
             return snapshot, tuple(events)
@@ -603,95 +613,14 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
         text=text,
     )
     if platform == PLATFORM_EXOS:
-        metadata = _exos_metadata(text, answers)
+        metadata = exos_collect.metadata(text, answers, _host_services().collect, PLATFORM_EXOS)
         auxiliary = {}
         if metadata.complete:
-            _exos_readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
-                            auxiliary, events)
+            exos_collect.readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
+                                   auxiliary, events, _host_services().collect)
         snapshot = replace(snapshot, metadata=replace(metadata, sections={**metadata.sections, **visibility},
                                                        auxiliary=auxiliary))
     return snapshot, tuple(events)
-
-
-def _exos_readbacks(device, source, clock, execute, intent, answers, visibility, auxiliary, events):
-    def capture(command, decode):
-        started = moment(clock)
-        data, answer, reason = _read_exec(execute, command, clean_stderr=True)
-        value = None
-        if not reason:
-            value = decode(answer)
-            if value is None:
-                reason = "truncated"
-        events.append(finished(device, f"{source} {command}", started, clock, hashlib.sha256(data).hexdigest(),
-                                len(data), OUTCOME_FAILED if reason else OUTCOME_OK, CHANNEL_SSH))
-        return value, reason
-
-    def read(section, command, decode, values=auxiliary):
-        value, reason = capture(command, decode)
-        if not reason:
-            values[section] = value
-        visibility[section] = _auxiliary_visibility(reason)
-
-    if intent.get("compare_saved") is True:
-        if "model" not in visibility:
-            read("model", "show switch", str, answers)
-        config = exos_readback.selected_config(answers.get("model", ""))
-        if config is None:
-            visibility[exos_readback.SAVED] = visibility.get("model", _auxiliary_visibility("truncated"))
-            if visibility[exos_readback.SAVED].state == VISIBLE:
-                visibility[exos_readback.SAVED] = _auxiliary_visibility("truncated")
-        else:
-            read(exos_readback.SAVED, exos_config.counted_comparison_command(config),
-                 lambda answer: exos_readback.saved_diff(answer, config))
-    ports = [port for port in exos_readback.poe_ports(intent) if re.fullmatch(EXOS_PORT, port)]
-    for port in sorted(ports)[:32]:
-        read(exos_readback.poe_section(port), f"show inline-power info detail ports {port}",
-             lambda answer: exos_readback.poe_admin_state(answer, port))
-
-
-_EXOS_TERMINAL_MODULES = {
-    "X435-8P-4S": "upm",
-    "X440G2-12P-10G4": "vpex",
-    # X670G2-48x-4q, ExtremeXOS 31.7.1.4-patch1-56: the live dump ends with the vpex header like X440-G2.
-    "X670G2-48X-4Q": "vpex",
-    "EXOS-VM": "vpex",
-    # Universal hardware with Switch Engine 33.7.1.6-patch1-32: the 5320 dump ends with vpex, the 4220 dump with vsm.
-    "5320-48T-8XE-SWITCHENGINE": "vpex",
-    "4220-12P-4X-SWITCHENGINE": "vsm",
-}
-
-
-def _exos_metadata(text, answers):
-    """A terminal module header proves that the preceding modules were printed to their ends."""
-    if PAGER.search(text):
-        return SnapshotMetadata(PLATFORM_EXOS, integrity_reason="pager")
-    incomplete = SnapshotMetadata(PLATFORM_EXOS, integrity_reason="truncated")
-    if not text.endswith("\n") or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text):
-        return incomplete
-    try:
-        tree = l1_exos.parse(text)
-    except l1_exos.ParseError:
-        return incomplete
-    if (tree.unterminated_upm or tree.modules[:1] != ("devmgr",)
-            or any(command.module == l1_exos.NO_MODULE for command in tree.commands)
-            or any(EXOS_ERROR.match(command.text) or DENIED.match(command.text) for command in tree.active)):
-        return incomplete
-    version = answers.get("version", "")
-    unknown_end = SnapshotMetadata(PLATFORM_EXOS, integrity_reason="unknown-end-format")
-    if len(set(EXOS_VERSION.findall(version))) != 1:
-        return unknown_end
-    names = EXOS_MODEL.findall(version) or EXOS_MODEL.findall(answers.get("model", ""))
-    if len({model.upper() for model in names}) != 1:
-        return unknown_end
-    last_module = _EXOS_TERMINAL_MODULES.get(names[0].upper())
-    if last_module is None:
-        return unknown_end
-    if tree.last_module != last_module:
-        return incomplete
-    finished = (module for module in tree.modules if module != last_module)
-    sections = dict.fromkeys(finished, SectionVisibility(VISIBLE, "verified-profile"))
-    identity = device_identity(PLATFORM_EXOS, firmware_warnings.exos_version(version), names[0])
-    return SnapshotMetadata(PLATFORM_EXOS, sections, complete=True, tree=tree, identity=identity)
 
 
 EXEC_PLATFORMS = frozenset({"cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos"})
@@ -810,10 +739,6 @@ NXOS_END = re.compile(
     r"router ospf \S+[ \t]*\n[ \t]+router-id (?:[0-9]{1,3}\.){3}[0-9]{1,3}[ \t]*"
     r"\n(?:[ \t]*\n){3,}\Z", re.M,
 )
-EXOS_ERROR = re.compile(r"^(?:Error:|%|\^)")
-EXOS_VERSION = re.compile(r"^Image\s*:\s*(?:ExtremeXOS|Extreme Networks Switch Engine) version ([0-9]+(?:\.[0-9]+){3})(?![0-9.])", re.M)
-EXOS_MODEL = re.compile(r"^(?:System Type|Model|Switch)[ \t]*:[ \t]*(EXOS-VM|X[0-9][A-Z0-9]*-[A-Z0-9-]+|[0-9]{4}[A-Z]{0,2}-[A-Z0-9-]+-SwitchEngine)(?=[ \t]|$)",
-                        re.M | re.I)
 
 
 def _session_full(platform, answers, login):
@@ -987,7 +912,7 @@ SECTION_PARSERS = {
 }
 SECTION_HEADERS = {
     PLATFORM_FORTIOS: capability("section_header", PLATFORM_FORTIOS),
-    PLATFORM_EXOS: ("# Module ", " configuration."),
+    PLATFORM_EXOS: exos_collect.SECTION_HEADER,
     PLATFORM_FORTIADC: capability("section_header", PLATFORM_FORTIADC),
 }
 SECTION_PLATFORMS = (*SECTION_PARSERS, *SECTION_HEADERS)
@@ -1001,15 +926,6 @@ def _checked_header(value) -> tuple:
             % (", ".join(SECTION_PLATFORMS), type(value).__name__)
         )
     return header
-
-
-def _exos_statements(text) -> list:
-    try:
-        configuration = l1_exos.parse(text)
-    except l1_exos.ParseError as error:
-        raise CollectError("the snapshot cannot be split into statements: %s" % error) from None
-    inside = {number for first, last in configuration.upm_bodies for number in range(first, last + 1)}
-    return [line for number, line in enumerate(l1_exos.split_lines(text), 1) if number not in inside]
 
 
 def unterminated_line(text, platform):
@@ -1033,7 +949,7 @@ def missing_sections(text, required_sections, platform) -> tuple:
     if platform in (PLATFORM_FORTIOS, PLATFORM_FORTIADC):
         return plugin_call("fortios_missing_sections", platform,
                            dict(text=text, required_sections=required_sections, platform=platform))
-    return completeness.missing_by_header(_exos_statements(text), required_sections, platform, prefix, suffix)
+    return completeness.missing_by_header(exos_collect.statements(text), required_sections, platform, prefix, suffix)
 
 
 completeness_finding = converting()(completeness.completeness_finding)

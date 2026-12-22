@@ -1172,6 +1172,10 @@ def _state_result(name, command, label, *, fingerprint_version=None):
         if name == "request" and command == "status by request":
             # The journal is durable before the request index; status can find it directly.
             return 0
+        if command == "undo" and name == "operation":
+            # Without its journal file the change is absent from the journal: undo refuses it by its ID (the declared
+            # admin_undo change of the release API change declaration).
+            return "unknown_change_id"
         if command in ("status", "status by request", "notify-retry", "undo"):
             return UNSPECIFIED_REFUSAL
         return 0

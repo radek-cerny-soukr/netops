@@ -5,7 +5,9 @@ import pytest
 from netops_core import transport_rest
 from netops_core.plugins.ft.audit.collect_rest import REST_TARGET
 
-from netops_auditor import cli, engine, l1_fortios, platforms
+from netops_auditor import cli, engine, platforms
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_core.plugins.ft.audit import fortios_audit
 from test_cli import (
     DEVICE, TENANT, TLS_FINGERPRINT, audit, clean_text, gather, rest_item, write_config, write_inventory, write_vault,

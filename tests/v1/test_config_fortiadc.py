@@ -1,10 +1,11 @@
+from netops_helper import configuration as config_host
 import json
 import re
 from dataclasses import replace
 from unittest import TestCase, mock
 from netops_helper import configuration as c, engine
 from test_config_block import enrolled
-from netops_helper import config_fortiadc as f
+from netops_core.plugins.ft.disclosure import config_fortiadc as f
 
 
 # The ENC prefix of FortiADC ciphertext stays visible in front of the masked value.
@@ -57,7 +58,7 @@ def live(text):
 
 
 def capture(raw, chunk=7, account='netops-read', maximum=None, forbidden=()):
-    stream = c.StreamRedactor(forbidden, 'all', policy=f.policy_for(f.SUPPORTED))
+    stream = c.StreamRedactor(forbidden, 'all', policy=f.policy_for(f.SUPPORTED, configuration=config_host))
     normalizer = f.Normalizer(stream.feed, stream.maximum if maximum is None else maximum)
     data = raw.encode()
     for start in range(0, len(data), chunk):
@@ -292,16 +293,16 @@ class FortiADCConfiguration(TestCase):
                     f.read_command(*arguments)
 
     def test_the_tested_policy_is_the_nearest_policy_of_every_fortiadc_build(self):
-        selected = f.policy_for(f.SUPPORTED)
+        selected = f.policy_for(f.SUPPORTED, configuration=config_host)
         self.assertEqual(selected.platform, 'fortiadc')
         self.assertFalse(selected.allow_vdom)
         self.assertTrue(selected.identifier.startswith('fortiadc-full-3:'))
-        self.assertIs(f.policy_for(('FortiADC-KVM', '7.6.6', '0676')), selected)
+        self.assertIs(f.policy_for(('FortiADC-KVM', '7.6.6', '0676'), configuration=config_host), selected)
         self.assertEqual(f.policy_firmware(('FortiADC-KVM', '7.6.6', '0676')), '7.6.7')
         for firmware in (('FortiGate-VM64', '7.6.8', '3744'), None, list(f.SUPPORTED)):
             with self.subTest(firmware=firmware):
                 with self.assertRaises(ValueError):
-                    f.policy_for(firmware)
+                    f.policy_for(firmware, configuration=config_host)
 
 
 SLB = ('config system health-check\n'
@@ -382,7 +383,7 @@ class FortiADCServerLoadBalancing(TestCase):
         self.assertIn('    set additional-string "not a header MALFORMED-FIXTURE"\n', run('"not a header MALFORMED-FIXTURE"'))
 
     def test_public_secret_and_unverified_maps_are_disjoint(self):
-        selected = f.policy_for(f.SUPPORTED)
+        selected = f.policy_for(f.SUPPORTED, configuration=config_host)
         self.assertEqual((len(selected.secret_fields), len(selected.unverified_fields), len(selected.inline_header_fields)),
                          (35, 2, 6))
         self.assertGreaterEqual(len(selected.public_fields), 2069)

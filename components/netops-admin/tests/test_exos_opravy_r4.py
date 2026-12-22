@@ -12,9 +12,11 @@ from test_exos_switch_engine import BUILD, SavedSwitchEngine, bounce
 from test_exos_switch_vlan_admin import args, preview_apply, setup
 from test_mcp_server import call
 
-from netops_admin import engine, exec_exos, execute
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 
 # --- finding 1: an explicit save never stores a change the preview did not show ----------------------------------------

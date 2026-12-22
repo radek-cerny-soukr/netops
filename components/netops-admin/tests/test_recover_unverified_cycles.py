@@ -21,12 +21,16 @@ from legacy_cycle import legacy_cycle
 
 from fake_eos import FakeEos
 from fake_exos import FakeExos
-from netops_admin import eos_cycle, exec_eos, exec_exos, exec_ios, execute, exos_poe
+from netops_admin import eos_cycle, exec_eos, exec_ios, execute, plugin_host
 
 import test_eos_eos_port_maintenance as eos_maintenance
 import test_exos_port_admin_poe as exos_admin
 import test_ios_xe_port_maintenance as xe_maintenance
 from approved_apply import approved_cycle
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 UNVERIFIED = "interrupted after an unverified confirmation; the port is back on its configuration before, " \
              "the cycle is not confirmed"
@@ -85,7 +89,11 @@ def _exos_unverified(tmp_path, monkeypatch, removed):
     runtime = exos_admin.poe_runtime(tmp_path, device)
     restore_removal = _unverified_removal(monkeypatch, exec_exos, removed)
     restore_run = _interrupt_after_unverified(monkeypatch)
-    with pytest.raises(Interrupted):
+    # The plugin uses the host's already bound execution services.
+    with monkeypatch.context() as bindings, pytest.raises(Interrupted):
+        services = plugin_host.host().execute
+        bindings.setattr(services, "settle_after_expiry", plugin_host._service(execute._settle_after_expiry))
+        bindings.setattr(services, "finish", plugin_host._service(execute._finish))
         approved_cycle(exos_poe, runtime, "sw", exos_admin.cycle_request(port="8"))
     restore_removal()
     restore_run()

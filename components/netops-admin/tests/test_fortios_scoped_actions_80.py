@@ -14,7 +14,7 @@ from datetime import datetime
 
 import pytest
 
-from netops_admin import fortios, fortios_scoped_actions as actions
+from netops_core.plugins.ft.plan import fortios, fortios_scoped_actions as actions
 from test_execute import make_runtime
 from test_fortios_scoped_actions import CLIENT, ScopedFortiOS, call, fixture, mcp_server, request, undo
 

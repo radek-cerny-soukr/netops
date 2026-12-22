@@ -356,37 +356,15 @@ def _snapshot_profile(profile, platform):
     if platform in ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos'):
         # A record of redaction version 1 (allowlist) is never compared with or paged as version 2
         # (docs/security/redaction-versions.md): config_snapshot_redaction_changed, take a fresh capture or backup.
-        import importlib
-        adapter = importlib.import_module('.config_%s_adapter' % platform, __package__)
+        adapter = _version_module(_VERSION_MODULES[platform][0])
         if type(profile) is str and profile in adapter.PREVIOUS_PROFILES:
             raise HistoryRedactionChanged(EARLIER_REDACTION_VERSION)
-    if platform == 'extreme_exos':
+        if type(profile) is not str or profile != adapter.PROFILE:
+            raise ValueError('invalid configuration profile')
+        return
+    if platform == 'exos':
         # Only the EXOS read profile (config_exos_adapter.PROFILE family); config_diff compares two of them.
-        if type(profile) is not str or re.fullmatch(r'extreme_exos-full-1:[0-9a-f]{64}', profile) is None:
-            raise ValueError('invalid configuration profile')
-        return
-    if platform == 'cisco_ios':
-        # Only the exact reviewed IOS read profile (config_cisco_ios_adapter.PROFILE); no family pattern.
-        from . import config_cisco_ios_adapter
-        if type(profile) is not str or profile != config_cisco_ios_adapter.PROFILE:
-            raise ValueError('invalid configuration profile')
-        return
-    if platform == 'cisco_xe':
-        # Only the exact IOS XE read profile (config_cisco_xe_adapter.PROFILE); no family pattern.
-        from . import config_cisco_xe_adapter
-        if type(profile) is not str or profile != config_cisco_xe_adapter.PROFILE:
-            raise ValueError('invalid configuration profile')
-        return
-    if platform == 'cisco_nxos':
-        # Only the exact NX-OS read profile (config_cisco_nxos_adapter.PROFILE); no family pattern.
-        from . import config_cisco_nxos_adapter
-        if type(profile) is not str or profile != config_cisco_nxos_adapter.PROFILE:
-            raise ValueError('invalid configuration profile')
-        return
-    if platform == 'arista_eos':
-        # Only the exact Arista EOS read profile (config_arista_eos_adapter.PROFILE); no family pattern.
-        from . import config_arista_eos_adapter
-        if type(profile) is not str or profile != config_arista_eos_adapter.PROFILE:
+        if type(profile) is not str or re.fullmatch(r'exos-full-1:[0-9a-f]{64}', profile) is None:
             raise ValueError('invalid configuration profile')
         return
     if platform == 'ruckus_unleashed':
@@ -409,7 +387,7 @@ def _snapshot_profile(profile, platform):
 # configuration read (REDACTION_VERSION); the first one that names it wins, a platform that names none writes
 # version 1 (docs/security/redaction-versions.md).
 _VERSION_MODULES = {
-    'extreme_exos': ('config_exos_adapter', 'config_exos'),
+    'exos': ('config_exos_adapter', 'config_exos'),
     'cisco_ios': ('config_cisco_ios_adapter',),
     'cisco_xe': ('config_cisco_xe_adapter',),
     'cisco_nxos': ('config_cisco_nxos_adapter',),
@@ -419,6 +397,40 @@ _VERSION_MODULES = {
     'fabric_engine': ('config_fabric_engine_adapter',),
     'ruckus_unleashed': ('ruckus_profile',),
 }
+
+
+# The EXOS and Fabric Engine modules of _VERSION_MODULES are layers of the Extreme plugin (through the registry).
+_XT_VERSION_LAYERS = {
+    'config_exos': 'disclosure.config_exos',
+    'config_exos_adapter': 'disclosure.config_exos_adapter',
+    'config_fabric_engine_adapter': 'disclosure.config_fabric_engine_adapter',
+}
+
+
+def _version_module(name):
+    """Fixed local adapters. Fortinet profiles use the plugin registry separately."""
+    if name == 'config_arista_eos_adapter':
+        import netops_helper.config_arista_eos_adapter as config_arista_eos_adapter
+        return config_arista_eos_adapter
+    if name == 'config_cisco_ios_adapter':
+        import netops_helper.config_cisco_ios_adapter as config_cisco_ios_adapter
+        return config_cisco_ios_adapter
+    if name == 'config_cisco_nxos_adapter':
+        import netops_helper.config_cisco_nxos_adapter as config_cisco_nxos_adapter
+        return config_cisco_nxos_adapter
+    if name == 'config_cisco_xe_adapter':
+        import netops_helper.config_cisco_xe_adapter as config_cisco_xe_adapter
+        return config_cisco_xe_adapter
+    if name in _XT_VERSION_LAYERS:
+        from . import plugin_host
+        return plugin_host.xt_layer(_XT_VERSION_LAYERS[name])
+    if name == 'config_junos_adapter':
+        import netops_helper.config_junos_adapter as config_junos_adapter
+        return config_junos_adapter
+    if name == 'ruckus_profile':
+        import netops_helper.ruckus_profile as ruckus_profile
+        return ruckus_profile
+    return None
 
 
 def profile_redaction_version(platform, profile):
@@ -432,14 +444,14 @@ def profile_redaction_version(platform, profile):
         return _ft.profile_redaction_version(platform, profile)
     if platform == 'ruckus_unleashed' and profile == LEGACY_RUCKUS_PROFILE:
         return 1
-    import importlib
     for name in _VERSION_MODULES.get(platform, ()):
         try:
-            module = importlib.import_module('.' + name, __package__)
+            module = _version_module(name)
         except ModuleNotFoundError as exc:
-            if exc.name != __package__ + '.' + name:
+            if exc.name != __package__ + "." + name and not (
+                    name in _XT_VERSION_LAYERS and str(exc.name).endswith("." + _XT_VERSION_LAYERS[name])):
                 raise
-            continue  # An adapter that this build does not ship names no version.
+            continue
         version = getattr(module, 'REDACTION_VERSION', None)
         if type(version) is int and version in (1, SECRET_CLASS_REDACTION_VERSION):
             return version
@@ -550,11 +562,11 @@ def read_command(section, include_all=False):
 Snapshot = config_snapshot.Snapshot
 
 def require(auth, platform, permission):
-    if platform == 'extreme_exos':
+    if platform == 'exos':
         # EXOS: read, and compare (config_diff of two stored snapshots, verification) only together with read.
         if permission not in ('read', 'compare'):
             raise ValueError('config_platform_not_supported')
-        if auth.ssh_platform != 'extreme_exos':
+        if auth.ssh_platform != 'exos':
             raise ValueError('configuration platform is outside target policy')
         rights = auth.read_inventory.get('config_access', ())
         if 'read' not in rights or permission not in rights:
@@ -580,8 +592,8 @@ def require_single_vdom(status):
     return _ft.require_single_vdom(status)
 
 def scope(auth, platform='fortios'):
-    if platform == 'extreme_exos':
-        if auth.ssh_platform != 'extreme_exos':
+    if platform == 'exos':
+        if auth.ssh_platform != 'exos':
             raise ValueError('configuration platform is outside target policy')
     elif platform in ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
                       'juniper_junos', 'juniper_junos_els'):
@@ -617,8 +629,8 @@ class StreamRedactor:
             raise ValueError("invalid configuration limits")
         if policy is None:
             # Without a firmware identity the field policy of the newest tested FortiOS build applies.
-            from . import config_fortios
-            policy = config_fortios.default_policy()
+            from . import plugin_host
+            policy = plugin_host.plugin_call('config.default_policy', 'fortios', {})
         if type(policy) is not FullConfigPolicy or policy.redaction_version != SECRET_CLASS_REDACTION_VERSION:
             raise ValueError('invalid full configuration policy')
         if type(_script_mode) is not bool:
@@ -1304,7 +1316,7 @@ INCOMPARABLE = config_stream.INCOMPARABLE
 # changed lines between the common head and tail, or more than LINE_DIFF_MAX_WORK steps, refuses the diff
 # with DiffLimitExceeded instead of running without bound.
 # The platforms of the line diff: the Fortinet ones from the plugin (its one definition), the others of the role.
-_OTHER_LINE_DIFF_PLATFORMS = frozenset(('extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
+_OTHER_LINE_DIFF_PLATFORMS = frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
                                         'ruckus_unleashed', 'juniper_junos', 'juniper_junos_els'))
 _LINE_DIFF = []
 
@@ -1352,7 +1364,7 @@ def _line_diff(left, right, out, changed, normalize_credentials=False):
 # The stored metadata itself is unchanged and is still
 # returned per capture in base_capture/other_capture.
 _IDENTITY_METADATA = frozenset(('config_scope', 'identity_scope_verified'))
-_IDENTITY_METADATA_PLATFORMS = frozenset(('extreme_exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
+_IDENTITY_METADATA_PLATFORMS = frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
                                           'juniper_junos', 'juniper_junos_els'))
 
 
@@ -1768,12 +1780,15 @@ def _history_services(*, fortinet=True):
 
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from . import config_fortiadc, config_fortios
+    from . import plugin_host
 
     return _ft_history.Services(
         **common, aesgcm=AESGCM, invalid_tag=InvalidTag, fortinet_full_content_metadata=_ft_compare.FULL_CONTENT_METADATA,
-        fortiadc_full_capture_complete=config_fortiadc.full_capture_complete,
-        fortios_policy_for=config_fortios.policy_for, fortiadc_policy_for=config_fortiadc.policy_for,
+        fortiadc_full_capture_complete=plugin_host.read_catalogue().adc_full_capture_complete,
+        fortios_policy_for=lambda firmware, **options: plugin_host.plugin_call(
+            'config.policy_for', 'fortios', dict(firmware=firmware, **options)),
+        fortiadc_policy_for=lambda firmware: plugin_host.plugin_call(
+            'config.policy_for', 'fortiadc', dict(firmware=firmware)),
         profile_redaction_version=profile_redaction_version, project_released=project_released,
         secret_class_redaction_version=SECRET_CLASS_REDACTION_VERSION)
 
@@ -1866,8 +1881,9 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
     _snapshot_profile(record['profile'], platform)
     if history:
         time.strptime(record['approved_at'], '%Y-%m-%dT%H:%M:%SZ')
-    if platform == 'extreme_exos' and origin == 'backup':
-        from . import config_exos_adapter
+    if platform == 'exos' and origin == 'backup':
+        from . import plugin_host
+        config_exos_adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
 
         if record['profile'] != config_exos_adapter.PROFILE or not config_exos_adapter.firmware_record(tuple(record['firmware'])):
             raise ValueError()

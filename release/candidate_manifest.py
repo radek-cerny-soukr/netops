@@ -109,6 +109,7 @@ def build(args):
         shutil.copyfile(args.assessments, os.path.join(args.release_dir, prefix + "-vulnerability-assessments.json"))
     release_files = {name: sha256_file(os.path.join(args.release_dir, name)) for name in ("compose.yaml", "env.example")}
     manifest = {"schema": "netops-release-candidate/1", "product": "netops", "version": args.version,
+                "release_type": args.release_type,
                 "source": {"repository": args.repository, "commit": args.commit},
                 "build": {"workflow_run_id": args.run_id, "workflow_run_attempt": args.run_attempt},
                 "image": {"name": args.image, "index_digest": args.index_digest, "platforms": images},
@@ -129,6 +130,8 @@ def main():
     for name in ("version", "repository", "commit", "image", "index-digest", "index-raw", "run-id", "run-attempt", "dir",
                  "compose", "env", "release-dir"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--release-type", choices=("minor", "major"), required=True,
+                        help="acceptance set for this candidate")
     parser.add_argument("--assessments")
     args = parser.parse_args()
     try:

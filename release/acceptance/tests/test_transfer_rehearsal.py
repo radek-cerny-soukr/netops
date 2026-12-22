@@ -1,8 +1,10 @@
 """Offline transcript checks. Only the installed-image fixture needs Docker."""
+import ast
 import base64
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -15,7 +17,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(HERE.parent), str(HERE), str(HERE.parent / "tests"), *sys.path]):
-    from acceptance_fixture import NEXT_SOURCE, NEXT_VERSION, SCOPED_SOURCE, SCOPED_VERSION, transfer_tree
+    from acceptance_fixture import NEXT_SOURCE, NEXT_VERSION, SCOPED_SOURCE, SCOPED_VERSION, transfer_tree, transfer_metrics, transfer, RUN
     import report_gate as gate
     import transfer_rehearsal as rehearsal
 
@@ -57,11 +59,13 @@ elif args[0] == "run":
     assert args[-5] == (os.environ["BRIDGE"] if old else "sha256:" + "b" * 64)
     for key in ("SOURCE_VERSION", "TARGET_VERSION"):
         assert "NETOPS_" + key + "=" + os.environ[key] in args
-    log = dict(version=os.environ["SOURCE_VERSION" if old else "TARGET_VERSION"], elapsed_ms=1000 + len(step))
+    log = json.loads(os.environ["METRICS"])[step]
+    if mode == "bad-start" and step == "start2":
+        log["instance_starts"] = 1
     if step == "export":
         log["secret"] = os.environ["SYNTHETIC_KEY"]
     if mode == "privacy" and step == "roles":
-        log["vm"] = 1  # Laboratory wording forbidden by the real report gate.
+        log["vm"] = "[REDACTED]"  # Laboratory wording forbidden by the real report gate.
     if mode == "empty" and step == "start1":
         log.clear()
     print(step, run, "d" * 64, json.dumps(log))
@@ -99,6 +103,7 @@ class FixtureRun(unittest.TestCase):
         bridge = json.loads(manifest.read_text())["image"]
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], SCENARIO=mode,
                    SOURCE_VERSION=previous, TARGET_VERSION=version,
+                   METRICS=json.dumps(transfer_metrics(previous, version, RUN)),
                    SYNTHETIC_KEY=self.key, BRIDGE=bridge["name"] + "@" + bridge["platforms"]["amd64"]["digest"])
         command = [sys.executable, "-B", str(here / "transfer_rehearsal.py")]
         if mode == "timeout":
@@ -121,6 +126,9 @@ class FixtureRun(unittest.TestCase):
         self.assertIn(reason, result.stderr)
         self.assertEqual(list(self.output.iterdir()), [])
         self.check_cleanup(steps)
+
+    def test_invalid_start_is_named_without_publishing_a_report(self):
+        self.check_failure("bad-start", "start2.instance_starts", gate.TRANSFER_STEPS[:-1])
 
     def test_step_error(self):
         self.check_failure("error", "CalledProcessError", gate.TRANSFER_STEPS[:4])
@@ -209,6 +217,190 @@ class FixtureRun(unittest.TestCase):
         self.assertFalse((self.root / "steps").exists())
 
 
+# The Extreme state rehearsal (--xt-source): fixed measurements of each step, mounted trees and images recorded.
+XT_DOCKER = r"""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+mode = os.environ["SCENARIO"]
+volume = Path("volume")
+if args[:2] == ["image", "inspect"]:
+    revision = os.environ["SOURCE_COMMIT"] if args[-1] == "source-image" else "a" * 40
+    print(json.dumps([dict(Architecture="amd64", Os="linux", Id="sha256:" + ("e" if args[-1] == "source-image" else "b") * 64,
+                           Config=dict(Labels={"org.opencontainers.image.revision": revision}))]))
+elif args[:2] == ["volume", "create"]:
+    volume.write_text(args[-1])
+    print(args[-1])
+elif args[0] == "run":
+    step, run = args[-2:]
+    tests = next(item for item in args if item.endswith(":/tests:ro"))
+    with open("steps", "a") as log:
+        print(step, args[-5], tests.split(":")[0], file=log)
+    values = json.loads(os.environ["XT_VALUES"])[step]
+    if mode == "extra" and step == "xt-import":
+        values["changed_profiles"] = sorted(values["changed_profiles"] + ["exos-extra.json"])
+    if mode == "written" and step == "xt-import-unknown":
+        values["written_files"] = 1
+    print(step, run, json.dumps(values))
+elif args[:2] == ["volume", "rm"]:
+    volume.unlink()
+    print(args[-1])
+else:
+    sys.exit(8)
+"""
+
+
+def xt_values(declared):
+    imported = {"import_rc": 0, "changed_profiles": declared, "pending_enrollments": 3,
+                "helper_platforms": {"edge": "linux", "switch-engine": "exos"},
+                "auditor_platforms": {"edge": "fortios", "fabric-engine": "fabric_engine"},
+                "auditor_catalog": "fabric_engine", "summary": ["Imported NetOps export: schema 1, SHA-256 <sha256>"]}
+    admin = {"identity_platform": "exos", "identity_firmware": True, "support_platforms": ["Switch Engine"],
+             "supported_tables": 40,
+             "enrollment_check": ["refused"], "write_refused": ["enrollment_required"], "writes_before_enrollment": 0,
+             "enrollment": "valid", "write_after_enrollment": "confirmed", "vlan": "3999"}
+    return {"xt-source": {"admin_devices": 3}, "xt-export": {"export_bytes": 9000}, "xt-import": imported,
+            "xt-start": {"instance_starts": 1, "helper_events": 2}, "xt-admin": admin,
+            "xt-export-unknown": {"export_bytes": 9000},
+            "xt-import-unknown": {"import_rc": 2, "written_files": 0, "refusal": ["Import refused: helper: ..."]}}
+
+
+class ExtremeRehearsal(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        docker = self.root / "docker"
+        docker.write_text(XT_DOCKER)
+        docker.chmod(0o700)
+        # A git worktree of the preceding release stands for --xt-tree; its HEAD is the source image revision.
+        self.tree = self.root / "tree"
+        (self.tree / "tests").mkdir(parents=True)
+        (self.tree / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.24"\n')
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        for command in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "release"]):
+            subprocess.run(["git", "-C", str(self.tree), *command], check=True, capture_output=True, env=env)
+        self.source = subprocess.run(["git", "-C", str(self.tree), "rev-parse", "HEAD"], check=True,
+                                     capture_output=True, text=True).stdout.strip()
+        self.declared = rehearsal.declared_profiles(rehearsal.tree_version(self.tree))
+
+    def launch(self, mode, *options, output="output", profiles=None):
+        values = xt_values(self.declared)
+        if profiles is not None:
+            values["xt-import"].update(profiles)
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], SCENARIO=mode,
+                   SOURCE_COMMIT=self.source, XT_VALUES=json.dumps(values))
+        return subprocess.run([sys.executable, "-B", str(HERE / "transfer_rehearsal.py"), "--xt-source", "source-image",
+                               "--xt-tree", str(self.tree), *options, "--image", "fixture", "--commit", "a" * 40,
+                               "--output", str(self.root / output)], cwd=self.root, env=env, text=True,
+                              capture_output=True, timeout=30)
+
+    def steps(self):
+        return [line.split() for line in (self.root / "steps").read_text().splitlines()]
+
+    def test_the_29_declared_fingerprints_and_the_manual_enrollment_pass(self):
+        self.assertEqual(len(self.declared), 29)
+        result = self.launch("pass")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS xt rehearsal unknown_platform_id=false", result.stdout)
+        self.assertIn("declared_fingerprints=29", result.stdout)
+        self.assertIn("import summary: Imported NetOps export: schema 1, SHA-256 <sha256>", result.stdout)
+        # The source and export steps run the preceding image (by its immutable ID) with the tests of its worktree.
+        root, tree = str(HERE.parents[1]) + "/tests", str(self.tree.resolve()) + "/tests"
+        source, candidate = "sha256:" + "e" * 64, "sha256:" + "b" * 64
+        self.assertEqual(self.steps(), [["xt-source", source, tree], ["xt-export", source, tree],
+                                        ["xt-import", candidate, root], ["xt-start", candidate, root],
+                                        ["xt-admin", candidate, root]])
+        self.assertFalse((self.root / "volume").exists())
+        report = json.loads((self.root / "output/xt-transfer-rehearsal.json").read_text())
+        self.assertEqual((report["overall"], report["from_commit"], report["rehearsal"]), ("PASS", self.source, True))
+        self.assertEqual(report["steps"]["xt-import"]["changed_profiles"],
+                         [name.removesuffix(".json") for name in self.declared])
+        self.assertNotIn("summary", report["steps"]["xt-import"])
+        self.assertEqual(gate.check_file(str(self.root / "output/xt-transfer-rehearsal.json"), gate.privacy_rules(),
+                                         set()), {})
+
+    def measure_profiles(self, after, reported):
+        # The installed-image imports require role UIDs and the engine. Run the fixture function
+        # itself with only its manifest inputs supplied by this temporary installation.
+        path = HERE / "transfer_fixture.py"
+        tree = ast.parse(path.read_text())
+        tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "xt_changed_profiles"]
+        scope = {"WORK": self.root, "json": json, "re": re}
+        exec(compile(tree, str(path), "exec"), scope)
+        before = dict.fromkeys(self.declared + ["fabric-engine-vlan.json"], "a" * 64)
+        (self.root / "source-profiles.json").write_text(json.dumps(before))
+        admin = SimpleNamespace(enrollment=SimpleNamespace(profile_manifest=lambda: after))
+        table = SimpleNamespace(PREDECESSOR_PROFILES={"1.0.24": dict.fromkeys(self.declared)})
+        lines = ["Admin: 1 devices wait for enrollment; changes are refused until a device is enrolled:",
+                 "  exos-pending (exos): netops admin enroll --device exos-pending --probe"]
+        if reported:
+            lines.append(f"Admin: {len(reported)} profiles changed their fingerprint since NetOps 1.0.24.")
+            lines.extend(f"  {name} (exos, Switch Engine): 1 device" for name in reported)
+        lines.append("State key: example")
+        with patch.dict(sys.modules, {"netops_admin": admin, "netops_admin.import_state": table}):
+            return scope["xt_changed_profiles"](lines)
+
+    def test_installed_fingerprints_and_import_summary(self):
+        after = dict.fromkeys(self.declared, "b" * 64)
+        extra = "fabric-engine-vlan.json"
+        after[extra] = "a" * 64
+        self.assertEqual(self.measure_profiles(after, self.declared), {"changed_profiles": self.declared})
+        missing = self.declared[0]
+        for field, manifest, reported, name in (
+            ("extra_profiles", {**after, extra: "b" * 64}, self.declared, extra),
+            ("missing_profiles", {**after, missing: "a" * 64}, self.declared[1:], missing),
+            ("unreported_profiles", after, [], missing),
+            ("unexpected_profiles", after, self.declared + [extra], extra),
+        ):
+            with self.subTest(field=field):
+                profiles = self.measure_profiles(manifest, reported)
+                result = self.launch("pass", output=field, profiles=profiles)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                path = self.root / field / "xt-transfer-rehearsal.json"
+                report = json.loads(path.read_text())
+                self.assertEqual(report["overall"], "FAIL")
+                self.assertIn(name.removesuffix(".json"), report["steps"]["xt-import"][field])
+                self.assertNotIn("exos-pending", path.read_text())
+
+    def test_a_fingerprint_change_outside_the_declaration_fails(self):
+        result = self.launch("extra")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL xt rehearsal", result.stdout)
+        self.assertIn("changed fingerprints differ from the declaration", result.stdout)
+
+    def test_an_unknown_platform_id_is_refused_with_an_empty_directory(self):
+        result = self.launch("pass", "--xt-unknown")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS xt rehearsal unknown_platform_id=true", result.stdout)
+        self.assertEqual([step[0] for step in self.steps()], list(rehearsal.XT_UNKNOWN_STEPS))
+        self.assertTrue((self.root / "output/xt-unknown-transfer-rehearsal.json").exists())
+        failed = self.launch("written", "--xt-unknown", output="written")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("unknown platform ID not refused", failed.stdout)
+
+    def test_source_image_must_be_the_worktree_release(self):
+        env_commit, self.source = self.source, "f" * 40
+        result = self.launch("pass")
+        self.source = env_commit
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "steps").exists())
+
+    def test_options_go_together(self):
+        base = [sys.executable, "-B", str(HERE / "transfer_rehearsal.py"), "--image", "fixture", "--commit", "a" * 40,
+                "--output", str(self.root / "output")]
+        for options in (["--xt-source", "source-image"], ["--xt-tree", str(self.tree)], ["--xt-unknown"],
+                        ["--xt-source", "source-image", "--xt-tree", str(self.tree), "--acceptance"]):
+            result = subprocess.run(base + options, capture_output=True, text=True, timeout=30, cwd=self.root)
+            self.assertNotEqual(result.returncode, 0, options)
+            self.assertFalse((self.root / "output").exists())
+
+
 class Rehearsal(unittest.TestCase):
     def setUp(self):
         self.commit = "a" * 40
@@ -216,15 +408,64 @@ class Rehearsal(unittest.TestCase):
         self.run = "c" * 32
         self.targets = "d" * 64
 
+    def test_backup_size_matches_the_sealed_fixture(self):
+        # The installed-image fixture cannot be imported in the offline test environment.
+        tree = ast.parse((HERE / "transfer_fixture.py").read_text())
+        backup = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                      and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "BACKUP")
+        self.assertEqual(len(backup), gate.TRANSFER_BACKUP_BYTES)
+
     def test_only_complete_transcripts_can_be_closed(self):
         steps = list(gate.TRANSFER_STEPS)
         for names in (steps[:-1], steps + ["cleanup"], steps[::-1]):
             with self.assertRaises(ValueError):
                 rehearsal.receipt(self.commit, self.image, self.run, self.targets, [(name, "ok") for name in names])
 
+    def test_contradictions_even_with_matching_digests(self):
+        pair = gate.transfer_pair()
+        for step, field, value in (
+            ("start2", "instance_starts", 0), ("start2", "instance_starts", 1),
+            ("roles", "enrolled", False), ("restore", "restored_bytes", 0),
+            ("restore", "restored_bytes", 302), ("artifacts", "sealed_instances", 1),
+            ("import", "export_bytes", 8191), ("start1", "instance_starts", True),
+            ("enroll", "enrolled", 1), ("export", "blocked_export_rc", 0),
+            ("import", "pending_enrollments", 0), ("roles", "helper_events", 0), ("roles", "helper_events", 1),
+            ("source", "roles", 3), ("artifacts", "devices", 2),
+            ("import", "export_schema", 2), ("artifacts", "instance_starts", 1),
+            ("cleanup", "removed_volume", "wrong"), ("source", "version", pair.target),
+            ("start1", "elapsed_ms", -1),
+        ):
+            metrics = transfer_metrics(pair.source[0], pair.target, RUN)
+            metrics[step][field] = value
+            expected = f"{step}.{field}"
+            with self.subTest(path="receipt", step=step, field=field, value=value):
+                with self.assertRaisesRegex(ValueError, expected):
+                    rehearsal.receipt(self.commit, self.image, RUN, self.targets,
+                                      [(k, json.dumps(v)) for k, v in metrics.items()])
+            with self.subTest(path="gate", step=step, field=field, value=value):
+                report = transfer(self.commit, self.image, source=pair.source, version=pair.target, metrics=metrics)
+                pins = {"transfer_" + k: report[k] for k in ("targets_sha256", "protocol_sha256", "run_id")}
+                accepted = SimpleNamespace(manifest=pins, commit=self.commit, image=self.image)
+                self.assertIn(expected, " ".join(gate.transfer_findings(accepted, report)))
+
+    def test_protocol_must_repeat_the_verified_step(self):
+        pair = gate.transfer_pair()
+        report = transfer(self.commit, self.image, source=pair.source, version=pair.target)
+        copy = next(c for c in report["protocols"] if c["check"] == "start2")
+        copy["log"] = copy["log"].replace('"instance_starts": 2', '"instance_starts": 1')
+        copy["log_sha256"] = rehearsal.digest(copy["log"])
+        fields = [*pair.source, pair.target, self.commit, self.image, RUN, report["targets_sha256"]]
+        report["protocol_sha256"] = rehearsal.digest("\n".join(
+            fields + [c["log_sha256"] for c in report["checks"] + report["protocols"]]))
+        pins = {"transfer_" + k: report[k] for k in ("targets_sha256", "protocol_sha256", "run_id")}
+        accepted = SimpleNamespace(manifest=pins, commit=self.commit, image=self.image)
+        self.assertIn("start2", " ".join(gate.transfer_findings(accepted, report)))
+
     def test_rehearsal_passes_privacy_but_fails_transfer_validation(self):
+        pair = gate.transfer_pair()
+        metrics = transfer_metrics(pair.source[0], pair.target, self.run)
         report = rehearsal.receipt(self.commit, self.image, self.run, self.targets,
-                                   [(name, "ok") for name in gate.TRANSFER_STEPS])
+                                   [(k, json.dumps(v)) for k, v in metrics.items()])
         pins = {"transfer_" + k: report[k] for k in ("targets_sha256", "protocol_sha256", "run_id")}
         accepted = SimpleNamespace(manifest=pins, commit=self.commit, image=self.image)
         self.assertIs(report["rehearsal"], True)

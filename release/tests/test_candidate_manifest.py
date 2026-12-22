@@ -44,7 +44,9 @@ class CandidateManifest(unittest.TestCase):
         with open(os.path.join(self.d, name), "w") as stream:
             stream.write(content)
 
-    def run_tool(self, commit=COMMIT, index_digest=I, version="1.0.0", extra=()):
+    def run_tool(self, commit=COMMIT, index_digest=I, version="1.0.0", extra=(), release_type="major"):
+        if release_type is not None:
+            extra = (*extra, "--release-type", release_type)
         proc = subprocess.run([sys.executable, SCRIPT, "--version", version, "--repository", "o/r", "--commit", commit,
                                "--image", IMAGE, "--index-digest", index_digest, "--index-raw", os.path.join(self.d, "index.json"),
                                "--run-id", "1", "--run-attempt", "1", "--dir", self.d, "--compose", os.path.join(self.d, "compose.yaml"),
@@ -61,9 +63,22 @@ class CandidateManifest(unittest.TestCase):
             lines = stream.read().splitlines()
         return {line.split("  ", 1)[1]: line.split("  ", 1)[0] for line in lines}
 
+    def test_release_type_minor(self):
+        rc, manifest, error = self.run_tool(release_type="minor")
+        self.assertEqual(rc, 0, error)
+        self.assertEqual(manifest["release_type"], "minor")
+
+    def test_release_type_required(self):
+        for value in (None, "patch"):
+            with self.subTest(value=value):
+                rc, _, error = self.run_tool(release_type=value)
+                self.assertEqual(rc, 2)
+                self.assertIn("--release-type", error)
+
     def test_valid_candidate(self):
         rc, m, err = self.run_tool()
         self.assertEqual(rc, 0, err)
+        self.assertEqual(m["release_type"], "major")
         self.assertEqual(m["image"]["platforms"]["arm64"]["digest"], B)
         self.assertEqual(m["image"]["platforms"]["amd64"]["files"]["sbom"]["file"], "netops-1.0.0-linux-amd64.cdx.json")
         self.assertEqual(m["vulnerability_gate"], "pass")

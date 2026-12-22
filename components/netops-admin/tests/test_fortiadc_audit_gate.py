@@ -268,7 +268,8 @@ def test_doctor_refuses_an_unreadable_export_with_its_code(tmp_path, failure, co
 
 
 def test_ruckus_and_exos_acl_keep_audit_not_run():
-    from netops_admin import exec_exos_acl
+    from netops_admin import plugin_host
+    exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
 
     assert exec_ruckus.AUDIT_RULES is False and execute._audited_rules(exec_ruckus) is False
     assert exec_ruckus.AUDIT_NOT_RUN[0] == "ruckus.auditor"

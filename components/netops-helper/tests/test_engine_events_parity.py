@@ -1,6 +1,8 @@
 """Replay the 1.0.23 records against Core and the Helper bindings independently."""
 from __future__ import annotations
 
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_helper import plugin_host
 import json
 from dataclasses import replace
 
@@ -9,7 +11,8 @@ import pytest
 from netops_core import audit_fields, pages, schema_report
 from netops_core.disclosure_channels import secret_forms
 from netops_core.plugins.ft.read import slots
-from netops_helper import engine, fortiadc_diagnostics, fortios_diagnostics, wifi_rest
+from netops_helper import engine
+from netops_core.plugins.ft.read import fortiadc_diagnostics, fortios_diagnostics, wifi_rest
 from netops_helper.page_metadata import json_object
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.query_catalog import READ_QUERIES
@@ -167,7 +170,7 @@ def _audit_rules():
     return audit_fields.AuditRules(
         normalize_platform=normalize_platform,
         query_known=lambda platform, query: read_query_definition(platform, query, catalogue=READ_QUERIES) is not None,
-        recipe_known=recipe_known, probe_target=fortios_diagnostics.probe_target,
+        recipe_known=recipe_known, probe_target=_diagnostics(plugin_host.host()).probe_target,
         wireless_paths=wifi_rest.PATHS, wireless_log=wifi_rest.WIRELESS_LOG, log_mac=wifi_rest._log_mac,
         transport_error_codes=engine._TRANSPORT_ERROR_CODES, digest_text=digest_text,
         probe_recorded=slots.probe_recorded)

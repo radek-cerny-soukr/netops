@@ -203,7 +203,7 @@ def test_profiles():
         assert str(error.value) == message
     assert ft.baseline_platform('fortinet') == 'fortios'
     assert ft.baseline_platform('fortiadc') == 'fortiadc'
-    assert ft.baseline_platform('extreme_exos') == 'extreme_exos'
+    assert ft.baseline_platform('exos') == 'exos'
     assert ft.DIFF_PLATFORMS == {'fortinet': 'fortios', 'fortios': 'fortios', 'fortiadc': 'fortiadc'}
     assert common.diff_profile({'base_capture': {'redaction_profile': 'profile'}}) == 'profile'
     assert common.diff_profile({}) is None

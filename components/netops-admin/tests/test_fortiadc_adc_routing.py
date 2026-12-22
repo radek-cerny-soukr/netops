@@ -6,10 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cli, execute, fortiadc, fortinet_execution, readiness
+from netops_admin import cli, execute, fortinet_execution, readiness
+from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.fortinet_execution import exec_fortiadc
 from netops_admin.errors import Rejected
-from netops_core.fortiadc_https import RequestError
+from netops_core.plugins.ft.identity.fortiadc_https import RequestError
 from test_fortiadc_admin_runtime import make_runtime, request
 from test_fortiadc_adc_pool_members import POOL, POOL_KEY, RS, Wire, capture, member_steps
 

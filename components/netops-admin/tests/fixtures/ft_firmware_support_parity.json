@@ -1,0 +1,5904 @@
+{
+ "108E 7.4.9": {
+  "connection": null,
+  "connection_without_model": null,
+  "identity": [
+   "FortiSwitch-108E",
+   "7.4.9 build0946"
+  ]
+ },
+ "224E-POE 8.0.2": {
+  "connection": null,
+  "connection_without_model": null,
+  "identity": [
+   "FortiSwitch-224E-POE",
+   "8.0.2 build0107"
+  ]
+ },
+ "60F 7.6.9": {
+  "admin": {
+   "firewall address6|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall address6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address|measured": [
+    "tested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704",
+     "8.0.2 build0251",
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "firewall address|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall address|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall addrgrp6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704"
+    ],
+    null
+   ],
+   "firewall addrgrp|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall ippool|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251"
+    ],
+    null
+   ],
+   "firewall policy|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall schedule onetime|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall schedule recurring|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251"
+    ],
+    null
+   ],
+   "firewall service custom|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall service group|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall vip|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "log syslogd setting|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "poe-cycle|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|measured": [
+    "tested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251",
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "port-bounce|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static6|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static6|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static6|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "router static6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static6|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "router static|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "router static|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "switch-controller managed-switch/ports|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system accprofile|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system admin|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system admin|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system admin|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system admin|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system admin|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system api-user|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system api-user|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system api-user|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system api-user|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system api-user|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dhcp server/ip-range|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704"
+    ],
+    null
+   ],
+   "system dhcp server/reserved-address|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dhcp server|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dns-database/dns-entry|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dns|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system dns|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system interface|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system interface|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system interface|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system interface|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/health-check|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/members|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/service|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp community|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp sysinfo|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp user|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user group|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user group|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user group|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "user group|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user group|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user local|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user local|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user local|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "user local|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "user local|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "vpn ipsec phase1-interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|update": [
+    "tested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "vpn ipsec phase2-interface|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "vpn ipsec phase2-interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|update": [
+    "tested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "webfilter urlfilter/entries|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "webfilter urlfilter/entries|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|create": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|delete": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|measured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|unmeasured": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|update": [
+    "untested",
+    "FortiOS",
+    "7.6.9 build3752",
+    null,
+    [],
+    null
+   ]
+  },
+  "connection": [
+   "tested",
+   "fortios",
+   "7.6.9 build3752",
+   "FortiGate-60F",
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "connection_without_model": [
+   "tested",
+   "fortios",
+   "7.6.9 build3752",
+   null,
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "identity": [
+   "FortiGate-60F",
+   "7.6.9 build3752"
+  ],
+  "warnings": []
+ },
+ "80F 8.0.3": {
+  "admin": {
+   "firewall address6|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall address6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|measured": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704",
+     "8.0.2 build0251",
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "firewall address|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall addrgrp6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704"
+    ],
+    null
+   ],
+   "firewall addrgrp|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall ippool|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251"
+    ],
+    null
+   ],
+   "firewall policy|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall schedule onetime|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall schedule recurring|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251"
+    ],
+    null
+   ],
+   "firewall service custom|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall service group|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall vip|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "log syslogd setting|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|measured": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "poe-cycle|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|measured": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251",
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "port-bounce|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "router static6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "router static|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "switch-controller managed-switch/ports|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system accprofile|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system admin|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system api-user|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dhcp server/ip-range|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704"
+    ],
+    null
+   ],
+   "system dhcp server/reserved-address|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dhcp server|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dns-database/dns-entry|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dns|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/health-check|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/members|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/service|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp community|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp sysinfo|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp user|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "user group|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "user local|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "vpn ipsec phase1-interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|update": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "vpn ipsec phase2-interface|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "vpn ipsec phase2-interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|update": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "webfilter urlfilter/entries|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "webfilter urlfilter/entries|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ]
+  },
+  "connection": [
+   "tested",
+   "fortios",
+   "8.0.3 build0253",
+   "FortiGate-80F",
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "connection_without_model": [
+   "tested",
+   "fortios",
+   "8.0.3 build0253",
+   null,
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "identity": [
+   "FortiGate-80F",
+   "8.0.3 build0253"
+  ],
+  "warnings": []
+ },
+ "FEX 101F 8.0.1": {
+  "connection": [
+   "untested",
+   "fortios",
+   "8.0.1 build058",
+   "FXTE11F",
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "connection_without_model": [
+   "untested",
+   "fortios",
+   "8.0.1 build058",
+   null,
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "identity": [
+   "FXTE11F",
+   "8.0.1 build058"
+  ]
+ },
+ "FortiADC-KVM 7.6.7": {
+  "admin": {
+   "load-balance pool/pool_member|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool/pool_member|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool/pool_member|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676"
+    ],
+    null
+   ],
+   "load-balance pool/pool_member|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool/pool_member|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "load-balance pool|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance pool|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance real-server|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance real-server|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance real-server|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "load-balance real-server|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance real-server|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server/rollout|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server/rollout|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server/rollout|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "load-balance virtual-server/rollout|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server/rollout|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676"
+    ],
+    null
+   ],
+   "load-balance virtual-server|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "load-balance virtual-server|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "log setting global_remote|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "log setting global_remote|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "log setting global_remote|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "log setting global_remote|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "log setting global_remote|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "router static|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "router static|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "router static|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "router static|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "router static|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system certificate local_cert_group/group_member|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system certificate local_cert_group/group_member|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system certificate local_cert_group/group_member|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676"
+    ],
+    null
+   ],
+   "system certificate local_cert_group/group_member|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system certificate local_cert_group/group_member|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system dns|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system dns|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system dns|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "system dns|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system dns|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system health-check|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system health-check|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system health-check|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "system health-check|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system health-check|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system interface|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system interface|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system interface|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "system interface|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system interface|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user/lifecycle|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user/lifecycle|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user/lifecycle|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "system snmp user/lifecycle|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user/lifecycle|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "system snmp user|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system time ntp|create": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system time ntp|delete": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system time ntp|measured": [
+    "tested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [
+     "7.6.7 build0676",
+     "7.6.8 build0711"
+    ],
+    null
+   ],
+   "system time ntp|unmeasured": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ],
+   "system time ntp|update": [
+    "untested",
+    "FortiADC",
+    "7.6.7 build0676",
+    null,
+    [],
+    null
+   ]
+  },
+  "connection": [
+   "tested",
+   "fortiadc",
+   "7.6.7 build0676",
+   "FortiADC-KVM",
+   [
+    "7.6.7 build0676",
+    "7.6.8 build0711"
+   ],
+   null
+  ],
+  "connection_without_model": [
+   "tested",
+   "fortiadc",
+   "7.6.7 build0676",
+   null,
+   [
+    "7.6.7 build0676",
+    "7.6.8 build0711"
+   ],
+   null
+  ],
+  "identity": [
+   "FortiADC-KVM",
+   "7.6.7 build0676"
+  ],
+  "warnings": []
+ },
+ "FortiAP 231K 8.0.1": {
+  "connection": [
+   "untested",
+   "fortios",
+   "8.0.1 build0085",
+   "FortiAP-23JK",
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "connection_without_model": [
+   "untested",
+   "fortios",
+   "8.0.1 build0085",
+   null,
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "identity": [
+   "FortiAP-23JK",
+   "8.0.1 build0085"
+  ]
+ },
+ "FortiGate-VM 8.0.3": {
+  "admin": {
+   "firewall address6|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall address6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address6|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|measured": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704",
+     "8.0.2 build0251",
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "firewall address|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall address|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall addrgrp6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp6|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704"
+    ],
+    null
+   ],
+   "firewall addrgrp|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall addrgrp|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall ippool|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall ippool|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251"
+    ],
+    null
+   ],
+   "firewall policy|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall policy|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall schedule onetime|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule onetime|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall schedule recurring|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall schedule recurring|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251"
+    ],
+    null
+   ],
+   "firewall service custom|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service custom|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall service group|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall service group|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "firewall vip|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "firewall vip|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "log syslogd setting|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "log syslogd setting|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|measured": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "poe-cycle|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "poe-cycle|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|measured": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744",
+     "8.0.2 build0251",
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "port-bounce|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "port-bounce|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "router static6|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static6|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "router static|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "router static|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "switch-controller managed-switch/ports|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "switch-controller managed-switch/ports|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system accprofile|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system accprofile|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system admin|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system admin|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system api-user|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system api-user|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dhcp server/ip-range|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/ip-range|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "8.0.0 build0167",
+     "7.6.8 build3744",
+     "7.6.7 build3704"
+    ],
+    null
+   ],
+   "system dhcp server/reserved-address|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server/reserved-address|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dhcp server|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dhcp server|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dns-database/dns-entry|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns-database/dns-entry|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system dns|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system dns|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system interface|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/health-check|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/health-check|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/members|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/members|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system sdwan/service|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system sdwan/service|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp community|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp community|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp sysinfo|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp sysinfo|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "system snmp user|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "system snmp user|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "user group|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user group|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "user local|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "user local|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "vpn ipsec phase1-interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase1-interface|update": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "vpn ipsec phase2-interface|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "vpn ipsec phase2-interface|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "vpn ipsec phase2-interface|update": [
+    "tested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.9 build3752",
+     "8.0.3 build0253"
+    ],
+    null
+   ],
+   "webfilter urlfilter/entries|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [
+     "7.6.8 build3744"
+    ],
+    null
+   ],
+   "webfilter urlfilter/entries|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "webfilter urlfilter/entries|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller vap|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp-profile|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|create": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|delete": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|measured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|unmeasured": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ],
+   "wireless-controller wtp|update": [
+    "untested",
+    "FortiOS",
+    "8.0.3 build0253",
+    null,
+    [],
+    null
+   ]
+  },
+  "connection": [
+   "tested",
+   "fortios",
+   "8.0.3 build0253",
+   "FortiGate-VM",
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "connection_without_model": [
+   "tested",
+   "fortios",
+   "8.0.3 build0253",
+   null,
+   [
+    "7.6.8 build3744",
+    "7.6.9 build3752",
+    "8.0.2 build0251",
+    "8.0.3 build0253"
+   ],
+   null
+  ],
+  "identity": [
+   "FortiGate-VM",
+   "8.0.3 build0253"
+  ]
+ }
+}

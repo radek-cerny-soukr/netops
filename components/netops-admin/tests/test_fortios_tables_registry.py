@@ -9,6 +9,7 @@ Snapshot, the planning, rest_digest, rest_inverse, the safeguard rendering, the 
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import hashlib
 import itertools
 import json
@@ -24,10 +25,13 @@ from fake_fortios_tables import FakeFortiOSTables, FakeFortiOSTablesWebhook, Tab
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime, request
 
-from netops_admin import (access, engine, execute, fortios, fortios_redact, fortios_tab_ipv6, fortios_tab_policy,
-                          fortios_tab_services, fortios_tables, plugin_host, profiles, readiness)
+from netops_admin import access, engine, execute, plugin_host, profiles, readiness
+from netops_core.plugins.ft.plan import (
+    fortios, fortios_tab_ipv6, fortios_tab_policy, fortios_tab_services, fortios_tables,
+)
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import Rejected, SnapshotRejected
-from netops_admin.fortios_tables import TableHooks
+from netops_core.plugins.ft.plan.fortios_tables import TableHooks
 from netops_admin.request import parse_request
 from netops_core import hostkey, prompt
 
@@ -321,7 +325,7 @@ def test_registered_tables_are_known_to_the_shared_code(registered):
 
 def test_a_profile_with_isolated_update_is_refused_for_a_registered_table(registered, runtime_for, tmp_path):
     isolated = dict(PROFILES[DNS], isolated_update=["secondary"])
-    with pytest.raises(Rejected, match="isolated_update"):
+    with pytest.raises(plugin_api.Rejected, match="isolated_update"):
         fortios_tables.check_profile(profiles.parse_profile(isolated))
     registered(extra_profiles=(isolated,))
     device = lab()
@@ -388,17 +392,17 @@ def test_singleton_update_is_applied_read_back_and_undone(registered, runtime_fo
 def test_singleton_rest_digest_keeps_the_section_without_the_plan_state(registered):
     device = lab()
     names = fortios_tables.state_names(profiles.parse_profile(PROFILES[DNS]), {}, {})
-    snapshot = fortios.Snapshot(device.snapshot())
+    snapshot = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     digest = snapshot.rest_digest(DNS, "-", singleton_names=names)
     device.tables[DNS].attrs["secondary"] = "192.0.2.99"
-    assert fortios.Snapshot(device.snapshot()).rest_digest(DNS, "-", singleton_names=names) == digest
+    assert fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request).rest_digest(DNS, "-", singleton_names=names) == digest
     # the section stays in the digest: a snapshot without it is another configuration
     missing = device.snapshot().replace("config system dns\n    set primary 192.0.2.53\n    set secondary 192.0.2.99\nend\n", "")
     assert "config system dns\n" not in missing
-    assert fortios.Snapshot(missing).rest_digest(DNS, "-", singleton_names=names) != digest
+    assert fortios.Snapshot(missing, requests=plugin_host.host().request).rest_digest(DNS, "-", singleton_names=names) != digest
     # an attribute outside the plan state stays in it as well
     extra = device.snapshot().replace("    set secondary 192.0.2.99\n", "    set secondary 192.0.2.99\n    set cache-notfound-responses enable\n")
-    assert fortios.Snapshot(extra).rest_digest(DNS, "-", singleton_names=names) != digest
+    assert fortios.Snapshot(extra, requests=plugin_host.host().request).rest_digest(DNS, "-", singleton_names=names) != digest
 
 
 def test_singleton_rest_digest_of_the_plan_is_verified_after_the_write(registered, runtime_for, tmp_path):
@@ -408,12 +412,12 @@ def test_singleton_rest_digest_of_the_plan_is_verified_after_the_write(registere
     plan = engine.build_plan("fortios", device.snapshot().encode(), request_, protected={"system interface": ["wan1"]},
                              device="lab")
     names = fortios_tables.state_names(profiles.parse_profile(PROFILES[DNS]), *plan["predicted"].values())
-    before = fortios.Snapshot(device.snapshot())
+    before = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     assert plan["rest_sha256"] == before.rest_digest(DNS, "-", singleton_names=names)
     assert plan["rest_sha256"] != before.rest_digest(DNS, "-")
     record, _ = approved(runtime, request_)
     assert record["plan"]["rest_sha256"] == plan["rest_sha256"]
-    after = fortios.Snapshot(runtime.lab.device.snapshot())
+    after = fortios.Snapshot(runtime.lab.device.snapshot(), requests=plugin_host.host().request)
     assert after.rest_digest(DNS, "-", singleton_names=names) == plan["rest_sha256"]
 
 
@@ -561,19 +565,19 @@ def test_the_first_object_of_a_table_show_omits_and_the_last_delete(registered, 
     record, before = approved(runtime, ask(ROUTE6, "1", "delete", {}))
     assert "config router static6" not in runtime.lab.device.snapshot()
     undone(runtime, record, before)  # the undo of the last delete creates the first route again
-    snapshot = fortios.Snapshot(before)
+    snapshot = fortios.Snapshot(before, requests=plugin_host.host().request)
     assert snapshot.entries(ROUTE6).keys() == {"1"}
 
 
 def test_rest_digest_has_no_empty_wrapper_of_a_registered_object_table(registered):
     device = lab()
-    empty = fortios.Snapshot(device.snapshot())
+    empty = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     assert empty.entries(ROUTE6) == {} and empty.entries(GROUP) == {}
     device.tables[ROUTE6].print_empty = True
     assert "config router static6\nend\n" in device.snapshot()
-    assert fortios.Snapshot(device.snapshot()).rest_digest(ROUTE6, "1") == empty.rest_digest(ROUTE6, "1")
+    assert fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request).rest_digest(ROUTE6, "1") == empty.rest_digest(ROUTE6, "1")
     device.tables[ROUTE6].objects["1"] = {"attrs": {"dst": "2001:db8:a1::/48", "blackhole": "enable"}, "children": {}}
-    created = fortios.Snapshot(device.snapshot())
+    created = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     assert created.rest_digest(ROUTE6, "1") == empty.rest_digest(ROUTE6, "1")
     assert created.rest_digest(ROUTE6, "2") != empty.rest_digest(ROUTE6, "2")
 
@@ -617,21 +621,21 @@ def test_an_empty_registered_section_keeps_the_rest_digest_of_other_tables(regis
     assert b"\nconfig router static6\nend\n" in raw
     registered({"fortios_tab_services": {}, "fortios_tab_policy": {}, "fortios_tab_ipv6": {}})
     baseline = engine.build_plan("fortios", raw, parse_request(request_bytes(key="a1r-new-host")))
-    digests = {(table, key): fortios.Snapshot(raw.decode()).rest_digest(table, key)
+    digests = {(table, key): fortios.Snapshot(raw.decode(), requests=plugin_host.host().request).rest_digest(table, key)
                for table, key in (("firewall address", "a1r-new-host"), (GROUP, "a1r-web"))}
     registered()
-    assert fortios.Snapshot(raw.decode()).entries(ROUTE6) == {}
+    assert fortios.Snapshot(raw.decode(), requests=plugin_host.host().request).entries(ROUTE6) == {}
     fresh = engine.build_plan("fortios", raw, parse_request(request_bytes(key="a1r-new-host")))
     assert fresh["rest_sha256"] == baseline["rest_sha256"]
     checked = engine.verify(baseline, raw, expect="before")
     assert checked["result"] == "match", checked
     assert engine.observed_side(baseline, raw) == "before"
     for (table, key), digest in digests.items():
-        assert fortios.Snapshot(raw.decode()).rest_digest(table, key) == digest, table
+        assert fortios.Snapshot(raw.decode(), requests=plugin_host.host().request).rest_digest(table, key) == digest, table
     # the target table itself still compares without its empty wrapper (r2 finding 3)
-    shown = fortios.Snapshot(raw.decode()).rest_digest(ROUTE6, "1")
+    shown = fortios.Snapshot(raw.decode(), requests=plugin_host.host().request).rest_digest(ROUTE6, "1")
     device.tables[ROUTE6].print_empty = False
-    assert fortios.Snapshot(device.snapshot()).rest_digest(ROUTE6, "1") == shown
+    assert fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request).rest_digest(ROUTE6, "1") == shown
 
 
 # ------------------------------------------------------------------------------------------- r2 finding 4: hook
@@ -639,13 +643,13 @@ def test_an_empty_registered_section_keeps_the_rest_digest_of_other_tables(regis
 def test_route6_prechecks_run_through_the_table_hook_with_ipv4_management(registered, runtime_for, tmp_path):
     protected = {"system interface": ["wan1"]}
     route = {"dst": "2001:db8:a1::/48", "blackhole": "enable"}
-    snapshot = fortios.Snapshot(lab().snapshot())
+    snapshot = fortios.Snapshot(lab().snapshot(), requests=plugin_host.host().request)
     # the arguments the hook has (no device address): rule (f) runs in exec_fortios.plan_prechecks
     fortios.route6_prechecks(snapshot, "1", None, route, protected)
     registered(hooks(**{ROUTE6: TableHooks(ROUTE6, changeset_step=True, prechecks=fortios.route6_hook)}))
     item, parsed = fortios_tables.hooks(ROUTE6), profiles.parse_profile(PROFILES[ROUTE6])
     assert item.prechecks(snapshot, parsed, "create", "1", None, route, protected, None, False) == []
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         item.prechecks(snapshot, parsed, "create", "1", None, {**route, "dst": "::/0"}, protected, None, False)
     assert caught.value.reason_codes == ["fortios_route6_protected"]
     device = lab()
@@ -663,7 +667,8 @@ def test_route6_prechecks_run_through_the_table_hook_with_ipv4_management(regist
 # ------------------------------------------------------------------------------------------- nested ip-range (5c)
 
 def test_first_range_create_and_last_range_delete_with_undo(registered, runtime_for, tmp_path):
-    captured = fortios.shown_registered((FIXTURES / "dhcp-server-empty.txt").read_text(), RANGE, "3:1")
+    captured = fortios.shown_registered((FIXTURES / "dhcp-server-empty.txt").read_text(), RANGE, "3:1",
+                   requests=plugin_host.host().request)
     device = lab()
     device.tables[SERVER].objects["3"]["children"]["ip-range"].clear()
     assert "config ip-range" not in device.snapshot()  # FortiOS does not print an empty child section
@@ -699,10 +704,10 @@ def test_range_rest_digest_ignores_an_empty_range_section_only():
     end = with_range.index("        end\n", start) + len("        end\n")
     without = with_range[:start] + with_range[end:]
     empty = with_range[:start] + "        config ip-range\n        end\n" + with_range[end:]
-    digest = fortios.Snapshot(header + without).rest_digest(RANGE, "3:1")
-    assert fortios.Snapshot(header + empty).rest_digest(RANGE, "3:1") == digest
-    assert fortios.Snapshot(header + with_range).rest_digest(RANGE, "3:1") == digest
-    assert fortios.Snapshot(header + with_range).rest_digest(RANGE, "3:2") != digest
+    digest = fortios.Snapshot(header + without, requests=plugin_host.host().request).rest_digest(RANGE, "3:1")
+    assert fortios.Snapshot(header + empty, requests=plugin_host.host().request).rest_digest(RANGE, "3:1") == digest
+    assert fortios.Snapshot(header + with_range, requests=plugin_host.host().request).rest_digest(RANGE, "3:1") == digest
+    assert fortios.Snapshot(header + with_range, requests=plugin_host.host().request).rest_digest(RANGE, "3:2") != digest
 
 
 def test_the_child_sections_of_a_registered_object_stay_out_of_its_state_and_in_the_rest(registered, runtime_for, tmp_path):
@@ -712,10 +717,10 @@ def test_the_child_sections_of_a_registered_object_stay_out_of_its_state_and_in_
     assert "ip-range" not in json.dumps(record["plan"]["predicted"])
     device = runtime.lab.device
     assert device.tables[SERVER].objects["3"]["children"]["ip-range"]  # the range stays
-    snapshot = fortios.Snapshot(device.snapshot())
+    snapshot = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     digest = snapshot.rest_digest(SERVER, "3")
     device.tables[SERVER].objects["3"]["children"]["ip-range"]["1"]["end-ip"] = "192.0.2.200"
-    assert fortios.Snapshot(device.snapshot()).rest_digest(SERVER, "3") != digest
+    assert fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request).rest_digest(SERVER, "3") != digest
     undone(runtime, record, before)
 
 
@@ -920,13 +925,13 @@ def test_the_hashes_of_a_configuration_with_secrets_are_unchanged(request, with_
         # The plan reads the public text. Redaction version 2 preserves the 1.0.13 comments without key=value
         # so only the current fixture is checked for a hidden canary.
         plan = engine.build_plan("fortios", raw, parse_request(request_bytes(key="canary-new")))
-        public = fortios_redact.public_text(raw.decode())
+        public = fortios_redact.public_text(raw.decode(), configuration=plugin_host.host().configuration)
         assert b"CANARY-SECRET" not in public.encode()
         assert plan["snapshot_sha256"] == hashlib.sha256(public.encode()).hexdigest() != digests["snapshot_sha256"]
-        assert plan["rest_sha256"] == fortios.Snapshot(str(public)).rest_digest("firewall address", "canary-new")
+        assert plan["rest_sha256"] == fortios.Snapshot(str(public), requests=plugin_host.host().request).rest_digest("firewall address", "canary-new")
         # redacted-v2 since 1.0.18; a plan of the redacted-v1 form ends with redaction_version_changed
         assert plan["snapshot_input"] == fortios_redact.SNAPSHOT_INPUT == "redacted-v2" and plan["secret_digest"] is None
-    snapshot = fortios.Snapshot(raw.decode())
+    snapshot = fortios.Snapshot(raw.decode(), requests=plugin_host.host().request)
     for (table, key), digest in ((item, value) for item, value in digests.items() if isinstance(item, tuple)):
         assert snapshot.rest_digest(table, key) == digest, (table, key)
 
@@ -964,7 +969,7 @@ def test_policy_use_generalizes_group_policy_use():
     device = lab()
     device.policies = {"1": {"dstaddr": "srv-web", "service": "a1r-web"}, "2": {"service": "a1r-web", "status": "disable"},
                        "3": {"service": "HTTP"}}
-    snapshot = fortios.Snapshot(device.snapshot())
+    snapshot = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     assert fortios.policy_use(snapshot, {"A1R-WEB"}, ("service",), {"firewall policy": ["2"]}) == (["2"], ["1"])
     assert fortios.group_policy_use(snapshot, "srv-web", None) == ([], ["1"])
 
@@ -972,11 +977,11 @@ def test_policy_use_generalizes_group_policy_use():
 def test_dhcp_server_protected_and_route6_prechecks():
     device = lab()
     device.interfaces = ["port1", "wan1", "quarantine"]
-    snapshot = fortios.Snapshot(device.snapshot())
+    snapshot = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     protected = {"system interface": ["wan1"]}
     fortios.dhcp_server_protected(snapshot, {"interface": "quarantine"}, None, protected)
     for state in ({"interface": "wan1"}, {"interface": "missing"}):
-        with pytest.raises(Rejected) as caught:
+        with pytest.raises(plugin_api.Rejected) as caught:
             fortios.dhcp_server_protected(snapshot, state, None, protected)
         assert caught.value.reason_codes == ["fortios_service_scope"]
     route = {"dst": "2001:db8:a1::/48", "blackhole": "enable"}
@@ -984,6 +989,6 @@ def test_dhcp_server_protected_and_route6_prechecks():
     for state, kwargs in (({"dst": "::/0", "blackhole": "enable"}, {}), ({"dst": "2001:db8::/32", "device": "wan1"}, {}),
                           ({"dst": "2001:db8::/32"}, {}), ({**route, "device": "port1"}, {}),
                           (route, {"address": "fw.example.invalid"}), (route, {"check_address": "2001:db8::1"})):
-        with pytest.raises(Rejected) as caught:
+        with pytest.raises(plugin_api.Rejected) as caught:
             fortios.route6_prechecks(snapshot, "1", None, state, protected, **{"address": "192.0.2.1", **kwargs})
         assert caught.value.reason_codes == ["fortios_route6_protected"]

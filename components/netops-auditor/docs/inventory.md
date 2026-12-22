@@ -206,7 +206,7 @@ Keep the inventory's platform key to preserve the device variant. IOS and IOS-XE
 |---|---|---|
 | `fortios` | `fortios` | `file`, `ssh`, `fortios-rest` |
 | `exos` | `exos` | `file`, `ssh` |
-| `fabric_engine` | [`fabric-engine`](fabric-engine.md) | `file`, `ssh` |
+| `fabric_engine` | [`fabric_engine`](fabric-engine.md) | `file`, `ssh` |
 | `cisco_ios`, `cisco_xe` | `cisco-ios` | `file`, `ssh` |
 | `cisco_nxos` | `cisco-nxos` | `file`, `ssh` |
 | `arista_eos` | `arista-eos` | `file`, `ssh` |

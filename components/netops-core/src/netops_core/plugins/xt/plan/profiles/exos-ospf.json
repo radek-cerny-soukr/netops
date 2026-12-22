@@ -1,0 +1,34 @@
+{
+  "platform": "exos",
+  "table": "ospf",
+  "versions": [
+    "33.6.1.14"
+  ],
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^ospf(?:v3)?$",
+  "protected_keys": [],
+  "attributes": {
+    "admin-state": {
+      "type": "text",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "max_length": 8,
+      "pattern": "^(enabled|disabled)$",
+      "default": "disabled"
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Toggle OSPF or OSPFv3 in VR-Default after validating the scope of every affected VLAN. The timed UPM safeguard returns an unconfirmed change; undo applies the inverse and the check account reads the object back.",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "EXOS-VM", "version": "33.6.1.14", "date": "2026-11-19", "operations": ["apply", "undo"]}
+  ]
+}

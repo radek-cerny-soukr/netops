@@ -100,7 +100,7 @@ def test_separate_model_read_settles_warning(maps, model_first):
     with support.firmware_result() as finish:
         if model_first:
             support.observe_model("target", "exos", model)
-        support.observe(maps, "target", "extreme_exos", version, identity=firmware_warnings._identity)
+        support.observe(maps, "target", "exos", version, identity=firmware_warnings._identity)
         if not model_first:
             assert finish({})["warnings"][0]["code"] == "firmware_untested"
             support.observe_model("target", "exos", model)

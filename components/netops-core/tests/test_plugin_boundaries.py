@@ -99,7 +99,7 @@ def test_fixed_list_own_modules_and_registry_are_allowed(core):
     write(package / "plugins/one/__init__.py", "from . import parser")
     write(package / "plugins/one/parser.py", "from ... import __version__\nimport json")
     write(core.parent / "netops-admin/src/netops_admin/main.py", "from netops_core.registry import Registry")
-    assert not any(gates.check(core).values())
+    assert not any(gates.check(core, exceptions=()).values())
 
 
 @pytest.mark.parametrize("filename", ["__init__.py", "plugins/one/__init__.py", "plugins/two.py"])

@@ -5,6 +5,7 @@ The slots are tested through the FortiOS table registry and profile loader, the 
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import json
 import re
 import sys
@@ -15,10 +16,11 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime
 
-from netops_admin import changeset, cisco_routing, cli, fortios_tables, plugin_host, profiles, slots
-from netops_admin.errors import Rejected
-from netops_admin.fortios_tables import RegistryError, TableHooks
-from netops_core import fortios as l1_fortios
+from netops_admin import changeset, cisco_routing, cli, junos, plugin_host, profiles, slots
+from netops_admin.profiles import check_secret_profiles
+from netops_core.plugins.ft.plan import fortios_tables
+from netops_core.plugins.ft.plan.fortios_tables import RegistryError, TableHooks
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 DOCS = Path(__file__).resolve().parents[3] / "docs" / "admin-configuration.md"
 USERS, SNMP, NTP, NTPSERVER = "user local", "system snmp user", "system ntp", "system ntp/ntpserver"
@@ -118,7 +120,7 @@ def test_the_plan_reads_the_singleton_section_as_the_parent_of_its_child(monkeyp
     assert fortios_tables._read_nodes(snapshot, child, "-:1", entry) == [entry, section]
     # the singleton is the parent only under the key -; an excluded attribute of the singleton refuses the plan
     assert fortios_tables._read_nodes(snapshot, child, "x:1", entry) == [entry]
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios_tables.plan_scope(snapshot, child, None, "update", "-:1", entry, {})
     assert caught.value.reason_codes == [fortios_tables.SCOPE_CODE]
     assert "authentication" in caught.value.reasons[0]
@@ -183,7 +185,7 @@ def test_secret_ref_fields_and_platform_are_bound_to_the_type():
         profiles.parse_profile(secret_profile(platform="eos"))
     exos_profile = profiles.parse_profile(secret_profile(platform="exos"))
     with pytest.raises(RegistryError, match="exos_aaa declares none"):
-        fortios_tables.check_secret_profiles({("exos", exos_profile.table): exos_profile})
+        check_secret_profiles({("exos", exos_profile.table): exos_profile})
     with pytest.raises(profiles.ProfileError, match="fixed or volatile"):
         profiles.parse_profile(dict(secret_profile(), volatile=["passwd"]))
 
@@ -214,22 +216,22 @@ def test_the_registry_and_the_profiles_agree_on_the_secret_attributes(monkeypatc
     loaded = dict(shipped)
     loaded[("fortios", USERS)] = users
     install(**{USERS: TableHooks(USERS, changeset_step=False, secret_attrs=("passwd",))})
-    fortios_tables.check_secret_profiles(loaded)
+    check_secret_profiles(loaded)
     install(**{USERS: TableHooks(USERS, changeset_step=False, secret_attrs=("passwd", "auth-pwd"))})
     with pytest.raises(RegistryError, match="write passwd, the table registers auth-pwd, passwd"):
-        fortios_tables.check_secret_profiles(loaded)
+        check_secret_profiles(loaded)
     install()
     with pytest.raises(RegistryError, match="needs a registered FortiOS table"):
-        fortios_tables.check_secret_profiles(loaded)
+        check_secret_profiles(loaded)
     install(**{SNMP: TableHooks(SNMP, changeset_step=False, secret_attrs=("auth-pwd",))})
     with pytest.raises(RegistryError, match="without a profile"):
-        fortios_tables.check_secret_profiles(shipped)
+        check_secret_profiles(shipped)
     # the loader applies the check to the shipped profiles: a secret-ref exactly where a table registers one
     fortios_tables.reset()
     secret_tables = {profile.table for profile in profiles.load_profiles().values()
                      if profile.platform in ("fortios", "exos")
                      and any(item.type == "secret-ref" for item in profile.attributes.values())}
-    from netops_admin import exos_aaa
+    exos_aaa = plugin_host.xt_layer("plan.exos_aaa")
     assert secret_tables == ({table for table in fortios_tables.all_tables() if fortios_tables.secret_attrs(table)}
                              | set(exos_aaa.SECRET_TABLES))
     assert secret_tables == {"vpn ipsec phase1-interface", "wireless-controller vap", "user local", SNMP, SNMP_COMMUNITY,
@@ -263,15 +265,20 @@ def test_the_loader_refuses_mismatched_and_double_declared_secret_attributes(
     directory = tmp_path / "profiles"
     directory.mkdir()
     shipped = profiles.resources.files("netops_admin") / "profiles"
-    routing = cisco_routing.profile_keys()
+    # The role catalog checks of the loader need its Cisco routing and Junos tables.
+    required = cisco_routing.profile_keys() | {("junos", table) for table in (*junos.ADMIN_PROFILES, junos.srx.VPN)}
     for entry in shipped.iterdir():
         if entry.name.endswith(".json"):
             content = entry.read_bytes()
             candidate = json.loads(content)
-            if (candidate["platform"], candidate["table"]) in routing:
+            if (candidate["platform"], candidate["table"]) in required:
                 (directory / entry.name).write_bytes(content)
     (directory / "fortios-secret-test.json").write_text(json.dumps(document), encoding="utf-8")
-    monkeypatch.setattr(profiles.resources, "files", lambda package: tmp_path)
+    # The loader also reads the profiles of the P/xt plan layer: give it an empty directory, so only tmp_path loads.
+    plan = plugin_host.xt_layer("plan")
+    (tmp_path / "plan" / "profiles").mkdir(parents=True)
+    monkeypatch.setattr(profiles.resources, "files",
+                        lambda package: tmp_path / "plan" if package is plan else tmp_path)
     monkeypatch.setattr(plugin_host, "profile_files", lambda: ())
     monkeypatch.setattr(plugin_host.native("admin.fortios_tables"), "_registry", fortios_tables.build({
         "fortios_tab_policy": {USERS: TableHooks(USERS, changeset_step=False, secret_attrs=("passwd",))},

@@ -11,7 +11,8 @@ from release_pins import check_release
 from netops_core.api import CapabilityKind, PluginResources
 from netops_core.domain import Role
 from netops_core.plugins.ft.read import triage_flow as plugin
-from netops_helper import fortios_diagnostics, triage_health, triage_routing
+from netops_core.plugins.ft.read import fortios_diagnostics
+from netops_helper import triage_health, triage_routing
 from netops_helper import triage_flow as original
 
 

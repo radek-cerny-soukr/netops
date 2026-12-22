@@ -3,22 +3,33 @@ import json
 from base64 import b64encode
 from contextlib import ExitStack, contextmanager, redirect_stdout
 from dataclasses import replace
+from functools import partial
 from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import exec_fabric_engine as guard, fabric_engine_admin as admin
-from netops_admin import fabric_engine_fabric as fabric, fabric_engine_pair as pair, fabric_engine_save as save
+from netops_admin import plugin_host
+from netops_admin import audit_gate
 from netops_admin import cli, config, execute, mcp_server
-from netops_admin import fabric_engine_enrollment as enrollment
-from netops_core import fabric_engine as core, hostkey, session
-from netops_core.fabric_engine_ssh import Result
+from netops_core.plugins.xt.plan import fabric_engine_fabric as fabric
+from netops_core import api, hostkey, registry, session
+from netops_core.host import role_callback
+from netops_core.plugins.xt.identity import fabric_engine as core
+from netops_core.plugins.xt.identity.fabric_engine_ssh import Result
 
 from test_fabric_engine_exec import Shell, PROMPT, STARTUP, fixture
 from test_fabric_engine_profiles import (
     FABRIC_PROTECTION, VIST_VALUES, adjacency_result, fabric_capture, fabric_output, management_reply, vist_down,
 )
+
+guard = plugin_host.xt_layer("adapter.exec_fabric_engine")
+save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+pair = plugin_host.xt_layer("plan.fabric_engine_pair")
+pair_module = registry.layer(api.Family.EXTREME, "plan.fabric_engine_pair")
+admin = plugin_host.xt_layer("plan.fabric_engine_admin")
+enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
 
 
 def text(snapshot):
@@ -237,7 +248,7 @@ def peers_and_runtime(monkeypatch, mode, failure=None):
         plan = lab.plans[index]
         predicted, compare = admin._render(configs, plan, plan.before.owned, False)
         change = guard.plan_change(proof, configs, predicted, plan.commands, timer_minutes=5,
-                                   domain_plan=plan, comparison=compare)
+                                   domain_plan=plan, comparison=role_callback(compare))
         device = SimpleNamespace(name=f"peer-{index}", confirm_margin_seconds=5,
             host_key_fingerprint=f"pin-{index}",
             protected={}, accounts=(), address=f"192.0.2.{10 + index}", check_address=None,
@@ -245,12 +256,11 @@ def peers_and_runtime(monkeypatch, mode, failure=None):
         adjacent = fabric.isis_adjacencies(adjacency_result())
         system_id = fabric.local_system_id(configs.running)
         peers.append(pair.Peer(device, writer, reader, proof, configs, change, system_id, adjacent, {}, {}))
-    actual_executor = guard.Executor
-    monkeypatch.setattr(guard, "Executor", lambda *args, **kwargs: actual_executor(*args, clock=lambda: lab.clock, **kwargs))
-    monkeypatch.setattr(pair, "WAIT", 1)
-    monkeypatch.setattr(execute, "_fabric_engine_audit_after", lambda *args: {})
-    monkeypatch.setattr(execute, "_step", lambda runtime, record, name, detail: lab.events.append((name, detail)))
-    monkeypatch.setattr(execute, "_finish", lambda runtime, record, result, *args, **kwargs: dict(record, result=result))
+    monkeypatch.setattr(pair_module, "_executor", partial(pair_module._executor, clock=lambda: lab.clock))
+    monkeypatch.setattr(pair_module, "WAIT", 1)
+    monkeypatch.setattr(plugin_host.host().execute, "fabric_engine_audit_after", lambda *args: {})
+    monkeypatch.setattr(plugin_host.host().execute, "step", lambda runtime, record, name, detail: lab.events.append((name, detail)))
+    monkeypatch.setattr(plugin_host.host().execute, "finish", lambda runtime, record, result, *args, **kwargs: dict(record, result=result))
     runtime = SimpleNamespace(monotonic=lambda: lab.clock, sleep=lab.advance, notifier=None,
                               store=SimpleNamespace(save=lambda record: None))
     return peers, runtime, lab
@@ -293,7 +303,7 @@ def test_pair_rearms_a_canceled_peer_to_invert_after_second_cancel_fails(monkeyp
 
 
 def _interrupted_pair(monkeypatch, failure):
-    executor_class = guard.Executor
+    executor_class = registry.layer(api.Family.EXTREME, "adapter.exec_fabric_engine").Executor
     confirm = executor_class.confirm
     peers, runtime, lab = peers_and_runtime(monkeypatch, "create", failure)
     record = dict(status="running", pair_transactions=[None, None],
@@ -314,14 +324,14 @@ def _interrupted_pair(monkeypatch, failure):
         index = [peer.device for peer in peers].index(device)
         yield Transport(lab, index), Transport(lab, index, check=True)
 
-    monkeypatch.setattr(pair, "_locked", locked)
-    monkeypatch.setattr(execute, "_fabric_engine_session", connect)
-    monkeypatch.setattr(pair.enrollment, "fabric_engine_evidence",
+    monkeypatch.setattr(pair_module, "_locked", locked)
+    monkeypatch.setattr(plugin_host.host().execute, "fabric_engine_session", connect)
+    monkeypatch.setattr(plugin_host.host().enrollment, "fabric_engine_evidence",
                         lambda _, device, *_sessions: next(peer.proof for peer in peers if peer.device == device))
     runtime.store.operation = lambda change_id: record
     runtime.notifier = lambda _: "sent"
-    monkeypatch.setattr(execute, "_note_notification", lambda _, __, status: lab.events.append(("notice", status)))
-    monkeypatch.setattr(execute, "_deliver_notification", lambda _, __: lab.events.append(("notice", "sent")))
+    monkeypatch.setattr(plugin_host.host().execute, "note_notification", lambda _, __, status: lab.events.append(("notice", status)))
+    monkeypatch.setattr(plugin_host.host().execute, "deliver_notification", lambda _, __: lab.events.append(("notice", "sent")))
     if failure in ("interrupt", "between-cancels"):
         def stop_before_second_cancel(executor, transaction):
             if executor.shell.index == 1:
@@ -373,8 +383,9 @@ def reboot_second_peer(monkeypatch, lab):
     lab.armed[1] = False
     lab.sides[1] = 0
     lab.restarted[1] = True
-    uptime_before = guard.boot_time
-    monkeypatch.setattr(guard, "boot_time", lambda shell, clock: uptime_before(shell, clock) -
+    module = registry.layer(api.Family.EXTREME, "adapter.exec_fabric_engine")
+    uptime_before = module.boot_time
+    monkeypatch.setattr(module, "boot_time", lambda shell, clock: uptime_before(shell, clock) -
                         (310 if shell.index == 0 else 0))
 
 
@@ -558,7 +569,7 @@ def test_pair_accepts_vist_vlan_update_and_delete(monkeypatch, mode):
 ])
 def test_pair_peer_fields_are_bound_to_plan_hash(monkeypatch, field, value):
     peers, runtime, _ = peers_and_runtime(monkeypatch, "smlt")
-    monkeypatch.setattr(execute, "_generation", lambda runtime, name: name)
+    monkeypatch.setattr(plugin_host.host().execute, "generation", lambda runtime, name: name)
     ids = pair._identities(peers)
     approved = pair.approval_hash(runtime, peers, "request", ids, None)
     for peer in peers:
@@ -581,14 +592,14 @@ def test_smlt_readback_consumes_vist_readback_and_peer_precondition(monkeypatch)
         pair._observe(peer, baseline=True)
 
 
-def mcp_pair_lab(tmp_path, monkeypatch, mode="create", automatic_id=False, timer_seconds=300):
+def mcp_pair_lab(tmp_path, monkeypatch, mode="create", automatic_id=False, timer_seconds=300, *,
+                 names=("example-left", "example-right")):
     """Two enrolled Fabric Engine peers behind the MCP server and the pair request (also test_admin_approval)."""
     lab = Lab(mode, None)
     if automatic_id:
         for snapshots in (lab.before, lab.after, lab.saved):
             snapshots[:] = ["\n".join(line for line in snapshot.split("\n")
                                       if not line.strip().startswith("system-id ")) for snapshot in snapshots]
-    names = ("example-left", "example-right")
     devices = {}
     for index, name in enumerate(names):
         key = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes((index + 1,)) * 32).decode()
@@ -649,10 +660,10 @@ def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mod
     assert lab.events == []
 
     def incomplete_audit(*args):
-        raise pair.audit_gate.Incomplete(["The mandatory audit could not be completed"], {"rule": "truncated"})
+        raise audit_gate.Incomplete(["The mandatory audit could not be completed"], {"rule": "truncated"})
 
     with monkeypatch.context() as audit:
-        audit.setattr(execute, "_fabric_engine_audit", incomplete_audit)
+        audit.setattr(plugin_host.host().execute, "fabric_engine_audit", plugin_host._service(incomplete_audit))
         assert mcp_server.admin_fabric_engine_pair_preview(**body)["reason_codes"] == ["fabric_engine_audit_incomplete"]
     assert lab.events == []
 
@@ -692,3 +703,70 @@ def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mod
     restored = mcp_server.admin_undo(approved["change_id"], "Restore the original pair", inverse["plan_sha256"], body["key"])
     assert restored["result"] == "confirmed", restored
     assert lab.sides == [0, 0] and lab.writes == [2, 2] and lab.armed == [False, False]
+
+
+@pytest.fixture
+def interrupted_mcp_pair(tmp_path, monkeypatch):
+    lab, runtime, body, names = mcp_pair_lab(tmp_path, monkeypatch)
+    preview = mcp_server.admin_fabric_engine_pair_preview(**body)
+    lab.failure = "interrupt"
+    with pytest.raises(WorkerStopped):
+        mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=preview["plan_sha256"])
+    record = runtime.store.operation_for_request(body["request_id"])
+    assert record["status"] == "running"
+    assert [item["phase"] for item in record["pair_transactions"]] == ["confirmed", "canceling"]
+    return runtime, names, record
+
+
+def test_recover_pair_writer_login_refused(interrupted_mcp_pair, monkeypatch):
+    from netops_admin import access
+
+    runtime, names, record = interrupted_mcp_pair
+    attempts, notices = [], []
+
+    def refuse(device, credential, **kwargs):
+        attempts.append((device.name, credential.login))
+        raise session.SessionError("Writer login refused", code="credential_refused")
+
+    # Use both real session managers. Only the credential source and SSH transport are fixtures.
+    store = SimpleNamespace(credential=lambda name: SimpleNamespace(login=name))
+    monkeypatch.setattr(access.vault, "load", lambda *args, **kwargs: store)
+    transport = registry.layer(api.Family.EXTREME, "identity.fabric_engine_ssh")
+    monkeypatch.setattr(transport, "open_session", refuse)
+    runtime.access_factory = access.DeviceAccess
+    runtime.notifier = lambda message: notices.append(message) or "sent"
+    result, = execute.recover(runtime, names[0])
+    assert attempts == [(names[0], "writer")]
+    for outcome in (result, runtime.store.operation(record["change_id"])):
+        assert outcome["status"] == "running" and outcome["result"] == "unknown"
+        assert outcome["reason_codes"] == ["fabric_engine_read_unavailable"]
+        assert outcome.get("notification") == record.get("notification")
+    assert not notices
+
+
+def test_recover_pair_journal_busy(interrupted_mcp_pair):
+    from netops_admin.errors import DeviceBusy
+
+    runtime, names, record = interrupted_mcp_pair
+    # Hold the other peer's journal so only pair recovery can encounter this lock.
+    with runtime.store.lock(names[1]), pytest.raises(DeviceBusy, match="another operation holds the device lock"):
+        execute.recover(runtime, names[0])
+    assert runtime.store.operation(record["change_id"]) == record
+
+
+def test_mcp_pair_stale_binding_reverts(tmp_path, monkeypatch):
+    lab, runtime, body, names = mcp_pair_lab(tmp_path, monkeypatch)
+    plan = pair_module.admin.admin_plan
+
+    def stale_plan(device, *args, **kwargs):
+        change = plan(device, *args, **kwargs)
+        return replace(change, binding="stale") if device.name == names[0] else change
+
+    # Preview and apply agree on the hash. The executor checks the binding against enrollment.
+    monkeypatch.setattr(pair_module.admin, "admin_plan", stale_plan)
+    preview = mcp_server.admin_fabric_engine_pair_preview(**body)
+    result = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=preview["plan_sha256"])
+    for outcome in (result, runtime.store.operation_for_request(body["request_id"])):
+        assert outcome["result"] == "reverted"
+        assert outcome["reason_codes"] == ["plan_changed"]
+    assert lab.writes == [0, 0] and not any(lab.armed)

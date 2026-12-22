@@ -3,9 +3,9 @@ import json
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
 import netops_helper.engine as engine
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.read_policy import render_read_query
-from netops_helper.switch_mclag import summarize
+from netops_core.plugins.ft.read.switch_mclag import summarize
 
 A = "S224EPTF00000001"
 B = "S224EPTF00000002"

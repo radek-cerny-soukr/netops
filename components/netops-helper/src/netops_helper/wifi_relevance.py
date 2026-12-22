@@ -1,5 +1,5 @@
 """Local, explicit RF relevance and BSSID grouping of untrusted observations."""
-from .wifi_rest import radio_band, width_mhz
+from . import plugin_host
 
 
 def span(channel, width, band):
@@ -19,8 +19,9 @@ def span(channel, width, band):
 
 def relevant_contexts(row, contexts, *, require_observer=False):
     """Keep the observer/operating-radio pairs with established spectral overlap."""
-    band = row.get("band") or radio_band(row)
-    width = width_mhz(row.get("channel_width", row.get("bw", row.get("channel_bonding"))))
+    rules = plugin_host.read_catalogue()
+    band = row.get("band") or rules.radio_band(row)
+    width = rules.width_mhz(row.get("channel_width", row.get("bw", row.get("channel_bonding"))))
     observed = span(row.get("channel"), width, band)
     if observed is None:
         return []

@@ -1,7 +1,8 @@
 """Scenario regressions using anonymized measured 80F event envelopes."""
 from copy import deepcopy
 
-from netops_helper import triage_wifi as t, wifi_parse, wifi_rest as r
+from netops_helper import triage_wifi as t, wifi_parse
+from netops_core.plugins.ft.read import wifi_rest as r
 from test_wifi_rest import fixture
 from test_triage_wifi import CLIENT, AP2
 
@@ -117,8 +118,10 @@ def test_timeline_type_uses_the_complete_classification():
     assert row['class'] == 'client_error' and row['timeline_type'] == 'error'
     # Both import orders work without transport/parser imports of each other.
     import subprocess, sys
-    for order in ('wifi_parse, wifi_rest', 'wifi_rest, wifi_parse'):
-        subprocess.run([sys.executable, '-B', '-c', 'import sys; sys.path[:] = ' + repr(sys.path) + '; from netops_helper import ' + order], check=True)
+    imports = ("from netops_helper import wifi_parse", "from netops_core.plugins.ft.read import wifi_rest")
+    for order in (imports, imports[::-1]):
+        subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path[:] = " + repr(sys.path)
+                        + "; " + "; ".join(order)], check=True)
 
 
 def test_flapping_history_is_bounded_with_omitted_and_repeat_counts():

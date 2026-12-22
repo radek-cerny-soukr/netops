@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import cli, execute, fortios, mcp_server, readiness
+from netops_admin import cli, execute, mcp_server, readiness
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.config import load_config
 from netops_admin.errors import Rejected
 from fake_fortios import FakeFortiOS
@@ -408,7 +409,8 @@ def test_a_lab_write_without_verified_readback_yields_no_evidence(lab, tmp_path)
 
 
 def test_a_refused_lab_mutation_is_marked_in_audit(lab, tmp_path, monkeypatch):
-    from netops_admin import fortios_secrets, secret_object
+    from netops_admin import secret_object
+    from netops_core.plugins.ft.plan import fortios_secrets
 
     runtime = lab()
     enable_lab(runtime)

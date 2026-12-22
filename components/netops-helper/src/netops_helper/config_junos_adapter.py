@@ -45,7 +45,7 @@ from netops_core import credential_attributes, secret_classes, tested
 
 from .config_indented import _BLANK, _IndentedStreamRedactor
 from .configuration import ConfigurationRefusedError
-from .secret_syntax import junos as secret_syntax
+from netops_core.disclosure import secret_syntax_junos as secret_syntax
 
 PLATFORMS = ('juniper_junos', 'juniper_junos_els')
 PLATFORM = 'juniper_junos_els'

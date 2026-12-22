@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from netops_admin import cli, config, fortiadc
+from netops_admin import cli, config
+from netops_core.plugins.ft.plan import fortiadc
 
 
 def test_the_retired_direct_member_writers_are_absent():

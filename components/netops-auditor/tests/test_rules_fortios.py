@@ -4,7 +4,7 @@ import pytest
 
 from support.fortinet import checks_fortios
 from netops_auditor.engine import CheckError, Rule, load_catalog, registered_checks, run
-from netops_auditor.l1_fortios import parse
+from netops_core.plugins.ft.identity.fortios import parse
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TENANT = "tenant-rules"

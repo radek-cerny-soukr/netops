@@ -6,6 +6,7 @@ preview/apply/undo path of Admin.
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 from pathlib import Path
 
 import itertools
@@ -15,10 +16,12 @@ from fake_020 import FortiOS767
 from fake_fortios import DeviceRefused, quoted
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios
+from netops_admin import plugin_host
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from netops_core import prompt
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_dhcp_dns"
 DHCP, DNS = fortios.DHCP_TABLE, fortios.DNS_TABLE
@@ -350,15 +353,15 @@ def test_lost_check_account_returns_the_dns_entry_through_the_timed_safeguard(tm
 
 def test_check_account_reads_a_nested_object_and_refuses_a_missing_parent():
     zone = fixture("dns-zone-two-entries")
-    assert fortios.shown_object(zone, DNS, f"{ZONE}:2") == {
+    assert fortios.shown_object(zone, DNS, f"{ZONE}:2", requests=plugin_host.host().request) == {
         "type": "PTR", "ttl": "300", "hostname": "dhcp-dns-a.netops-dhcp-dns.test", "ip": HOST_IP}
-    assert fortios.shown_object(fixture("dns-zone-empty"), DNS, f"{ZONE}:1") is None
-    with pytest.raises(Rejected):
-        fortios.shown_object(fixture("dns-zone-missing"), DNS, f"{ZONE}:1")
+    assert fortios.shown_object(fixture("dns-zone-empty"), DNS, f"{ZONE}:1", requests=plugin_host.host().request) is None
+    with pytest.raises(plugin_api.Rejected):
+        fortios.shown_object(fixture("dns-zone-missing"), DNS, f"{ZONE}:1", requests=plugin_host.host().request)
     reservation = fixture("dhcp-server-one-reservation")
-    assert fortios.shown_object(reservation, DHCP, "3:1") == {
+    assert fortios.shown_object(reservation, DHCP, "3:1", requests=plugin_host.host().request) == {
         "ip": ADDRESS, "mac": MAC, "description": "netops-dhcp-dns test"}
-    assert fortios.shown_object(fixture("dhcp-server-empty"), DHCP, "3:1") is None
+    assert fortios.shown_object(fixture("dhcp-server-empty"), DHCP, "3:1", requests=plugin_host.host().request) is None
 
 
 def test_device_error_texts_are_cli_errors():
@@ -382,8 +385,8 @@ def test_undo_disabling_a_dns_entry_restores_the_omitted_enabled_default(tmp_pat
     key = f"{ZONE}:{entry_id}"
     device.entries[entry_id] = {name: attr.value() for name, attr in entry.attrs.items()}
     runtime = make_runtime(tmp_path, device)
-    assert "status" not in fortios.shown_object(device.dns(), DNS, key)
+    assert "status" not in fortios.shown_object(device.dns(), DNS, key, requests=plugin_host.host().request)
     record, before = approved(runtime, device, ask(DNS, key, "update", {"status": "disable"}))
-    assert fortios.shown_object(device.dns(), DNS, key)["status"] == "disable"
+    assert fortios.shown_object(device.dns(), DNS, key, requests=plugin_host.host().request)["status"] == "disable"
     undo(runtime, device, record, before)
-    assert "status" not in fortios.shown_object(device.dns(), DNS, key)
+    assert "status" not in fortios.shown_object(device.dns(), DNS, key, requests=plugin_host.host().request)

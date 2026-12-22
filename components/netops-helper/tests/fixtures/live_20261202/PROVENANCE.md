@@ -10,7 +10,7 @@
 | IOL-L2 XE 17.18.2 | `cisco_xe/*/iol_l2_xe_17.18.2_*` | privilege 1 |
 | Nexus 9000v (N9K-C9300v) NX-OS 9.3(12) | `cisco_nxos/*/nexus9300v_9.3.12_*` | `network-operator`, except `_network_admin`, `_modules_not_ready` and `_same_image` (`network-admin`) |
 | cEOSLab 4.36.1F | `arista_eos/*/ceos_4.36.1F_fixed_system` | read-only |
-| EXOS-VM 33.6.1.14, standalone | `extreme_exos/*/exos_vm_33.6.1.14_standalone` | read-only (a second standalone EXOS-VM answered identically) |
+| EXOS-VM 33.6.1.14, standalone | `exos/*/exos_vm_33.6.1.14_standalone` | read-only (a second standalone EXOS-VM answered identically) |
 
 Notable scenarios:
 

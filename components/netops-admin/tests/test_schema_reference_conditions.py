@@ -2,9 +2,10 @@ import copy
 import hashlib
 import json
 import pytest
+from netops_admin import plugin_host
 from netops_core.schema import Library
-from netops_admin import schema_plan, schema_policy
-from netops_admin.errors import Rejected
+from netops_core.plugins.ft.plan import schema_plan, schema_policy
+from netops_core.api import Rejected
 
 EVIDENCE={"kubernetes":"c9b7df4e6734ed7dd33a0a9af3a8c3c0e945e2cfd51276570ae4d2aac85fac10",
  "vmware":"eaf827c915a84aae3fd95c8d3c50cb8034a5ab7ef53061cd284a93162385ba62",
@@ -134,7 +135,7 @@ end
 
 def build(operations,snapshot=TEXT,**options):
  lib,policy=fixture(**options)
- return schema_plan.build(lib,policy,snapshot,operations)
+ return schema_plan.build(lib,policy,snapshot,operations, host=plugin_host.host())
 
 def sdn(connector,attribute=None,value=None,name="new",mode="create",scope="root"):
  changes={"type":"dynamic","sub-type":"sdn","sdn":connector}
@@ -365,9 +366,10 @@ def test_vdom_measured_local_condition_orders_changes_in_its_own_vdom():
   "firewall address":{"vdom":{"operations":{"create":["type","fqdn"]},"config_bytes_restored":True,"evidence_sha256":"e"*64}}}},"c"*64)
  text='config global\nend\nconfig vdom\n edit "root"\n  config firewall address\n  end\n next\n edit "VD1"\n  config firewall address\n  end\n next\nend\n'
  operation={"path":"firewall address","scope":"VD1","owners":["host"],"op":"create","changes":{"fqdn":"example.invalid","type":"fqdn"}}
- commands=schema_plan.build(lib,policy,text,[operation])["commands"]
+ commands=schema_plan.build(lib,policy,text,[operation], host=plugin_host.host())["commands"]
  assert commands.index('set type "fqdn"')<commands.index('set fqdn "example.invalid"')
- with pytest.raises(Rejected):schema_plan.build(lib,policy,text,[dict(operation,scope="root")])
+ with pytest.raises(Rejected):schema_plan.build(lib,policy,text,[dict(operation,scope="root")],
+                                  host=plugin_host.host())
 
 def test_plan_order_and_digest_are_deterministic():
  first=build([sdn("k8s","node-ip-only","enable")])
@@ -413,15 +415,19 @@ def live_request(operations):
   "user_request":"perform the transaction","request_id":"schema-req-12345"}).encode())
 
 def test_live_runtime_plan_uses_the_same_pinned_reference_evaluation(tmp_path):
- from netops_admin import engine,schema_runtime
+ from netops_admin import engine
+ from netops_core.plugins.ft.plan import schema_runtime
  device=live_device(tmp_path)
- plan=json.loads(json.dumps(schema_runtime.build(device,live_request([update({"node-ip-only":"enable"})]),TEXT)))
+ plan=json.loads(json.dumps(schema_runtime.build(device,live_request([update({"node-ip-only":"enable"})]),TEXT,
+                                host=plugin_host.host())))
  assert plan["snapshot_sha256"]==hashlib.sha256(TEXT.encode()).hexdigest()
  assert engine.verify(plan,TEXT.encode(),"before")["result"]=="match"
- assert engine.verify(plan,schema_runtime.snapshot_after(TEXT,plan).encode())["result"]=="match"
+ assert engine.verify(plan,schema_runtime.snapshot_after(TEXT,plan, host=plugin_host.host()).encode())["result"]=="match"
  for text in (TEXT.replace("set type kubernetes","set type vmware"),TEXT.replace('set sdn "k8s"','set sdn "ghost"')):
-  with pytest.raises(Rejected):schema_runtime.build(device,live_request([update({"node-ip-only":"enable"})]),text)
- with pytest.raises(Rejected) as refused:schema_runtime.build(device,live_request([sdn("k8s","filter","Name=example",scope="VD1")]),TEXT)
+  with pytest.raises(Rejected):schema_runtime.build(device,live_request([update({"node-ip-only":"enable"})]),text,
+                                   host=plugin_host.host())
+ with pytest.raises(Rejected) as refused:schema_runtime.build(device,live_request([sdn("k8s","filter","Name=example",scope="VD1")]),TEXT,
+                                             host=plugin_host.host())
  assert UNKNOWN in refused.value.reasons[0]
 
 @pytest.mark.parametrize("context,scope",[

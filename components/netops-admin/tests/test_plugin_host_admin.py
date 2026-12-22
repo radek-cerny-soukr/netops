@@ -15,7 +15,8 @@ import pytest
 from netops_core import api
 from netops_core.domain import Operation, Role
 from netops_core.host import AdminHost, ConvertingObject, missing_members, operation_context
-from netops_admin import access, errors, execute, fortios, gate, oneshot, plugin_host, profiles, request
+from netops_admin import access, errors, execute, gate, oneshot, plugin_host, profiles, request
+from netops_core.plugins.ft.plan import fortios
 
 FIRMWARE = "7.6.8 build3744"
 TABLE = "firewall service custom"
@@ -56,7 +57,7 @@ def test_plan_through_the_production_host_equals_the_admin_planner():
     assert profile == profiles.find_profile("fortios", TABLE, FIRMWARE)
     changes = {"tcp-portrange": "8443", "comment": "x"}
     assert planning.render_create(profile, "TCP-8443", changes) == PINNED_CREATE
-    assert fortios.render_create(profile, "TCP-8443", changes) == PINNED_CREATE
+    assert fortios.render_create(profile, "TCP-8443", changes, requests=plugin_host.host().request) == PINNED_CREATE
     assert planning.render_delete(profile, "TCP-8443") == fortios.render_delete(profile, "TCP-8443")
 
 
@@ -142,7 +143,8 @@ def test_transport_services_are_private_to_one_operation():
 
 
 def test_session_and_snapshot_errors_retain_admin_types():
-    from netops_admin import audit_gate, fortios_secrets
+    from netops_admin import audit_gate
+    from netops_core.plugins.ft.plan import fortios_secrets
 
     with pytest.raises(access.AccessError) as caught:
         access._step(("unknown",))
@@ -151,12 +153,24 @@ def test_session_and_snapshot_errors_retain_admin_types():
     assert type(refused) is errors.Rejected
     assert refused.reason_codes == [access.SSHConnectionRefused.default_code]
     assert fortios_secrets.SecretUnusable is plugin_host.exports("fortios_secrets").SecretUnusable
-    with pytest.raises(errors.SnapshotRejected):
-        fortios.Snapshot("")
+    with pytest.raises(errors.SnapshotRejected), plugin_host.converting():
+        fortios.Snapshot("", requests=plugin_host.host().request)
     incomplete = plugin_host.exports("schema_runtime").Incomplete(["missing"], {"rule": "absent"})
     with pytest.raises(audit_gate.Incomplete) as caught, plugin_host.converting():
         raise incomplete
     assert caught.value.summary == incomplete.summary
+
+
+@pytest.mark.parametrize("name", ["UnknownTable", "SecretUnredacted"])
+def test_redaction_refusals_keep_their_type_and_details(name):
+    redact = plugin_host.exports("fortios_redact")
+    refusal = redact.UnknownTable() if name == "UnknownTable" else redact.SecretUnredacted(reason="withheld")
+    refusal.reason_details = [{"code": refusal.reason_codes[0]}]
+    with pytest.raises(errors.SnapshotRejected) as caught, plugin_host.converting():
+        raise refusal
+    assert type(caught.value) is getattr(plugin_host, name)
+    for field in ("reasons", "category", "reason_codes", "reason_details"):
+        assert getattr(caught.value, field) == getattr(refusal, field)
 
 
 def test_schema_incomplete_round_trip_keeps_the_role_type_and_summary():
@@ -192,6 +206,65 @@ def test_ha_regression_translates_reader_timeout():
     with pytest.raises(errors.Rejected) as refused:
         execute._adapter("fortiadc").action_state(Reader(), None, target, Reader())
     assert refused.value.reason_codes == ["fortiadc_action_read_timeout"]
+
+
+def test_plugin_access_shares_operation_state_with_the_role():
+    from types import SimpleNamespace
+
+    raw = SimpleNamespace()
+    wrapped = plugin_host.as_api(raw)
+    state = {"admin": "enabled"}
+    wrapped.baseline = state
+    assert raw.baseline is wrapped.baseline is state
+    del wrapped.baseline
+    assert not hasattr(raw, "baseline")
+
+
+def test_plugin_access_in_role_callback():
+    from netops_core.host import on_role_side, role_callback
+
+    failure = access.AccessError("read failed")
+
+    class Reader:
+        def query(self):
+            assert on_role_side()
+            raise failure
+
+    wrapped = plugin_host.as_api(Reader())
+
+    @role_callback
+    def read():
+        member = wrapped.query
+        with pytest.raises(access.AccessError) as caught:
+            member()
+        assert caught.value is failure
+        return member
+
+    with plugin_host.converting():
+        member = read()
+        with pytest.raises(api.AccessError) as caught:
+            member()
+        assert caught.value.__cause__ is failure
+        assert not on_role_side()
+
+
+@pytest.mark.parametrize("name", ["line_guard", "line_sent", "line_answered"])
+def test_line_callbacks_cross_like_other_access_members(name):
+    from types import SimpleNamespace
+
+    from netops_core.host import on_role_side
+
+    failure = access.AccessError("line failed")
+
+    def fail():
+        assert on_role_side()
+        raise failure
+
+    wrapped = plugin_host.as_api(SimpleNamespace(**{name: fail}))
+    with plugin_host.converting():
+        with pytest.raises(api.AccessError) as caught:
+            getattr(wrapped, name)()
+        assert caught.value.__cause__ is failure
 
 
 def test_callback_regression_restores_role_access():
@@ -254,7 +327,8 @@ def test_snapshot_methods_convert_late_refusals(fortios_snapshot, load):
     # Use a complete section with an invalid policy ID in the captured configuration.
     prefix = fortios_snapshot.decode().split("config firewall policy", 1)[0]
     text = prefix + "config firewall policy\n    edit invalid\n    next\nend\n"
-    snapshot = load(text, None)
+    snapshot = plugin_host.ConvertingObject(
+        load(text, None, requests=plugin_host.host().request), plugin_host.to_role)
     with pytest.raises(errors.Rejected) as refused:
         snapshot.policy_order()
     assert refused.value.reason_codes == ["fortios_policy_order_unreadable"]
@@ -289,7 +363,7 @@ def test_absent_callback_stays_absent():
     ("rest_digest", ("firewall address", "edge")),
 ])
 def test_snapshot_translates_plugin_refusals_during_lookup(fortios_snapshot, monkeypatch, method, args):
-    snapshot = fortios.load(fortios_snapshot.decode(), None)
+    snapshot = fortios.load(fortios_snapshot.decode(), None, requests=plugin_host.host().request)
 
     def refuse(*args):
         raise api.Rejected(["lookup refused"], reason_codes=["fortios_policy_order_unreadable"])
@@ -299,14 +373,13 @@ def test_snapshot_translates_plugin_refusals_during_lookup(fortios_snapshot, mon
     else:
         monkeypatch.setattr(snapshot, "_walk", refuse)
     with pytest.raises(errors.Rejected) as refused:
-        getattr(snapshot, method)(*args)
+        getattr(plugin_host.ConvertingObject(snapshot, plugin_host.to_role), method)(*args)
     assert type(refused.value.__cause__) is api.Rejected
     assert refused.value.reason_codes == ["fortios_policy_order_unreadable"]
 
 
 def test_maintenance_without_an_access_factory_reaches_inventory_check():
     from types import SimpleNamespace
-    from netops_admin import fortios_maintenance
 
     class Offline:
         config = SimpleNamespace(devices={})
@@ -318,7 +391,7 @@ def test_maintenance_without_an_access_factory_reaches_inventory_check():
             super().__setattr__(name, value)
 
     with pytest.raises(errors.Rejected) as refused:
-        fortios_maintenance.run(Offline(), "missing", "status")
+        execute.run_maintenance(Offline(), "missing", "status")
     assert refused.value.reason_codes == ["fortios_maint_request_invalid"]
     assert "inventory" in refused.value.reasons[0]
 

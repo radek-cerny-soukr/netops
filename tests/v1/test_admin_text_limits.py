@@ -3,13 +3,18 @@ import subprocess
 import sys
 import unittest
 
-from netops_admin import exos, membership
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+exos = plugin_host.xt_layer("plan.exos")
+membership = plugin_host.xt_layer("plan.membership")
 
 WORKER = r"""
 import json,signal,sys,time
 value=json.load(sys.stdin)
-from netops_admin import exos,membership
+from netops_admin import plugin_host
+exos=plugin_host.xt_layer("plan.exos")
+membership=plugin_host.xt_layer("plan.membership")
 from netops_admin.errors import Rejected
 class BudgetExceeded(Exception):
     pass

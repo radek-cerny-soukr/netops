@@ -12,14 +12,16 @@ from pathlib import Path
 import pytest
 
 import fortiadc_audit_fixture as fx
-from netops_admin import audit_gate, fortiadc
+from netops_admin import audit_gate
+from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.fortinet_execution import fortiadc_snmp
-from netops_admin import plugin_host
 
+from netops_admin import plugin_host
 from netops_admin.profiles import load_profiles
-from netops_auditor import checks_fortiadc, l1_fortios
+from netops_auditor import checks_fortiadc
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import evaluate, load_catalog
-from netops_core.fortiadc_https import Management
+from netops_core.plugins.ft.identity.fortiadc_https import Management
 
 fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 

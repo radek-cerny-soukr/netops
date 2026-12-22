@@ -13,8 +13,8 @@ import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project, record, strict_layer
 from netops_core.disclosure_strict import projection as projection_module
-from netops_core.disclosure_strict.grammars import fabric_engine
-from netops_core.disclosure_strict.tables.fabric_engine import TABLES as GENERATED
+from netops_core.plugins.xt.disclosure import grammar_fabric_engine as fabric_engine
+from netops_core.plugins.xt.disclosure.tables.table_fabric_engine import TABLES as GENERATED
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "fabric_engine"
 REDACTED = markers.FABRIC_REDACTED
@@ -334,11 +334,26 @@ def test_the_grammar_is_registered_for_the_snapshot_reads_only():
     for platform, kind in (("fabric_engine", "config"), ("fabric_engine", "arp"), ("exos", "snapshot")):
         result = project(platform, kind, standard)
         assert result.coverage == "none" and "shutdown" not in result.text
-    assert fabric_engine.GRAMMAR in projection_module.GRAMMARS
+    assert fabric_engine.GRAMMAR in projection_module.default_grammars()
+
+
+# strict_layer() of the released 1.0.24 tree, measured again before and after the Fortinet grammars moved to the
+# plugin (the default layer then lists them after the Core grammars): the tables are unchanged, so is the id.
+RELEASED_LAYER = "strict-allowlist-1:743076527869"
+
+
+def test_the_layer_id_is_the_released_one_and_independent_of_the_grammar_order():
+    grammars = projection_module.default_grammars()
+    assert strict_layer() == RELEASED_LAYER
+    reordered = Layer(tuple(reversed(grammars)))
+    assert reordered.strict_layer == RELEASED_LAYER
+    # No (platform, kind) is covered twice, so the order does not change which grammar a projection uses either.
+    covered = [(platform, kind) for grammar in grammars for platform in grammar.platforms for kind in grammar.kinds]
+    assert len(covered) == len(set(covered))
 
 
 def test_the_layer_id_names_the_fabric_engine_tables():
-    assert strict_layer() == Layer(projection_module.GRAMMARS).strict_layer
+    assert strict_layer() == Layer(projection_module.default_grammars()).strict_layer
     assert strict_layer() != Layer().strict_layer
     tables = {**fabric_engine.TABLES, "verbs": fabric_engine.TABLES["verbs"][1:]}
     changed = type("Changed", (fabric_engine.FabricEngine,), {"tables": tables})()

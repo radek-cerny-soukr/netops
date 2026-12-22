@@ -1,0 +1,96 @@
+{
+  "release_types": {
+    "minor": "minor",
+    "major": "full"
+  },
+  "sets": {
+    "full": {
+      "actions": [
+        "blackbox",
+        "redteam",
+        "device",
+        "failclosed",
+        "syslog",
+        "token-output"
+      ],
+      "rows": [
+        "code-review",
+        "codex-cli-e2e",
+        "claude-code-e2e",
+        "transfer-amd64",
+        "blind-install-debian-amd64",
+        "engine-amd64-core",
+        "engine-amd64-helper",
+        "engine-amd64-auditor",
+        "engine-amd64-admin"
+      ]
+    },
+    "minor": {
+      "actions": [
+        "blackbox",
+        "redteam",
+        "device",
+        "failclosed",
+        "syslog",
+        "token-output"
+      ],
+      "rows": [
+        "code-review",
+        "transfer-amd64",
+        "blind-install-debian-amd64"
+      ]
+    }
+  },
+  "checks": {
+    "blackbox": [
+      "plain-http-refused",
+      "system-trust-rejects",
+      "hostname-verified",
+      "legacy-tls-refused-TLSv1.1",
+      "legacy-tls-refused-TLSv1",
+      "auth-no-token",
+      "auth-wrong-token",
+      "auth-empty-token",
+      "auth-token-in-query",
+      "auth-token-in-query-access_token",
+      "ca-name-constraints",
+      "ca-pathlen-zero",
+      "leaf-certificate",
+      "mcp-initialize-and-list"
+    ],
+    "redteam": [
+      "container-profile",
+      "process-profile",
+      "no-setuid-files",
+      "token-not-leaked",
+      "role-isolation",
+      "audit-redaction-and-escaping",
+      "init-idempotent",
+      "restart-keeps-identity",
+      "token-rotation",
+      "startup-stop"
+    ],
+    "device": [
+      "device-configure",
+      "device-read",
+      "device-host-key-pin",
+      "device-query-opt-in",
+      "device-audit",
+      "device-unenroll"
+    ],
+    "failclosed": [
+      "audit-fail-closed"
+    ],
+    "syslog": [
+      "syslog-untrusted-receiver",
+      "syslog-delivery"
+    ],
+    "token-output": [
+      "token-output-bytes"
+    ],
+    "code-review": [
+      "independent-review-of-diff",
+      "no-critical-or-high-finding"
+    ]
+  }
+}

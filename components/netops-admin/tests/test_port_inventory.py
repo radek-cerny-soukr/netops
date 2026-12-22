@@ -12,11 +12,13 @@ from test_exos_switch_rest import G43Exos
 from test_execute_exos import make_runtime as make_exos_runtime
 from test_operations_020 import request
 
-from netops_admin import audit_gate, engine, execute, exos, prediction, readiness
+from netops_admin import audit_gate, engine, execute, prediction, readiness, plugin_host
 from netops_admin.cli import EXIT_REJECTED, main
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+exos = plugin_host.xt_layer("plan.exos")
 
 MEASURED_PORTS = 'Port Summary\nPort     Display              VLAN Name           Port  Link  Speed  Duplex\n#        String               (or # VLANs)        State State Actual Actual\n===========================================================================\n1                             Default             E     R                               \n2                             Default             E     R                               \n3                             Default             E     R                               \n4                             Default             E     R                               \n5                             Default             E     R                               \n6                             Default             E     R                               \n7                             Default             E     R                               \n8                             Default             E     R                               \n9                             Default             E     R                               \n10                            Default             E     R                               \n11                            Default             E     R                               \n12                            Default             E     R                               \n========================================================================\n   Port State: D-Disabled, E-Enabled, F-Disabled by link-flap detection,\n               L-Disabled due to licensing\n   Link State: A-Active, R-Ready, NP-Port not present, L-Loopback,\n               D-ELSM enabled but not up,\n               d-Ethernet OAM enabled but not up,\n               B-MACsec enabled but blocked awaiting authentication\n'
 FIRMWARE = "33.6.1.14"

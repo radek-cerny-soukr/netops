@@ -33,7 +33,7 @@ from . import __version__
 from . import disclosure as disclosure_policy
 from . import query
 from .engine import CatalogError, available_platforms, load_catalog, run_platform
-from .platforms import PLATFORMS
+from .platforms import PLATFORMS, public_id, rules_key
 from .findings import FingerprintError, checked_component
 from .store import BUSY_TIMEOUT_SECONDS, SCHEMA_VERSION, Store, schema_version
 from .suppressions import SuppressionError, imported_path, load_for_tenant
@@ -187,11 +187,16 @@ def _missing(values) -> tuple:
     return tuple(name for name in REQUIRED_VARIABLES if not _text(values, name))
 
 
+def _catalog(platform):
+    """The rule-engine catalogue key of a public Auditor ID or an accepted alias (input); others unchanged."""
+    return rules_key(platform) or platform
+
+
 def _rules(platform: str) -> tuple:
     if platform not in PLATFORMS:
         raise ConfigurationError(
             "%s names an unavailable platform, the auditor holds a rule catalog for: %s"
-            % (CATALOG_VARIABLE, ", ".join(available_platforms()))
+            % (CATALOG_VARIABLE, ", ".join(public_id(key) for key in available_platforms()))
         )
     try:
         return load_catalog(platform)
@@ -230,7 +235,7 @@ def configure(values=None) -> Configuration:
         raise ConfigurationError(
             "%s names %s, which is not a readable file" % (STORE_VARIABLE, store_path)
         )
-    platform = _text(environment, CATALOG_VARIABLE)
+    platform = _catalog(_text(environment, CATALOG_VARIABLE))
     tenant = _text(environment, TENANT_VARIABLE)
     try:
         checked_component(TENANT_VARIABLE, environment[TENANT_VARIABLE])
@@ -340,6 +345,7 @@ def _run_platform(store, current, device, run_id):
 
 
 def _selected_rules(platform, current):
+    platform = None if platform is None else _catalog(platform)
     if platform is None or platform == current.platform:
         return current.rules
     try:
@@ -360,6 +366,7 @@ def audit_status(
     platform: str | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     current = configuration()
+    platform = None if platform is None else _catalog(platform)
     _selected_rules(platform, current)
     with open_store() as store:
         return query.audit_status(
@@ -442,6 +449,7 @@ def findings_summary(
     platform: str | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     current = configuration()
+    platform = None if platform is None else _catalog(platform)
     rules = _selected_rules(platform, current)
     with open_store() as store:
         return query.findings_summary(

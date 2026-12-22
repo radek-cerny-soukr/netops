@@ -187,8 +187,10 @@ assert triage_health.STEPS
 """], check=True)
 
 
+# The FortiGate VPN triage left the Helper for the Fortinet plugin (reached through plugin_host); triage_port takes its
+# place as the remaining Helper triage module.
 @pytest.mark.parametrize("first", ["triage_health", "wifi_parse", "engine", "legacy", "proxy", "triage_flow",
-                                   "triage_wifi", "triage_routing", "triage_vpn", "plugin_host"])
+                                   "triage_wifi", "triage_routing", "triage_port", "plugin_host"])
 def test_import_order_and_first_use(first):
     import subprocess
     import sys

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_core import transport_errors as errors
+from netops_core import transport as errors
 from netops_core.hostkey import HostKeyUnavailable
 from netops_core.legacy_ssh import LegacySshError
 from netops_core.plugins.ft.identity.transport import transport_failure
@@ -64,15 +64,16 @@ def test_marker_order(latest, expected):
 
 
 def test_transport_exports():
-    for name in ("marked_cause", "UNANSWERED_CAUSES", "TRANSPORT_ERROR_CODES", "TRANSPORT_ADVICE"):
-        assert name in errors.__all__
+    names = {"TRANSPORT_ADVICE", "TRANSPORT_ERROR_CODES", "UNANSWERED_CAUSES", "classified", "client_verdict",
+             "marked_cause", "read_failure", "transport_cause", "transport_error_code", "transport_failure",
+             "transport_result", "transport_status"}
     assert "dns" in errors.UNANSWERED_CAUSES
     assert errors.TRANSPORT_ERROR_CODES == frozenset(errors.TRANSPORT_ADVICE)
-    # every public name exists: a missing one would break ``from netops_core.transport_errors import *``
-    assert all(hasattr(errors, name) for name in errors.__all__)
+    # every public name exists: a missing one would break ``from netops_core.transport import *``
+    assert all(hasattr(errors, name) for name in names)
     namespace = {}
-    exec("from netops_core.transport_errors import *", namespace)
-    assert set(errors.__all__) <= set(namespace)
+    exec("from netops_core.transport import *", namespace)
+    assert set(names) <= set(namespace)
 
 
 def test_legacy_wrapper_uses_final_client_verdict_even_with_cyclic_cause():

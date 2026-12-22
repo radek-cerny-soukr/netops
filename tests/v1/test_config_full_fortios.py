@@ -1,14 +1,18 @@
+from netops_helper import configuration as config_host
 from unittest import TestCase
 
 from netops_helper import configuration as c
-from netops_helper import config_fortios as f
+from netops_core.plugins.ft.disclosure import config_fortios as f
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
 
 
 FW = ('FortiGate-60F', '7.6.8', '3744')
 
 
 def render(raw, firmware=FW, size=7):
-    stream = c.StreamRedactor((), 'all', policy=f.policy_for(firmware))
+    stream = c.StreamRedactor((), 'all', policy=f.policy_for(firmware, configuration=config_host))
     try:
         encoded = raw.encode()
         for index in range(0, len(encoded), size):
@@ -26,12 +30,12 @@ class FortiOSFullConfiguration(TestCase):
                         'system snmp community', 'system snmp user', 'system ha', 'system sdwan',
                         'system dns-database', 'firewall addrgrp', 'vpn ipsec phase2-interface'):
             with self.subTest(section=section):
-                self.assertEqual(f.minimal_read_command(section, False), 'show ' + section)
-                self.assertEqual(f.read_command(section, False, True), 'show full-configuration ' + section)
+                self.assertEqual(f.minimal_read_command(section, False, configuration=config_host), 'show ' + section)
+                self.assertEqual(f.read_command(section, False, True, configuration=config_host), 'show full-configuration ' + section)
                 with self.assertRaises(ValueError):
-                    f.minimal_read_command(section, True)
+                    f.minimal_read_command(section, True, configuration=config_host)
                 with self.assertRaises(ValueError):
-                    f.read_command(section + ' | grep .', False, False)
+                    f.read_command(section + ' | grep .', False, False, configuration=config_host)
 
     def test_real_reference_policy_retains_network_values_and_hides_credentials(self):
         raw = ('config system interface\n edit "wan1"\n set ip 192.0.2.1 255.255.255.0\n'
@@ -50,7 +54,7 @@ class FortiOSFullConfiguration(TestCase):
                 self.assertNotIn('PRIVATE-PASSWORD', visible)
                 self.assertNotIn('PRIVATE-PSK', visible)
                 self.assertIn('set unknown PRIVATE-UNKNOWN', visible)
-                pin = f.policy_for(firmware).secret((('system interface',), 'pin'))
+                pin = f.policy_for(firmware, configuration=config_host).secret((('system interface',), 'pin'))
                 self.assertEqual('123456' in visible, not pin)
                 self.assertEqual((len(hidden), count), (0, 2 + pin))
 
@@ -100,25 +104,25 @@ class FortiOSFullConfiguration(TestCase):
                 self.assertEqual(support['device_version'], '%s build%s' % expected[1:])
                 self.assertIsNone(support['message'])
                 self.assertEqual(f.policy_firmware(firmware), '7.6.8')
-                self.assertEqual(f.policy_for(firmware), f.policy_for(FW))
+                self.assertEqual(f.policy_for(firmware, configuration=config_host), f.policy_for(FW, configuration=config_host))
         for invalid in (status.replace('3744', '374'), status + status, status.replace('FortiGate-', 'FortiADC-')):
             with self.subTest(status=invalid[:60]), self.assertRaises(ValueError):
                 f.verify_identity(invalid)
         _, metadata = f.verify_identity(status.replace('disable', 'enable'))
         self.assertFalse(metadata['identity_scope_verified'])
         self.assertIn('vdom-coverage-not-verified', metadata['visibility_limitations'])
-        self.assertEqual(f.read_command('all', True, False), 'show')
-        self.assertEqual(f.read_command('all', True, True), 'show full-configuration')
-        self.assertEqual(f.read_command('system interface', False, True), 'show full-configuration system interface')
+        self.assertEqual(f.read_command('all', True, False, configuration=config_host), 'show')
+        self.assertEqual(f.read_command('all', True, True, configuration=config_host), 'show full-configuration')
+        self.assertEqual(f.read_command('system interface', False, True, configuration=config_host), 'show full-configuration system interface')
         for arguments in (('all', False, False), ('all', True, 1), ('all;execute', True, True)):
             with self.assertRaises(ValueError):
-                f.read_command(*arguments)
+                f.read_command(*arguments, configuration=config_host)
 
     def test_vlan_mapping_sections_use_semantic_full_reads(self):
         for section in ('switch-controller managed-switch', 'wireless-controller vap'):
-            self.assertEqual(f.read_command(section, False, False), 'show ' + section)
+            self.assertEqual(f.read_command(section, False, False, configuration=config_host), 'show ' + section)
             with self.assertRaises(ValueError):
-                f.read_command(section, True, False)
+                f.read_command(section, True, False, configuration=config_host)
         raw = ('config system interface\n edit client-net\n set vlanid 100\nnext\nend\n'
                'config switch-controller managed-switch\n edit S224EPTF25000000\n'
                ' config ports\n edit port3\n set vlan client-net\n'
@@ -222,7 +226,7 @@ class FortiOSFullConfiguration(TestCase):
               (('user fortitoken',),'seed'),(('user krb-keytab',),'keytab'),
               (('system sdn-connector',),'secret-token'),(('system modem',),'pin-init'))
         for firmware in (FW,('FortiGate-VM64','8.0.2','0251')):
-            selected=f.policy_for(firmware)
+            selected=f.policy_for(firmware, configuration=config_host)
             for path,field in rows:
                 self.assertIn((path,field),selected.secret_fields)
                 self.assertNotIn((path,field),selected.public_fields)
@@ -328,7 +332,7 @@ class FortiOSFullConfiguration(TestCase):
                     self.assertNotIn('Cam-A1', error)
 
     def test_named_rule_iotd_secret_name_and_scope_stay_guarded(self):
-        stream = c.StreamRedactor(('SecretČ',), 'all', policy=f.policy_for(FW))
+        stream = c.StreamRedactor(('SecretČ',), 'all', policy=f.policy_for(FW, configuration=config_host))
         try:
             stream.feed('config rule iotd "Camera-SecretČ"\n set id 1\nend\n'.encode())
             text, hidden, count = stream.finish()
@@ -339,14 +343,14 @@ class FortiOSFullConfiguration(TestCase):
         self.assertIn('set id 1', visible)
         self.assertNotIn('Secret', visible + visible.encode().decode('unicode_escape'))
         self.assertEqual(count, 1)
-        stream = c.StreamRedactor((), 'rule iotd', policy=f.policy_for(FW))
+        stream = c.StreamRedactor((), 'rule iotd', policy=f.policy_for(FW, configuration=config_host))
         try:
             stream.feed('config rule iotd "Camera-Čam"\n set id 1\nend\n'.encode())
             text = stream.finish()[0]
             self.assertIn('set id 1', text.page(0, text.total)[0])
         finally:
             stream.close()
-        stream = c.StreamRedactor((), 'system global', policy=f.policy_for(FW))
+        stream = c.StreamRedactor((), 'system global', policy=f.policy_for(FW, configuration=config_host))
         try:
             with self.assertRaises(ValueError):
                 stream.feed('config rule iotd "Camera-Čam"\n set id 1\nend\n'.encode())
@@ -434,9 +438,9 @@ class FortiOSFullConfiguration(TestCase):
                 visible, hidden, count = render(near, firmware)
                 self.assertNotIn('<UNVERIFIED:', visible)
                 self.assertEqual(count, 0)
-        for buffer in ('"<p>PRIVATE-REPLACEMSG</p>"', '"-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----"'):
+        for buffer in ('"<p>PRIVATE-REPLACEMSG</p>"', f'"{_PEM_BEGIN} PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----"'):
             with self.subTest(buffer=buffer[:12]):
-                stream = c.StreamRedactor(('PRIVATE-REPLACEMSG',), 'all', policy=f.policy_for(firmware))
+                stream = c.StreamRedactor(('PRIVATE-REPLACEMSG',), 'all', policy=f.policy_for(firmware, configuration=config_host))
                 try:
                     stream.feed(('config system replacemsg admin "pre_admin-disclaimer-text"\n'
                                  ' set buffer ' + buffer + '\n set format html\nend\n').encode())

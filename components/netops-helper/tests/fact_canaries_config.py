@@ -8,6 +8,7 @@ test_network_fact_canaries.py plus interface lines that every allowlist of 1.0.1
 """
 from __future__ import annotations
 
+from netops_helper import configuration as config_host
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -40,7 +41,7 @@ CASES = (
      '    next\nend\n', ("allow-lan-wan", "lan-users")),
     # fortios_clean.conf: set hostname "fw-example", edit "wan1" with set ip 192.0.2.1 255.255.255.0
     ("fortios-hostname-and-address", "fortios", "", ("fw-example", "wan1", "192.0.2.1")),
-    ("fabric-engine-vrf-and-isid", "voss",
+    ("fabric-engine-vrf-and-isid", "fabric_engine",
      'ip vrf blue-vrf vrfid 2\nvlan create 20 name "users" type port-mstprstp 0\nvlan i-sid 20 1000020\n',
      ("blue-vrf", "1000020")),
     ("ruckus-vlan-pool", "ruckus",
@@ -61,8 +62,10 @@ def _stream(redactor, text):
 def capture(platform: str, body: str) -> str:
     """The text the configuration read of the platform stores for a device configuration with this body (the
     framing of test_secret_class_canaries.config_capture)."""
-    from netops_helper import config_cisco_ios, config_exos, config_fabric_engine_adapter, config_indented, sanitize
-    from netops_helper import config_fortios, configuration
+    from netops_helper import config_cisco_ios, config_indented, sanitize
+    from netops_core.plugins.xt.disclosure import config_exos, config_fabric_engine_adapter
+    from netops_core.plugins.ft.disclosure import config_fortios
+    from netops_helper import configuration
     from netops_helper.config_junos_adapter import JunosSetRedactor
     if platform == "ios":
         return _stream(config_cisco_ios.StreamRedactor((), "all"),
@@ -79,9 +82,9 @@ def capture(platform: str, body: str) -> str:
     if platform == "junos":
         return _stream(JunosSetRedactor((), "all"), BASES["junos"].read_text() + body)
     if platform == "fortios":
-        return _stream(configuration.StreamRedactor((), "all", policy=config_fortios.policy_for(FORTIOS_FIRMWARE)),
+        return _stream(configuration.StreamRedactor((), "all", policy=config_fortios.policy_for(FORTIOS_FIRMWARE, configuration=config_host)),
                        BASES["fortios"].read_text() + body)
-    if platform == "voss":
+    if platform == "fabric_engine":
         return config_fabric_engine_adapter.project("config terminal\n" + body + "end\n", "snapshot",
                                                     transport_complete=True)[0]
     if platform == "ruckus":

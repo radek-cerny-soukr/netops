@@ -1,4 +1,5 @@
 import ast
+import copy
 import hashlib
 import json
 import os
@@ -55,6 +56,45 @@ def api_gate(before, after, old, new, tree):
             if row[0] == "FAIL"]
 
 
+def declaration_chain(tree, first):
+    """Release pairs from `first` up to the API version of the tested tree: (old, new) for every release between."""
+    last = api_compare.api_version(tree)
+    links = {}
+    for name in tree.files("release/acceptance"):
+        match = re.fullmatch(r"api-changes-(\d+\.\d+\.\d+)-(\d+\.\d+\.\d+)\.json", name)
+        if match:
+            old, new = match.groups()
+            if api_compare.version_key(old) < api_compare.version_key(new) <= api_compare.version_key(last):
+                links.setdefault(old, []).append(new)
+    pairs = []
+    current = first
+    while current != last:
+        targets = links.get(current, [])
+        if not targets:
+            raise AssertionError(f"missing API change declaration from {current} towards {last}")
+        if len(targets) != 1:
+            raise AssertionError(f"ambiguous API change declarations from {current}: {targets}")
+        new, = targets
+        pairs.append((current, new))
+        current = new
+    return pairs
+
+
+def chain_gate(before, after, first, tree):
+    """FAIL rows of the comparison of a release snapshot with the tested tree against every declaration of the
+    releases between them: a change of a later release is declared in its own pair, never in an earlier one."""
+    declared, paths = {}, []
+    for old, new in declaration_chain(tree, first):
+        path, entries = api_compare.declaration(tree, None, old, new)
+        if entries is None:
+            return [("FAIL", "missing API change declaration " + path)]
+        paths.append(path)
+        for key, items in entries.items():
+            declared.setdefault(key, []).extend(items)
+    return [row for row in api_compare.check_declaration(api_compare.compare(before, after), declared,
+                                                         " or ".join(paths)) if row[0] == "FAIL"]
+
+
 def has_tag(tag):
     return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
                            f"refs/tags/{tag}^{{commit}}"], capture_output=True).returncode == 0
@@ -63,13 +103,17 @@ def has_tag(tag):
 class ReleasedApi(unittest.TestCase):
     """Source snapshots of the release tags against the reviewed declarations of the same upgrades."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls.current = api_compare.snapshot(Tree(ROOT))
+
     def test_disclosure_success_response_contract_covers_published_tools(self):
         path = ROOT / "release/acceptance/api-changes-1.0.19-1.0.20.json"
         _, problems, info = load_api_changes(path, {"FROM_VERSION": "1.0.19", "TO_VERSION": "1.0.20"})
         self.assertEqual(problems, [])
         declared = info["successful_responses"]
         tree = Tree(ROOT)
-        tools = {name for name, tool in api_compare.snapshot(tree)["api"].items()
+        tools = {name for name, tool in self.current["api"].items()
                  if tool["source"] in {"helper", "helper-proxy", "auditor", "admin"}}
         auditor = ast.parse(tree.text(dict(api_compare.SERVERS)["auditor"]))
         tools.add(ast.literal_eval(api_compare._assignments(auditor)["DELEGATED_TOOL_NAME"].value))
@@ -194,7 +238,7 @@ class ReleasedApi(unittest.TestCase):
             self.skipTest("needs the release tag v1.0.22 (git fetch --no-tags --depth=1 origin "
                           "refs/tags/v1.0.22:refs/tags/v1.0.22); a source archive has none")
         released, tree = Tree(ROOT, "v1.0.22"), Tree(ROOT)
-        before, after = api_compare.snapshot(released), api_compare.snapshot(tree)
+        before, after = api_compare.snapshot(released), self.current
         # fixed sample of 1.0.22: the two tool descriptions declared for it
         declared_1022 = declared("1.0.21", "1.0.22")
         self.assertEqual(declared_1022, {("admin_apply", "definition"), ("admin_preview", "definition")})
@@ -203,13 +247,127 @@ class ReleasedApi(unittest.TestCase):
             self.assertEqual(before["api"][item["tool"]]["description"], item["changed_keys"]["/description"]["sha256"])
         # fixed sample of the registration of 1.0.22 (gateway): the pinned digest does not come from the list of
         # sources of the tool under test, and the comparison of the tested tree must give exactly what the
-        # declaration of 1.0.22 -> 1.0.23 says about it
+        # declarations from 1.0.22 -> 1.0.23 up to the tested version say about it
         self.assertEqual(before["api"][GATEWAY_REGISTRATION]["definition"], GATEWAY_REGISTRATION_1022)
-        expected = [GATEWAY_REGISTRATION] if "gateway" in declared_registrations("1.0.22", "1.0.23") else []
+        chain = declaration_chain(tree, "1.0.22")
+        self.assertEqual(chain[0], ("1.0.22", "1.0.23"))
+        declared_gateway = any("gateway" in declared_registrations(old, new) for old, new in chain)
+        expected = [GATEWAY_REGISTRATION] if declared_gateway else []
         self.assertEqual([c["object"] for c in api_compare.compare(before, after) if c["object"] == GATEWAY_REGISTRATION],
                          expected)
-        # the comparison itself is the gate: every change of the tree against 1.0.22 must be declared for 1.0.22 -> 1.0.23
-        self.assertEqual(api_gate(before, after, "1.0.22", "1.0.23", tree), [])
+        # the comparison itself is the gate: every change of the tree against 1.0.22 must be declared for the release
+        # that made it (1.0.22 -> 1.0.23, ..., the pair of the tested version)
+        self.assertEqual(chain_gate(before, after, "1.0.22", tree), [])
+
+    def test_a_change_of_a_later_release_is_declared_in_its_own_pair_only(self):
+        """The gate of a release snapshot takes the declarations of every later pair and nothing else."""
+        before = {"api": {"tool_a": {"source": "admin", "description": "a"}}}
+        after = {"api": {"tool_a": {"source": "admin", "description": "b"}}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "release" / "acceptance").mkdir(parents=True)
+            (root / "CHANGELOG.md").write_text("# Changelog\n\n## 1.0.3 - TODO(release-date)\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.2"\n',
+                                                 encoding="utf-8")
+            declarations = {("1.0.1", "1.0.2"): [], ("1.0.2", "1.0.3"): [{"tool": "tool_a", "kind": "definition",
+                                                                           "reason": "Changed in 1.0.3.",
+                                                                           "removed_keys": ["/description"]}]}
+            for (old, new), changes in declarations.items():
+                (root / "release" / "acceptance" / ("api-changes-%s-%s.json" % (old, new))).write_text(
+                    json.dumps({"from": old, "to": new, "changes": changes}), encoding="utf-8")
+            tree = Tree(root)
+            self.assertEqual(declaration_chain(tree, "1.0.1"), [("1.0.1", "1.0.2"), ("1.0.2", "1.0.3")])
+            # the first pair alone (the former gate) does not declare it, the chain does
+            self.assertEqual(len(api_gate(before, after, "1.0.1", "1.0.2", tree)), 1)
+            self.assertEqual(chain_gate(before, after, "1.0.1", tree), [])
+            (root / "release" / "acceptance" / "api-changes-1.0.2-1.0.3.json").write_text(
+                json.dumps({"from": "1.0.2", "to": "1.0.3", "changes": []}), encoding="utf-8")
+            self.assertEqual(len(chain_gate(before, after, "1.0.1", tree)), 1)
+
+    def test_missing_declaration_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pyproject.toml").write_text('version = "1.0.3"\n')
+            with self.assertRaisesRegex(AssertionError, "missing API change declaration from 1.0.2"):
+                declaration_chain(Tree(root), "1.0.2")
+
+    def test_minor_declaration_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pyproject.toml").write_text('version = "1.1.0"\n')
+            folder = root / "release" / "acceptance"
+            folder.mkdir(parents=True)
+            (folder / "api-changes-1.0.25-1.1.0.json").write_text(
+                json.dumps({"from": "1.0.25", "to": "1.1.0", "changes": []}))
+            self.assertEqual(declaration_chain(Tree(root), "1.0.25"), [("1.0.25", "1.1.0")])
+
+    def test_reviewed_reason_changes_are_directional(self):
+        path, entries = api_compare.declaration(Tree(ROOT), None, "1.0.24", "1.0.25")
+        changes = [{"object": "reason:page_limit", "kind": "removed"},
+                   {"object": "reason:target_missing", "kind": "added"},
+                   {"object": "reason:page_limit", "kind": "added"}]
+        rows = api_compare.check_declaration(changes, entries, path)
+        reasons = [message for level, message in rows if level == "INFO" and message.startswith("reason code")
+                   and "is declared" not in message]
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("page_limit added", reasons[0])
+
+    def test_reason_code_declarations_are_keyed_by_operation(self):
+        path, entries = api_compare.declaration(Tree(ROOT), None, "1.0.24", "1.0.25")
+        codes = {name for name, _ in entries if "reason:" in name}
+        self.assertIn("capture:reason:invalid_response", codes)
+        self.assertIn("admin_undo:reason:unknown_change_id", codes)
+        self.assertFalse(any(name.startswith("reason:") for name in codes))
+        # One code declared for two operations stays two declarations, and both operations are named.
+        document = {"from": "1.0.24", "to": "1.0.25", "changes": [], "behavior": [
+            {"operation": operation, "aspect": "rejection", "point": "reason_codes", "before": [],
+             "after": ["shared_code"], "reason": "Shared code."} for operation in ("capture", "admin_undo")]}
+        with tempfile.TemporaryDirectory() as directory:
+            declaration = Path(directory) / "api-changes.json"
+            declaration.write_text(json.dumps(document), encoding="utf-8")
+            path, entries = api_compare.declaration(Tree(ROOT), str(declaration), "1.0.24", "1.0.25")
+        self.assertEqual({key for key in entries}, {("capture:reason:shared_code", "added"),
+                                                   ("admin_undo:reason:shared_code", "added")})
+        rows = api_compare.check_declaration(
+            [{"object": "reason:shared_code", "kind": "added", "documentation": ["docs/guide.md:7"]}], entries, path)
+        self.assertEqual(rows, [("INFO", "reason code shared_code added is declared for admin_undo, capture; "
+                                         "review the documentation that names it: docs/guide.md:7")])
+
+    def test_declared_reason_code_without_such_change_is_reported(self):
+        path, entries = api_compare.declaration(Tree(ROOT), None, "1.0.24", "1.0.25")
+        changes = [{"object": "reason:" + code, "kind": "added", "documentation": []}
+                   for code in ("target_missing", "backup_failed", "invalid_response", "unconfirmed_write",
+                                "invalid_change_id")]
+        rows = api_compare.check_declaration(changes, entries, path)
+        missing = [message for level, message in rows
+                   if message.startswith("reason code") and "shows no such change" in message]
+        self.assertEqual(missing, [
+            "reason code page_limit removed is declared for capture, but the comparison shows no such change. "
+            "A removed code can still be used by another operation; check the declaration.",
+            "reason code unknown_change_id added is declared for admin_undo, but the comparison shows no such "
+            "change. Check the declaration.",
+            "reason code unspecified_refusal removed is declared for admin_undo, but the comparison shows no such "
+            "change. A removed code can still be used by another operation; check the declaration."])
+        self.assertTrue(all(level == "INFO" for level, message in rows if message.startswith("reason code")))
+        declared = [message for level, message in rows if "invalid_response added is declared" in message]
+        self.assertEqual(declared, ["reason code invalid_response added is declared for capture; review the "
+                                    "documentation that names it: not named in README, docs or the release notes"])
+
+    def test_candidate_declaration_of_this_tree_is_in_the_changelog(self):
+        tree = Tree(ROOT)
+        path, entries, document = api_compare.read_declaration(tree, None, "1.0.24", "1.0.25", source=True)
+        self.assertEqual(api_compare.candidate_declaration_rows(tree, path, document, entries, "1.0.24", "1.0.25"),
+                         [])
+        # Each declared reason code is named in the CHANGELOG section of the release; the capture codes in the
+        # entry of the state capture reasons.
+        section = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## ")[1]
+        entry = next(line for line in section.splitlines() if line.startswith("- State capture reports"))
+        for code in ("page_limit", "target_missing", "backup_failed", "invalid_response", "unconfirmed_write"):
+            self.assertIn(f"`{code}`", entry)
+        changelog = tree.text("CHANGELOG.md").replace("`invalid_response`", "`other`")
+        tree.text = lambda name, original=tree.text: changelog if name == "CHANGELOG.md" else original(name)
+        self.assertEqual(api_compare.candidate_declaration_rows(tree, path, document, entries, "1.0.24", "1.0.25"),
+                         [("FAIL", "capture:reason:invalid_response is missing from CHANGELOG.md for 1.0.25")])
 
     def test_1024_declaration_loads(self):
         path = ROOT / "release/acceptance/api-changes-1.0.23-1.0.24.json"
@@ -306,23 +464,27 @@ class ReleasedApi(unittest.TestCase):
 class SourceTree(unittest.TestCase):
     """The real server sources of this tree in a Git repository, then one change at a time."""
 
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.repo = Path(temporary.name)
+    @classmethod
+    def setUpClass(cls):
+        # The tagged release never varies. Copy its working tree and Git
+        # metadata together so even tests that delete tags stay isolated.
+        cls.template = repo = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         for path in SOURCES:
-            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / path, self.repo / path)
-        (self.repo / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.13"\n')
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "guide.md").write_text("Use `helper_status` first.\n\nThen `admin_status`.\n\n"
-                                                     "| `enrollment_required` | Enroll the device. |\n")
-        (self.repo / "docs" / "changelog-archive.md").write_text("`helper_status` in an old release.\n")
-        self.git("init", "-q")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "release")
-        self.git("tag", "v1.0.13")
-        self.base = api_compare.snapshot(Tree(self.repo, "v1.0.13"))
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, repo / path)
+        (repo / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.13"\n')
+        (repo / "docs").mkdir()
+        (repo / "docs" / "guide.md").write_text("Use `helper_status` first.\n\nThen `admin_status`.\n\n"
+                                                "| `enrollment_required` | Enroll the device. |\n")
+        (repo / "docs" / "changelog-archive.md").write_text("`helper_status` in an old release.\n")
+        for args in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "release"), ("tag", "v1.0.13")):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=GIT_ENV)
+        cls.released = api_compare.snapshot(Tree(repo, "v1.0.13"))
+
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(self.template, self.repo, dirs_exist_ok=True)
+        self.base = copy.deepcopy(self.released)
 
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, env=GIT_ENV)

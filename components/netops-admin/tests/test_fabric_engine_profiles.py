@@ -7,15 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import (
-    fabric_engine_accounts as accounts,
-    fabric_engine_fabric as fabric,
-    fabric_engine_l2 as l2,
-    fabric_engine_l3 as l3,
-    fabric_engine_services as services,
-    profiles,
-)
-from netops_core.fabric_engine_config import parse_config
+from netops_admin import plugin_host, profiles
+from netops_core.plugins.xt.identity.fabric_engine_config import parse_config
+
+accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
+fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")
+services = plugin_host.xt_layer("plan.fabric_engine_services")
+l2 = plugin_host.xt_layer("plan.fabric_engine_l2")
+l3 = plugin_host.xt_layer("plan.fabric_engine_l3")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fabric_engine_profiles"
 ROWS = json.loads((FIXTURES / "rows.json").read_text(encoding="utf-8"))
@@ -265,7 +264,7 @@ def test_admin_drift_digest_cannot_verify_a_guessed_secret(line):
 
 
 def test_catalog_protected_names_match_planners():
-    profiles_dir = Path(profiles.__file__).parent / "profiles"
+    profiles_dir = profiles.resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles"
     for name, protected in (("local-account", accounts.BUILTINS), ("vrf", l3.PROTECTED_VRFS)):
         profile = json.loads((profiles_dir / f"fabric-engine-{name}.json").read_text(encoding="utf-8"))
         assert set(profile["protected_keys"]) == protected
@@ -651,7 +650,7 @@ def test_vlan_label_cannot_end_with_space():
 
 
 def test_unmeasured_catalog_schema_before_shared_registration(monkeypatch):
-    platform_path = Path(profiles.__file__).parent / "profiles"
+    platform_path = profiles.resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles"
     paths = sorted(platform_path.glob("fabric-engine-*.json"))
     assert paths
     monkeypatch.setattr(profiles, "PLATFORMS", profiles.PLATFORMS + ("fabric_engine",))
@@ -763,7 +762,7 @@ def test_system_name_explicit_inverse_and_prompt_transition(row):
     with pytest.raises(l2.Refused, match="system_name_unverified"):
         l2.verify(services.snapshot, initial, plan, operational=cli_result(next_name))
 
-    from netops_admin.fabric_engine_execution import execute_plan
+    execute_plan = plugin_host.xt_layer("adapter.fabric_engine_execution").execute_plan
 
     for undo in (False, True):
         with pytest.raises(l2.Refused, match="fabric_engine_g7_required"):
@@ -855,7 +854,7 @@ def test_snmp_user_creation_uses_two_hidden_credentials_and_proves_removal():
     assert not accounts.verify_snmp_user(reader(present.replace(b"existing", b"different")), plan)
     with pytest.raises(l2.Refused, match="snmp_user_unverified"):
         accounts.verify_snmp_user(reader(present.replace(b"2 out of 2", b"2 out of 3")), plan)
-    from netops_admin.fabric_engine_execution import execute_plan
+    execute_plan = plugin_host.xt_layer("adapter.fabric_engine_execution").execute_plan
 
     assert plan.requires_g7
     for undo in (False, True):
@@ -941,7 +940,7 @@ def test_spbm_trap_readback_requires_an_isolated_fabric_and_both_state_sources()
 @pytest.mark.parametrize("undo", [False, True])
 @pytest.mark.parametrize("failure", [None, "refusal", "timeout", "recovery"])
 def test_spbm_recovers_isis_on_each_execution_path(undo, failure):
-    from netops_admin.fabric_engine_execution import execute_plan
+    execute_plan = plugin_host.xt_layer("adapter.fabric_engine_execution").execute_plan
 
     enabled = fixture_output("spbm-instance.txt")
     disabled = enabled.replace(b"a.00.01  enable", b"a.00.01  disable")
@@ -1094,7 +1093,7 @@ def test_one_read_only_account_uses_hidden_prompts_and_independent_readback():
     with pytest.raises(l2.Refused, match="protected_resource"):
         accounts.plan(absent, "rwa", "create", {"role": "ro"}, protection=guard)
 
-    from netops_admin import fabric_engine_admin
+    fabric_engine_admin = plugin_host.xt_layer("plan.fabric_engine_admin")
 
     class LoginAccess:
         def __init__(self, authenticated):
@@ -1122,7 +1121,7 @@ def test_one_read_only_account_uses_hidden_prompts_and_independent_readback():
 
 @pytest.mark.parametrize("table", ["local-account", "snmpv3-user"])
 def test_execute_account_plan_and_inverse_without_a_table_field(table):
-    from netops_admin.fabric_engine_execution import execute_plan
+    execute_plan = plugin_host.xt_layer("adapter.fabric_engine_execution").execute_plan
 
     key = "example-reader" if table == "local-account" else "exampleusm"
     protection = with_isolation(table, key)
@@ -1150,3 +1149,16 @@ def test_execute_account_plan_and_inverse_without_a_table_field(table):
         *((command, False, credentials) for command in plan.commands), "finish",
         *((command, True, None) for command in plan.inverse), "finish",
     ]
+
+
+@pytest.mark.parametrize("platform", ["exos", "fabric_engine"])
+def test_extreme_profile_accepts_updatable_secret_ref(platform):
+    # Exercise the parser with the same attribute schema on both platforms.
+    path = profiles.resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles" / "exos-account.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["platform"] = platform
+    data["measured"] = False
+    del data["measured_evidence"]
+    attribute = profiles.parse_profile(data).attributes["password-ref"]
+    assert attribute.type == "secret-ref"
+    assert attribute.update

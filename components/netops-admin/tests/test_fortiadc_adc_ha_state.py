@@ -3,7 +3,8 @@
 import pytest
 
 from fake_fortiadc import HA_FIXTURES
-from netops_admin import execute, fortiadc, readiness
+from netops_admin import execute, readiness
+from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import make_runtime, request, steps

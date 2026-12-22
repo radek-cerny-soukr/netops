@@ -2,12 +2,12 @@
 
 <a name="fabric-engine-audits"></a>
 
-Use the `fabric-engine` Auditor catalog and `fabric_engine` in the shared
-device inventory. Core also accepts `voss` in inventory. The file input takes
+Use the `fabric_engine` Auditor catalog and `fabric_engine` in the shared
+device inventory. Core also accepts `fabric_engine` in inventory. The file input takes
 a full ACLI configuration capture from `config terminal` through `end`.
 
 ```sh
-docker compose exec -T netops netops auditor run --platform fabric-engine --device switch-example \
+docker compose exec -T netops netops auditor run --platform fabric_engine --device switch-example \
   --config - --json < switch.conf
 docker compose exec netops netops auditor collect --device switch-example --json
 ```
@@ -62,7 +62,7 @@ readback is `command-rejected`; on the 4220 `ntp status` is `command-rejected`
 for `ro` as on the 5320.
 
 For gateway delegation, use a dedicated read-only credential in the delegated
-profile and configure that Auditor instance with the `fabric-engine` catalog.
+profile and configure that Auditor instance with the `fabric_engine` catalog.
 Delegation also requires an enrolled public key, the modern SSH profile and
 the `ro` role returned for the logged-in account. The gateway authorizes the
 device before opening SSH and rechecks the grant before storing the run.
@@ -98,7 +98,7 @@ Example policy for the file or SSH channel:
 ```json
 {
   "version": 1,
-  "platform": "fabric-engine",
+  "platform": "fabric_engine",
   "protected_ports": ["1/1", "1/2"],
   "management_vlans": [10],
   "audit_intent": {
@@ -155,7 +155,8 @@ remains unverified.
 
 ## L1 integration contract
 
-`netops_auditor.l1_fabric_engine.parse(text)` returns a `Configuration`
+The Auditor calls `parse(text)` on the `audit.l1_fabric_engine` plugin layer.
+It returns a `Configuration`
 with Core's line-numbered `snapshot`, section evidence, physical and
 logical context identities, and a separately attributed management VLAN
 operand. Section presence is independent of `complete(section)`, which
@@ -166,6 +167,6 @@ sections inconclusive. A configured vIST peer with no proven VLAN type is
 also inconclusive.
 `switch` and `scalar` return the typed value and source line. A sourced
 implicit value has line zero, and an unavailable value is `None`.
-`fabric_engine_collect` puts this projection in `SnapshotMetadata.tree`
+The `audit.fabric_engine_collect` layer puts this projection in `SnapshotMetadata.tree`
 with identity and bounded operational results. Callers use Core for all
 ACLI session transport and context parsing.

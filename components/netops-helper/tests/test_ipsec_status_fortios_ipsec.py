@@ -28,9 +28,9 @@ from netops_core.audit import Recorder
 import netops_helper.audit as audit
 import netops_helper.engine as engine
 from netops_helper import proxy as proxy_module
-from netops_helper import triage_vpn as t
+from netops_core.plugins.ft.read import triage_vpn as t
 from netops_helper.auth import TargetAuth
-from netops_helper.sanitize import redact_fortios_ipsec_keys
+from netops_core.plugins.ft.disclosure.sanitize_forti import redact_fortios_ipsec_keys
 import test_proxy_contracts as c
 
 FIXTURES = Path(__file__).parent / "fixtures" / "real" / "fortios" / "fg60f_7.6.8_ipsec_ipsec_status_20261118"

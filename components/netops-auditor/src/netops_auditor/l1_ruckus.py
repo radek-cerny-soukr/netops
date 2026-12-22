@@ -6,6 +6,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from netops_core.config.audit_policy import RUCKUS_VERSION
+
 from . import jsontext
 
 SYSINFO = "show sysinfo"
@@ -29,7 +31,7 @@ _RULE_HEADINGS = {
     "ruckus.mgmt.telnet-enabled": "Telnet Server",
     "ruckus.snmp.v3-authpriv-unavailable": "SNMPV3 Agent",
 }
-VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){4}")
+VERSION = RUCKUS_VERSION  # five numeric components; one pattern with the audit policy check
 MODEL = re.compile(r"(?:[rthmcep][0-9]{3,4}[a-z]{0,2}(?:-jp)?|[0-9]{4})", re.I)
 WLAN_ID = re.compile(r" {4}([1-9][0-9]{0,4}):[ \t]*")
 DEVICE_ERROR = re.compile(

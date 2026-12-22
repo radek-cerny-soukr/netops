@@ -283,6 +283,9 @@ def audit_rules(catalog):
         path = fortinet_audit_resources() / "fortios.json"
     elif catalog in ("fortiadc", "fortiswitch"):
         path = fortinet_audit_resources() / "catalog" / (catalog + ".json")
+    elif catalog in ("exos", "fabric-engine"):
+        # the audit layer of the Extreme plugin (1025-p-xt-u2, 1025-p-xt-u4)
+        path = ROOT / "components/netops-core/src/netops_core/plugins/xt/audit/catalog" / (catalog + ".json")
     else:
         path = ROOT / "components/netops-auditor/src/netops_auditor/catalog" / (catalog + ".json")
     return {(r["id"], r["check"]) for r in load(path)["rules"]}
@@ -406,6 +409,10 @@ def details(source, states):
         lines.extend(["", "### Current firmware checks", "",
                       f"NetOps {current['release']} compares the exact firmware string for each OS.", ""])
         lines.extend(firmware_table(current))
+    for row in source["devices"]["rows"]:
+        for item in row.get("firmware") or ():
+            if isinstance(item, dict) and item.get("previously_verified"):
+                lines.extend(["", f"{matrix.firmware_name(item)} was {matrix.build_status(item)}."])
     lines.extend(["", "## Historical observations", "", history["legend"], ""])
     titles = ["OS (profile)", "Verified live on", *(c["title"] for c in history["columns"])]
     lines.extend(["| " + " | ".join(titles) + " |", "|" + "---|" * len(titles)])
@@ -443,6 +450,31 @@ def details(source, states):
     return "\n".join(lines) + "\n"
 
 
+def migrate_history_keys(source):
+    """Translate legacy schema 2 identifiers only during the one-time import."""
+    manifest = platforms().MANIFEST
+    keys = {}
+    for os, prefix, models in (("exos", "", ("4220", "5320")),
+                               ("fabric_engine", "fabric-engine-", ("4220", "5320", "vm"))):
+        for model in models:
+            keys[prefix + model] = f"{manifest[os].os}.{model}"
+
+    def rekey(mapping):
+        result = {keys.get(key, key): value for key, value in mapping.items()}
+        if len(result) != len(mapping):
+            raise ValueError("duplicate matrix platform")
+        return result
+
+    source["platforms"] = rekey(source["platforms"])
+    for row in source["evidence"] + source["devices"]["rows"]:
+        row["platforms"] = [keys.get(key, key) for key in row["platforms"]]
+        if "build" in row:
+            row["build"] = rekey(row["build"])
+        for item in row.get("firmware") or ():
+            if isinstance(item, dict):
+                item["builds"] = rekey(item["builds"])
+
+
 def generate(source, directory=HERE, *, receipts=None):
     public = schema_two(source)
     if receipts is None:
@@ -463,11 +495,15 @@ def main():
     args = parser.parse_args()
     if args.import_history:
         source = import_history(matrix.load_evidence(args.import_history))
+        migrate_history_keys(source)
         with (args.output / "support-records.json").open("x", encoding="utf-8", newline="\n") as f:
             f.write(format_json(source) + "\n")
     else:
         source = load()
     generate(source, args.output, receipts=HERE)
+    if not args.import_history and args.output == HERE:
+        verified = matrix.render_documents(ROOT, source)[matrix.VERIFIED]
+        (ROOT / matrix.VERIFIED).write_text(verified, encoding="utf-8", newline="\n")
     print(f"{len(source['platforms'])} platforms, {len(source['evidence'])} historical records, "
           f"{len(source['measurements'])} new measurements")
 

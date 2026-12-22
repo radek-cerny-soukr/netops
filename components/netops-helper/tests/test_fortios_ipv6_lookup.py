@@ -21,13 +21,15 @@ import re
 
 import pytest
 
-from netops_core import ssh as core_ssh
+from netops_core import api, ssh as core_ssh
+from netops_helper import triage_routing
 from netops_core.audit import Recorder
 
 import netops_helper.audit as audit
 import netops_helper.engine as engine
 from netops_helper import proxy as proxy_module
-from netops_helper import plugin_host, read_policy, route_ipv6, switch_managed, tables
+from netops_helper import plugin_host, read_policy, route_ipv6, tables
+from netops_core.plugins.ft.read import switch_managed
 from netops_helper.auth import TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.query_catalog.model import Slot
@@ -109,7 +111,7 @@ def test_route_v6_binding_and_unchanged_ipv4_route_requests():
     assert tables.request("fortinet", "route", ip="192.0.2.20") == ("route_lookup", {"address": "192.0.2.20"}, {})
     # Without an ip the existing IPv4 table stays; no whole IPv6 RIB is offered.
     assert tables.request("fortinet", "route") == ("routing_table", {}, {})
-    assert "route_v6" not in switch_managed.supported_tables()
+    assert "route_v6" not in switch_managed.supported_tables(tables=tables)
     assert tables.QUERY_PARSERS[("fortinet", "route", "ipv6_route_lookup")] is route_ipv6.routes
     assert tables.QUERY_PARSERS[("fortinet", "route", "route_lookup")] is not route_ipv6.routes
 
@@ -118,7 +120,7 @@ def test_ipv4_lookup_records_are_unchanged():
     # Existing FG-80F 8.0.2 IPv4 lookup fixture, through the IPv4 binding only.
     text = (Path(__file__).parent / "fixtures" / "fortios_80f_802_routing_route_bgp_connected.txt").read_text()
     assert tables.parse("fortinet", "route", "route_lookup", text)["records"] == switch_managed.routes(
-        "route", text, lookup=True)[0]
+        "route", text, lookup=True, tables=tables, route_lookup=triage_routing.route_lookup, Unparsed=api.Unparsed)[0]
 
 
 # ---- the two real answers -------------------------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 """Every local list of tested firmware names measured identities, or says why it does not.
 
 The roles, Core and the Fortinet plugin keep local lists of the builds an operation or a read was tested on (navrh-v4, inventory of local
-declarations: 79 places originally in 47 files; JOINED below names the two that only join other lists, so the 48 files now hold 77
-assignments listed in INVENTORY). A list may be a condition of the role. The test only compares, and it compares
+declarations: 79 places originally in 47 files; JOINED below names the two that only join other lists, so 48 files hold 76 local
+assignments, including six consumers of the Extreme declaration). A list may be a condition of the role. The test only compares, and it compares
 identities, not tokens: a version with its build (the build as a string, "0253" is not "253"), in the context of the
 tuple, dict or string that spells it out, and of the model where the list names one. A model is a platform of the
 catalogue by its name or by a documented spelling (ALIASES); a model that is neither is a problem. Each identity must
@@ -17,6 +17,7 @@ entries only in comments), so the narrowest scope compared is the platform.
 The sources are read as text; no product module is imported.
 """
 import ast
+import copy
 import json
 from pathlib import Path
 import re
@@ -33,21 +34,32 @@ from release.support_records import fortinet_audit_resources  # noqa: E402
 COMPONENTS = ROOT / "components"
 AUDIT = fortinet_audit_resources().relative_to(COMPONENTS).as_posix()
 FT = "netops-core/src/netops_core/plugins/ft"
+XT = "netops-core/src/netops_core/plugins/xt"
 TESTED = COMPONENTS / "netops-core/src/netops_core/tested.py"
 RECORDS = ROOT / "release/support-records.json"
 
+# These six local assignments now read the plugin declaration. Keep checking
+# that they exist and that none becomes a second source of measurements.
+XT_CONSUMERS = {
+    "netops-admin/src/netops_admin/live_admin_builds.py": ("X4XX",),
+    f"{XT}/audit/l1_fabric_engine.py": ("DEFAULT_BUILDS",),
+    f"{XT}/plan/fabric_engine_enrollment.py": ("_GUARD_BUILDS",),
+    f"{XT}/disclosure/config_exos_adapter.py": ("TESTED", "TESTED_VM", "TESTED_SWITCH_ENGINE"),
+}
+XT_BUILDS = f"{XT}/identity/tested_builds.py"
+
 INVENTORY = {
-    "netops-admin/src/netops_admin/backup_exos.py": ('TESTED_BUILDS',),
+    XT_BUILDS: ("SE_VM", "SE_X440", "SE_UNIVERSAL", "FE_VM", "FE_VERIFIED", "CONNECTION"),
+    XT + "/adapter/backup_exos.py": ('TESTED_BUILDS',),
     "netops-admin/src/netops_admin/backup_junos.py": ('TESTED',),
     "netops-admin/src/netops_admin/backup_nxos.py": ('TESTED',),
     "netops-admin/src/netops_admin/backup_xe.py": ('TESTED',),
     "netops-admin/src/netops_admin/eos_clear.py": ('FIRMWARE',),
     "netops-admin/src/netops_admin/eos_maintenance.py": ('TESTED_VERSIONS',),
-    "netops-admin/src/netops_admin/exos.py": ('PORT_ACTION_FIRMWARE', 'CLEAR_FIRMWARE', 'L3_FIRMWARE'),
-    "netops-admin/src/netops_admin/exos_maintenance.py": ('VERSIONS',),
-    "netops-admin/src/netops_admin/exos_save.py": ('VERSIONS',),
-    "netops-admin/src/netops_admin/exos_services.py": ('VERSIONS',),
-    "netops-admin/src/netops_admin/fabric_engine_enrollment.py": ('_GUARD_BUILDS',),
+    f"{XT}/plan/exos.py": ('PORT_ACTION_FIRMWARE', 'CLEAR_FIRMWARE', 'L3_FIRMWARE'),
+    XT + "/adapter/exos_maintenance.py": ('VERSIONS',),
+    XT + "/adapter/exos_save.py": ('VERSIONS',),
+    "netops-core/src/netops_core/plugins/xt/plan/exos_services.py": ('VERSIONS',),
     f"{FT}/plan/fortiadc.py": ('CLEAR_FIRMWARE',),
     f"{FT}/plan/fortiadc_counter_actions.py": ('ARP_DELETE_FIRMWARE',),
     f"{FT}/plan/fortios.py": ('SESSION_FIRMWARE', 'G21_FIRMWARE', 'IPSEC_FIRMWARE', 'SERVICE_SHAPES_FIRMWARE'),
@@ -57,33 +69,32 @@ INVENTORY = {
     f"{FT}/plan/fortios_write_scope.py": ('EXACT_VERSIONS',),
     "netops-admin/src/netops_admin/ios.py": ('WIRELESS_FIRMWARE', 'CLEAR_FIRMWARE'),
     "netops-admin/src/netops_admin/junos_clear.py": ('FIRMWARE',),
-    "netops-admin/src/netops_admin/live_admin_builds.py": ('X4XX', 'BUILDS', 'LIVE_8_0_3', 'OPERATION_BUILDS'),
+    "netops-admin/src/netops_admin/live_admin_builds.py": ('BUILDS',),
+    f"{FT}/identity/tested_builds.py": ('CONNECTION', '_FORTIADC_LIVE', '_IPSEC_LIVE', 'FUNCTIONS'),
     "netops-admin/src/netops_admin/nxos_clear.py": ('FIRMWARE',),
     f"{AUDIT}/checks_fortiadc.py": ('TESTED',),
     "netops-auditor/src/netops_auditor/disclosure.py": ('FORTI_FIRMWARE',),
     f"{AUDIT}/fortiswitch_audit.py": ('TESTED_SWITCH_FIRMWARE',),
-    "netops-auditor/src/netops_auditor/l1_fabric_engine.py": ('DEFAULT_BUILDS',),
     "netops-auditor/src/netops_auditor/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
     "netops-helper/src/netops_helper/config_arista_eos_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_ios_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_nxos_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_xe_adapter.py": ('TESTED',),
-    "netops-helper/src/netops_helper/config_exos_adapter.py": ('TESTED', 'TESTED_VM', 'TESTED_SWITCH_ENGINE', 'BACKUP_IDENTITIES'),
-    "netops-helper/src/netops_helper/config_fortiadc.py": ('SUPPORTED', 'TESTED'),
-    "netops-helper/src/netops_helper/config_fortios.py": ('_BUILDS',),
+    f"{XT}/disclosure/config_exos_adapter.py": ('BACKUP_IDENTITIES',),
+    f"{FT}/disclosure/config_fortiadc.py": ('SUPPORTED', 'TESTED'),
+    f"{FT}/disclosure/config_fortios.py": ('_BUILDS',),
     "netops-helper/src/netops_helper/config_junos_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/engine.py": ('TESTED_RUCKUS',),
-    "netops-helper/src/netops_helper/fortios_diagnostics.py": ('IDENTITIES', 'TUPLE_IDENTITIES', 'RANGE_TUPLE_IDENTITIES', 'PREFIX_RANGE_IDENTITIES', 'TIMESTAMP_IDENTITIES', 'G09_IDENTITIES', 'RECIPE_IDENTITIES', 'IPV6_TARGET_IDENTITIES', 'NAME_TARGET_IDENTITIES', 'SOURCE_IDENTITIES', 'G10_IDENTITIES'),
-    "netops-helper/src/netops_helper/fortios_monitoring.py": ('_UNAVAILABLE_FORMS',),
+    f"{FT}/read/fortios_diagnostics.py": ('IDENTITIES', 'TUPLE_IDENTITIES', 'RANGE_TUPLE_IDENTITIES', 'PREFIX_RANGE_IDENTITIES', 'TIMESTAMP_IDENTITIES', 'G09_IDENTITIES', 'RECIPE_IDENTITIES', 'IPV6_TARGET_IDENTITIES', 'NAME_TARGET_IDENTITIES', 'SOURCE_IDENTITIES', 'G10_IDENTITIES'),
+    f"{FT}/read/fortios_monitoring.py": ('_UNAVAILABLE_FORMS',),
     "netops-helper/src/netops_helper/overview/cisco.py": ('IOS_TESTED', 'XE_TESTED', 'NXOS_TESTED'),
     f"{FT}/read/overview/fortinet.py": ('TESTED',),
     "netops-helper/src/netops_helper/query_catalog/junos.py": ('TESTED_JUNOS_PLATFORM',),
-    "netops-helper/src/netops_helper/triage_flow.py": ('IDENTITIES',),
     f"{FT}/read/_vpn_health.py": ('IDENTITIES',),
     "netops-helper/src/netops_helper/triage_health.py": ('XE_HEALTH_QUERIES', 'C9800_HA_QUERIES', 'EXOS_HEALTH_TESTED'),
-    "netops-helper/src/netops_helper/triage_routing.py": ('IDENTITIES', 'CISCO_RUNBOOK_TESTED'),
-    "netops-helper/src/netops_helper/triage_vpn.py": ('DETAIL_IDENTITIES',),
-    "netops-helper/src/netops_helper/triage_wifi.py": ('IDENTITIES', 'RUCKUS_IDENTITIES'),
+    "netops-helper/src/netops_helper/triage_routing.py": ('CISCO_RUNBOOK_TESTED',),
+    f"{FT}/read/triage_vpn.py": ('DETAIL_IDENTITIES',),
+    "netops-helper/src/netops_helper/triage_wifi.py": ('RUCKUS_IDENTITIES',),
     "netops-core/src/netops_core/c9800.py": ('DOCUMENTED_RELEASES',),
 }
 
@@ -91,15 +102,16 @@ INVENTORY = {
 NO_IDENTITIES = {
     (f"{FT}/plan/fortios_write_scope.py", "EXACT_VERSIONS"): "empty on purpose: no profile write in a VDOM is qualified yet (the module says so)",
     ("netops-auditor/src/netops_auditor/disclosure.py", "FORTI_FIRMWARE"): "derived from the FORTI_TABLES of the module, no literal build",
-    ("netops-helper/src/netops_helper/config_exos_adapter.py", "READ_IDENTITIES"): "joins TESTED, TESTED_VM and TESTED_SWITCH_ENGINE of the module",
-    ("netops-helper/src/netops_helper/config_exos_adapter.py", "BACKUP_IDENTITIES"): "joins TESTED and TESTED_VM of the module",
-    ("netops-helper/src/netops_helper/config_fortiadc.py", "TESTED"): "joins SUPPORTED of the module",
+    (f"{XT}/disclosure/config_exos_adapter.py", "READ_IDENTITIES"): "joins TESTED, TESTED_VM and TESTED_SWITCH_ENGINE of the module",
+    (f"{XT}/disclosure/config_exos_adapter.py", "BACKUP_IDENTITIES"): "joins TESTED and TESTED_VM of the module",
+    (f"{FT}/disclosure/config_fortiadc.py", "TESTED"): "joins SUPPORTED of the module",
+    (f"{FT}/identity/tested_builds.py", "FUNCTIONS"): "joins _FORTIADC_LIVE and _IPSEC_LIVE of the module",
     ("netops-helper/src/netops_helper/engine.py", "TESTED_RUCKUS"): "release and build come from the constants of wifi_parse",
     ("netops-helper/src/netops_helper/triage_wifi.py", "RUCKUS_IDENTITIES"): "release and build come from the constants of wifi_parse",
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "RECIPE_IDENTITIES"): "per recipe the G09_IDENTITIES of the module",
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "IPV6_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "NAME_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "SOURCE_IDENTITIES"): "alias of G09_IDENTITIES",
+    (f"{FT}/read/fortios_diagnostics.py", "RECIPE_IDENTITIES"): "per recipe the G09_IDENTITIES of the module",
+    (f"{FT}/read/fortios_diagnostics.py", "IPV6_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
+    (f"{FT}/read/fortios_diagnostics.py", "NAME_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
+    (f"{FT}/read/fortios_diagnostics.py", "SOURCE_IDENTITIES"): "alias of G09_IDENTITIES",
     ("netops-helper/src/netops_helper/overview/cisco.py", "IOS_TESTED"): "alias of IOS_HEALTH_TESTED of triage_health",
     ("netops-helper/src/netops_helper/overview/cisco.py", "XE_TESTED"): "alias of XE_HEALTH_TESTED of triage_health",
     ("netops-helper/src/netops_helper/triage_health.py", "XE_HEALTH_QUERIES"): "names of queries, not of builds",
@@ -116,11 +128,11 @@ EXCEPTIONS = {
         ("17.03.05b", "17.9.2"), "documented releases of the controller, shown with their origin and no live claim"),
     ("netops-admin/src/netops_admin/ios.py", "WIRELESS_FIRMWARE"): (
         ("17.3.5b",), "docs/admin-configuration.md: this operation is covered by automated tests only"),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "IDENTITIES"): (
+    (f"{FT}/read/fortios_diagnostics.py", "IDENTITIES"): (
         (("FortiGate-VM64-KVM", "7.6.7 build3704"), ("FortiGate-VM64-KVM", "8.0.0 build0167"), ("FortiGate-VM64", "8.0.2 build0251")),
         "the identities FortiGate-VM64-KVM 7.6.7 build3704 and 8.0.0 build0167 are no platform build of the catalogue; FortiOS 8.0.0 build0167 is described in docs/verified-support.md, the other one has no record. " + VM64),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "TUPLE_IDENTITIES"): ((("FortiGate-VM64", "8.0.2 build0251"),), VM64),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "TIMESTAMP_IDENTITIES"): ((("FortiGate-VM64", "8.0.2 build0251"),), VM64),
+    (f"{FT}/read/fortios_diagnostics.py", "TUPLE_IDENTITIES"): ((("FortiGate-VM64", "8.0.2 build0251"),), VM64),
+    (f"{FT}/read/fortios_diagnostics.py", "TIMESTAMP_IDENTITIES"): ((("FortiGate-VM64", "8.0.2 build0251"),), VM64),
 }
 
 # (file, name) -> (kind, platforms of release/support-records.json): the documented scope of the list.
@@ -138,42 +150,44 @@ SCOPES = {
     ("netops-admin/src/netops_admin/backup_xe.py", "TESTED"): ("exact", ('iol-xe', 'iol-l2-xe')),
     ("netops-helper/src/netops_helper/config_cisco_xe_adapter.py", "TESTED"): ("exact", ('iol-xe', 'iol-l2-xe')),
     (f"{FT}/plan/fortiadc.py", "CLEAR_FIRMWARE"): ("exact", ('fortiadc-kvm',)),
+    (f"{FT}/identity/tested_builds.py", "CONNECTION"): (
+        "exact", ('fortigate-60f', 'fortigate-80f', 'fortigate-vm', 'fortiadc-kvm')),
+    (f"{FT}/identity/tested_builds.py", "_FORTIADC_LIVE"): ("exact", ('fortiadc-kvm',)),
+    (f"{FT}/identity/tested_builds.py", "_IPSEC_LIVE"): ("within", ('fortigate-60f', 'fortigate-vm')),
     (f"{FT}/plan/fortiadc_counter_actions.py", "ARP_DELETE_FIRMWARE"): ("exact", ('fortiadc-kvm',)),
     (f"{AUDIT}/checks_fortiadc.py", "TESTED"): ("exact", ('fortiadc-kvm',)),
-    ("netops-helper/src/netops_helper/config_fortiadc.py", "SUPPORTED"): ("exact", ('fortiadc-kvm',)),
-    ("netops-admin/src/netops_admin/fabric_engine_enrollment.py", "_GUARD_BUILDS"): ("exact", ('fabric-engine-vm', 'fabric-engine-5320', 'fabric-engine-4220')),
+    (f"{FT}/disclosure/config_fortiadc.py", "SUPPORTED"): ("exact", ('fortiadc-kvm',)),
+    # Each scope covers the literals at their definition. FE_VERIFIED includes
+    # FE_VM by reference. CONNECTION adds the unpatched release to SE_X440.
+    (XT_BUILDS, "FE_VM"): ("exact", ("fabric_engine.vm",)),
+    (XT_BUILDS, "FE_VERIFIED"): ("exact", ("fabric_engine.5320", "fabric_engine.4220")),
+    (XT_BUILDS, "SE_X440"): ("within", ("x435", "x440-g2")),
+    (XT_BUILDS, "CONNECTION"): ("within", ("x435", "x440-g2")),
     ("netops-auditor/src/netops_auditor/ruckus_zoneflex_collect.py", "TESTED_BUILDS"): ("exact", ('ruckus-zoneflex',)),
-    ("netops-helper/src/netops_helper/config_exos_adapter.py", "TESTED_VM"): ("exact", ('exos-vm',)),
-    ("netops-helper/src/netops_helper/config_exos_adapter.py", "TESTED_SWITCH_ENGINE"): ("exact", ('5320', '4220')),
+    (XT_BUILDS, "SE_VM"): ("exact", ('exos-vm',)),
+    (XT_BUILDS, "SE_UNIVERSAL"): ("exact", ('exos.5320', 'exos.4220')),
     (f"{FT}/plan/fortios.py", "SESSION_FIRMWARE"): ("within", ('fortigate-60f',)),
     (f"{FT}/adapter/fortios_restore.py", "MEASURED"): ("within", ('fortigate-60f',)),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "RANGE_TUPLE_IDENTITIES"): ("within", ('fortigate-60f',)),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "G09_IDENTITIES"): ("within", ('fortigate-60f',)),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "G10_IDENTITIES"): ("within", ('fortigate-60f',)),
-    ("netops-helper/src/netops_helper/fortios_diagnostics.py", "PREFIX_RANGE_IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
+    (f"{FT}/read/fortios_diagnostics.py", "RANGE_TUPLE_IDENTITIES"): ("within", ('fortigate-60f',)),
+    (f"{FT}/read/fortios_diagnostics.py", "G09_IDENTITIES"): ("within", ('fortigate-60f',)),
+    (f"{FT}/read/fortios_diagnostics.py", "G10_IDENTITIES"): ("within", ('fortigate-60f',)),
+    (f"{FT}/read/fortios_diagnostics.py", "PREFIX_RANGE_IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
     (f"{FT}/read/overview/fortinet.py", "TESTED"): ("within", ('fortigate-80f',)),
-    ("netops-helper/src/netops_helper/triage_flow.py", "IDENTITIES"): ("within", ('fortigate-80f',)),
-    ("netops-helper/src/netops_helper/triage_wifi.py", "IDENTITIES"): ("within", ('fortigate-80f',)),
-    ("netops-helper/src/netops_helper/triage_vpn.py", "DETAIL_IDENTITIES"): ("within", ('fortigate-60f',)),
+    (f"{FT}/read/triage_vpn.py", "DETAIL_IDENTITIES"): ("within", ('fortigate-60f',)),
     (f"{FT}/read/_vpn_health.py", "IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
-    ("netops-helper/src/netops_helper/triage_routing.py", "IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
-    ("netops-helper/src/netops_helper/config_fortios.py", "_BUILDS"): ("within", ('fortigate-60f', 'fortigate-80f')),
-    ("netops-helper/src/netops_helper/fortios_monitoring.py", "_UNAVAILABLE_FORMS"): ("within", ('fortigate-80f',)),
+    (f"{FT}/disclosure/config_fortios.py", "_BUILDS"): ("within", ('fortigate-60f', 'fortigate-80f')),
+    (f"{FT}/read/fortios_monitoring.py", "_UNAVAILABLE_FORMS"): ("within", ('fortigate-80f',)),
     (f"{AUDIT}/fortiswitch_audit.py", "TESTED_SWITCH_FIRMWARE"): ("within", ('fortiswitch-108e', 'fortiswitch-224e-poe')),
-    ("netops-admin/src/netops_admin/backup_exos.py", "TESTED_BUILDS"): ("within", ('exos-vm', 'x440-g2')),
-    ("netops-helper/src/netops_helper/config_exos_adapter.py", "TESTED"): ("within", ('x435', 'x440-g2')),
-    ("netops-admin/src/netops_admin/exos_maintenance.py", "VERSIONS"): ("within", ('x435', 'x440-g2')),
+    (XT + "/adapter/backup_exos.py", "TESTED_BUILDS"): ("within", ('exos-vm', 'x440-g2')),
+    (XT + "/adapter/exos_maintenance.py", "VERSIONS"): ("within", ('x435', 'x440-g2')),
 }
 
-# Two declarations of the plan inventory (navrh-v4: 79 places) that this test does not list in INVENTORY: they only
-# join lists that INVENTORY holds, so the 48 files now hold 77 assignments. The pairs of references are
-#   config_exos_adapter.py READ_IDENTITIES (v4 line 220) = TESTED (40), TESTED_VM (41) and TESTED_SWITCH_ENGINE (45), and
-#   triage_health.py EXOS_LOG_TESTED (v4 line 1124) = EXOS_HEALTH_TESTED (1121) and two Switch Engine builds.
-# They are compared like the others, so that the two joined lists keep their measured builds.
-JOINED = (
-    ("netops-helper/src/netops_helper/config_exos_adapter.py", "READ_IDENTITIES"),
-    ("netops-helper/src/netops_helper/triage_health.py", "EXOS_LOG_TESTED"),
-)
+# READ_IDENTITIES joins three consumers of the Extreme declaration.
+# EXOS_LOG_TESTED adds two measured builds to the health list.
+JOINED = {
+    (f"{XT}/disclosure/config_exos_adapter.py", "READ_IDENTITIES"): ("TESTED", "TESTED_VM", "TESTED_SWITCH_ENGINE"),
+    ("netops-helper/src/netops_helper/triage_health.py", "EXOS_LOG_TESTED"): ("EXOS_HEALTH_TESTED",),
+}
 
 # Spellings of a model in the local lists that are no prefix of a platform name of the catalogue: the platforms they
 # stand for and where that is documented. A model a list names that is neither is a problem.
@@ -185,9 +199,9 @@ ALIASES = {
     "X86_64BI_LINUX_L2-ADVENTERPRISEK9-M": (("iol-l2-xe",), "docs/admin-configuration.md: the image of IOL-L2 XE (switch)"),
     "FortiGate-VM64": (("fortigate-vm",), "docs/verified-support.md and docs/release-history.md: the hardware of FortiGate-VM"),
     "FortiGate-VM64-KVM": (("fortigate-vm",), "docs/verified-support.md: the KVM image of FortiGate-VM, a model scope of its own"),
-    "5520-24T": (("fabric-engine-vm",), "docs/admin-configuration.md: the virtual Fabric Engine 9.3.1.0 (5520-24T, build FEGNS3.9.3.1.0.GA)"),
-    "5320-48T-8XE-SwitchEngine": (("5320",), "netops_core/tested.py SWITCH_ENGINE_CORE_BUILDS: the System Type of show switch"),
-    "4220-12P-4X-SwitchEngine": (("4220",), "netops_core/tested.py SWITCH_ENGINE_CORE_BUILDS: the System Type of show switch"),
+    "5520-24T": (("fabric_engine.vm",), "docs/admin-configuration.md: the virtual Fabric Engine 9.3.1.0 (5520-24T, build FEGNS3.9.3.1.0.GA)"),
+    "5320-48T-8XE-SwitchEngine": (("exos.5320",), "plugins/xt/identity/tested_builds.py SE_UNIVERSAL: the System Type of show switch"),
+    "4220-12P-4X-SwitchEngine": (("exos.4220",), "plugins/xt/identity/tested_builds.py SE_UNIVERSAL: the System Type of show switch"),
     "7055": (("ruckus-zoneflex",), "netops_core/tested.py RUCKUS_ZONEFLEX_CORE_BUILDS: the model of the Ruckus ZoneFlex 7055"),
 }
 
@@ -294,13 +308,24 @@ class Catalogue:
         return {(key, identity) for key in (self.platforms(model) if model else keys)} & self.pairs(keys)
 
 
-def catalogue():
-    records = json.loads(RECORDS.read_text(encoding="utf-8"))["platforms"]
+# Builds whose live runs cover identity, interfaces, collection and one Admin profile only. The local lists of other
+# operations must not name them; the connection and Admin profile lists of TESTED_SCOPE must.
+PARTLY_MEASURED = {("fortiadc-kvm", "7.6.8 build0711")}
+TESTED_SCOPE = ((f"{FT}/identity/tested_builds.py", "CONNECTION"), (f"{FT}/identity/tested_builds.py", "_FORTIADC_LIVE"))
+
+
+def catalogue(*, include_pending=False):
+    records = json.loads(RECORDS.read_text(encoding="utf-8"))
+    pending = PARTLY_MEASURED | {
+        (key, build) for device in records["devices"]["rows"] for item in device["firmware"]
+        if item.get("awaiting_live") for key, builds in item["builds"].items() for build in builds}
     core = []
     for node in ast.parse(TESTED.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign):
             core += identities(node.value)
-    return Catalogue({key: (platform["name"], platform.get("builds", ())) for key, platform in records.items()}, core)
+    return Catalogue({key: (platform["name"], [build for build in platform.get("builds", ())
+                                             if include_pending or (key, build) not in pending])
+                      for key, platform in records["platforms"].items()}, core)
 
 
 def declaration(path, name):
@@ -322,6 +347,10 @@ def problems(value, key, known, exceptions=None, scopes=None, empty=None):
     exceptions = EXCEPTIONS if exceptions is None else exceptions
     scopes = SCOPES if scopes is None else scopes
     empty = NO_IDENTITIES if empty is None else empty
+    if key in JOINED:
+        references = [node.id for node in ast.walk(value) if isinstance(node, ast.Name)]
+        if sorted(references) != sorted(JOINED[key]):
+            return ["unexpected joined list references"]
     found = identities(value)
     if not found:
         return [] if key in empty else ["names no version or build"]
@@ -357,13 +386,84 @@ def messages(source, name, known, **kwargs):
         return problems(declaration(path, name), ("local.py", name), known, **kwargs)
 
 
+def extreme_measurements(known):
+    """The literal measurements, before the declaration reuses them by reference."""
+    for platform, model in (
+            ("exos-vm", "EXOS-VM"), ("x440-g2", "X440G2-12p-10G4"),
+            ("exos.5320", "5320-48T-8XE-SwitchEngine"), ("exos.4220", "4220-12P-4X-SwitchEngine"),
+            ("fabric_engine.vm", "5520-24T"), ("fabric_engine.5320", "5320-48T-8XE"),
+            ("fabric_engine.4220", "4220-12P-4X")):
+        for image in known.scopes[platform]:
+            # Only the patched X440 image is a model-specific configuration capture.
+            yield (None if platform == "x440-g2" and "-patch" not in image else model, image)
+
+
+def local_extreme_copies(measurements):
+    """Find even renamed copies, including the patch of a split version/patch triple."""
+    literals = {image for _, image in measurements}
+    literals.update(image.split("-", 1)[1] for _, image in measurements if "-patch" in image)
+    # Operation evidence stays local. Exclude only the corresponding statements.
+    operations = {
+        f"{XT}/adapter/backup_exos.py": ("TESTED_BUILDS",),
+        f"{XT}/adapter/exos_maintenance.py": ("VERSIONS",),
+        f"{XT}/adapter/exos_save.py": ("VERSIONS",),
+        f"{XT}/plan/exos.py": ("PORT_ACTION_FIRMWARE", "CLEAR_FIRMWARE", "L3_FIRMWARE", "port_action_support"),
+        f"{XT}/plan/exos_services.py": ("VERSIONS",),
+        f"{XT}/read/overview/overview_exos.py": ("assemble",),
+        "netops-helper/src/netops_helper/triage_health.py": ("EXOS_HEALTH_TESTED", "EXOS_LOG_TESTED"),
+        "netops-helper/src/netops_helper/engine.py": ("_locate_firmware",),
+    }
+    for source in COMPONENTS.glob("netops-*/src/**/*.py"):
+        path = source.relative_to(COMPONENTS).as_posix()
+        text = source.read_text(encoding="utf-8")
+        if path == XT_BUILDS or not any(token in text for token in literals):
+            continue
+        for statement in ast.parse(text).body:
+            name = statement.name if isinstance(statement, ast.FunctionDef) else None
+            if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+                name = ast.unparse(statement.targets[0])
+            if name in operations.get(path, ()):
+                continue
+            for node in ast.walk(statement):
+                if isinstance(node, ast.Constant) and node.value in literals:
+                    yield path, node.lineno, node.value
+
+
 class LocalMeasurementListsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.known = catalogue()
+        cls.tested = catalogue(include_pending=True)
 
-    def test_the_inventory_names_77_assignments_in_48_files_and_two_joined_ones(self):
-        self.assertEqual((len(INVENTORY), sum(map(len, INVENTORY.values()))), (48, 77))
+    def catalogue_for(self, key):
+        # Connections and the listed Admin profiles include builds measured only in part or awaiting live evidence.
+        return self.tested if key in TESTED_SCOPE else self.known
+
+    def test_partly_measured_builds_have_live_evidence(self):
+        records = json.loads(RECORDS.read_text(encoding="utf-8"))
+        live = {(key, build) for row in records["evidence"] if "live" in row["kind"]
+                for key, builds in row["build"].items() for build in builds}
+        self.assertLessEqual(PARTLY_MEASURED, live)
+
+    def test_partly_measured_fortiadc_build_is_only_in_the_tested_scope(self):
+        build = "7.6.8 build0711"
+        self.assertIn(build, self.tested.scopes["fortiadc-kvm"])
+        self.assertNotIn(build, self.known.measured)
+
+    def test_the_inventory_names_76_assignments_in_48_files_and_two_joined_ones(self):
+        # 1.0.25: the Fortinet builds of Core tested.py, of live_admin_builds.py (LIVE_8_0_3,
+        # OPERATION_BUILDS, the FortiADC entries of BUILDS) and the unused IDENTITIES of the Helper triage_flow,
+        # triage_routing and triage_wifi moved to or were replaced by the plugin declaration
+        # (plugins/ft/identity/tested_builds.py: four assignments): 77 - 5 + 4 = 76, 48 - 1 + 1 = 48 files.
+        local = {path: names for path, names in INVENTORY.items() if path != XT_BUILDS}
+        for path, names in XT_CONSUMERS.items():
+            local[path] = local.get(path, ()) + names
+            for name in names:
+                with self.subTest(path=path, name=name):
+                    value = declaration(COMPONENTS / path, name)
+                    self.assertIsNotNone(value)
+                    self.assertEqual(identities(value), [], "local copy of an Extreme measurement")
+        self.assertEqual((len(local), sum(map(len, local.values()))), (48, 76))
         self.assertEqual(len(JOINED), 2, "navrh-v4 cites 79 places: 77 assignments and the two joined lists")
         for path, names in INVENTORY.items():
             for name in names:
@@ -375,10 +475,31 @@ class LocalMeasurementListsTest(unittest.TestCase):
                 self.assertNotIn(name, INVENTORY.get(path, ()))
 
     def test_every_local_list_names_only_measured_identities_or_a_stated_exception(self):
+        expected = list(extreme_measurements(self.known))
+        tree = ast.parse((COMPONENTS / XT_BUILDS).read_text(encoding="utf-8"))
+        # Compare before creating sets of platform pairs: sets would hide duplicates.
+        self.assertCountEqual(identities(tree), expected)
+        self.assertEqual(list(local_extreme_copies(expected)), [])
+        for name, references in (("FE_VERIFIED", ["FE_VM"]),
+                                 ("CONNECTION", ["SE_VM", "SE_X440", "SE_UNIVERSAL", "FE_VERIFIED"])):
+            with self.subTest(name=name):
+                value = declaration(COMPONENTS / XT_BUILDS, name)
+                self.assertCountEqual([node.id for node in ast.walk(value) if isinstance(node, ast.Name)], references)
         for path, name in [(path, name) for path, names in INVENTORY.items() for name in names] + list(JOINED):
             with self.subTest(path=path, name=name):
-                self.assertEqual(problems(declaration(COMPONENTS / path, name), (path, name), self.known), [],
+                self.assertEqual(problems(declaration(COMPONENTS / path, name), (path, name), self.catalogue_for((path, name))), [],
                                  "an identity outside the measured ones needs a derived list or an exception")
+
+    def test_joined_list_cannot_drop_a_reference(self):
+        for key, reference in (
+                ((f"{XT}/disclosure/config_exos_adapter.py", "READ_IDENTITIES"), "TESTED_VM"),
+                (("netops-helper/src/netops_helper/triage_health.py", "EXOS_LOG_TESTED"), "EXOS_HEALTH_TESTED")):
+            with self.subTest(key=key):
+                value = copy.deepcopy(declaration(COMPONENTS / key[0], key[1]))
+                for node in ast.walk(value):
+                    if isinstance(node, ast.Name) and node.id == reference:
+                        node.id = "OTHER"
+                self.assertIn("unexpected joined list references", problems(value, key, self.known))
 
     def test_declared_scopes_exceptions_and_empty_lists_belong_to_a_listed_declaration(self):
         listed = {(path, name) for path, names in INVENTORY.items() for name in names} | set(JOINED)
@@ -444,8 +565,9 @@ class LocalMeasurementListsTest(unittest.TestCase):
             if kind == "exact":
                 with self.subTest(key=key):
                     found = identities(declaration(COMPONENTS / key[0], key[1]))
-                    named = set().union(*(self.known.covered(model, identity, platforms) for model, identity in found))
-                    self.assertEqual(named, self.known.pairs(platforms))
+                    known = self.catalogue_for(key)
+                    named = set().union(*(known.covered(model, identity, platforms) for model, identity in found))
+                    self.assertEqual(named, known.pairs(platforms))
 
     def test_a_removed_item_of_one_platform_is_found_where_an_exact_scope_has_two_with_the_same_build(self):
         # Two platforms with the same identity, the list names one of them.
@@ -464,11 +586,11 @@ class LocalMeasurementListsTest(unittest.TestCase):
                 (("netops-admin/src/netops_admin/backup_xe.py", "TESTED"),
                  '"17.18.2 (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M)"', '"17.18.2 (X86_64BI_LINUX-ADVENTERPRISEK9-M)"',
                  "17.18.2 of iol-l2-xe is missing"),
-                (("netops-helper/src/netops_helper/config_exos_adapter.py", "TESTED_SWITCH_ENGINE"),
-                 ",\n                        ('4220-12P-4X-SwitchEngine', '33.7.1.6', 'patch1-32')", "",
-                 "33.7.1.6-patch1-32 of 4220 is missing"),
-                (("netops-admin/src/netops_admin/fabric_engine_enrollment.py", "_GUARD_BUILDS"),
-                 ', ("5320-48T-8XE", "9.3.3.0.GA")', "", "9.3.3.0.GA of fabric-engine-5320 is missing")):
+                ((XT_BUILDS, "SE_UNIVERSAL"),
+                 '("4220-12P-4X-SwitchEngine", "33.7.1.6-patch1-32"),', "",
+                 "33.7.1.6-patch1-32 of exos.4220 is missing"),
+                ((XT_BUILDS, "FE_VERIFIED"),
+                 '("5320-48T-8XE", "9.3.3.0.GA")', '("4220-12P-4X", "9.3.3.0.GA")', "9.3.3.0.GA of fabric_engine.5320 is missing")):
             with self.subTest(path=path, name=name):
                 text = (COMPONENTS / path).read_text(encoding="utf-8")
                 self.assertIn(item, text)

@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "2f4ac409902c78bd6ce1213bc750a1b569306131",
+  "controller": null,
+  "date": "2026-12-21",
+  "device": {
+    "build": "0711",
+    "model": "FortiADC-KVM",
+    "os": "fortiadc",
+    "version": "7.6.8"
+  },
+  "digest": null,
+  "function": "ssh_read",
+  "id": "fortiadc-0711.helper.system-status",
+  "kind": "read",
+  "limits": null,
+  "operation": "system_status",
+  "origin": "device",
+  "release": "1.0.25",
+  "result": "success",
+  "role": "Helper",
+  "run": "fortiadc-parity-20261221",
+  "scope": {
+    "access": "direct",
+    "ha": "standalone",
+    "permissions": "read-only",
+    "vdom": "root"
+  }
+}

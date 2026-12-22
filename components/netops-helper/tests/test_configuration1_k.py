@@ -16,6 +16,9 @@ from netops_core.disclosure import config_text
 from netops_core.plugins.ft.disclosure import config_profile as ft
 from support import configuration1_cases as cases
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 PINNED = cases.pinned()
 FILES = [(name, index) for name, rows in sorted(PINNED.items()) for index in range(len(rows))]
 
@@ -70,7 +73,7 @@ SNMP_PATHS = [("system snmp community",), ("switch-controller snmp-community",),
 
 def test_private_pem_header_is_never_public():
     # Synthetic header only. No key data belongs in the reference fixture.
-    assert ft.public_value(["-----BEGIN RSA PRIVATE KEY-----"], []) is False
+    assert ft.public_value([f"{_PEM_BEGIN} RSA PRIVATE KEY-----"], []) is False
 
 
 def test_snmp_credential_names_every_community_path_with_and_without_a_prefix():

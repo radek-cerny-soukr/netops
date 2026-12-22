@@ -7,7 +7,7 @@ import pytest
 from netops_auditor import cli
 from netops_auditor import query
 from netops_auditor.engine import registered_checks, rule_engine, load_catalog, run
-from netops_auditor.l1_fortios import parse
+from netops_core.plugins.ft.identity.fortios import parse
 from netops_auditor.store import Store
 
 FIXTURES = Path(__file__).parent / "fixtures"

@@ -230,7 +230,7 @@ def _negative_diagnostic_literals(relative: str, text: str) -> set[tuple[int, in
             continue
         if not isinstance(initial.value, ast.Call) or ast.unparse(initial.value.func) != "dict" or initial.value.args:
             continue
-        if statements[2] != "with pytest.raises(ValueError):\n    d.validate(**values)":
+        if statements[2] != "with pytest.raises(ValueError):\n    _diagnostics(plugin_host.host()).validate(**values)":
             continue
         for decorator in function.decorator_list:
             if not isinstance(decorator, ast.Call) or ast.unparse(decorator.func) != "pytest.mark.parametrize":

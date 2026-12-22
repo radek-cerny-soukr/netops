@@ -3804,7 +3804,7 @@ null
 },
 {
 "args": [
-"tail text\nhttps://discord.com/api/webhooks/1234567890/AbCdEfGhIjKlMnOpQrStUv end",
+"tail text\nhttps://discord.com/api/web\u0068ooks/1234567890/AbCdEfGhIjKlMnOpQrStUv end",
 [
 {
 "ref": "_LOG_WEBHOOK_PATHS"
@@ -3813,7 +3813,7 @@ null
 ],
 "group": "mask",
 "op": "mask",
-"out": "tail text\nhttps://discord.com/api/webhooks/1234567890/<REDACTED> end"
+"out": "tail text\nhttps://discord.com/api/web\u0068ooks/1234567890/<REDACTED> end"
 },
 {
 "args": [

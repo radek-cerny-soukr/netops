@@ -18,6 +18,7 @@ import types
 from contextlib import ExitStack
 from dataclasses import replace
 
+from ..identity.fortios import fortios_config_identity
 from netops_core import firmware_warnings, hostkey, prompt, ssh, transport_rest as rest, transport_ssh as tssh
 from netops_core import legacy_ssh as legacy
 from netops_core.api import CollectError
@@ -157,7 +158,7 @@ def collect_fortios_steps(host: AuditorHost, device, platform, steps, source, lo
         text=text,
     )
     metadata = fortios_audit.snapshot_metadata(snapshot, answers, visibility, host=host)
-    snapshot = replace(snapshot, metadata=replace(metadata, identity=firmware_warnings.fortios_config_identity(text)))
+    snapshot = replace(snapshot, metadata=replace(metadata, identity=fortios_config_identity(text)))
     return snapshot, tuple(events)
 
 

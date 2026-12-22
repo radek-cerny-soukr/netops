@@ -17,7 +17,8 @@ test: the refusal would then come from the hash and not from the condition the t
 """
 from __future__ import annotations
 
-from netops_admin import engine, execute, schema_runtime
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import schema_runtime
 from netops_admin.errors import Rejected
 
 UNISSUED_PLAN = "f" * 64

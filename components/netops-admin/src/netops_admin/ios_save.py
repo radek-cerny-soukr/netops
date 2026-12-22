@@ -2,7 +2,7 @@
 
 The plan shows the whole running/startup diff. Its public text is the configuration as the device printed it,
 with only the values of the secret classes masked by the shared Cisco dialect rules
-(``netops_helper.secret_syntax.cisco``, docs/security/secret-classes.md): banner text, macro bodies, crypto
+(``netops_core.disclosure.secret_syntax_cisco``, docs/security/secret-classes.md): banner text, macro bodies, crypto
 stanzas, trustpoint names and the rest of every line stay. ``snapshot_input`` names that public form
 (``redacted-v2``); the digests are computed over the unredacted lines.
 """
@@ -14,8 +14,8 @@ import re
 
 from netops_admin import ios, ios_acl
 from netops_admin.errors import Rejected
+from netops_core.disclosure import secret_syntax_cisco as cisco
 from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION
-from netops_helper.secret_syntax import cisco
 
 TABLE = "startup-config"
 KIND = "ios-save"

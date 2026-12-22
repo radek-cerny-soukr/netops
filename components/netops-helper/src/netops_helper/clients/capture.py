@@ -11,7 +11,7 @@ _EXOS_SCOPE = ("vlans", "vlan")
 @cache
 def lease_scopes():
     """The inventory category and the slot of the lease reads of each profile: the FortiOS one is the plugin's."""
-    return {"fortinet": plugin_host.capability("clients.LEASE_SCOPE", "fortinet"), "extreme_exos": _EXOS_SCOPE}
+    return {"fortinet": plugin_host.capability("clients.LEASE_SCOPE", "fortinet"), "exos": _EXOS_SCOPE}
 
 
 def __getattr__(name):
@@ -23,7 +23,7 @@ def __getattr__(name):
 
 def lease_selectors(profile, inventory, interface=None):
     """A selector narrows the enrolled list. Every concrete read is authorized by the plan."""
-    category, slot = _EXOS_SCOPE if profile == "extreme_exos" else lease_scopes()[profile]
+    category, slot = _EXOS_SCOPE if profile == "exos" else lease_scopes()[profile]
     return tuple({slot: name} for name in inventory.get(category, ()) if interface is None or name == interface)
 
 

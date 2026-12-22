@@ -1,29 +1,40 @@
 from __future__ import annotations
 
 import hashlib
-from netops_core.rules import signature
 from dataclasses import dataclass
+from pathlib import Path
 
-from netops_auditor import (
-    checks_exos, checks_fabric_engine, checks_fortiadc as legacy_adc,
-    l1_exos, l1_fabric_engine, management,
-)
-from netops_auditor.engine import EVALUATED, NOT_EVALUATED, SECTION_MISSING, evaluate as evaluate_rules, load_catalog
-from netops_auditor.platforms import AuditContext
-from netops_auditor.state import evaluation_complete
-
-from netops_admin import exos, plugin_host
+from netops_core import domain_schema
+from netops_core.config.audit_policy import PORT_PROTECTION_PLATFORMS
+from netops_core.config.policy import PolicyError
+from netops_core.rules import (AuditContext, Catalog, EVALUATED, NOT_EVALUATED, POLICY_NOT_CONFIGURED,
+                               RuleEngine, SECTION_MISSING, signature)
+from netops_auditor import management
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 
 checks_fortiadc = plugin_host.exports("checks_fortiadc", "fortiadc")
+# The Switch Engine (EXOS) and Fabric Engine (VOSS) checks and parsers of the Extreme plugin's audit layer, through
+# the registry.
+checks_exos = plugin_host.xt_layer("audit.checks_exos")
+checks_fabric_engine = plugin_host.xt_layer("audit.checks_fabric_engine")
+l1_exos = plugin_host.xt_layer("audit.l1_exos")
+l1_fabric_engine = plugin_host.xt_layer("audit.l1_fabric_engine")
 checks_fortios = plugin_host.exports("checks_fortios")
 l1_fortios = plugin_host.ConvertingObject(plugin_host.exports("fortios").l1_fortios, plugin_host.to_role)
-FT_ENGINES = {os: plugin_host.ConvertingObject(plugin_host.native("audit.engine", os), plugin_host.to_role)
-              for os in ("fortios", "fortiadc")}
+# Each catalogue lives next to the module declaring its checks.
+ENGINES = {os: plugin_host.ConvertingObject(plugin_host.native("audit.engine", os), plugin_host.to_role)
+           for os in ("fortios", "fortiadc")}
+for platform, key, module in (("exos", "exos", checks_exos), ("fabric_engine", "fabric-engine", checks_fabric_engine)):
+    catalog = Catalog(Path(module.__file__).with_name("catalog") / f"{key}.json", legacy=key == "exos")
+    checks = module.checks()
+    if platform == "exos":
+        checks = (*plugin_host.xt_layer("audit.management_exos").declarations(), *checks)
+    ENGINES[platform] = RuleEngine({key: catalog}, checks, domain_schema)
 PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios, "fabric_engine": l1_fabric_engine}
 # These platforms use the port protection policy in Admin prechecks and have no Auditor rule catalog.
-WITHOUT_RULES = management.PORT_PROTECTION_PLATFORMS
-# importing the check modules registers their rules, also when this module is imported on its own
+WITHOUT_RULES = PORT_PROTECTION_PLATFORMS
+# Keep the check modules available for the snapshot context and rule contracts.
 CHECKS = (checks_exos, checks_fortios, checks_fortiadc, checks_fabric_engine)
 FABRIC_ENGINE = "fabric_engine"
 # the FortiADC rules read the live export of the write account and its snapshot context; a text
@@ -126,17 +137,6 @@ def _with_context(platform, text, policy, context):
     """The policy the FortiADC rules read: its snapshot context, which must belong to exactly this text."""
     if platform != FORTIADC:
         return policy
-    # During the Auditor migration a role collector can still supply its validated type.
-    if isinstance(context, legacy_adc.SnapshotContext) and not isinstance(context, checks_fortiadc.SnapshotContext):
-        if context.live:
-            context = checks_fortiadc.build_live_context(context.identity, context.limitations,
-                                                         context.sha256, context.duplicates)
-        else:
-            context = checks_fortiadc.build_context({
-                "version": 1, "sha256": context.sha256,
-                "identity": dict(zip(("platform", "version", "build"), context.identity)),
-                "configuration_complete": context.complete, "visibility_limitations": sorted(context.limitations),
-            }, context.sha256)
     if not isinstance(context, checks_fortiadc.SnapshotContext) or not isinstance(text, str) \
             or context.sha256 != _sha256(text):
         raise Rejected(["the FortiADC export has no snapshot context of its own; the auditor rules were not evaluated"],
@@ -167,13 +167,13 @@ def _without_rules(platform, policy) -> bool:
     if policy:
         try:
             management.validate_policy(policy, platform)
-        except management.PolicyError as exc:
+        except PolicyError as exc:
             raise Rejected(["invalid port protection policy for %s: %s" % (platform, exc)]) from None
     return True
 
 
 def _configuration_rules(platform):
-    load = FT_ENGINES[platform].load_catalog if platform in FT_ENGINES else load_catalog
+    load = ENGINES[platform].load_catalog
     rules = load("fabric-engine" if platform == FABRIC_ENGINE else platform)
     if platform == FORTIADC:
         # The Admin gate compares configuration snapshots and has no HTTPS certificate inventory.
@@ -192,8 +192,10 @@ def rule_status(platform: str, text: str, device: str, policy=None, table=None, 
     tree = _fabric_engine_tree(text, context) if fabric else parser.parse(text)
     rules = _configuration_rules(platform)
     context = AuditContext(management_policy=policy, intent_read=False) if fabric else None
-    run = FT_ENGINES[platform].evaluate if platform in FT_ENGINES else evaluate_rules
-    found, states = run(tree, TENANT, device, rules, rules_policy, context=context)
+    engine = ENGINES[platform]
+    gap = "unterminated-upm-profile" if platform == "exos" and getattr(tree, "unterminated_upm", False) else None
+    with plugin_host.converting():
+        found, states = engine.evaluate(tree, TENANT, device, rules, rules_policy, context=context, snapshot_gap=gap)
     required, prefix = _required(policy, table), "%s.management." % platform
     statuses = {}
     for rule in rules:
@@ -201,14 +203,14 @@ def rule_status(platform: str, text: str, device: str, policy=None, table=None, 
         name = rule.id[len(prefix):] if rule.id.startswith(prefix) else None
         statuses[rule.id] = {"status": state, "reason": reason, "required": name is None or name in required}
         if fabric:
-            statuses[rule.id]["required"] = reason != management.POLICY_NOT_CONFIGURED
+            statuses[rule.id]["required"] = reason != POLICY_NOT_CONFIGURED
             statuses[rule.id]["required_by_policy"] = bool(
                 (policy or {}).get({"fabric-engine.ports.protected-disabled": "protected_ports",
                                     "fabric-engine.mgmt.management-vlan": "management_vlans"}.get(rule.id)))
     checked = {rule: dict(item, required=item["required"] and (rule.startswith(prefix)
                                                                or not tolerated(before, rule, item)))
                for rule, item in statuses.items()}
-    if not evaluation_complete(found, checked):
+    if not engine.evaluation_complete(found, checked):
         codes = {rule: item["reason"] or item["status"] for rule, item in checked.items()
                  if item["required"] and item["status"] != EVALUATED}
         missing = ["%s (%s)" % (rule, code) for rule, code in sorted(codes.items())]
@@ -307,6 +309,8 @@ def check_policy(plan, policy, text, prior=None):
             check_policy(step, policy, text, prior)
         return
     table, key = plan["table"], plan["key"]
+    if plan["platform"] == "exos":
+        exos = plugin_host.xt_layer("plan.exos")
     folded = key.casefold()
     if (table == "firewall addrgrp" and folded in {v.casefold() for v in policy.get("protected_groups", [])}) or (
         (table in ("ports", "vlan-membership", "inline-power")
@@ -320,14 +324,17 @@ def check_policy(plan, policy, text, prior=None):
     if plan["platform"] == "exos" and table == "vrrp" and policy.get("protected_ports"):
         # switch ip routing: VRRP changes its VLAN; a protected member port of that VLAN protects it
         vlan = key.split(":", 1)[0]
-        members = exos.vlan_ports(exos.Snapshot(text, plan["firmware"]), vlan)
+        with plugin_host.converting():
+            snapshot = exos.Snapshot(text, plan["firmware"])
+        members = exos.vlan_ports(snapshot, vlan)
         ports = set(" ".join(members.values()).split())
         if ports.intersection(policy.get("protected_ports", [])):
             raise Rejected(["the requested object is protected by the audit policy"])
     if plan["platform"] == "exos" and table == "vlan-tag" and policy.get("protected_ports"):
         # a new tag changes the traffic of every port of the VLAN and of their link aggregations
-        from netops_admin import exos_vlan_vr
-        snapshot = exos.Snapshot(text, plan["firmware"])
+        exos_vlan_vr = plugin_host.xt_layer("plan.exos_vlan_vr")
+        with plugin_host.converting():
+            snapshot = exos.Snapshot(text, plan["firmware"])
         ports = exos_vlan_vr.affected_ports(snapshot, exos_vlan_vr.vlan_ports(snapshot, key))
         if ports.intersection(policy.get("protected_ports", [])):
             raise Rejected(["the requested object is protected by the audit policy"], reason_codes=["port_protected"])

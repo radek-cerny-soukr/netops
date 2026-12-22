@@ -4,8 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import access, cisco_accounts, exec_exos, exec_ios
+from netops_admin import access, cisco_accounts, errors, exec_ios, plugin_host
 from netops_admin.fortinet_execution import exec_fortios
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 
 class Shell:
@@ -262,14 +264,13 @@ def stderr_access(monkeypatch, answers, platform="exos"):
 def test_ssh_client_warning_on_stderr_keeps_the_poe_not_capable_code(monkeypatch):
     """Exit status 250, the single stdout line and the SSH client warning on stderr give poe_not_capable."""
     import pytest
-    from netops_admin import exos
     command = "show inline-power info ports 13"
     handle = stderr_access(monkeypatch, {command: (250, b"Port 13 is not inline-power capable\n", SSH_PQ_WARNING)})
     rc, text = handle.query_status(command)
     assert rc == 250 and text.split() == "Port 13 is not inline-power capable".split()
     assert "post-quantum" in handle.last_stderr and "post-quantum" not in text
     plan = {"key": "13", "prechecks": []}
-    with pytest.raises(exos.NotInlinePower) as refused:
+    with pytest.raises(errors.NotInlinePower) as refused:
         exec_exos._poe_prechecks(handle, None, plan, "")
     assert refused.value.reason_codes == ["poe_not_capable"]
     assert plan["prechecks"] == []
@@ -304,7 +305,8 @@ def _replay(name):
 
 @pytest.mark.parametrize(("name", "port"), [("x440__441-ip-nopoe-exec", "13"), ("x435__441-ip-nopoe-exec", "9")])
 def test_live_refusal_with_ssh_warning_replays_as_poe_not_capable(monkeypatch, name, port):
-    from netops_admin import exos
+    from netops_admin import plugin_host
+    exos = plugin_host.xt_layer("plan.exos")
     stdout, stderr = _replay(name)
     assert b"post-quantum" in stderr and stdout.strip() == ("Port %s is not inline-power capable" % port).encode()
     command = "show inline-power info ports %s" % port
@@ -312,7 +314,7 @@ def test_live_refusal_with_ssh_warning_replays_as_poe_not_capable(monkeypatch, n
     rc, text = handle.query_status(command)
     assert rc == 250 and exos.poe_not_capable_answer(rc, text, port)
     plan = {"key": port, "prechecks": []}
-    with pytest.raises(exos.NotInlinePower) as refused:
+    with pytest.raises(errors.NotInlinePower) as refused:
         exec_exos._poe_prechecks(handle, None, plan, "")
     assert refused.value.reason_codes == ["poe_not_capable"] and plan["prechecks"] == []
     # root cause of N01 (verification, source 72c1fca): the answer joined with stderr is not the single measured line,
@@ -323,14 +325,13 @@ def test_live_refusal_with_ssh_warning_replays_as_poe_not_capable(monkeypatch, n
 
 @pytest.mark.parametrize("name", ["x440__441-ip-nopoe-exec", "x435__441-ip-nopoe-exec"])
 def test_live_refusal_with_another_exit_status_keeps_the_generic_refusal(monkeypatch, name):
-    from netops_admin import exos
     stdout, stderr = _replay(name)
     port = stdout.split()[1].decode()
     command = "show inline-power info ports %s" % port
     handle = stderr_access(monkeypatch, {command: (254, stdout, stderr)})
     with pytest.raises(Exception) as caught:
         exec_exos._poe_prechecks(handle, None, {"key": port, "prechecks": []}, "")
-    assert not isinstance(caught.value, exos.NotInlinePower)
+    assert not isinstance(caught.value, errors.NotInlinePower)
 
 
 class LingerShell(Shell):

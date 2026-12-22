@@ -14,7 +14,7 @@ from test_proxy_contracts import _device, _egress, _inventory, _write
 
 FIXTURES = Path(__file__).parent / "fixtures/real/exos/switch-health"
 X435 = FIXTURES.parent / "x435-8p-4s_33.7.1.6"
-PROFILE = "extreme_exos"
+PROFILE = "exos"
 HEALTH = {
     "version": "show version", "switch": "show switch", "memory": "show memory",
     "cpu_monitoring": "show cpu-monitoring", "temperature": "show temperature",

@@ -5,6 +5,9 @@ answer and the next prompt; `body()` removes the echo and the prompt lines, whic
 `exec_stream()` is DERIVED for the configuration stream: the answer prefixed by the exec-channel prompt, the frame of
 the real exec captures of the schedule fixtures.
 """
+from netops_core.plugins.ft.disclosure.config_fortiadc import verify_identity
+from netops_core.plugins.ft.read.fortios_diagnostics import valid_log_stamp
+from netops_helper.read_policy import enrolled_lookup
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +15,9 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import _target
-from netops_helper import engine, fortiadc_diagnostics as adc, proxy, triage_slb as rules
+from netops_helper import engine, proxy
+from netops_core.plugins.ft.read import triage_slb as rules
+from netops_core.plugins.ft.read import fortiadc_diagnostics as adc
 from netops_helper.query_catalog import READ_QUERIES
 
 FIXTURES = Path(__file__).parent / "fixtures/real/fortiadc/fortiadc-kvm_7.6.7_adc_content_routing_20261117"
@@ -119,7 +124,7 @@ class StateShell:
 def test_client_filter_is_one_quoted_argument_read_back_and_cleared(recipe, family, vs, readback, listing):
     select = "diagnose server-load-balance %s filter 'vs-name %s source-ip %s'" % (family, vs, CLIENT)
     shell = StateShell(family, {select: ("", body(readback))}, body(listing))
-    result = adc.run_state_list(shell, recipe, vs, 50, 10, source_address=CLIENT)
+    result = adc.run_state_list(shell, recipe, vs, 50, 10, source_address=CLIENT, verify_identity=verify_identity)
     assert result["ok"] and result["state"] == "data" and result["cleanup"] == "verified", result
     assert shell.commands == ["get system status", shell.prefix + " filter show", select, shell.prefix + " filter show",
                               shell.prefix + " list", shell.prefix + " filter clear", shell.prefix + " filter show"]
@@ -133,7 +138,7 @@ def test_client_filter_answers_where_the_client_goes():
     select = "diagnose server-load-balance persistence filter 'vs-name %s source-ip %s'" % (CR_VS, CLIENT)
     shell = StateShell("persistence", {select: ("", body("persistence-filter-vs-source.out"))},
                        body("persistence-list-vs-source.out"))
-    result = adc.run_state_list(shell, "persistence_list", CR_VS, 1, 10, source_address=CLIENT)
+    result = adc.run_state_list(shell, "persistence_list", CR_VS, 1, 10, source_address=CLIENT, verify_identity=verify_identity)
     assert result["records"] == [dict(result["records"][0], real_server="RS_A", real_server_ip="203.0.113.254")]
     assert result["count_truncated"] and result["returned_records"] == 1
 
@@ -142,14 +147,14 @@ def test_client_without_rows_is_header_only_data():
     select = "diagnose server-load-balance session filter 'vs-name VS_APP_HTTP source-ip %s'" % CLIENT
     shell = StateShell("session", {select: ("", body("session-filter-vs-source.out"))},
                        body("session-list-other-client.out"))
-    result = adc.run_state_list(shell, "session_list", "VS_APP_HTTP", 3, 10, source_address=CLIENT)
+    result = adc.run_state_list(shell, "session_list", "VS_APP_HTTP", 3, 10, source_address=CLIENT, verify_identity=verify_identity)
     assert result["ok"] and result["header_only"] and result["records"] == []
 
 
 def test_vs_only_filter_keeps_the_released_contract():
     select = "diagnose server-load-balance persistence filter 'vs-name %s'" % CR_VS
     shell = StateShell("persistence", {select: ("", body("persistence-filter-vs.out"))}, body("persistence-list.out"))
-    result = adc.run_state_list(shell, "persistence_list", CR_VS, 3, 10)
+    result = adc.run_state_list(shell, "persistence_list", CR_VS, 3, 10, verify_identity=verify_identity)
     assert result["ok"] and result["source_address"] is None and len(result["records"]) == 2
 
 
@@ -157,7 +162,7 @@ def test_readback_of_another_filter_is_incomplete_and_cleared():
     # The measured trap: a second quoted argument was ignored, the readback names only the virtual server.
     select = "diagnose server-load-balance session filter 'vs-name VS_APP_HTTP source-ip %s'" % CLIENT
     shell = StateShell("session", {select: ("", body("session-filter-two-args.out"))}, body("session-list-http.out"))
-    result = adc.run_state_list(shell, "session_list", "VS_APP_HTTP", 3, 10, source_address=CLIENT)
+    result = adc.run_state_list(shell, "session_list", "VS_APP_HTTP", 3, 10, source_address=CLIENT, verify_identity=verify_identity)
     assert not result["ok"] and result["state"] == "incomplete" and result["cleanup"] == "verified"
     assert shell.prefix + " list" not in shell.commands and result["records"] == []
 
@@ -166,7 +171,7 @@ def test_device_refused_filter_value_is_reported_and_cleared():
     select = "diagnose server-load-balance session filter 'vs-name VS_APP_HTTP source-ip %s'" % CLIENT
     # REAL refusal text of an invalid source-ip value; the filter stays empty.
     shell = StateShell("session", {select: (body("session-filter-invalid-ip.out"), None)}, "")
-    result = adc.run_state_list(shell, "session_list", "VS_APP_HTTP", 3, 10, source_address=CLIENT)
+    result = adc.run_state_list(shell, "session_list", "VS_APP_HTTP", 3, 10, source_address=CLIENT, verify_identity=verify_identity)
     assert result["state"] == "device_refused" and not result["ok"] and result["cleanup"] == "verified"
 
 
@@ -175,7 +180,7 @@ def test_row_outside_the_filter_is_not_returned():
     select = "diagnose server-load-balance session filter 'vs-name %s source-ip %s'" % (CR_VS, CLIENT)
     readback = body("session-filter-vs-source.out").replace("virtual server: VS_APP_HTTP", "virtual server: " + CR_VS)
     shell = StateShell("session", {select: ("", readback)}, body("session-list-http.out"))
-    result = adc.run_state_list(shell, "session_list", CR_VS, 3, 10, source_address=CLIENT)
+    result = adc.run_state_list(shell, "session_list", CR_VS, 3, 10, source_address=CLIENT, verify_identity=verify_identity)
     assert result["filter_mismatch"] and result["state"] == "incomplete" and result["records"] == []
 
 
@@ -199,13 +204,13 @@ def test_client_filter_needs_enrolled_address_and_state_recipe():
                                            "diagnostic_virtual_servers": ("VS_APP_HTTP",),
                                            "addresses": (CLIENT,), "lookup_prefixes": ("198.51.100.0/24",)},
                            require_ssh_query=lambda *a: None)
-    adc.authorize(auth, "session_list", "VS_APP_HTTP", source_address=CLIENT)
-    adc.authorize(auth, "session_list", "VS_APP_HTTP", source_address="198.51.100.0/25")
+    adc.authorize(auth, "session_list", "VS_APP_HTTP", source_address=CLIENT, enrolled_lookup=enrolled_lookup)
+    adc.authorize(auth, "session_list", "VS_APP_HTTP", source_address="198.51.100.0/25", enrolled_lookup=enrolled_lookup)
     with pytest.raises(ValueError, match="not enrolled"):
-        adc.authorize(auth, "session_list", "VS_APP_HTTP", source_address="203.0.113.101")
+        adc.authorize(auth, "session_list", "VS_APP_HTTP", source_address="203.0.113.101", enrolled_lookup=enrolled_lookup)
     with pytest.raises(ValueError, match="client source_address"):
-        adc.validate("system_event_logs", "", "", 3, 10, 16000, source_address=CLIENT)
-    adc.validate("persistence_list", CR_VS, "", 3, 10, 16000, source_address=CLIENT)
+        adc.validate("system_event_logs", "", "", 3, 10, 16000, source_address=CLIENT, valid_log_stamp=valid_log_stamp)
+    adc.validate("persistence_list", CR_VS, "", 3, 10, 16000, source_address=CLIENT, valid_log_stamp=valid_log_stamp)
 
 
 def test_engine_refuses_client_filter_outside_state_recipes(tmp_path, monkeypatch):

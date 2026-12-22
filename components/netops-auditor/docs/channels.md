@@ -491,7 +491,7 @@ there and what stands in the positions the vendor documentation gives that comma
 | `exos.mgmt.telnet-enabled` | medium | `disable telnet`, as the last of the Telnet commands in the dump |
 
 Every rule cites the commands it rests on in its `refs` - document, chapter and command entry of the
-*ExtremeXOS v33.7.1 Command References*, the release running on the switches this catalogue was
+*Switch Engine v33.7.1 Command References*, the release running on the switches this catalogue was
 written for. `rule_detail` over MCP and `known_false_positives` in the catalogue carry the limits of
 each rule; three of them are worth repeating here, because they are properties of Switch Engine rather than of
 the rule:

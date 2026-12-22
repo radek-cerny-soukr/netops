@@ -10,7 +10,7 @@ import pytest
 
 from netops_helper import engine, port_errors, tables
 from netops_helper.query_catalog import READ_QUERIES
-from conftest import _target
+from conftest import IDENTITY_FIXTURES, _target
 
 ROOT = Path(__file__).parent / 'fixtures'
 REAL = ROOT / 'real'
@@ -18,7 +18,7 @@ CAPTURES = sorted(REAL.rglob('port_errors_capture_*.txt'))
 
 
 def captured(path):
-    profile = 'extreme_exos' if path.relative_to(REAL).parts[0] == 'exos' else path.relative_to(REAL).parts[0]
+    profile = 'exos' if path.relative_to(REAL).parts[0] == 'exos' else path.relative_to(REAL).parts[0]
     query = ('interface_details' if 'junos' in profile else 'ports_rx_errors' if 'rxerrors' in path.name
              else 'ports_tx_errors' if 'txerrors' in path.name else 'interfaces_counters_errors')
     return profile, query, tables.parse(profile, 'interface_errors', query, path.read_text(),
@@ -38,7 +38,7 @@ def test_real_captures(path):
         # Junos rows always carry the port overview state, None when the capture omits it.
         status = port_errors.JUNOS_STATUS_FIELDS if profile.startswith('juniper_') else ()
         assert set(result['records'][0]) == set(port_errors.FIELDS) | set(status)
-    if profile == 'extreme_exos' and query == 'ports_rx_errors':
+    if profile == 'exos' and query == 'ports_rx_errors':
         assert all(row['rx_errors'] is None and row['discards_in'] is None for row in result['records'])
         if path.relative_to(REAL).parts[1].endswith('_2'):
             assert {r['port']: r['crc'] for r in result['records']}['15'] == 17
@@ -77,7 +77,7 @@ def test_split_counter_blocks_and_unknown_data(profile):
 def setup_reads(monkeypatch, profile, outputs, interfaces=()):
     auth = replace(_target(profile, next(iter(outputs))), enabled_queries=tuple(outputs),
                    read_inventory={'interfaces': interfaces})
-    version = (ROOT / 'identity' / (profile + '.txt')).read_text()
+    version = (ROOT / 'identity' / IDENTITY_FIXTURES.get(profile, profile + '.txt')).read_text()
     commands = {READ_QUERIES[profile][q].command: body for q, body in outputs.items()}
     for interface in interfaces:
         commands.update({READ_QUERIES[profile][q].command.format(interface=interface): body
@@ -172,7 +172,7 @@ def test_eos_merges_discards_before_filter_and_paging(monkeypatch):
 def test_exos_join_preserves_missing_authorization(monkeypatch):
     directory = REAL / 'exos/x435-8p-4s_33.7.1.6'
     bodies = {q: (directory / (q + '.txt')).read_text() for q in ('ports_rx_errors', 'ports_tx_errors')}
-    auth, calls = setup_reads(monkeypatch, 'extreme_exos', bodies)
+    auth, calls = setup_reads(monkeypatch, 'exos', bodies)
     result = engine.switch_read(auth, 'interface_errors', interface='1')
     assert result['status'] == 'ok' and len(result['sources']) == 2
     assert result['records'][0]['crc'] == 0 and result['records'][0]['tx_errors'] == 0
@@ -311,7 +311,7 @@ def test_proxy_accepts_interface_forms_but_rejects_injection_and_other_filters()
             Proxy._validate_tool_arguments('switch_read', {'target': 'switch', 'table': 'interface_errors', **extra})
     with pytest.raises(ToolArgumentsError):
         Proxy._validate_tool_arguments('switch_read', {'target': 'switch', 'table': 'vlan', 'interface': 'Et1'})
-    assert port_errors.read_cost('extreme_exos', None, ()) == 2
+    assert port_errors.read_cost('exos', None, ()) == 2
     assert port_errors.read_cost('cisco_ios', 'Gi1/0/1', ()) == 2
     assert port_errors.read_cost('arista_eos', None, ()) == 1
 
@@ -354,7 +354,7 @@ def test_proxy_invalid_platform_interface_reports_interface():
     from types import SimpleNamespace
     from netops_helper.proxy import Proxy, ToolArgumentsError
 
-    section = SimpleNamespace(catalog_platform=lambda: 'extreme_exos', device_types=('switch',), egress={},
+    section = SimpleNamespace(catalog_platform=lambda: 'exos', device_types=('switch',), egress={},
                               account_role='read-only',
                               enabled_queries=frozenset())
     args = {'target': 'switch', 'table': 'interface_errors', 'interface': 'Et1'}

@@ -9,6 +9,7 @@ the state files, standard output and error). No form of a secret value may remai
 """
 from __future__ import annotations
 
+from netops_admin import plugin_host
 import contextlib
 import json
 from pathlib import Path
@@ -33,9 +34,10 @@ def _found(texts, probe):
 
 @pytest.mark.parametrize("probe", FORTIOS, ids=lambda probe: probe["id"])
 def test_fortios_probe_in_the_admin_snapshot(probe):
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
 
-    public, marks, _ = fortios_redact.redact(HEADER + probe_text(probe), key=b"k" * 32)
+    public, marks, _ = fortios_redact.redact(HEADER + probe_text(probe), key=b"k" * 32,
+                           configuration=plugin_host.host().configuration)
     found = _found({"public": str(public), "marks": repr(marks)}, probe)
     print("PROBE admin:snapshot %s masked=%s" % (probe["id"], "no" if found else "yes"))
     for fact in probe["keep"]:

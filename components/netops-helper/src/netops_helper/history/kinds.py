@@ -59,7 +59,7 @@ def availability(kind: Kind, scope: Any, managed_switch: str | None = None) -> s
         return None if profile == "ruckus_unleashed" else "unsupported_platform"
     if kind.name == "user_devices":
         return "unsupported_platform"
-    if kind.name == "dhcp_binding" and profile == "extreme_exos":
+    if kind.name == "dhcp_binding" and profile == "exos":
         return "unsupported_platform"  # Compatibility kind for existing Cisco snapshots.
     if kind.name == "dhcp":
         from ..clients.capture import LEASE_SCOPES
@@ -180,7 +180,7 @@ def project(kind: Kind, records: Any) -> list[dict[str, Any]]:
 # (coverage.missing_fields) makes the snapshot incomplete. The sources of a FortiGate are the plugin's; these are the
 # sources of the other families.
 OTHER_SOURCE_UNMEASURED: dict[tuple[str, str], frozenset[str]] = {
-    ("extreme_exos", "dhcp_server"): frozenset({"vlan_id", "hostname", "expiry"}),
+    ("exos", "dhcp_server"): frozenset({"vlan_id", "hostname", "expiry"}),
     # Cisco DHCP snooping gives remaining seconds, with no host name or absolute expiry.
     **{(profile, "dhcp_snooping_binding"): frozenset({"hostname", "expiry"})
        for profile in ("cisco_ios", "cisco_xe", "cisco_nxos")},

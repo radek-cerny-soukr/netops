@@ -38,7 +38,8 @@ from netops_core.disclosure_strict import markers
 from netops_core.disclosure_strict.projection import Provenance, split_lines
 from netops_helper import derived_visibility, disclosure, endpoint_worker, engine, read_visibility
 from support.wifi_plugin import patch_get
-from netops_helper import server, strict_tools, wifi_rest
+from netops_helper import server, strict_tools
+from netops_core.plugins.ft.read import wifi_rest
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
 from history_support import fortigate, history, structured  # noqa: F401
@@ -367,8 +368,8 @@ def test_exos_port_triage_of_facts_reads_is_the_standard_result(monkeypatch):
     auth, _ = exos_ports.transport(monkeypatch, {'stp_port_detail': exos_ports.fixture('x440', 'stp-detail')})
     call = _derived(engine.triage_port, auth.alias)
     standard, exception, strict = _modes(monkeypatch, lambda: call(auth, '1'), auth.alias)
-    assert read_visibility.visibility("extreme_exos", "stp_port_detail") == "facts"
-    check(standard, exception, strict, platform="extreme_exos", coverage="facts")
+    assert read_visibility.visibility("exos", "stp_port_detail") == "facts"
+    check(standard, exception, strict, platform="exos", coverage="facts")
 
 
 def test_junos_port_triage_masks_optics_lacp_and_poe(monkeypatch):
@@ -501,8 +502,8 @@ def test_overview_row_masks_the_values_of_opaque_reads(exos_overview, monkeypatc
     standard, exception, strict = _modes(monkeypatch, call, "switch-a")
     sources = [(query, text, None) for query in exos_rows.BASE
                for command, (_, text) in table.items() if command == exos_rows.QUERIES[query].command]
-    body = check(standard, exception, strict, platform="extreme_exos",
-                 hidden=_hidden_lines("extreme_exos", sources), coverage="opaque")
+    body = check(standard, exception, strict, platform="exos",
+                 hidden=_hidden_lines("exos", sources), coverage="opaque")
     assert [item["name"] for item in body["licenses"]] == [markers.OPAQUE_LINE] * 3
     assert [item["state"] for item in body["licenses"]] == [item["state"] for item in standard["licenses"]]
     assert body["findings"] == standard["findings"] and body["status"] == standard["status"]
@@ -568,8 +569,8 @@ def test_a_network_identifier_stays_only_when_a_visible_text_shows_it():
     def tool(auth, virtual_server):
         derived_visibility.record("cisco_ios", "interface_details", details)
         derived_visibility.record("cisco_ios", "ip_interface_details", hidden)
-        derived_visibility.record_table("extreme_exos", ports)
-        derived_visibility.record_table("extreme_exos", licensed)
+        derived_visibility.record_table("exos", ports)
+        derived_visibility.record_table("exos", licensed)
         return {"verdict": "observations", "rule": "vrf_mismatch", "virtual_server": virtual_server,
                 "interface": "GigabitEthernet0/1", "address": "192.0.2.1/24", "mac": "5254.0012.3456",
                 "vlan": "uplink-7f3a", "interfaces": ["GigabitEthernet0/1", "GigabitEthernet0/2"],
@@ -759,7 +760,7 @@ def test_a_table_read_is_shown_only_when_every_source_is_facts():
 
     def tool(value):
         derived_visibility.record_redacted("uplink to core-7f3a")
-        derived_visibility.record_table("extreme_exos", value)
+        derived_visibility.record_table("exos", value)
         return {"description": "uplink to core-7f3a"}
 
     with disclosure.use(STRICT):
@@ -1327,8 +1328,8 @@ def test_locate_endpoint_keeps_the_located_records(floor, monkeypatch, endpoint)
 
 def test_locate_endpoint_hides_descriptions_read_by_an_opaque_query(floor, monkeypatch):
     # The EXOS port table is a facts read in the catalogue; this test needs a source of the opaque class.
-    monkeypatch.setitem(READ_QUERIES["extreme_exos"], "ports",
-                        replace(READ_QUERIES["extreme_exos"]["ports"], visibility="opaque"))
+    monkeypatch.setitem(READ_QUERIES["exos"], "ports",
+                        replace(READ_QUERIES["exos"]["ports"], visibility="opaque"))
     standard, exception, strict = _locate(monkeypatch, "192.0.2.35")
     assert "opaque" in derived_visibility.source_classes(standard)
     view = _check(standard, exception, strict, "opaque")

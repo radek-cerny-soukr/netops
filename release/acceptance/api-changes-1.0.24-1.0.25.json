@@ -1,0 +1,477 @@
+{
+ "from": "1.0.24",
+ "to": "1.0.25",
+ "changes": [
+  {
+   "tool": "admin_apply",
+   "kind": "definition",
+   "reason": "admin_gate no longer advertises the default null, which its type (only enforce) does not admit. Omitting admin_gate keeps the mode of the call and enforce makes it stricter as before; null and every other value stay refused by the published schema (-32602 at the gateway).",
+   "removed_keys": [
+    "/inputSchema/properties/admin_gate/default"
+   ]
+  },
+  {
+   "tool": "admin_preview",
+   "kind": "definition",
+   "reason": "admin_gate no longer advertises the default null, which its type (only enforce) does not admit. Omitting admin_gate keeps the mode of the call and enforce makes it stricter as before; null and every other value stay refused by the published schema (-32602 at the gateway).",
+   "removed_keys": [
+    "/inputSchema/properties/admin_gate/default"
+   ]
+  },
+  {
+   "tool": "admin_schema_apply",
+   "kind": "definition",
+   "reason": "admin_gate no longer advertises the default null, which its type (only enforce) does not admit. Omitting admin_gate keeps the mode of the call and enforce makes it stricter as before; null and every other value stay refused by the published schema (-32602 at the gateway).",
+   "removed_keys": [
+    "/inputSchema/properties/admin_gate/default"
+   ]
+  },
+  {
+   "tool": "admin_schema_preview",
+   "kind": "definition",
+   "reason": "admin_gate no longer advertises the default null, which its type (only enforce) does not admit. Omitting admin_gate keeps the mode of the call and enforce makes it stricter as before; null and every other value stay refused by the published schema (-32602 at the gateway).",
+   "removed_keys": [
+    "/inputSchema/properties/admin_gate/default"
+   ]
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "The Switch Engine (EXOS) catalogue is listed under the canonical profile exos instead of extreme_exos; its queries and metadata are unchanged, only the key moves, so the catalogue digest changes and the total stays. extreme_exos stays accepted as an input alias of the platform filter and of ssh_read.",
+   "removed_keys": [
+    "/queries/extreme_exos",
+    "/query_metadata/extreme_exos"
+   ],
+   "added_keys": {
+    "/queries/exos": {
+     "sha256": "0f6c0b49d7ef041bd6f8d05f3c6a4135249717016ef040e94b4a0f4acd3cbda0"
+    },
+    "/query_metadata/exos": {
+     "sha256": "91530a35c9ad62bf633b4891d65e0c12d3735b72b55665b66b4f73d07d19b2cc"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "6bcae9b0f631c047d36dfef7a72a71aa5bd1b464100db52bb45af7579a33a92c",
+     "value": "2809e76da8dbe11f4e9d3c154af1f0a2818d08fb141da6d715f81f940d365190"
+    }
+   }
+  }
+ ],
+ "behavior": [
+  {
+   "families": ["fortiadc"],
+   "operation": "config_read",
+   "aspect": "rejection",
+   "point": "object-not-found",
+   "before": {"code": -32603, "message": "Role operation failed"},
+   "after": {"code": -32602, "message": "The requested configuration object was not found", "data": {"category": "object-not-found", "reason": "object-not-found", "guidance": "Check the object name and configuration section."}},
+   "reason": "A complete FortiADC reply confirming that the requested named object is missing can be distinguished from an interrupted read without exposing device output."
+  },
+  {
+   "families": ["fortios"],
+   "operation": "config_fortios",
+   "aspect": "parser",
+   "before": "A leading UTF-8 BOM could hide the first config command and cause an unexpected end error.",
+   "after": "Ignore one leading UTF-8 BOM when parsing. Preserve the original bytes and SHA-256 digest of imported snapshots.",
+   "reason": "The byte order mark belongs to the encoding and precedes the first command."
+  },
+  {
+   "families": ["fortios"],
+   "operation": "auditor_run",
+   "aspect": "parser",
+   "point": "import-snapshot",
+   "before": {"fortios_snapshot_with_utf8_bom": "parse_error_end_outside_of_a_block"},
+   "after": {"fortios_snapshot_with_utf8_bom": "parsed_like_the_same_snapshot_without_it"},
+   "reason": "Auditor audits a FortiOS snapshot imported with auditor import-snapshot or collected from a file that starts with one UTF-8 BOM like the same snapshot without it. import-snapshot and file collection already accepted it and still keep the original bytes and SHA-256 digest; only the FortiOS parser of the audit refused it."
+  },
+  {
+   "families": ["fortios"],
+   "operation": "ssh_read",
+   "aspect": "completeness",
+   "point": "extender_list",
+   "before": {"status": "ok", "complete": true},
+   "after": {"status": "incomplete", "complete": false},
+   "reason": "An unterminated quoted set value makes the FortiExtender listing incomplete even when all serial numbers are valid. Validated serial numbers from closed entries remain available."
+  },
+  {
+   "operation": "capture",
+   "aspect": "state",
+   "point": "reason_codes",
+   "before": ["page_limit"],
+   "after": ["target_missing", "backup_failed", "invalid_response", "unconfirmed_write"],
+   "reason": "The page limit moves to issues. Missing selected targets and failed or unconfirmed backups have explicit reasons. Invalid replies are reported separately."
+  },
+  {
+   "operation": "state",
+   "aspect": "rejection",
+   "before": {"export_image": "1.0.23", "import_target": "1.0.24"},
+   "after": {"export_image": "1.0.24", "import_target": "1.0.25"},
+   "reason": "The refusal names the preceding release for export and the installed release for import."
+  },
+  {
+   "operation": "admin_undo",
+   "aspect": "rejection",
+   "point": "reason_codes",
+   "before": ["unspecified_refusal"],
+   "after": ["invalid_change_id", "unknown_change_id"],
+   "reason": "Undo and its preview reject malformed IDs and changes absent from the current instance journal before any write."
+  },
+  {
+   "operation": "admin_undo",
+   "aspect": "state",
+   "before": {"restoration": ["unverified", "confirmed"]},
+   "after": {"restoration": ["unverified", "service_confirmed", "readback_confirmed"]},
+   "reason": "The live scenario checks the undo response against the original change and reports independent confirmation only after a complete read finds no temporary address."
+  },
+  {
+   "operation": "capture",
+   "aspect": "state",
+   "point": "state",
+   "before": {"run_keys": ["kind", "status", "units"]},
+   "after": {"run_keys": ["issues", "kind", "position", "status", "targets", "units"]},
+   "reason": "A state run reports targets that did not complete in targets, run-level problems in issues and the last confirmed page in position."
+  },
+  {
+   "operation": "capture",
+   "aspect": "state",
+   "point": "state",
+   "before": {"unit_keys": ["kind", "managed_switch", "reason", "snapshot_id", "status", "target"]},
+   "after": {"unit_keys": ["kind", "managed_switch", "reason", "snapshot_id", "status", "target", "trend"]},
+   "reason": "Each unit has trend, which is true only for a complete snapshot."
+  },
+  {
+   "operation": "capture",
+   "aspect": "state",
+   "point": "state",
+   "before": {"target_and_selection_problems": "units"},
+   "after": {"target_and_selection_problems": "targets_and_issues"},
+   "reason": "Target-level and selection-level problems move from rows without kind in units to targets and issues."
+  },
+  {
+   "operation": "capture",
+   "aspect": "completeness",
+   "before": {"single_partial_snapshot": {"status": "failed", "exit": 1}},
+   "after": {"single_partial_snapshot": {"status": "incomplete", "exit": 2}},
+   "reason": "Exit status 2 means that at least one unit stored data, including a single partial snapshot; exit status 1 means that no unit stored data."
+  },
+  {
+   "operation": "capture",
+   "aspect": "completeness",
+   "point": "state",
+   "before": {"later_page_lost": {"status": "failed", "units": "none"}},
+   "after": {"later_page_lost": {"status": "incomplete", "units": "confirmed_pages", "issues": ["effect_unknown", "page_refused"]}},
+   "reason": "A lost later page keeps the units of confirmed pages and reports whether the failed call ran (page_refused) or may have stored snapshots (effect_unknown); a call is repeated only when the gateway reports server_busy, once and only when it asks to wait at most 120 seconds."
+  },
+  {
+   "operation": "capture",
+   "aspect": "state",
+   "point": "state",
+   "before": {"first_page_failure": {"reason": "gateway_unavailable"}},
+   "after": {"first_page_failure": {"issues": ["effect_unknown", "page_refused"], "position": {"pages": 0, "next_after": null, "complete": false}}},
+   "reason": "A refused or failed call of the first page no longer sets the run-level reason gateway_unavailable: the run is failed without reason, issues names page_refused or effect_unknown and position shows that no page was confirmed. reason gateway_unavailable stays for a run whose MCP session could not start."
+  },
+  {
+   "operation": "capture",
+   "aspect": "state",
+   "point": "config",
+   "before": {"backup_call_failure_reason": "gateway_unavailable"},
+   "after": {"backup_call_failure_reason": ["page_refused", "effect_unknown", "invalid_response"]},
+   "reason": "A failed config_backup call fails its unit with what is known about its effect instead of gateway_unavailable: page_refused when the gateway or the Helper reported that the call did not run, effect_unknown when it may have stored a backup (connection lost after sending, a gateway error without operation_may_have_completed false, an unreadable reply or a tool error with isError), invalid_response when the reply does not match the request."
+  },
+  {
+   "operation": "capture",
+   "aspect": "rejection",
+   "before": {"reply_not_matching_request": "accepted"},
+   "after": {"reply_not_matching_request": "invalid_response"},
+   "reason": "A reply with a target, kind or cursor outside the request, a missing or repeated snapshot ID, a negative wait or a member of the wrong type (a status, managed switch or reason that is not text) ends the run with invalid_response instead of complete or an exception. A reply with ok false is never counted: for --kind state the page ends the run with page_refused, for --kind config a stored backup status with ok false fails its unit with invalid_response."
+  },
+  {
+   "operation": "capture",
+   "aspect": "rejection",
+   "before": {"stored_status_without_snapshot_id": "stored"},
+   "after": {"stored_status_without_snapshot_id": "unconfirmed_write"},
+   "reason": "A unit counts as stored only with a confirmed snapshot ID."
+  },
+  {
+   "operation": "capture",
+   "aspect": "rejection",
+   "point": "config",
+   "before": {"backup_accepted_when": "status ok or complete"},
+   "after": {"backup_accepted_when": "requested target, ok true and a cfg_ snapshot ID"},
+   "reason": "A config backup counts only when the reply names the requested target and its snapshot ID; a reply for another target is invalid_response."
+  },
+  {
+   "operation": "capture",
+   "aspect": "command",
+   "point": "config",
+   "before": {"busy_backup_retry_field": "reason"},
+   "after": {"busy_backup_retry_field": "error_code"},
+   "reason": "The Helper reports capture_busy in error_code, so a busy backup is retried once."
+  },
+  {
+   "operation": "capture",
+   "aspect": "rejection",
+   "point": "state",
+   "before": {"empty_kinds_value": "default_kinds", "empty_kinds_item": "dropped", "kinds_whitespace": "kept"},
+   "after": {"empty_kinds_value": "usage_error", "empty_kinds_item": "usage_error", "kinds_whitespace": "trimmed"},
+   "reason": "An empty --kinds value or an empty item such as mac,,arp ends with exit status 2 before any call instead of capturing the default kinds or a shortened list; names are trimmed. Omit --kinds for the default kinds."
+  },
+  {
+   "operation": "capture",
+   "aspect": "rejection",
+   "point": "config",
+   "before": {"empty_kinds_with_config": "accepted"},
+   "after": {"empty_kinds_with_config": "usage_error"},
+   "reason": "--kinds with --kind config is refused with exit status 2 before any call, also when its value is empty."
+  },
+  {
+   "operation": "audit",
+   "aspect": "rejection",
+   "before": {"lines_outside_tail": "ignored"},
+   "after": {"lines_outside_tail": "usage_error"},
+   "reason": "--lines applies to audit tail only; every action except tail refuses --lines with exit status 2, and show and export still print every record."
+  },
+  {
+   "operation": "audit",
+   "aspect": "rejection",
+   "point": "tail",
+   "before": {"tail_lines_below_1": "empty_output", "tail_lines_above_10000": "limited_to_10000"},
+   "after": {"tail_lines_below_1": "usage_error", "tail_lines_above_10000": "usage_error"},
+   "reason": "audit tail --lines accepts a whole number from 1 to 10000; 0, a negative or a larger number ends with exit status 2 instead of an empty or shortened output."
+  },
+  {
+   "operation": "history_capture",
+   "aspect": "rejection",
+   "point": "kinds",
+   "before": {"unknown_kind_without_selected_target": "complete_matched_0"},
+   "after": {"unknown_kind_without_selected_target": "invalid_params"},
+   "reason": "An unknown name in kinds refuses the whole call with -32602 (field kinds) before the inventory is read, also with an empty inventory or filters that select no target; valid kinds without a selected target still give an empty, complete page."
+  },
+  {
+   "operation": "history_changes",
+   "aspect": "rejection",
+   "point": "since",
+   "before": {"seconds_60_or_61": "next_minute"},
+   "after": {"seconds_60_or_61": "invalid_params"},
+   "reason": "since and until with the seconds 60 or 61 are refused as an argument error (-32602) like an impossible date, instead of meaning the next minute; the seconds are 00 to 59."
+  },
+  {
+   "operation": "client_inventory",
+   "aspect": "rejection",
+   "point": "as_of",
+   "before": {"seconds_60_or_61": "next_minute"},
+   "after": {"seconds_60_or_61": "invalid_params"},
+   "reason": "as_of and new_since with the seconds 60 or 61 are refused as an argument error (-32602) like an impossible date, instead of meaning the next minute; the seconds are 00 to 59."
+  },
+  {
+   "operation": "history",
+   "aspect": "state",
+   "point": "utc_text",
+   "before": {"before_1970_with_fraction": "negative_fraction", "year_below_1000": "short_year"},
+   "after": {"before_1970_with_fraction": "rfc3339", "year_below_1000": "four_digit_year"},
+   "reason": "RFC 3339 times written by the history and client tools before 1970 keep a non-negative fraction (1969-12-31T23:59:59.500000Z instead of 1970-01-01T00:00:00.-500000Z) and always have a four-digit year (0001 instead of 1)."
+  },
+  {
+   "operation": "switch_read",
+   "aspect": "completeness",
+   "point": "interface_errors",
+   "families": ["exos", "arista_eos", "cisco_ios", "cisco_xe"],
+   "before": {"conflicting_counter_rows": "last_value_complete"},
+   "after": {"conflicting_counter_rows": "unknown_value_incomplete"},
+   "reason": "Two rows of the same port that state one counter with different values, including a dash against a number, are a conflict: the counter is null, coverage.complete is false, warnings name the port and the counter (conflicting_counter_values: port <port> counter <counter>) and no counter_baseline is issued. Rows with different columns still complement each other, and equal repeated values are unchanged."
+  },
+  {
+   "operation": "history_capture",
+   "aspect": "completeness",
+   "point": "counters",
+   "families": ["exos", "arista_eos", "cisco_ios", "cisco_xe"],
+   "before": {"conflicting_counter_rows": "ok"},
+   "after": {"conflicting_counter_rows": "partial"},
+   "reason": "A counters unit whose read has conflicting rows of one port and counter is stored as a partial snapshot (reason incomplete), never as a new complete snapshot that starts a trend."
+  },
+  {
+   "operation": "ssh_read",
+   "aspect": "state",
+   "point": "platform",
+   "families": ["exos"],
+   "before": {"target_scope_platform": "extreme_exos", "result_platform": "extreme_exos", "normalized_profile": "extreme_exos"},
+   "after": {"target_scope_platform": "exos", "result_platform": "exos", "normalized_profile": "exos"},
+   "reason": "Helper reports Switch Engine (EXOS) targets with the canonical ID exos: the target scope (ssh_platform), the platform and the normalized profile of ssh_read, switch_read, the derived tools and the query catalogue. The old IDs extreme_exos and extreme_switch_engine stay accepted as input aliases in the inventory, the ssh_read platform and import. In strict mode the ssh_read page may now contain normalized.profile with the value exos when that value occurs in the device output; the old ID extreme_exos was omitted there because it did not occur in the device output."
+  },
+  {
+   "operation": "config_read",
+   "aspect": "rejection",
+   "point": "platform",
+   "families": ["exos"],
+   "before": {"platform_extreme_exos": "accepted", "platform_exos": "config_platform_not_supported"},
+   "after": {"platform_exos": "accepted", "platform_extreme_exos": "config_platform_not_supported"},
+   "reason": "config_read and config_diff keep admitting only the exact platform name of the Switch Engine configuration adapter, which is now the canonical exos (redaction profile exos-full-1); the former name is refused like any other alias, as exos was before."
+  },
+  {
+   "operation": "auditor_run",
+   "aspect": "audit",
+   "point": "platform",
+   "families": ["fabric_engine"],
+   "before": {"report_platform": "fabric-engine", "sarif_tag": "fabric-engine", "rule_id_prefix": "fabric-engine", "rules_version_prefix": "fabric-engine"},
+   "after": {"report_platform": "fabric_engine", "sarif_tag": "fabric_engine", "rule_id_prefix": "fabric-engine", "rules_version_prefix": "fabric-engine"},
+   "reason": "Auditor reports Fabric Engine as fabric_engine at the output boundary: run and collect reports, their text form, SARIF rule tags and device properties. The rule IDs fabric-engine.*, the rules_version of stored runs and the catalogue key stay; run --platform, the MCP platform parameter, the configured catalogue, policy documents and import-policy accept fabric_engine and the old fabric-engine (voss stays an inventory alias)."
+  },
+  {
+   "operation": "secret_classes",
+   "aspect": "masking",
+   "point": "key",
+   "families": ["fabric_engine"],
+   "before": {"masking_table_key": "voss"},
+   "after": {"masking_table_key": "fabric_engine"},
+   "reason": "The masking tables of the secret classes key the Fabric Engine forms with the canonical ID fabric_engine instead of voss; the forms, the masking and the display name Extreme Fabric Engine (VOSS) are unchanged and the masking module keeps its name."
+  },
+  {
+   "operation": "admin_profiles",
+   "aspect": "state",
+   "point": "measured_evidence",
+   "families": ["exos"],
+   "before": {"ExtremeXOS": 19, "ExtremeXOS VM": 19},
+   "after": {"Switch Engine": 19, "EXOS-VM": 19},
+   "reason": "The measured_evidence records of the 29 exos-* Admin profiles name the platform Switch Engine (was ExtremeXOS, 19 records) or EXOS-VM (was ExtremeXOS VM, 19 records), 38 records in total, in the shipped profile files and in the profile the offline plan prints; version, date and operations of each record are unchanged. firmware_support.platform stays Switch Engine. exos-mirror.json and exos-vr-vlan.json are unchanged."
+  },
+  {
+   "operation": "admin_enroll",
+   "aspect": "state",
+   "point": "fingerprint",
+   "families": ["exos"],
+   "before": {
+    "exos-acl-attachment.json": "5b0b28d5d7ff717639a0d5bc6fec4d082a1f9d893b02e49a289d9e01a1e52f8b",
+    "exos-acl-policy.json": "fa588ea816a270584f03b06dc6d7cd3d542b4d12de1a4b12b7692d89de31dc0b",
+    "exos-bgp-neighbor.json": "eec7c6e44b54bf75807bce733d5b68f72deb78df487cbc64fedb0df0ca5bd863",
+    "exos-bgp.json": "e8b35a0423617df0a2398060c58da2eb623ee251fe7165d8c3d9e0a407754122",
+    "exos-bootprelay.json": "f022b9f46842433b9cb173a33d79fc104e048346c4ce5daf1ad1b89f0caac2c4",
+    "exos-dhcp-server.json": "efb1286177656f50b9ff5e2d3e7f9bb4265abd503d7b8f4017d2e068e0c45a98",
+    "exos-dns-server.json": "dab9ed4571c90b97341e4e0e272a742e619076002b7e28b633e8200a6733e70f",
+    "exos-dns-suffix.json": "7cab4ed254b38d17aa52f09b9693f6f12141befa569631a5eff2d166189406e9",
+    "exos-elrp.json": "c38cfb1045abd7420d9f0f063539bc1d1cf2a63fd5f0b05feab14074f735b990",
+    "exos-iproute.json": "677528c745bca04d7583d0f278c70aa1879089254c8b808c4ecbf1d13bdf7218",
+    "exos-jumbo-frame-size.json": "920ab98468ccb9e584a8cacd32001018eb6664d0e4b274257161fa17265bc1e7",
+    "exos-mlag-peer.json": "e2e85805eb354415c8b294f1d15a85318a1f4d3c889b941bf1cc43dc842beacb",
+    "exos-mlag-port.json": "0659b2fd137867d97cbb7d260422b527c9a137c18b186e16c3c67206054c8ebe",
+    "exos-ntp-server.json": "c30ec30ca56996cf6e485ecd8ecf8f0fc189a72365eb1011c9b6aa4da30040e9",
+    "exos-ntp.json": "0f4b2008bffbd396192761df20d802a3138ca2e8fecccb859d1939d94a708cea",
+    "exos-ospf-area.json": "78c25558c6e6f5bd70908061b1f93b473b2707e9c8a215f08eb6b76a694e19c3",
+    "exos-ospf-interface.json": "1cb1b1b8eb3d0340b58dd42136c4b3dad464ee7ce91f4387392209ec775a0984",
+    "exos-ospf.json": "8d84d0f35616d51530e28ef174af19f62532fd1949537924aecad59f80c9bbb2",
+    "exos-port-link.json": "9c8218f5da25383fa35f138c8fa7616cb4a805d4c97ad1f20bcb3b5220110e0a",
+    "exos-ports.json": "fa07bad79dcb0529fb6bcde483832580ec2776060b531914de07b3a63d66e4fe",
+    "exos-sharing.json": "6ebe1c73c055ae64f8ce44063c753c5d912a4714d19af104b10677909c86c430",
+    "exos-sntp-server.json": "3bfab582d8ae2c227d2f48072788eeced20b6b05d287e84836497f518116cadb",
+    "exos-stpd-port.json": "459b14f740efba3be30593add47224d5d334b42fe5ca83476aacfb300bae0f5a",
+    "exos-stpd.json": "e1820fa79dd06b205a5a2b77edf4844ea30a4befce88f302821f850383266ab6",
+    "exos-syslog-target.json": "157ea690d53b54ef772a9c0abe72dfe667209282fb5a8531abb7782c81a6c2f0",
+    "exos-system-name.json": "1a62ca6f9103d7254948a47b163ca6868652b19fd36b1996ae810122840d42eb",
+    "exos-vlan-membership.json": "0c38ddf8ee091874ad3e11ca41a7367b5ab241bcd07eac502bbc4a875dffcbbc",
+    "exos-vlan.json": "de9f1545084e88c86392776862ade07990c612197d49bac6a116372ce669bb6b",
+    "exos-vrrp.json": "0e1e525edc4bfd81d0d0fb401527222c26acf109f1e28c355945d1b803a6617f"
+   },
+   "after": {
+    "exos-acl-attachment.json": "d33e1f88b97b15a1c36076922fbd81972ac9230706219a74074ea153e3a35f3e",
+    "exos-acl-policy.json": "d01b83cea9974d57a12739d95889750ff32353eb236d88a9f15d7e1e916c4b39",
+    "exos-bgp-neighbor.json": "a726471dd3ce9b440ad9d0bf81934f7fe1d2cf539fa3a17e2f85f4c29b6f296e",
+    "exos-bgp.json": "b39d4e779772f95a424478af9542340e6534a0ef99d206345cc309cc47c11a95",
+    "exos-bootprelay.json": "3de9149d7519ffb02e0e3ee76072afb60dcd5fc6d56f72c8d01bf16a7ecaeb90",
+    "exos-dhcp-server.json": "eee79b6894650acfb9bb0326099eed1c5f7a794ec6bc7a7f0ac181c4447c566c",
+    "exos-dns-server.json": "f3f1ddb50bbb4c5918f576c5184709e86c69a03fb28833b12e2ad3c35a25f282",
+    "exos-dns-suffix.json": "933ec6d46437624deff11185007208c4a7d82fdef2eb9098257b05d3089579f6",
+    "exos-elrp.json": "0f97cd403c89a73fc3d53a394bfa8a832a05173b492b865c8e061b9a7251c462",
+    "exos-iproute.json": "c68c481e99b26653f45f2539d96c8fbc32086fcee0d4f531ec196b2a76def804",
+    "exos-jumbo-frame-size.json": "6a08faf990b4dadbc47cb146bcc63dd7c862ee06cfe09f138498828c84f86c34",
+    "exos-mlag-peer.json": "1ddc1c1735b90ac071076f145a4f3a9180cb480676a2ef51f99692c161cfa0b7",
+    "exos-mlag-port.json": "9ab02e2d7527ada9d701582578732ceece6b44482a750c8a1f8bbbf813ffcc7c",
+    "exos-ntp-server.json": "8830ca22bd0d0ae883eb6c642306d2e50cfb64d833bb07a932177f90abc2e720",
+    "exos-ntp.json": "7bc84efadca253f690071d390ade4bd4ed99870739d1dabc395a90d7a2c595c3",
+    "exos-ospf-area.json": "2711685d831948fa243e34e55813aaf846351549db7a3b5ac90c712917e709b0",
+    "exos-ospf-interface.json": "20cc90e34cf0932a8a66d2ae9f521a95889660bc9e9f454bbfcf7ac841a0e50d",
+    "exos-ospf.json": "9cd1d73bbd0be6ba24c6fbcebf950050f2620fcf5e3c92798a9fb8e928fd1f03",
+    "exos-port-link.json": "95a42130750e2e08b9ac9f27d3bce7fd50a2120915d3d7d08fa3a10b44bbc0a8",
+    "exos-ports.json": "4c47aa34e669f188ec67560030e2a66944a3d833bb92ab955463225a827bc68d",
+    "exos-sharing.json": "f315e85407a803321a4dbbc1b8955e61a83e40e95f12780da6e483f581924068",
+    "exos-sntp-server.json": "1eed93de5baabf845ace09fa98a523df9bbdf9bc8436c0e6d0bd16e339c46aa7",
+    "exos-stpd-port.json": "d8cf85091f463faa73b9e5debc72ae3a29bdbabc20b93b8a5a466263b8ce4b5c",
+    "exos-stpd.json": "42643a8dda0a858a0376cc9e555e4ec88efc92c5097529d8275e057eaba745ca",
+    "exos-syslog-target.json": "91687adcb39e7bff24192aa0f94be3b7c987d41b76b1bdc03d2e8d75f5b18ac0",
+    "exos-system-name.json": "1e5a4c2b34a58dd0f2435d639f73bf1956b23d96fec5986bb402e7b519fca87b",
+    "exos-vlan-membership.json": "6788532a1e6151a1475801b86f265e14451944e27dc8479c80810ab102be86a2",
+    "exos-vlan.json": "f06fac3a34d3d49bc15b45780ee5ae3d3794b0159444be27e1ae17f9e2c440a6",
+    "exos-vrrp.json": "cf71b07380d89af47afe26cf50222888d7889c0dce8bbd2bcb049f8d97703dae"
+   },
+   "reason": "The profile fingerprints (SHA-256 of the file bytes, keyed by the file name, independent of the installation path) of exactly these 29 exos-* Admin profiles change from 1.0.24 to 1.0.25 because their measured_evidence names the platform Switch Engine or EXOS-VM; every other Admin profile, fabric-engine-* included, keeps its fingerprint. The enrollment is renewed by hand; nothing approves it automatically."
+  },
+  {
+   "operation": "admin_apply",
+   "aspect": "rejection",
+   "point": "enrollment",
+   "before": {"device_enrolled_on_1_0_24": "accepted"},
+   "after": {"device_enrolled_on_1_0_24": "enrollment_required"},
+   "reason": "When checking a stored 1.0.24 enrollment, Admin returns enrollment_required before any write if the binding includes the 29 changed exos-* profile fingerprints. This applies to every family except Fabric Engine, Ruckus ZoneFlex and Linux. Fabric Engine and ZoneFlex bind only their own profiles and Linux binds no profile files, so their enrollments remain valid. Import does not transfer enrollments, so every listed device requires admin enroll after import."
+  },
+  {
+   "operation": "rule_detail",
+   "aspect": "audit",
+   "point": "refs",
+   "families": ["exos"],
+   "before": {"refs_document": "ExtremeXOS v33.7.1 Command References"},
+   "after": {"refs_document": "Switch Engine v33.7.1 Command References"},
+   "reason": "The refs of the Switch Engine (EXOS) Auditor rules (catalogue exos, 36 references) cite the vendor document by its title Switch Engine v33.7.1 Command References (was ExtremeXOS v33.7.1 Command References) in rule_detail, list_rules and the SARIF rule properties; chapters and command entries are unchanged. The catalogue bytes change, so the catalogue digest in the rules_version of a new exos run differs from earlier runs; rule IDs, rule versions, findings and finding fingerprints are unchanged."
+  },
+  {
+   "operation": "auditor_collect",
+   "aspect": "state",
+   "point": "platform",
+   "families": ["exos"],
+   "before": {"version": "exos:27:f3eb352159712839c37c44807ca0e43cbe56fe930eace13ec35d4a695e83d146"},
+   "after": {"version": "exos:27:a48befb22da1a18c6a87e4cddf5f0060cb3e0f644b0186a636ca1ae3d03f1937"},
+   "reason": "As part of the move to the canonical ID exos and the Switch Engine naming, 36 document titles in the exos catalogue name Switch Engine. This changes the catalogue digest in rules_version for new exos runs. Rule IDs, rule versions, findings and finding fingerprints are unchanged."
+  },
+  {
+   "operation": "import",
+   "aspect": "rejection",
+   "point": "platform",
+   "before": {"unknown_platform_id": "refused by the role validation while staging, after the target was prepared"},
+   "after": {"unknown_platform_id": "refused before the first write, naming the role, the record and the field"},
+   "reason": "The import checks every platform value of the payload (Helper and Auditor inventory targets, delegated Auditor profiles included, the Auditor catalogue and the Admin devices) against the single platform table before it writes anything. A value that is neither a platform ID nor an alias of one, an empty value included, refuses the whole import; the state volume and the key directory stay empty. The refusal names the role, the record and the field and repeats no other payload content."
+  },
+  {
+   "operation": "import",
+   "aspect": "state",
+   "point": "platform",
+   "families": ["exos", "fabric_engine"],
+   "before": {"extreme_exos": "extreme_exos", "voss": "voss", "auditor_catalog_fabric-engine": "fabric-engine"},
+   "after": {"extreme_exos": "exos", "voss": "fabric_engine", "auditor_catalog_fabric-engine": "fabric_engine"},
+   "reason": "The import writes the canonical ID of every accepted platform alias into the imported Helper and Auditor inventories and the Auditor catalogue. NetOps 1.0.24 kept the exported alias. Admin device platforms, Auditor rule IDs (fabric-engine.*) and Admin profile names travel unchanged."
+  },
+  {
+   "operation": "export",
+   "aspect": "state",
+   "point": "platform",
+   "families": ["exos", "fabric_engine"],
+   "before": {"extreme_exos": "extreme_exos", "voss": "voss", "auditor_catalog_fabric-engine": "fabric-engine"},
+   "after": {"extreme_exos": "exos", "voss": "fabric_engine", "auditor_catalog_fabric-engine": "fabric_engine"},
+   "reason": "Export writes canonical platform IDs in Helper and Auditor inventories, including delegated Auditor profiles, and in the Auditor catalogue. The source configuration and Auditor rule IDs (fabric-engine.*) stay unchanged."
+  },
+  {
+   "operation": "import",
+   "aspect": "state",
+   "point": "summary",
+   "families": ["exos"],
+   "before": {"changed_profiles": "not listed"},
+   "after": {"changed_profiles": "listed with the OS and the number of imported devices whose enrollment binds each"},
+   "reason": "The import summary (also with --check) lists the Admin profiles whose fingerprint changed since the source release, for an export of 1.0.24 the 29 exos-* profiles, each with its OS and the number of imported Admin devices whose enrollment binds it. The pending enrollment list is unchanged; Admin refuses changes on such a device with enrollment_required until it is enrolled again by hand, and nothing renews an enrollment automatically."
+  },
+  {
+   "families": ["fortiadc"],
+   "operation": "firmware_support",
+   "aspect": "firmware_support",
+   "before": {"device_version": "7.6.8 build0711", "status": "untested", "tested_versions": ["7.6.7 build0676"]},
+   "after": {"device_version": "7.6.8 build0711", "status": "tested", "tested_versions": ["7.6.7 build0676", "7.6.8 build0711"]},
+   "reason": "NetOps now recognizes this exact FortiADC build for connections and eleven Admin profiles. Connection warnings for this build disappear. Live runs covered identity, interfaces, server configuration reads, Auditor collection, and creation and undo of one load-balance real-server in Admin. The other ten Admin profiles have not been run live on this build."
+  }
+ ]
+}

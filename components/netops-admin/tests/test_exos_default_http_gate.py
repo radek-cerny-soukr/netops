@@ -16,11 +16,11 @@ import pytest
 
 from fake_exos import FakeExos
 from test_execute_exos import make_runtime
-from netops_admin import admin_accounts, audit_gate, enrollment, execute
-from netops_auditor import checks_exos
+from netops_admin import admin_accounts, audit_gate, enrollment, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.state import write_atomic
 
+checks_exos = plugin_host.xt_layer("audit.checks_exos")
 RULE = "exos.mgmt.http-enabled"
 TESTS = Path(__file__).parent
 MEASURED = TESTS / "fixtures/exos_default_http"

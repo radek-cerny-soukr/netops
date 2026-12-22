@@ -26,7 +26,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from functools import cache, wraps
 from inspect import isfunction
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, get_type_hints
 
 from netops_core import api
@@ -45,14 +45,14 @@ ENGINE_MEMBERS = ("read_from_device", "cli_refused", "transport_cause", "transpo
 @cache
 def host() -> HelperHost:
     """The Helper host: every group of HelperHost bound to its Helper module."""
-    from . import (configuration, engine, inventory, normalization, port_errors, port_vlan, read_policy, sanitize,
-                   tables, triage_health, triage_routing, wifi_common, wifi_parse)
+    from . import (configuration, engine, inventory, normalization, port_errors, port_vlan, read_policy,
+                   read_visibility, sanitize, tables, triage_health, triage_routing, wifi_common, wifi_parse)
     from .overview import model as overview
 
     modules = dict(configuration=configuration, inventory=inventory, normalization=normalization, overview=overview,
-                   port_errors=port_errors, port_vlan=port_vlan, read_policy=read_policy, sanitize=sanitize,
-                   tables=tables, triage_health=triage_health, triage_routing=triage_routing,
-                   wifi_common=wifi_common, wifi_parse=wifi_parse)
+                   port_errors=port_errors, port_vlan=port_vlan, read_policy=read_policy,
+                   read_visibility=read_visibility, sanitize=sanitize, tables=tables, triage_health=triage_health,
+                   triage_routing=triage_routing, wifi_common=wifi_common, wifi_parse=wifi_parse)
     sources = dict.fromkeys(ENGINE_MEMBERS, engine)
     return SimpleNamespace(**{
         name: bind_group(protocol, modules[name], sources=sources if name == "configuration" else None,
@@ -81,6 +81,14 @@ def registry() -> Registry:
     from .legacy import build_registry
 
     return build_registry()
+
+
+def xt_layer(name: str) -> ModuleType:
+    """A layer module of the Extreme plugin (P/xt) through the Core registry (`registry.layer`); the role never
+    imports the plugin. `name` is relative to the plugin, e.g. "identity.fabric_engine"."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.EXTREME, name)
 
 
 def _refused(platform: object) -> ValueError:
@@ -217,9 +225,11 @@ def read_catalogue():
 
 def fortios_overview_services() -> SimpleNamespace:
     """Bind the role's model, limits and parsers for this assembly only."""
-    from . import fortiswitch_ports, switch_mclag, triage_health, wifi_parse
+    from . import triage_health, wifi_parse
     from .overview import fortinet, model
 
-    parsers = fortinet.Parsers(triage_health, fortiswitch_ports.parse, switch_mclag.summarize,
-                              wifi_parse.parse_wtp_status)
+    parsers = fortinet.Parsers(
+        triage_health,
+        lambda table, text: plugin_call("fortiswitch_ports.parse", "fortinet", dict(table=table, text=text)),
+        capability("switch_mclag.summarize", "fortinet"), wifi_parse.parse_wtp_status)
     return SimpleNamespace(host=dict(overview_model=model, parsers=parsers))

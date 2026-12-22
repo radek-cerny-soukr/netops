@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .tools import PlanArgumentError, valid_since, valid_utc
+from .utc import valid_seconds
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,8 @@ def ssh_step(kind: str, profile: str, query: str) -> dict[str, Any]:
 def _instant(field: str, value: str, parse_utc: Callable[[str], float]) -> float:
     """An RFC 3339 UTC time that names a real calendar instant; anything else refuses the call as an argument."""
     try:
+        if not valid_seconds(value):  # 60 and 61 never reach the role's converter (#23 F1)
+            raise ValueError("invalid UTC time")
         return parse_utc(value)
     except (TypeError, ValueError, OverflowError):
         raise PlanArgumentError(field, "%s is not a valid RFC 3339 UTC time" % field) from None

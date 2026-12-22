@@ -1,12 +1,13 @@
 """Compare the FortiOS plugin with Helper using the family's existing captures and derived refusals."""
 
 from datetime import date
+import json
 from pathlib import Path
 
 import pytest
 
 from netops_core.plugins.ft.read import fortios_bgp_paths, fortios_ipv6, fortios_vdom
-from netops_helper import fortios_bgp_paths as old_bgp, fortios_ipv6 as old_ipv6, fortios_vdom as old_vdom
+from netops_helper import plugin_host
 from netops_helper import tables
 from netops_helper.overview import fortinet, model
 from overview_pins import check_pin
@@ -72,27 +73,43 @@ def test_bgp(family, prefix):
     body = (REAL / f"fortios_7.6.8_operational/bgp_prefix{family}_documented.txt").read_text()
     for text, status in [(body, "ok"), ("unknown\n" + body, "unparsed"), ("% Network not in table", "empty")]:
         result = fortios_bgp_paths.summarize(text, prefix)
-        assert result == old_bgp.summarize(text, prefix)
+        assert result == plugin_host.plugin_call("bgp_paths", "fortinet", dict(output=text, prefix=prefix))
         assert result["status"] == status
 
 
 def test_ipv6():
     body = (REAL / "fortigate60f_7.6.8_ipv6_addresses/addresses.txt").read_text()
-    for text in (body, body + "\nunknown", ""):
+    expected = json.loads((REAL / "fortigate60f_7.6.8_ipv6_addresses/expected.json").read_text())
+    for text, rows in zip((body, body + "\nunknown", ""), expected, strict=True):
         result = fortios_ipv6.addresses("ip_interface_v6", text, tables=tables)
-        assert result == old_ipv6.addresses("ip_interface_v6", text)
+        # A pair (rows, unknown lines), stored as a JSON list: list() keeps both members whole.
+        assert isinstance(result, tuple) and len(result) == 2
+        assert list(result) == rows
 
 
 def test_vdom():
     status = MULTIVDOM["197-21-A-noctx-status-one-vdom"].split("# get system status\n", 1)[1]
     found = fortios_vdom.scope(status)
-    assert found == old_vdom.scope(status)
+    assert found == plugin_host.plugin_call("vdom.scope", "fortinet", dict(status=status))
     inventory = {"diagnostic_vdoms": (found["vdom"],)}
-    assert fortios_vdom.require(found, inventory) == old_vdom.require(found, inventory)
-    for operation, args in [("scope", ("",)), ("require", (found, {}))]:
-        with pytest.raises(old_vdom.VdomRefused) as expected:
-            getattr(old_vdom, operation)(*args)
+    assert fortios_vdom.require(found, inventory) == plugin_host.plugin_call(
+        "vdom.require", "fortinet", dict(found=found, inventory=inventory))
+    refused = plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=())
+    assert refused is fortios_vdom.VdomRefused
+    # The refusals as production reaches them (overview/runner.py, triage_health.vdom_scope): plugin_call of the
+    # registered operation with the request of the caller, against the plugin function called directly.
+    cases = [("scope", dict(status="")), ("scope", dict(status=status + status)),
+             ("require", dict(found=found, inventory={}, status=status)),
+             ("require", dict(found=found, inventory={"diagnostic_vdoms": ("other",)}, status=status)),
+             ("require", dict(found=None, inventory=inventory, status=status))]
+    codes = set()
+    for operation, request in cases:
+        with pytest.raises(refused) as expected:
+            plugin_host.plugin_call("vdom." + operation, "fortinet", dict(request))
         with pytest.raises(fortios_vdom.VdomRefused) as actual:
-            getattr(fortios_vdom, operation)(*args)
+            getattr(fortios_vdom, operation)(**request)
         assert (actual.value.code, actual.value.scope, str(actual.value)) == (
             expected.value.code, expected.value.scope, str(expected.value))
+        codes.add((operation, expected.value.code))
+    assert codes == {("scope", "vdom_unverified"), ("require", "vdom_scope_required"),
+                     ("require", "vdom_not_found"), ("require", "vdom_unverified")}

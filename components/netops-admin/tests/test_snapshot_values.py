@@ -6,16 +6,19 @@ import pytest
 from conftest import request_bytes
 from fake_exos import FakeExos
 from fake_fortios import FakeFortiOS
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from test_execute import make_runtime, request
 from test_fortios import plan, rejected, replace
 
-from netops_admin import execute, exos, fortios
+from netops_admin import execute, plugin_host
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.engine import build_plan
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile, load_profiles
 from netops_admin.request import canonical_value, parse_request
 from approved_apply import approved_apply
+
+exos = plugin_host.xt_layer("plan.exos")
 
 GROUP = '        set member "grouped-host"'
 TRAILING_BACKSLASH = "C:\\temp\\"

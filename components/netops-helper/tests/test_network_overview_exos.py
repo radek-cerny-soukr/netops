@@ -17,10 +17,11 @@ from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
 from netops_core.read import overview as core_overview
-from netops_helper import audit, engine, proxy, server
+from netops_helper import audit, engine, plugin_host, proxy, server
 from netops_helper.overview import model, runner
-from netops_helper.query_catalog.extreme import QUERIES
 from test_proxy_contracts import _device, _egress, _egress_policy, _inventory, _write
+
+QUERIES = plugin_host.xt_layer("read.query_catalog.extreme").QUERIES
 
 FIXTURES = Path(__file__).parent / "fixtures"
 X435 = FIXTURES / "real/exos/x435-8p-4s_33.7.1.6"
@@ -217,7 +218,7 @@ def test_physical_switch_reports_every_field_from_real_captures(setup):
     assert {item["reason"] for item in row["missing"]} == {"not_applicable"}
     assert [item["code"] for item in row["findings"]] == ["admin_up_link_down"] * 9
     assert read(row, "interface_transceiver:1")["source"] == {
-        "transport": "ssh", "platform": "extreme_exos", "query": "interface_transceiver"}
+        "transport": "ssh", "platform": "exos", "query": "interface_transceiver"}
 
 
 def test_virtual_switch_has_no_hardware_poe_or_stacking_and_is_complete(setup):
@@ -285,9 +286,9 @@ def test_virtual_stacking_answer_on_a_physical_switch_stays_unparsed(setup):
 
 def test_live_mlag_member_is_healthy_only_with_its_port_view(setup):
     table = answers(VM)
-    table[command("mlag_peer")] = capture("extreme_exos/mlag_peer/vm-pair-member")
-    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/vm-pair-member")
-    table[command("ports")] = capture("extreme_exos/ports/vm-pair-member")
+    table[command("mlag_peer")] = capture("exos/mlag_peer/vm-pair-member")
+    table[command("mlag_ports")] = capture("exos/mlag_ports/vm-pair-member")
+    table[command("ports")] = capture("exos/ports/vm-pair-member")
     row = one(setup, table)
     assert row["redundancy"] == [{"kind": "mlag", "state": "ok", "members": 1,
                                   "read_ids": ["mlag_peer", "mlag_ports"]}]
@@ -296,8 +297,8 @@ def test_live_mlag_member_is_healthy_only_with_its_port_view(setup):
 
 def test_mlag_remote_link_down_degrades_an_up_checkpoint(setup):
     table = answers(VM)
-    table[command("mlag_peer")] = capture("extreme_exos/mlag_peer/vm-pair-member")
-    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/vm-pair-member")
+    table[command("mlag_peer")] = capture("exos/mlag_peer/vm-pair-member")
+    table[command("mlag_ports")] = capture("exos/mlag_ports/vm-pair-member")
     # Marked copy: change only Remote Link for the real MLAG group 104.
     edit(table, "mlag_ports", "104     5       A        Up", "104     5       A        Down")
     row = one(setup, table)
@@ -310,9 +311,9 @@ def test_mlag_remote_virtual_link_is_not_reported_as_a_healthy_pair(setup):
     """`Virtual`: the peer has no physical port in the group (legend of the real capture). Derived copy of the
     live pair member with only the Remote Link of group 104 changed; the live pair reports `Up`."""
     table = answers(VM)
-    table[command("mlag_peer")] = capture("extreme_exos/mlag_peer/vm-pair-member")
-    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/derived_remote_virtual")
-    table[command("ports")] = capture("extreme_exos/ports/vm-pair-member")
+    table[command("mlag_peer")] = capture("exos/mlag_peer/vm-pair-member")
+    table[command("mlag_ports")] = capture("exos/mlag_ports/derived_remote_virtual")
+    table[command("ports")] = capture("exos/ports/vm-pair-member")
     row = one(setup, table)
     assert row["redundancy"] == [{"kind": "mlag", "state": "unknown", "members": 1,
                                   "read_ids": ["mlag_peer", "mlag_ports"]}]
@@ -322,7 +323,7 @@ def test_mlag_remote_virtual_link_is_not_reported_as_a_healthy_pair(setup):
 
 def test_mlag_peer_without_port_source_or_checkpoint_is_not_a_healthy_peer(setup):
     table = answers(VM)
-    table[command("mlag_peer")] = capture("extreme_exos/mlag_peer/vm-pair-member")
+    table[command("mlag_peer")] = capture("exos/mlag_peer/vm-pair-member")
     table[command("mlag_ports")] = 0, REFUSED
     row = one(setup, table)
     assert row["redundancy"] == [{"kind": "mlag", "state": "unknown", "read_ids": ["mlag_peer"]}]
@@ -332,9 +333,9 @@ def test_mlag_peer_without_port_source_or_checkpoint_is_not_a_healthy_peer(setup
 
 def test_mlag_without_checkpoint_or_with_contradicting_count_is_incomplete(setup):
     table = answers(VM)
-    rc, text = capture("extreme_exos/mlag_peer/vm-pair-member")
+    rc, text = capture("exos/mlag_peer/vm-pair-member")
     table[command("mlag_peer")] = rc, re.sub(r"(?m)^Checkpoint Status : Up", "Checkpoint Stat   : Up", text)
-    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/vm-pair-member")
+    table[command("mlag_ports")] = capture("exos/mlag_ports/vm-pair-member")
     row = one(setup, table)
     assert row["redundancy"][0]["state"] == "unknown"
     assert read(row, "mlag_peer")["status"] == "incomplete"
@@ -561,7 +562,7 @@ def test_configured_standalone_switch_is_checked_after_the_other_reads(setup, di
 
 def test_declared_standalone_still_reports_configured_mlag_peer_with_zero_groups(setup):
     table = answers(X440)
-    rc, peer = capture("extreme_exos/mlag_peer/vm-pair-member")
+    rc, peer = capture("exos/mlag_peer/vm-pair-member")
     # Derived: the peer remains configured while the physical switch's captured group table is empty.
     table[command("mlag_peer")] = rc, peer.replace("MLAG ports        : 1", "MLAG ports        : 0")
     row = one(setup, table, standalone=True)
@@ -591,7 +592,7 @@ def test_stale_standalone_declaration_is_not_reported_as_absent_redundancy(setup
     """The X440 is declared standalone, but its MLAG read (real capture of a pair member, one group) shows a
     configured group: the declaration is contradicted and `redundancy` is not `not_applicable`."""
     table = answers(X440)
-    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/vm-pair-member")
+    table[command("mlag_ports")] = capture("exos/mlag_ports/vm-pair-member")
     row = one(setup, table, standalone=True)
     assert ("not_applicable", None) not in reasons(row, "redundancy")
     assert ("unparsed", "mlag_ports") in reasons(row, "redundancy")
@@ -661,16 +662,16 @@ def test_unreachable_switch_leaves_the_other_result_complete(setup):
 
 
 def test_plan_follows_the_budget_order_and_bounds_optics():
-    from netops_helper.overview import exos
+    exos = plugin_host.xt_layer("read.overview.overview_exos")
     ports = tuple(str(number) for number in range(1, 20))
-    scope = model.Scope("extreme_exos", ("interface_transceiver",),
+    scope = model.Scope("exos", ("interface_transceiver",),
                         {"interfaces": ports, "switches": tuple(f"optical-port:{port}" for port in ports[1:])})
     plan = exos.plan(scope)
     assert [spec.query for spec in plan[:16]] == BASE
     assert len(plan) == 16 + exos.MAX_OPTICS
     assert plan[16].parameters == {"interface": "2"}
     assert model.with_identity(scope, plan) == plan
-    assert exos.plan(model.Scope("extreme_exos", (), {"interfaces": ("1",)})) == plan[:16]
+    assert exos.plan(model.Scope("exos", (), {"interfaces": ("1",)})) == plan[:16]
 
 
 @pytest.mark.parametrize(("text", "seconds"), [
@@ -678,7 +679,7 @@ def test_plan_follows_the_budget_order_and_bounds_optics():
     ("3 minutes", 180), ("5 hours and 2 minutes", None), ("1 day 1 day", None), ("", None),
 ])
 def test_uptime_conversion(text, seconds):
-    from netops_helper.overview import exos
+    exos = plugin_host.xt_layer("read.overview.overview_exos")
     assert exos.uptime_seconds(text) == seconds
 
 
@@ -804,7 +805,7 @@ def test_planned_exos_exec_accepts_absent_deadline(monkeypatch, has_budget):
     from threading import Event
     from conftest import _target
 
-    auth = _target("extreme_exos", "version")
+    auth = _target("exos", "version")
     credential = engine.DeviceCredential(auth)
     returned = ssh.Result(0, b"switch version\n", "", "", "")
     calls = []
@@ -822,7 +823,7 @@ def test_planned_exos_exec_accepts_absent_deadline(monkeypatch, has_budget):
         budget = SimpleNamespace(sessions=0, cancelled=Event()) if has_budget else None
         stack.callback(engine._OVERVIEW_BUDGET.reset, engine._OVERVIEW_BUDGET.set(budget))
         for _ in range(2):
-            assert engine._exec_command(auth, auth.host, "pin", credential, "show version", "extreme_exos") is returned
+            assert engine._exec_command(auth, auth.host, "pin", credential, "show version", "exos") is returned
         assert calls == [context["session"]] * 2
         if budget is not None:
             assert budget.sessions == 1

@@ -14,9 +14,18 @@ from pathlib import Path
 import pytest
 from fake_exos_maintenance import FakeExosBoot, fixture, saved_xml
 
-from netops_admin import backup, backup_exos, exec_exos, execute, exos_maintenance, exos_restore, profiles
+from netops_admin import backup, execute, profiles, plugin_host
+from netops_core import api, registry
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.errors import Rejected
+
+backup_module = registry.layer(api.Family.EXTREME, "adapter.backup_exos")
+maintenance_module = registry.layer(api.Family.EXTREME, "adapter.exos_maintenance")
+backup_exos = plugin_host.xt_layer("adapter.backup_exos")
+exos_maintenance = plugin_host.xt_layer("adapter.exos_maintenance")
+exos_restore = plugin_host.xt_layer("adapter.exos_restore")
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 NOW = datetime.datetime.now(datetime.timezone.utc)
 CONSOLE = (NOW - datetime.timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -42,7 +51,7 @@ def bench(tmp_path, monkeypatch):
     switch = FakeExosBoot()
     switch.files["e20-test.cfg"] = (list(switch.running) + ["configure vlan DATA description \"lab\""],
                                     saved_xml(marker="  "))
-    monkeypatch.setattr(backup_exos, "read_saved", switch.read_saved)
+    monkeypatch.setattr(backup_module, "read_saved", switch.read_saved)
     runtime = make_runtime(tmp_path, switch)
     return runtime, runtime.config.devices["sw"], switch
 
@@ -318,7 +327,7 @@ def test_a_backup_of_the_x440_reports_the_base_release_match_apart_from_the_buil
     monkeypatch.setenv("NETOPS_BACKUP_KEY", "b0" * 32)
     monkeypatch.setenv("NETOPS_BACKUP_PASSWORD", "fixture-secret")
     monkeypatch.setattr(backup_exos.hostkey, "scan", lambda *args, **options: "192.0.2.2 ssh-rsa Zml4dHVyZQ==")
-    monkeypatch.setattr(backup_exos, "read_exos_configuration", lambda *args, **options: saved_xml())
+    monkeypatch.setattr(backup_module, "read_exos_configuration", lambda *args, **options: saved_xml())
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     arguments = ("192.0.2.2", 22, "netops-rw", "SHA256:" + "d" * 43, "primary.cfg", private, 1)
@@ -539,7 +548,7 @@ def test_a_question_pattern_that_misses_the_switch_question_never_sends_the_answ
     """The model does not interpret the steps: a pattern that does not match the printed question stops the
     transport before the answer y (r2 finding 6)."""
     runtime, device, switch = bench
-    monkeypatch.setattr(exos_maintenance, name, __import__("re").compile(rb"Proceed with the operation\?"))
+    monkeypatch.setattr(maintenance_module, name, __import__("re").compile(rb"Proceed with the operation\?"))
     if name == "REBOOT_QUESTION":
         options = dict(console_verified_at=CONSOLE)
         action = "restart"
@@ -827,7 +836,7 @@ def test_a_backup_of_switch_engine_patch1_32_stays_untested(tmp_path, monkeypatc
     monkeypatch.setenv("NETOPS_BACKUP_PASSWORD", "fixture-secret")
     monkeypatch.setattr(backup_exos.hostkey, "scan", lambda *args, **options: "192.0.2.2 ssh-rsa Zml4dHVyZQ==")
     saved = saved_xml(platform=model).replace(b'version="33.7.1.6"', b'version="%s"' % version.encode())
-    monkeypatch.setattr(backup_exos, "read_exos_configuration", lambda *args, **options: saved)
+    monkeypatch.setattr(backup_module, "read_exos_configuration", lambda *args, **options: saved)
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     arguments = ("192.0.2.2", 22, "netops-rw", "SHA256:" + "d" * 43, "primary.cfg", private, 1)

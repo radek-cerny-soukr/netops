@@ -21,6 +21,10 @@ class Rejected(Exception):
         super().__init__("; ".join(self.reasons))
 
 
+class NotInlinePower(Rejected):
+    """The Admin refusal for a port without inline power."""
+
+
 def require_current_plan(plan):
     if not isinstance(plan, dict):
         return

@@ -1,5 +1,6 @@
 """The profile member workflow checks HA and approved plan before member health."""
-from netops_admin import execute, fortiadc
+from netops_admin import execute
+from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.errors import Rejected
 from test_fortiadc_adc_ha_state import SECONDARY, Wire, change
 from test_fortiadc_adc_pool_members import POOL

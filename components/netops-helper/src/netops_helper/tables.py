@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from functools import cache
+import sys
+from functools import cache, partial
 from types import SimpleNamespace
 
 from netops_core.read import table_cells, tables as _tables
@@ -21,7 +22,7 @@ from .normalization import (confirmed_bgp_disabled, normalize_mac, normalize_por
 from .query_catalog import READ_QUERIES
 from .read_policy import _validate_slot, read_query_definition
 from . import port_vlan
-from . import switch_dhcp, switch_managed, fortilink_tables
+from . import switch_dhcp
 from . import route_ipv6 as _route_ipv6
 
 _catalogue = plugin_host.read_catalogue()
@@ -40,14 +41,19 @@ IOS_FORWARDING_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
 MANAGED_TABLES = _family.MANAGED_TABLES
 MANAGED_BINDINGS = {'lag': _link.CONFIG, 'stp_port': _link.STP,
                     'stp_bridge': _link.STP, 'transceiver': _link.MODULES}
-MANAGED_READERS = {'lag': fortilink_tables.read_lag, 'vlan': fortilink_tables.unavailable_vlan}
+MANAGED_READERS = {
+    'lag': lambda auth, parameters, read: plugin_host.plugin_call(
+        "table.link.read_lag", "fortinet", dict(auth=auth, parameters=parameters, read=read)),
+    'vlan': lambda auth, parameters, read: plugin_host.plugin_call(
+        "table.link.unavailable_vlan", "fortinet", dict(auth=auth, parameters=parameters, read=read)),
+}
 PRIVATE_BINDINGS = {}
 PRIVATE_QUERIES = {}
 MANAGED_STEP_QUERIES = {'lag': (_link.TRUNK_STATUS,)}
 # Reads (rate-limit slots) of a multi-read FortiLink table: MANAGED_COSTS[table](read_inventory) -> int.
 MANAGED_COSTS = {}
 # ExtremeXOS routing neighbor tables by (table, address family) and their catalogue queries. A binding is served
-# only once QUERY_PARSERS has a parser for exactly ('extreme_exos', table, query); until then the table stays
+# only once QUERY_PARSERS has a parser for exactly ('exos', table, query); until then the table stays
 # unsupported and address_family stays refused. OSPFv3 is ospf_neighbor with address_family ipv6; BGP is IPv4
 # only (bgp_summary), so an IPv6 BGP request is refused, never answered from the IPv4 table.
 EXOS_ROUTING_QUERIES = {('ospf_neighbor', 'ipv4'): 'ospf_neighbors', ('ospf_neighbor', 'ipv6'): 'ospfv3_neighbors',
@@ -57,7 +63,7 @@ EXOS_ROUTING_QUERIES = {('ospf_neighbor', 'ipv4'): 'ospf_neighbors', ('ospf_neig
 def exos_routing_query(table, address_family=None):
     """The served EXOS routing query of a table and address family, or None."""
     query = EXOS_ROUTING_QUERIES.get((table, address_family or 'ipv4'))
-    return query if query is not None and ('extreme_exos', table, query) in QUERY_PARSERS else None
+    return query if query is not None and ('exos', table, query) in QUERY_PARSERS else None
 
 
 PARSERS = {}
@@ -65,9 +71,12 @@ TABLE_PARSERS = {}
 # Parsers of one (profile, table, query) output and the bindings of a target declared as router
 # without switch; both are registered by the table modules (ip_interfaces.py) at the end of this file.
 QUERY_PARSERS = {
-    ('fortinet', 'stp_port', _link.STP): fortilink_tables.spanning_tree,
-    ('fortinet', 'stp_bridge', _link.STP): fortilink_tables.spanning_tree,
-    ('fortinet', 'transceiver', _link.MODULES): fortilink_tables.transceivers,
+    ('fortinet', 'stp_port', _link.STP): lambda table, text: plugin_host.plugin_call(
+        "table.link.spanning_tree", "fortinet", dict(table=table, text=text)),
+    ('fortinet', 'stp_bridge', _link.STP): lambda table, text: plugin_host.plugin_call(
+        "table.link.spanning_tree", "fortinet", dict(table=table, text=text)),
+    ('fortinet', 'transceiver', _link.MODULES): lambda table, text: plugin_host.plugin_call(
+        "table.link.transceivers", "fortinet", dict(table=table, text=text)),
 }
 ROUTER_BINDINGS = {}
 # These registries are populated in place, including by private parsers during import.
@@ -98,9 +107,11 @@ def services():
         NXOS_LOOKUPS=NXOS_LOOKUPS, NXOS_NEIGHBOR_QUERIES=NXOS_NEIGHBOR_QUERIES,
         NXOS_SCOPED_TABLES=NXOS_SCOPED_TABLES, NXOS_VRF_TABLE_QUERIES=NXOS_VRF_TABLE_QUERIES,
         optional_fields=optional_fields, ios_forwarding_scope=_ios_forwarding_scope,
-        nxos_dom_not_applicable=optics.nxos_dom_not_applicable, fabric_engine_tables=_fabric_engine_tables,
+        nxos_dom_not_applicable=optics.nxos_dom_not_applicable, fabric_engine_tables=SimpleNamespace(request=partial(
+            plugin_host.xt_layer('read.fabric_engine_tables').request, _validate_slot=_validate_slot)),
         switch_dhcp=switch_dhcp, port_errors=_port_errors, port_vlan=port_vlan, linux_tables=_linux_tables,
-        ip_interfaces=ip_interfaces, eos_ports=_eos_ports, exos_ports=_exos_ports, ios_ports=_ios_ports,
+        ip_interfaces=ip_interfaces, eos_ports=_eos_ports, exos_ports=plugin_host.xt_layer('read.exos_ports'),
+        ios_ports=_ios_ports,
         route_ipv6=_route_ipv6, cisco_multicast=_cisco_multicast, exos_routing_query=exos_routing_query,
         ios_forwarding_request=_ios_forwarding_request)
     return S
@@ -524,11 +535,11 @@ EXOS_HEADINGS = {
 }
 
 
-BINDINGS['extreme_exos'] = {'interface': 'ports', 'vlan': 'vlan_summary', 'mac_entry': 'mac_table',
+BINDINGS['exos'] = {'interface': 'ports', 'vlan': 'vlan_summary', 'mac_entry': 'mac_table',
                             'neighbor_l3': 'arp_table', 'neighbor_l3_v6': 'ipv6_neighbors',
                             'lldp_neighbor': 'lldp_neighbors_detail', 'route': 'route_table', 'route_all': 'route_table', 'route_v6': 'ipv6_route_table',
                             'aggregate': 'lacp', 'lag': 'lag_summary'}
-PARSERS['extreme_exos'] = exos
+PARSERS['exos'] = exos
 
 
 # --- shared scanning helpers for the table-shaped OS outputs ---------------------------------
@@ -1995,16 +2006,19 @@ def fortinet(table, text):
 
 BINDINGS['fortinet'] = {'neighbor_l3': 'arp_table', 'neighbor_l3_v6': 'ipv6_neighbors', 'route': 'route_lookup',
                         'route_v6': 'ipv6_route_lookup', 'route_all': 'routing_table', **_catalogue.managed_tables}
-from . import fortigate_tables  # noqa: E402
-fortigate_tables.register(QUERY_PARSERS)
-QUERY_PARSERS[('fortinet', 'route', 'route_lookup')] = lambda table, text: switch_managed.routes(table, text, lookup=True)
+from . import port_errors as _port_errors  # noqa: E402
+with plugin_host.converting():
+    _catalogue.register(QUERY_PARSERS, tables=sys.modules[__name__], port_vlan=port_vlan, port_errors=_port_errors)
+QUERY_PARSERS[('fortinet', 'route', 'route_lookup')] = lambda table, text: plugin_host.plugin_call(
+    "switch_managed.routes", "fortinet", dict(table=table, text=text, lookup=True))
 QUERY_PARSERS[('fortinet', 'route', 'ipv6_route_lookup')] = _route_ipv6.routes
 QUERY_PARSERS[('fortinet', 'route', 'ipv6_routing_table')] = _route_ipv6.fortios_table
 # firewall routing: FortiGate-local routing and aggregate tables (requests are built by fortigate_tables.request).
 BINDINGS['fortinet'].update(ospf_neighbor='ospf_neighbors', bgp_peer='bgp_summary', lag='lacp_detail',
                            stp_port='local_stp_ports', port_vlan='local_switch_vlans',
                            ip_interface_v6='ipv6_interface_addresses')
-PARSERS['fortinet'] = switch_managed.parse
+PARSERS['fortinet'] = lambda table, text: plugin_host.plugin_call(
+    "switch_managed.parse", "fortinet", dict(table=table, text=text))
 
 def _fortiadc_ipv6_neighbors(table, text):
     header = r'Address\s+Age\(min\)\s+Hardware Addr\s+Interface'
@@ -2056,7 +2070,6 @@ for _profile in ip_interfaces.ROUTER_INTERFACES:
     QUERY_PARSERS[(_profile, 'interface', 'ip_interfaces')] = ip_interfaces.PARSERS[_profile]
 
 # Registration only: parsers and multi-source reads live in their own module.
-from . import port_errors as _port_errors
 _port_errors.register(FIELDS, OPTIONAL_FIELDS, BINDINGS, TABLE_PARSERS)
 
 from . import cdp as _cdp
@@ -2067,17 +2080,21 @@ _linux_tables.register(BINDINGS, PARSERS, QUERY_PARSERS)
 
 
 for _query in ('ipv6_route_table', 'ipv6_route_table_vr'):
-    QUERY_PARSERS[('extreme_exos', 'route', _query)] = _route_ipv6.exos_routes
+    QUERY_PARSERS[('exos', 'route', _query)] = _route_ipv6.exos_routes
 
-from . import exos_routing_tables as _exos_routing_tables
-QUERY_PARSERS[('extreme_exos', 'ospf_neighbor', 'ospf_neighbors')] = (
-    lambda table, text: _exos_routing_tables.ospf_neighbors(table, text, family='ipv4'))
-QUERY_PARSERS[('extreme_exos', 'ospf_neighbor', 'ospfv3_neighbors')] = (
-    lambda table, text: _exos_routing_tables.ospf_neighbors(table, text, family='ipv6'))
-QUERY_PARSERS[('extreme_exos', 'bgp_peer', 'bgp_summary')] = _exos_routing_tables.bgp_peers
+# Switch Engine (EXOS) parsers of the Extreme plugin's read layer; this module passes itself as their table services.
+QUERY_PARSERS[('exos', 'ospf_neighbor', 'ospf_neighbors')] = (
+    lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').ospf_neighbors(
+        table, text, family='ipv4', tables=__import__(__name__, fromlist=[''])))
+QUERY_PARSERS[('exos', 'ospf_neighbor', 'ospfv3_neighbors')] = (
+    lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').ospf_neighbors(
+        table, text, family='ipv6', tables=__import__(__name__, fromlist=[''])))
+QUERY_PARSERS[('exos', 'bgp_peer', 'bgp_summary')] = (
+    lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').bgp_peers(
+        table, text, tables=__import__(__name__, fromlist=[''])))
 
-from . import exos_ports as _exos_ports
-_exos_ports.register(__import__(__name__, fromlist=['']))
+from . import optics as _optics  # noqa: E402
+plugin_host.xt_layer('read.exos_ports').register(__import__(__name__, fromlist=['']), transceiver=_optics.transceiver)
 from . import eos_ports as _eos_ports  # noqa: E402
 _eos_ports.register(__import__(__name__, fromlist=['']))
 from . import ios_ports as _ios_ports  # noqa: E402  (router ports IOS port/STP/LACP/PoE/DOM tables)
@@ -2335,7 +2352,7 @@ def junos_cluster_statistics(text):
 
 
 def junos_firewall_diagnostics(profile, query, text, status, parameters, *, count_verified=True):
-    from . import triage_flow, triage_vpn
+    from . import triage_flow
     from .query_catalog.junos import FILTER_BINDING_QUERY
 
     if profile not in {"juniper_junos", "juniper_junos_els"} or status not in {"ok", "empty"}:
@@ -2353,9 +2370,9 @@ def junos_firewall_diagnostics(profile, query, text, status, parameters, *, coun
         "chassis_cluster_status": junos_cluster_status,
         "chassis_cluster_interfaces": junos_cluster_interfaces,
         "chassis_cluster_statistics": junos_cluster_statistics,
-        "ike_security_associations": triage_vpn.srx_ike_associations,
-        "ipsec_security_associations": triage_vpn.srx_ipsec_associations,
-        "ipsec_statistics": triage_vpn.srx_ipsec_statistics,
+        "ike_security_associations": srx_ike_associations,
+        "ipsec_security_associations": srx_ipsec_associations,
+        "ipsec_statistics": srx_ipsec_statistics,
     }
     if query not in parsers:
         return {}
@@ -3830,6 +3847,89 @@ QUERY_PARSERS['cisco_nxos', 'supervisor_reset_history', 'reset_reason'] = _cisco
 CISCO_OPERATIONAL_TABLES.add(('cisco_nxos', 'supervisor_reset_history', 'reset_reason'))
 
 
-from . import fabric_engine_tables as _fabric_engine_tables
+BINDINGS["fabric_engine"] = dict(plugin_host.xt_layer("read.fabric_engine_tables").BINDINGS)
 
-BINDINGS["fabric_engine"] = dict(_fabric_engine_tables.BINDINGS)
+
+def srx_ike_associations(text):
+    rows = []
+    headings = False
+    unknown = False
+    for raw in text.splitlines():
+        cols = raw.split()
+        if not cols:
+            continue
+        if cols[0] == "Index" and {"State", "Remote", "Mode"} <= set(cols):
+            headings = True
+            continue
+        if len(cols) != 6 or not cols[0].isdecimal():
+            unknown = True
+            continue
+        index, *values = cols
+        if values[0] in {"UP", "DOWN"}:
+            state, _, _, mode, peer = values
+        else:
+            peer, state, _, _, mode = values
+        if state not in {"UP", "DOWN"}:
+            unknown = True
+            continue
+        rows.append({"id": int(index), "remote_gateway": peer, "state": state.lower(), "mode": mode})
+    return {"records": rows, "complete": headings and bool(rows) and not unknown}
+
+
+_SRX_IPSEC_SA = re.compile(r"(?mi)^[ \t]*ID:\s*(\d+)\s+Virtual-system:\s*([^,]+),\s*VPN Name:\s*([^\n]+)")
+_SRX_IPSEC_WING = re.compile(r"(?mi)^[ \t]*Direction:\s*(inbound|outbound),\s*SPI:\s*([0-9a-fx]+)")
+
+
+def srx_ipsec_associations(text):
+    rows = []
+    headers = list(_SRX_IPSEC_SA.finditer(text))
+    for index, header in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+        block = text[header.end():end]
+        gateway = re.search(r"Local Gateway:\s*(\S+),\s*Remote Gateway:\s*(\S+)", block)
+        bind = re.search(r"Bind-interface:\s*([^,\s]+)", block)
+        wings = list(_SRX_IPSEC_WING.finditer(block))
+        associations = []
+        for number, wing in enumerate(wings):
+            wing_end = wings[number + 1].start() if number + 1 < len(wings) else len(block)
+            state = re.search(r"\bState:[ \t]*([^,\n]+)", block[wing.end():wing_end])
+            associations.append({"direction": wing[1].lower(), "spi": wing[2], "state": state[1].strip() if state else None})
+        rows.append({"id": int(header[1]), "virtual_system": header[2].strip(), "name": header[3].strip(),
+                     "local_gateway": gateway[1] if gateway else None, "remote_gateway": gateway[2] if gateway else None,
+                     "interface": bind[1] if bind else None, "associations": associations})
+    complete = bool(rows) and len(rows) == len(re.findall(r"(?mi)^[ \t]*ID:", text)) and all(
+        row["remote_gateway"] and {"inbound", "outbound"} == {
+            sa["direction"] for sa in row["associations"] if sa["state"]
+        } for row in rows
+    )
+    return {"records": rows, "complete": complete}
+
+
+def srx_ipsec_statistics(text):
+    rows = []
+    scope = {}
+    current = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if re.fullmatch(r"node\d+:", line):
+            scope = {"node": line[:-1]}
+            current = None
+        elif line.startswith("Virtual-system:"):
+            scope = {**scope, "virtual_system": line.partition(":")[2].strip()}
+            current = None
+        elif line in {"ESP Statistics:", "AH Statistics:", "Errors:"}:
+            current = {"section": line[:-1], "counters": {}, **scope}
+            rows.append(current)
+        elif current is not None:
+            for field in line.split(","):
+                name, separator, value = field.partition(":")
+                tokens = value.split(maxsplit=1)
+                if separator and tokens and tokens[0].isascii() and tokens[0].isdecimal():
+                    current["counters"][name.strip()] = int(tokens[0])
+    esp = {"Encrypted bytes", "Decrypted bytes", "Encrypted packets", "Decrypted packets"}
+    errors = {"ESP authentication failures", "ESP decryption failures", "Replay errors"}
+    complete = any(row["section"] == "ESP Statistics" for row in rows) and any(row["section"] == "Errors" for row in rows) and all(
+        (esp if row["section"] == "ESP Statistics" else errors if row["section"] == "Errors" else set()) <= row["counters"].keys()
+        for row in rows
+    )
+    return {"records": rows, "complete": complete}

@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import _target, FORTIOS_STATUS
-from netops_helper import engine, proxy, tables, fortigate_tables as fg
+from netops_helper import engine, proxy, tables
+from netops_core.plugins.ft.read import fortigate_tables as fg, fortios_ipv6, fortios_vdom
+from netops_helper import port_errors, port_vlan
 from netops_helper.auth import PolicyScopeError
 
 REAL = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0251/local_20261110'
@@ -16,12 +18,12 @@ BRIDGE_FIXTURES = REAL.parents[1] / 'fortios_local_bridge_source'
 
 
 def test_vdom_vlan_projection_refuses_duplicate_set_vdom():
-    from netops_helper.fortios_vdom import VdomRefused
+    from netops_core.plugins.ft.read.fortios_vdom import VdomRefused
     text = ('config system interface\n    edit "vlan10"\n'
             '        set vdom "root"\n        set vdom "other"\n'
             '        set vlanid 10\n        set interface "port1"\n    next\nend\n')
     with pytest.raises(VdomRefused) as refused:
-        fg.vdom_configuration_view(text, 'root')
+        fg.vdom_configuration_view(text, 'root', fortios_vdom=fortios_vdom)
     assert refused.value.code == 'vdom_membership_unverified'
 
 
@@ -232,19 +234,20 @@ def test_physical_catalog_requires_a_unique_intersection_in_any_order():
     model = (by_model, str.upper)
     build = (by_build, str.lower)
     exact = (both, str.strip)
+    services = dict(tables=tables, port_vlan=port_vlan, port_errors=port_errors, fortios_ipv6=fortios_ipv6)
     for pair in ((model, build), (build, model)):
         with pytest.raises(ValueError, match="intersection"):
-            fg.register({}, physical_variants=pair)
+            fg.register({}, **services, physical_variants=pair)
         with pytest.raises(ValueError, match="duplicate"):
-            fg.register({}, physical_variants=(*pair, exact, exact))
+            fg.register({}, **services, physical_variants=(*pair, exact, exact))
         parsers = {}
-        fg.register(parsers, physical_variants=(*pair, exact))
+        fg.register(parsers, **services, physical_variants=(*pair, exact))
         parser = parsers["fortinet", "interface", "physical_interfaces"]
         assert parser.select(both) is str.strip
         assert parser.select(by_build) is str.lower
         assert parser.select(by_model) is str.upper
         assert parser.select(device_identity("fortios", "8.0.4 build0253")) is parser.select(None)
-        assert parser.select(None).func is fg.physical.__wrapped__
+        assert parser.select(None).func is fg.physical
         with pytest.raises(ValueError):
             parser.select(device_identity("fortiadc", "8.0.3 build0253"))
 
@@ -319,4 +322,6 @@ def test_direct_parser_names_keep_the_two_argument_call():
         ("interface_errors", "interface_details", "interface_errors", "physical"),
     ):
         text = fixture(capture)
-        assert getattr(fg, name)(table, text) == tables.QUERY_PARSERS["fortinet", table, query](table, text)
+        services = {"local_switch_vlans": dict(port_vlan=port_vlan), "interface_errors": dict(port_errors=port_errors)}
+        expected = getattr(fg, name)(table, text, **services.get(name, dict(tables=tables)))
+        assert tables.QUERY_PARSERS["fortinet", table, query](table, text) == expected

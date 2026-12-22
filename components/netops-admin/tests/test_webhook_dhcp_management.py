@@ -12,6 +12,7 @@ and the read under test (`diagnose ip address list`) answers the captured text.
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 from pathlib import Path
 
 import pytest
@@ -19,8 +20,8 @@ from fake_webhook import FakeFortiOSWebhook
 from test_execute import request
 from test_webhook_safeguard import lines, own_objects, policy, rejected, runtime, webhook_check
 
-from netops_admin import execute, fortios, readiness
-from netops_admin.errors import Rejected
+from netops_admin import execute, readiness
+from netops_core.plugins.ft.plan import fortios
 from test_firewall_policy import apply_approved
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_webhook_dhcp"
@@ -132,5 +133,5 @@ def test_runtime_addresses_parse_the_real_answer_strictly():
     rows = fortios.runtime_addresses(ADDRESSES)
     assert len(rows) == len(ADDRESSES.splitlines()) and ("root", "127.0.0.1") in rows
     for broken in ("IP=192.0.2.206 devname=wan1\n", "", "Command fail. Return code -61\n"):
-        with pytest.raises(Rejected):
+        with pytest.raises(plugin_api.Rejected):
             fortios.runtime_addresses(broken)

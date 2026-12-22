@@ -1,8 +1,10 @@
+from netops_helper import configuration as config_host
 import json
 from dataclasses import replace
 from unittest import TestCase, mock
 
-from netops_helper import configuration as c, config_fortios, config_fortiadc, engine
+from netops_helper import configuration as c, engine
+from netops_core.plugins.ft.disclosure import config_fortios, config_fortiadc
 from test_config_block import enrolled
 
 FG_PATH = ('system automation-action', 'http-headers')
@@ -15,7 +17,7 @@ FIRMWARES = (
 
 
 def selected(platform, firmware):
-    return (config_fortios if platform == 'fortios' else config_fortiadc).policy_for(firmware)
+    return (config_fortios if platform == 'fortios' else config_fortiadc).policy_for(firmware, configuration=config_host)
 
 
 def config(path, entries):
@@ -146,7 +148,7 @@ class SiblingHeaders(TestCase):
             self.assertEqual(summary['credential_redactions'], 1)
             self.assertEqual(summary['unverified_count'], 0)
         for prefix in (('global',), ('vdom',)):
-            policy = config_fortios.policy_for(FIRMWARES[0][1])
+            policy = config_fortios.policy_for(FIRMWARES[0][1], configuration=config_host)
             self.assertIn((prefix + FG_PATH, 'key', 'value'), policy.sibling_header_fields)
 
     def test_bounded_pending_headers_fail_closed(self):

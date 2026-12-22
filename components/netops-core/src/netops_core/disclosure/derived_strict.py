@@ -22,7 +22,7 @@ from ..disclosure_channels import FACTS, CONFIG, LOG, OPAQUE, CLASSES as VISIBIL
 from ..disclosure_channels import hidden, project_log, project_read
 from ..disclosure_strict import markers
 from ..disclosure_strict.projection import Projection, Provenance, split_lines
-from ..platforms import normalize as core_platform
+from ..platforms import HELPER_INVENTORY, normalize as core_platform
 
 # Fields whose identifier values the Helper writes itself and that stay in the strict view: the diagnosis and the
 # read bookkeeping of a derived result and the normalized states and enumerations a triage correlates. A value with
@@ -73,6 +73,9 @@ PRODUCT_TEXT_FIELDS = frozenset({
 })
 # Mappings whose string values the Helper writes itself (the data scope of each read it names).
 PRODUCT_MAPPINGS = frozenset({"data_scopes"})
+# The Helper profile IDs (canonical, from the one platform table) are names the Helper writes: a short one such as exos
+# also occurs inside device text, yet the profile field of a read stays like its platform field.
+HELPER_PROFILES = frozenset((*HELPER_INVENTORY, "fortinet"))
 # A word of a line: what stays between spaces and punctuation that separates values. A word or an identifier is
 # visible only as a whole token of a visible text (the characters around it separate values), not as a part of one.
 _SEPARATORS = r"\s\0,;:()\[\]{}<>'\"=|"
@@ -329,7 +332,7 @@ def is_identifier(key: str | None, value: str, index: Index) -> bool:
 
 def project_value(value: Any, index: Index, key: str | None, product: bool = False) -> Any:
     if isinstance(value, str):
-        if is_identifier(key, value, index):
+        if is_identifier(key, value, index) or key == "profile" and value in HELPER_PROFILES:
             return value
         return project_text(value, index, product or key in PRODUCT_TEXT_FIELDS).text
     if isinstance(value, dict):

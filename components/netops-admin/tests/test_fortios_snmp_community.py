@@ -7,9 +7,12 @@ from fake_fortios_e15 import COMMUNITY, FakeFortiOSE15
 from test_af34_secrets import ask, keyed_enrollment, lab, no_canary, steps  # noqa: F401
 from test_fortios_tables_registry import runtime_for  # noqa: F401
 
-from netops_admin import fortios_tables, fortios_tab_snmp as snmp
-from netops_admin.errors import Rejected
-from netops_admin import access, execute, fortios_redact, fortios_secrets, mcp_server, profiles
+from netops_admin import plugin_host
+from netops_core.plugins.ft.plan import fortios_tables, fortios_tab_snmp as snmp
+from netops_core.api import Rejected
+from netops_admin import access, execute, mcp_server, profiles
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_core.plugins.ft.plan import fortios_secrets
 from netops_admin.fortinet_execution import exec_fortios
 
 ID = "927"
@@ -184,7 +187,7 @@ def test_community_does_not_accept_enable_for_other_fixed_fields(lab, monkeypatc
             return replace(profile, fixed={**profile.fixed, "query-v2c-status": "disable"})
         return profile
 
-    monkeypatch.setattr("netops_admin.engine.find_profile", profile_with_another_fixed_field)
+    monkeypatch.setattr(profiles, "find_profile", profile_with_another_fixed_field)
     result = execute.preview(runtime, "lab", ask(COMMUNITY, ID, "update", {"hosts": "1=trap"}))
     assert result["result"] == "rejected", result
     assert "query-v2c-status" in " ".join(result["reasons"])
@@ -202,7 +205,8 @@ def test_vault_and_all_scoped_community_reads_use_the_same_decoded_tag(lab, tmp_
         unquoted = "\n".join(item.table_lines(COMMUNITY)).replace(f'"{value}"', value) + "\n"
         item.check_override = {command: unquoted}
     runtime = lab(item, entries={SLOT: value})
-    bundle = fortios_secrets.SecretBundle({"name": (SLOT, None)}, runtime.vault)
+    bundle = fortios_secrets.SecretBundle({"name": (SLOT, None)}, runtime.vault,
+                 profiles=plugin_host.host().profiles)
     tag = bundle.tags(runtime.store.secret_tag_key())["name"]
     device = runtime.config.devices["lab"]
     with access.operation(runtime.access_factory(device)) as held:

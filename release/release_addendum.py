@@ -156,7 +156,8 @@ def build(directory, cosign="cosign", historical=False):
 
 
 def build_from_snapshot(directory, cosign, historical):
-    accepted, lines = report_gate.inspect_directory(directory, acceptance=True, historical=historical)
+    accepted, lines = report_gate.inspect_directory(directory, acceptance=True, historical=historical,
+                                                    release_type=None)
     if accepted is None:
         raise AddendumError("no acceptance manifest in the directory")
     version = accepted.version
@@ -169,7 +170,8 @@ def build_from_snapshot(directory, cosign, historical):
         raise GateRefused(lines)
     verify_signature(directory, version, cosign)
     check_sets = report_gate.approved_check_sets()
-    clients = [report_gate.client_report(row, accepted.reports[row], version, check_sets) for row in CLIENT_ORDER]
+    clients = [report_gate.client_report(row, accepted.reports[row], version, check_sets) for row in CLIENT_ORDER
+               if row in accepted.reports]
     dated = all(client["date"] for client in clients)
     signed = None
     if not dated and not report_gate.client_run_dates_required(version):
@@ -198,20 +200,21 @@ def build_from_snapshot(directory, cosign, historical):
     else:
         text.append("Overall result: PASS. All %d reports passed." % len(declared))
     text.append("")
-    text.append("### MCP clients")
-    text.append("")
-    if dated:
-        text += ["| Client | Version | Platform | Date (UTC) | Result | Checks passed |", "|---|---|---|---|---|---|"]
-    else:
-        text += ["| Client | Version | Platform | Result | Checks passed |", "|---|---|---|---|---|"]
-    for client in clients:
-        row = [cell(client["name"]), cell(client["version"]), cell(client["platform"])]
-        row += [client["date"]] if dated else []
-        row += [client["overall"], "%d/%d" % (client["passed"], client["total"])]
-        text.append("| " + " | ".join(row) + " |")
-    text.append("")
-    text.append("Each client ran the check set `%s` against the image index digest above." % cell(clients[0]["check_set"]))
-    text.append("")
+    if clients:
+        text.append("### MCP clients")
+        text.append("")
+        if dated:
+            text += ["| Client | Version | Platform | Date (UTC) | Result | Checks passed |", "|---|---|---|---|---|---|"]
+        else:
+            text += ["| Client | Version | Platform | Result | Checks passed |", "|---|---|---|---|---|"]
+        for client in clients:
+            row = [cell(client["name"]), cell(client["version"]), cell(client["platform"])]
+            row += [client["date"]] if dated else []
+            row += [client["overall"], "%d/%d" % (client["passed"], client["total"])]
+            text.append("| " + " | ".join(row) + " |")
+        text.append("")
+        text.append("Each client ran the check set `%s` against the image index digest above." % cell(clients[0]["check_set"]))
+        text.append("")
     text.append("### Acceptance reports")
     text.append("")
     text += ["| Report | Result | Checks passed | Detail |", "|---|---|---|---|"]

@@ -14,6 +14,7 @@ from history_support import (CEOS_COUNTERS, EOS_IDENTITY, EXOS_ANSWERS, FG80F_SE
                              SECOND_SERIAL, SECRET, SERIAL, eos, error, exos, fortigate, history, structured)
 from test_network_overview_linux import overview_device
 from test_linux_real_output import IDENTITY as LINUX_IDENTITY
+from conftest import IDENTITY_FIXTURES
 
 
 def records(history_dir):
@@ -69,7 +70,7 @@ def test_capture_stores_one_snapshot_per_unit_with_measured_reads(history):
     assert counters["step"] == {"id": "counters", "tool": "switch_read", "arguments": {"table": "interface_errors"}}
     assert {source["query"] for source in counters["source_scope"]} >= {"ports_rx_errors", "ports_tx_errors",
                                                                          "version"}
-    assert all(source["profile"] == "extreme_exos" for source in counters["source_scope"])
+    assert all(source["profile"] == "exos" for source in counters["source_scope"])
     assert SECRET not in json.dumps(files)
     audit = [(row["event"], row["status"]) for row in map(json.loads, history.audit.read_text().splitlines())]
     # One audited operation for the target around the audited planned reads of its units.
@@ -433,7 +434,7 @@ def test_capture_records_confirmed_disabled_bgp_as_empty(history, profile, suffi
     device["platform"] = device["helper"]["ssh_platform"] = profile
     history.configure(device)
     summary = "show ip bgp summary" if profile == "arista_eos" else "show bgp summary"
-    version = (FIXTURES / "identity" / f"{profile}.txt").read_text()
+    version = (FIXTURES / "identity" / IDENTITY_FIXTURES.get(profile, f"{profile}.txt")).read_text()
     answer = (FIXTURES / "real" / profile / "qualification_20261127" / "bgp_summary.out").read_text()
     history.answers.update({f"show version{suffix}": (0, version), f"{summary}{suffix}": (0, answer)})
 

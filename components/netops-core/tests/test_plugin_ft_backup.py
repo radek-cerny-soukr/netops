@@ -23,6 +23,7 @@ from netops_core.api import CapabilityKind, PluginResources, Rejected
 from netops_core.domain import Operation, Role
 from netops_core.host import AdminHost, operation_context
 from netops_core.plugins.ft.adapter import backup
+from test_ft_collect_rest import conflicting_reply, tls_replies
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "netops-admin/tests/fixtures/fortios_restore"
@@ -191,3 +192,22 @@ def test_restore_sent_once_even_if_the_answer_is_lost(wire, reply, expected):
         result = backup.upload_restore(TARGET, 443, PIN, credentials, EXPORT, lambda: wire.events.append("sent"))
     assert result == expected
     assert wire.events == ["connected", "sent", ("POST", backup.RESTORE), "closed"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("status", [200, 403])
+def test_tls_framing_restore_conflict_after_upload_is_dropped(tmp_path, reverse, status):
+    reply = conflicting_reply(status, b'{"status":"success"}', reverse)
+    with tls_replies(tmp_path, reply) as (port, pin, peers):
+        sent = []
+        result = backup.upload_restore("127.0.0.1", port, pin, {}, EXPORT, lambda: sent.append(True))
+        assert sent == [True] and len(peers) == 1
+        assert result == ("dropped", None)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tls_framing_backup_refuses_conflict(tmp_path, reverse):
+    with tls_replies(tmp_path, conflicting_reply(200, b"config", reverse)) as (port, pin, peers):
+        with pytest.raises(Rejected) as caught:
+            backup._request("127.0.0.1", port, pin, "POST", backup.EXPORT)
+        assert caught.value.reason_codes == ["backup_transport_failed"]

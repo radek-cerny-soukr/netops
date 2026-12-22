@@ -135,7 +135,7 @@ def test_location_meaning():
 def test_exos_without_fortinet(monkeypatch):
     from netops_helper import plugin_host
     auth = gateway()
-    auth.ssh_platform = "extreme_exos"
+    auth.ssh_platform = "exos"
     auth.device_types = ["switch"]
     auth.enabled_queries = ["mac_table"]
     monkeypatch.setattr(plugin_host, "plugin_call", lambda name, *a, **k: pytest.fail(name))
@@ -145,7 +145,9 @@ def test_exos_without_fortinet(monkeypatch):
     result = locate.run([auth], MAC, lambda *args: dict(status="empty", sources=[], captured_at="fixed",
                         coverage={"complete": True}, records=[]), locate.Budget(now=lambda: 0))
     from release_pins import check_release
-    check_release("test_exos", result)
+    from support.k_parity import as_recorded
+    # The 1.0.23 pin names the profile of its time (extreme_exos); only the ID moved (xt-id).
+    check_release("test_exos", as_recorded(result, "exos", "extreme_exos"))
 
 
 def test_location_keeps_credentials_in_the_role(monkeypatch):

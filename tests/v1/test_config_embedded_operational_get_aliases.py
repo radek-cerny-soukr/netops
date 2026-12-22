@@ -1,7 +1,9 @@
+from netops_helper import configuration as config_host
 import json
 from unittest import TestCase
 
-from netops_helper import configuration as c, config_fortios
+from netops_helper import configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios
 from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
 
@@ -34,7 +36,7 @@ class EmbeddedOperationalGetAliases(RenderMixin, TestCase):
     def test_known_secret_in_stored_abbreviation_is_not_published(self):
         for firmware in FIRMWARES:
             with self.subTest(firmware=firmware):
-                stream = c.StreamRedactor(('perf',), 'all', policy=config_fortios.policy_for(firmware))
+                stream = c.StreamRedactor(('perf',), 'all', policy=config_fortios.policy_for(firmware, configuration=config_host))
                 try:
                     self.assertIsNone(stream._embedded_cli(['get system perf stat\n']))
                 finally:

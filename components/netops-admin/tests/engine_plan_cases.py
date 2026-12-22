@@ -63,6 +63,11 @@ def replay(*, released=False):
     access = Capture()
     snapshot = exec_fortiadc.with_profiles(access, exec_fortiadc.snapshot(access), table).encode()
     health = engine.build_plan("fortiadc", snapshot, request(table=table, key=key, changes={"interval": 10}))
+    if not released:
+        # Check the added build before comparing the rest of the plan to the 1.0.23 recording.
+        versions = health["firmware_support"]["tested_versions"]
+        assert versions == ["7.6.7 build0676", "7.6.8 build0711"]
+        health["firmware_support"]["tested_versions"] = versions[:1]
     record("health", lambda: health)
     for label, text in (("empty", ""), ("incomplete", adc.decode().splitlines()[0])):
         record(label, lambda: fortiadc_plan.load(text, None))

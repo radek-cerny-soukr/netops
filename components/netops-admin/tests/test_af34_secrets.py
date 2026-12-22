@@ -23,9 +23,11 @@ from fake_fortios_e15 import FakeFortiOSE15
 from test_execute import request
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import access, engine, execute, fortios, fortios_redact, fortios_secrets, fortios_tables, mcp_server, \
-    profiles, secret_object
-from netops_admin import fortios_tab_wifi
+from netops_admin import plugin_host
+from netops_admin import access, engine, execute, mcp_server, profiles, secret_object
+from netops_core.plugins.ft.plan import fortios, fortios_secrets, fortios_tables
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_core.plugins.ft.plan import fortios_tab_wifi
 from netops_admin.config import E15_TABLES
 from netops_admin.errors import Rejected
 
@@ -162,7 +164,7 @@ def test_the_af34_tables_are_registered_with_the_expected_measurements(lab):
         assert tuple(record.operations for record in profile.measured_evidence) == (
             (("apply",), ("undo",)) if profile.measured else ())
         assert all(record.lab for record in profile.measured_evidence)
-    from netops_admin import fortios
+    from netops_core.plugins.ft.plan import fortios
     assert fortios.PHASE1_TABLE not in fortios_tables._fortios_tables()  # the only owner is fortios_tab_vpn
     runtime = lab()
     runtime.simulate_unmeasured_profiles = False
@@ -264,14 +266,13 @@ def test_a_vault_change_between_preview_and_apply_is_plan_changed(lab, tmp_path)
 def test_a_resolved_line_that_fails_the_profile_is_never_sent(lab, tmp_path, monkeypatch):
     """The transport checks every resolved line before the first one is sent (here a value that bypassed the
     check of the vault read): secret_ref_unusable, nothing sent."""
-    real = fortios_secrets.SecretBundle.load.__func__
+    # The registry binds load at startup. Corrupt only the values it has already validated.
+    init = fortios_secrets.SecretBundle.__init__
 
-    def load(cls, access_, refs):
-        loaded = real(cls, access_, refs)
-        loaded._values = {entry: "bad" for entry in loaded._values}
-        return loaded
+    def corrupt(self, refs, values, *, profiles):
+        init(self, refs, {entry: "bad" for entry in values}, profiles=profiles)
 
-    monkeypatch.setattr(fortios_secrets.SecretBundle, "load", classmethod(load))
+    monkeypatch.setattr(fortios_secrets.SecretBundle, "__init__", corrupt)
     runtime = lab()
     preview, record = created(runtime)
     assert record["result"] == "rejected" and record["reason_codes"] == ["secret_ref_unusable"], steps(record)
@@ -312,7 +313,8 @@ class FG60FReadback(FakeFortiOSAF34):
         for table, key, name in ((PHASE1, GATEWAY, "phase1.out"), (LOCAL, "af34-user", "local-user.out")):
             item = self.tables[table].objects.get(key)
             if item is not None:
-                attrs = fortios.shown_registered((READBACK / name).read_text(), table, key)
+                attrs = fortios.shown_registered((READBACK / name).read_text(), table, key,
+                            requests=plugin_host.host().request)
                 if table == PHASE1:
                     item["attrs"]["transport"] = "tcp" if self.unexpected_transport else attrs["transport"]
                 else:

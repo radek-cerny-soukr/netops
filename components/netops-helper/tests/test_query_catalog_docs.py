@@ -72,9 +72,11 @@ def test_native_catalogue_uses_the_registered_query_objects() -> None:
 
 def test_renderer_rejects_reordered_native_queries() -> None:
     RENDERER.load_catalog()
-    from netops_helper.query_catalog import fortinet
+    from netops_helper import query_catalog
 
-    with patch.object(fortinet, "QUERIES", dict(reversed(fortinet.QUERIES.items()))):
+    catalog = query_catalog.READ_QUERIES
+    reordered = dict(reversed(list(catalog["fortinet"].items())))
+    with patch.object(query_catalog, "READ_QUERIES", {**catalog, "fortinet": reordered}):
         with pytest.raises(RENDERER.RegistryError) as caught:
             RENDERER.load_catalog()
         assert str(caught.value) == "registered queries differ: fortinet"
@@ -113,6 +115,7 @@ def test_renderer_rejects_a_mutated_plugin_slot(tmp_path) -> None:
         (helper / name).symlink_to(ROOT / name)
     script = helper / "tests/support" / SCRIPT.name
     shutil.copyfile(SCRIPT, script)
+    (helper / "tests/fixtures").symlink_to(ROOT / "tests/fixtures")
     source = tmp_path / core / "netops_core/plugins/ft/read/query_catalog/fortinet.py"
     text = source.read_text(encoding="utf-8")
     assert 'Slot("interfaces", "fortios_interface")' in text

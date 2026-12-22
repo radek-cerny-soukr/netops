@@ -33,8 +33,8 @@ from netops_core.disclosure_channels import (
     Scope, annotate, opaque as _opaque, replaced as _replaced, requested_mode, same as _same, weakest as _weakest,
 )
 from netops_core.disclosure_strict import Projection, Provenance, markers, project
-from netops_core.disclosure_strict.projection import split_lines
-from netops_core.disclosure_strict.tables.forti import TABLES as FORTI_TABLES
+from netops_core.disclosure_strict.projection import default_layer, split_lines
+from netops_core.platforms import MANIFEST
 
 from . import l1_linux, l1_ruckus
 
@@ -44,20 +44,9 @@ STRICT_TOOLS = NO_DEVICE_TEXT_TOOLS | {"audit_collect", "list_findings", "findin
 SCHEMA_REFERENCE = "fortios.schema.reference"
 DANGLING_REFERENCE = "fortios.ref.dangling"
 
-# The platform names of the strict layer for the Auditor catalogs.
-CORE_PLATFORMS = {
-    "arista-eos": "arista_eos",
-    "cisco-ios": "cisco_ios",
-    "cisco-nxos": "cisco_nxos",
-    "exos": "exos",
-    "fabric-engine": "fabric_engine",
-    "fortiadc": "fortiadc",
-    "fortios": "fortios",
-    "fortiswitch": "fortiswitch",
-    "juniper-junos": "juniper_junos",
-    "linux": "linux",
-    "ruckus": "ruckus_unleashed",
-}
+# The platform names of the strict layer for the Auditor catalogs (catalogue key -> the first inventory OS of that
+# catalogue in the one platform table).
+CORE_PLATFORMS = dict(sorted({spec.auditor: os for os, spec in reversed(MANIFEST.items()) if spec.auditor}.items()))
 
 # The class of every evidence field a catalog declares, per platform.
 EVIDENCE_CLASSES: dict[str, dict[str, str]] = {
@@ -138,6 +127,7 @@ FORTI_FIELDS: dict[str, dict[str, Any]] = {
 # Forti firmware whose field policy decides a value: a value stays only when every tested policy of the platform
 # shows it (the firmware of a stored run is not recorded).
 _FORTIOS_MODEL = "FortiGate-60F"
+FORTI_TABLES = {os: default_layer().grammars[os].tables["policy"] for os in ("fortios", "fortiadc")}
 FORTI_FIRMWARE = {
     "fortios": tuple((_FORTIOS_MODEL, version, build)
                      for version, build in sorted(FORTI_TABLES["fortios"]["builds"].items())),

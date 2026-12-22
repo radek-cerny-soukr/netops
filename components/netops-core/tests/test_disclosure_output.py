@@ -116,8 +116,30 @@ def test_imports_name_the_same_objects():
     assert core_redaction.credential_attributes is gateway_redaction.credential_attributes
 
 
+def _probe_text(node, constants):
+    """Resolve the string expressions used to split probes, without running test code."""
+    match node:
+        case ast.Constant(value=str(text)):
+            return text
+        case ast.Name(id=name):
+            return constants.get(name)
+        case ast.FormattedValue(value=value, conversion=-1, format_spec=None):
+            return _probe_text(value, constants)
+        case ast.JoinedStr(values=parts):
+            pass
+        case ast.BinOp(left=left, op=ast.Add(), right=right):
+            parts = (left, right)
+        case ast.Call(func=ast.Attribute(value=ast.Constant(value=""), attr="join"),
+                      args=[ast.List(elts=parts) | ast.Tuple(elts=parts)], keywords=[]):
+            pass
+        case _:
+            return None
+    texts = [_probe_text(part, constants) for part in parts]
+    return None if None in texts else "".join(texts)
+
+
 def _corpus_strings():
-    """Every string constant of the released redaction tests and every small text fixture of Core and Helper."""
+    """String literals and complete split probes from redaction tests, plus small Core and Helper fixtures."""
     strings = set()
     sources = [*sorted((REPO / "tests" / "v1").glob("test_*redaction*.py")),
                REPO / "tests" / "v1" / "test_psk_occurrence_labels.py",
@@ -125,9 +147,16 @@ def _corpus_strings():
                CORE / "tests" / "test_credential_attributes.py",
                CORE / "tests" / "test_secret_classes.py"]
     for path in sources:
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value:
-                strings.add(node.value)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        constants = {}
+        for statement in tree.body:
+            match statement:
+                case ast.Assign(targets=[ast.Name(id=name)], value=value) if name.isupper():
+                    constants[name] = _probe_text(value, constants)
+        # Walk the children too, keeping the original literals even in dynamic expressions.
+        for node in ast.walk(tree):
+            if text := _probe_text(node, constants):
+                strings.add(text)
     tests = sorted(strings)
     fixtures = []
     for root in (CORE / "tests" / "fixtures", REPO / "components" / "netops-helper" / "tests" / "fixtures"):
@@ -213,6 +242,15 @@ def _compare(texts, results):
 
 def test_corpus_is_not_empty():
     assert len(TEST_STRINGS) > 200 and len(FIXTURE_TEXTS) > 500
+
+
+def test_corpus_includes_complete_split_probes():
+    probes = {
+        "PEM header": "-----BEGIN" + " RSA PRIVATE KEY-----",
+        "token prefix": "ghp" + "_",
+        "embedded prefix": "https://" + "ghp" + "_TOKEN:x-oauth-basic@github.com/org/repo",
+    }
+    assert [name for name, value in probes.items() if value not in TEST_STRINGS] == []
 
 
 def test_same_results_as_the_released_redaction_for_the_test_strings():

@@ -7,10 +7,15 @@ import pytest
 
 from support.rule_engine import substitute
 
-from netops_auditor import cli, engine, l1_exos, l1_fortios, management
+from netops_auditor import cli, engine, management
+from netops_auditor.plugin_host import xt_layer
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import NOT_EVALUATED, CatalogError, evaluate, load_catalog, section_missing
 from test_cli import complete, invoke, run_args, write_config
 from support.check_gates import FIXTURE_NAMES, fixture_names
+
+l1_exos = xt_layer("audit.l1_exos")
 
 RULE_FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 REAL_SECTIONS = Path(__file__).parent / "fixtures" / "real-sections"

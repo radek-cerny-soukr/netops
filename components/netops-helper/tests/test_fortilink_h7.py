@@ -7,7 +7,8 @@ from threading import Event
 
 import pytest
 
-from netops_helper import engine, fortilink_tables as fl, fortiswitch_ports, sources, tables
+from netops_helper import engine, sources, tables
+from netops_core.plugins.ft.read import fortilink_tables as fl, fortiswitch_ports
 from netops_helper.auth import TargetAuth
 from netops_helper.read_policy import public_query_catalog, read_query_definition
 from review_replay_support import configure, device, locate

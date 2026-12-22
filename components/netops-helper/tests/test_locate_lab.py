@@ -22,12 +22,12 @@ LAB = {
     'iosv': ('cisco_ios', REAL / 'cisco_ios/iosv_15.9.3M12', ('router',)),
     'iosvl2': ('cisco_ios', REAL / 'cisco_ios/iosvl2_15.2.20200924', ('switch',)),
     'ceos': ('arista_eos', REAL / 'arista_eos/ceos_4.36.1F', ('switch', 'router')),
-    'exos': ('extreme_exos', REAL / 'exos/exosvm_33.6.1.14', ('switch',)),
+    'exos': ('exos', REAL / 'exos/exosvm_33.6.1.14', ('switch',)),
 }
 QUERIES = {
     'cisco_ios': ('arp_table', 'ipv6_neighbors', 'mac_table', 'lldp_neighbors', 'interfaces', 'vlans'),
     'arista_eos': ('arp_table', 'ipv6_neighbors', 'mac_table', 'lldp_neighbors_detail', 'interfaces', 'vlans'),
-    'extreme_exos': ('arp_table', 'ipv6_neighbors', 'mac_table', 'lldp_neighbors_detail', 'ports', 'vlan_summary', 'lacp'),
+    'exos': ('arp_table', 'ipv6_neighbors', 'mac_table', 'lldp_neighbors_detail', 'ports', 'vlan_summary', 'lacp'),
 }
 ENDPOINT_IP, ENDPOINT_MAC = '192.0.2.77', '00:00:5e:00:53:19'
 
@@ -127,5 +127,5 @@ def test_identity_is_read_from_the_real_show_version_output():
     assert (l2['hostname'], l2['os_version']) == ('host08', '15.2(20200924:215240)')       # an experimental image: the version carries a build stamp
     eos = parse_identity('arista_eos', (LAB['ceos'][1] / 'version.txt').read_text())
     assert (eos['model'], eos['os_version'], eos['hostname']) == ('cEOSLab', '4.36.1F-48405728.4361F', None)          # the hostname comes from the `hostname` supplement
-    exos = parse_identity('extreme_exos', (LAB['exos'][1] / 'version.txt').read_text())
+    exos = parse_identity('exos', (LAB['exos'][1] / 'version.txt').read_text())
     assert (exos['os_version'], exos['model']) == ('33.6.1.14', None)                                              # the model comes from the `switch` supplement

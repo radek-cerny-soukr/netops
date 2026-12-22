@@ -12,12 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import exos_poe, gate, port_guard
+from netops_admin import gate, port_guard, plugin_host
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.port_guard import (CODES, ELSEWHERE, THIS_PORT, UNREADABLE, Facts, ManagementPath, Neighbor,
                                      PortState, capabilities, cdp_capabilities, decide)
 from netops_core import security_modes
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
 
 CAPTURES = Path(__file__).parent / "fixtures" / "port_guard"
 
@@ -149,11 +151,11 @@ def test_junos_and_fabric_engine_switches_are_routers_by_their_enabled_capabilit
     assert "R= Repeater" in text and "r= Router" in text
     supported, enabled = re.search(r"SysCap\s+: (\S+) / (\S+)", text).groups()
     assert (supported, enabled) == ("Br", "Br")
-    assert capabilities(enabled, "fabric-engine") == {"bridge", "router"}
-    assert code(one(lldp(supported, enabled, "fabric-engine"))) == port_guard.NEIGHBOR_ROUTER
+    assert capabilities(enabled, "fabric_engine") == {"bridge", "router"}
+    assert code(one(lldp(supported, enabled, "fabric_engine"))) == port_guard.NEIGHBOR_ROUTER
     # the access point measured on Fabric Engine 9.3.3.0 (short BWr / BW, detail with the bit numbers)
-    assert capabilities("R", "fabric-engine") == {"repeater"}
-    assert one(lldp("BWr", "BW", "fabric-engine")).allowed
+    assert capabilities("R", "fabric_engine") == {"repeater"}
+    assert one(lldp("BWr", "BW", "fabric_engine")).allowed
     assert capabilities("Bridge(4), WLAN Access Point(8), Router(16)") == {"bridge", "wlan ap", "router"}
     assert one(lldp("Bridge(4), WLAN Access Point(8), Router(16)", "Bridge(4), WLAN Access Point(8)")).allowed
     assert code(one(lldp("Bridge(4), Router(16)", "Bridge(4), Router(16)"))) == port_guard.NEIGHBOR_ROUTER
@@ -605,7 +607,7 @@ def test_fortios_poe_cycle_repeats_the_port_check_in_oneshot_before_reset(tmp_pa
     lab FortiSwitch has no PoE): an unchanged access point is reset once; a neighbor detail that becomes unreadable
     after the apply prechecks is refused by the repeated check before the reset, with no write."""
     from test_fortios_oneshot import Switch, runtime_for
-    from netops_admin import fortios
+    from netops_core.plugins.ft.plan import fortios
 
     switch = lab_management_path(Switch("fg80-poe"))
     switch.ap_is_bridge = False
@@ -666,16 +668,19 @@ def test_access_point_with_a_failed_management_path_reading_is_refused_in_enforc
     """The platform reports a failed reading of the management path (as T1-T6 will through observe_management);
     an identified access point is refused, with and without the consent, and warn keeps 1.0.18."""
     from test_exos_oneshot_endpoints import Port3Switch, preview_port3
-    from netops_admin import endpoint_neighbors
+    from netops_admin import plugin_host
 
-    original = endpoint_neighbors.guard_switch
+    # The plugin reaches guard_switch through the Admin host group, bound once per process (plugin_host.host() is
+    # cached); replacing the module attribute would not reach a host assembled by an earlier test.
+    neighbors = plugin_host.host().endpoint_neighbors
+    original = neighbors.guard_switch
 
     def guard_and_fail_reading(*args, **kwargs):
         result = original(*args, **kwargs)
         port_guard.observe_management(None, "show iproute: % Invalid input")
         return result
 
-    monkeypatch.setattr(endpoint_neighbors, "guard_switch", guard_and_fail_reading)
+    monkeypatch.setattr(neighbors, "guard_switch", guard_and_fail_reading)
     device = Port3Switch()
     warn = preview_port3(tmp_path / "warn", device, "poe-cycle")
     assert warn["result"] == "ready", warn

@@ -79,7 +79,7 @@ def test_the_strict_view_of_every_fixture_of_the_platform_is_a_subset_of_its_sta
 def test_the_command_line_check_writes_a_report_without_device_text(tmp_path):
     report = tmp_path / "strict.json"
     done = subprocess.run([sys.executable, "-B", str(SCRIPT), "--check", "strict-subset", "--component", "core",
-                           "--platform", "voss", "--jobs", "1", "--report", str(report)],
+                           "--platform", "fabric_engine", "--jobs", "1", "--report", str(report)],
                           capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     document = json.loads(report.read_text(encoding="utf-8"))

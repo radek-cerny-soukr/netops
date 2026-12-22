@@ -63,31 +63,38 @@ class Layer(_engine.Layer):
 
 
 # Platform grammars of the default layer (imported here: they build on the decisions above).
-from .grammars import arista_eos, cisco_ios, cisco_nxos, exos, fabric_engine, forti, junos, ruckus  # noqa: E402
+from .grammars import arista_eos, cisco_ios, cisco_nxos, junos, ruckus  # noqa: E402
 from .grammars import log_arista_eos, log_cisco_ios, log_cisco_nxos  # noqa: E402
-from .grammars import log_exos, log_fortios, log_junos  # noqa: E402
+from .grammars import log_junos  # noqa: E402
 
-GRAMMARS: tuple[Grammar, ...] = (
-    cisco_ios.GRAMMAR,
-    cisco_nxos.GRAMMAR,
-    arista_eos.GRAMMAR,
-    exos.GRAMMAR,
-    junos.JUNOS,
-    *forti.GRAMMARS,
-    ruckus.GRAMMAR,
-    fabric_engine.GRAMMAR,
-    log_cisco_ios.GRAMMAR,
-    log_cisco_nxos.GRAMMAR,
-    log_arista_eos.GRAMMAR,
-    log_junos.GRAMMAR,
-    log_exos.GRAMMAR,
-    log_fortios.GRAMMAR,
-)
+def default_grammars() -> tuple[Grammar, ...]:
+    from netops_core.api import Family
+    from netops_core.registry import layer, strict_grammars
+
+    def extreme(name):
+        # The Switch Engine (EXOS) and Fabric Engine grammars of the Extreme plugin, at their place in the order.
+        return layer(Family.EXTREME, "disclosure." + name).GRAMMAR
+
+    return (
+        cisco_ios.GRAMMAR,
+        cisco_nxos.GRAMMAR,
+        arista_eos.GRAMMAR,
+        extreme("grammar_exos"),
+        junos.JUNOS,
+        ruckus.GRAMMAR,
+        extreme("grammar_fabric_engine"),
+        log_cisco_ios.GRAMMAR,
+        log_cisco_nxos.GRAMMAR,
+        log_arista_eos.GRAMMAR,
+        log_junos.GRAMMAR,
+        extreme("grammar_log_exos"),
+        *strict_grammars(),
+    )
 
 
 @lru_cache(maxsize=1)
 def default_layer() -> Layer:
-    return Layer(GRAMMARS)
+    return Layer(default_grammars())
 
 
 def project(platform: str, kind: str, text: str, meta: Mapping[str, Any] | None = None, *,

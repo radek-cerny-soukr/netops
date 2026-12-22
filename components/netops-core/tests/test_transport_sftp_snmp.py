@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from netops_core import sftp, snmp, transport_sftp, transport_snmp as tables
+from netops_core import sftp, transport_sftp, transport_snmp as tables
 from netops_helper.sanitize import redact_response
 
 ROOT = (1, 3, 6, 1, 2, 1, 2, 2)
@@ -58,7 +58,8 @@ def test_legacy_imports_share_implementation():
     assert sftp.stat is transport_sftp.stat
     assert sftp.Entry is transport_sftp.Entry
     assert sftp.SftpError is transport_sftp.SftpError
-    assert snmp.validate_snmp_usm is tables.validate_snmp_usm
+    with pytest.raises(ValueError):
+        tables.validate_snmp_usm({})
 
 
 def test_cursor_limits_and_masking():

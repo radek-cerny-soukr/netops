@@ -1,5 +1,6 @@
 """netops capture: every page of the authorized selection, one exact retry, configuration backups by policy."""
 
+import itertools
 import json
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 from netops import capture
 
 ENDPOINT = "https://netops.example:8443/mcp"
+IDS = itertools.count(1)
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +38,9 @@ def gateway(handler):
         name, args = incoming["params"]["name"], incoming["params"]["arguments"]
         calls.append((name, args, request.extensions.get("timeout", {}).get("read")))
         answer = handler(name, args)
+        if name == "history_capture" and isinstance(answer, dict):
+            # The Helper always sends the selection with its cursor; a page here without one is the last.
+            answer.setdefault("selection", {"next_after": None})
         if answer is None:
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": incoming["id"],
                                              "error": {"code": -32602, "message": "refused"}})
@@ -50,7 +55,8 @@ def gateway(handler):
 
 
 def unit(kind, status="ok", **extra):
-    return {"kind": kind, "status": status, "snapshot_id": "hs_" + "0" * 32, **extra}
+    # Every stored attempt has its own snapshot ID.
+    return {"kind": kind, "status": status, "snapshot_id": "hs_%032x" % next(IDS), **extra}
 
 
 def test_state_follows_every_page_and_retries_only_the_rate_limited_unit_once(capsys):
@@ -109,8 +115,10 @@ def test_read_limit_retries_local_and_managed_units_with_the_original_group(caps
         if "after" not in args:
             return {"devices": [{"target": "exos", "units": [unit("mac")]}],
                     "selection": {"next_after": "exos"}}
-        return {"pending": [{"target": "fg", "kind": "mac", "reason": "read_limit", **details}
-                            for details in ({}, *({"managed_switch": serial} for serial in serials))]}
+        waiting = ({}, *({"managed_switch": serial} for serial in serials))
+        return {"devices": [{"target": "fg", "status": "partial",
+                             "units": [unit("mac", "failed", reason="read_limit", **details) for details in waiting]}],
+                "pending": [{"target": "fg", "kind": "mac", "reason": "read_limit", **details} for details in waiting]}
 
     calls, factory = gateway(handler)
     assert capture.main(arguments(inventory_group=["lab-a"]), factory) == 0
@@ -130,13 +138,13 @@ def test_config_backups_follow_policy_groups_and_one_busy_retry(capsys):
                              "read_inventory": {"config_access": ["read", "compare"]}},
                     "core": {"ssh_platform": "cisco_ios", "inventory_groups": ["lab-a"],
                              "read_inventory": {"config_access": ["read"]}},
-                    "lab": {"ssh_platform": "extreme_exos", "read_inventory": {"config_access": ["read", "compare"]}},
+                    "lab": {"ssh_platform": "exos", "read_inventory": {"config_access": ["read", "compare"]}},
                     }[args["target"]]
         assert name == "config_backup"
         if args["target"] == "edge" and not busy["count"]:
             busy["count"] += 1
             return {"status": "failed", "reason": "capture_busy", "retry_after_seconds": 30}
-        return {"status": "ok", "snapshot_id": "cfg_" + "1" * 32}
+        return {"ok": True, "target": args["target"], "status": "ok", "snapshot_id": "cfg_" + "1" * 32}
 
     calls, factory = gateway(handler)
     slept = []
@@ -153,8 +161,10 @@ def test_config_backups_follow_policy_groups_and_one_busy_retry(capsys):
 def test_a_refused_call_fails_the_run(capsys):
     calls, factory = gateway(lambda name, args: None)
     assert capture.main(arguments(), factory) == 1
-    assert json.loads(capsys.readouterr().out) == {"kind": "state", "status": "failed", "units": [],
-                                                   "reason": "gateway_unavailable"}
+    # A JSON-RPC refusal: the call did not run; nothing is stored, the run starts again next time.
+    assert json.loads(capsys.readouterr().out) == {
+        "kind": "state", "status": "failed", "units": [], "targets": [], "issues": ["page_refused"],
+        "position": {"pages": 0, "next_after": None, "complete": False}}
 
 
 def test_cli_parser_accepts_capture_and_refuses_kinds_for_config(monkeypatch, capsys):
@@ -199,8 +209,7 @@ def test_an_unverified_group_selection_is_incomplete(capsys):
 
     calls, factory = gateway(handler)
     assert capture.main(arguments(inventory_group=["lab-a"]), factory) == 2
-    assert {"target": "", "status": "failed", "reason": "group_unverified"} in json.loads(
-        capsys.readouterr().out)["units"]
+    assert json.loads(capsys.readouterr().out)["issues"] == ["group_unverified"]
 
 
 def test_timeout_units_are_continued_and_captured_units_keep_their_result(capsys):
@@ -233,7 +242,8 @@ def test_continuations_are_bounded_per_run(capsys, monkeypatch):
     result = json.loads(capsys.readouterr().out)
     assert len(calls) == 3
     assert sorted(item.get("reason", "") for item in result["units"] if item["status"] == "failed") == [
-        "no_units", "retry_limit", "retry_limit"]
+        "retry_limit", "retry_limit"]
+    assert result["targets"] == [{"target": "fg", "status": "failed", "reason": "no_units"}]
 
 
 def test_two_runs_of_the_same_kind_never_overlap(capsys, tmp_path):
@@ -274,7 +284,8 @@ def test_a_failed_target_with_a_stored_unit_is_never_complete(capsys, continuati
     assert len(calls) == (2 if continuation else 1)
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "incomplete"
-    assert {"target": "exos", "status": "failed", "reason": "internal_error"} in result["units"]
+    assert result["targets"] == [{"target": "exos", "status": "failed", "reason": "internal_error"}]
+    assert [item["status"] for item in result["units"]] == ["ok"]
 
 
 def test_a_continuation_rate_limited_again_is_continued_while_the_limit_allows(capsys):
@@ -314,6 +325,6 @@ def test_rate_limited_continuations_stop_at_the_wait_bound(capsys, monkeypatch):
     calls, factory = gateway(handler)
     assert capture.main(arguments(), factory, sleep=waits.append) == 1
     assert waits == [3] and len(calls) == 2
-    assert json.loads(capsys.readouterr().out)["units"] == [
-        {"target": "exos", "kind": "lldp", "status": "failed", "snapshot_id": "hs_" + "0" * 32,
-         "reason": "retry_limit"}]
+    units = json.loads(capsys.readouterr().out)["units"]
+    assert [{name: value for name, value in item.items() if name != "snapshot_id"} for item in units] == [
+        {"target": "exos", "kind": "lldp", "status": "failed", "reason": "retry_limit", "trend": False}]

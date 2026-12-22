@@ -1,0 +1,488 @@
+{
+  "platform": "exos",
+  "rules": [
+    {
+      "id": "exos.snmp.default-community",
+      "version": 2,
+      "check": "exos_default_snmp_community",
+      "sections": [
+        "snmpMaster"
+      ],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "command",
+        "field",
+        "dictionary"
+      ],
+      "title": "An SNMP community entry carries a name or an index from the dictionary of trivial community strings.",
+      "remediation": "Remove the community entry with configure snmp delete community or configure snmpv3 delete community, and where SNMP is needed replace it with an SNMPv3 user that authenticates.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure snmp add community",
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure snmpv3 add community"
+      ],
+      "known_false_positives": "The finding never carries the community, only which field of the entry matched and that the value is in the dictionary; the dictionary holds public and private and the comparison ignores letter case, so a community that differs from one of them by case alone is reported too. The rule reads the two forms 33.7.1 documents, configure snmp add community and configure snmpv3 add community, and it reads the plain value: an entry written with the hex or the encrypted keyword is not compared at all. Whether a switch that still carries the community entries of its factory state prints them into show configuration has not been measured against a device with this code, so a device left at those defaults may yield no finding rather than one. Version 2 derives the object key from a SHA-256 digest of the tokenized object identity (SNMP access mode and community, or SNMPv3 community index). Reordering or inserting unrelated entries does not change it. The digest is an identifier, not encryption. Version 1 ordinal identities cannot be mapped safely without their original configuration; review and recreate affected baselines and suppressions from a new report."
+    },
+    {
+      "id": "exos.mgmt.telnet-enabled",
+      "version": 1,
+      "check": "exos_telnet_enabled",
+      "sections": [
+        "telnetd"
+      ],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "reason"
+      ],
+      "title": "The switch accepts Telnet, which carries the password of the session in clear text.",
+      "remediation": "Send disable telnet and reach the switch over SSH, which EXOS enables with enable ssh2.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable telnet",
+        "Switch Engine v33.7.1 Command References, chapter Commands: disable telnet"
+      ],
+      "known_false_positives": "Telnet is enabled by default in 33.7.1 (both the enable telnet and the disable telnet entry state Default: Enabled), so a configuration that names neither command is reported with the reason default enabled; a dump that reached the tool truncated before the telnetd module is therefore reported as well. The two commands are read as a flat sequence and the last one wins, which is how a list of imperative commands is applied; a configuration carrying both has not been seen. The rule says nothing about who may reach the open port: a switch that leaves Telnet enabled and blocks it in an access-list zone is reported just the same, because those entries are not read."
+    },
+    {
+      "id": "exos.logging.no-syslog-target",
+      "version": 1,
+      "check": "exos_no_syslog_target",
+      "sections": [
+        "ems"
+      ],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "reason"
+      ],
+      "title": "The switch sends its log to no remote syslog collector.",
+      "remediation": "Add a collector with configure syslog add and turn the remote export on with enable syslog.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure syslog add",
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable syslog"
+      ],
+      "known_false_positives": "Remote logging needs two things in 33.7.1 - a target from configure syslog add and the export turned on with enable syslog, whose entry states Default: Disabled - but enable syslog does not appear in the output of show configuration, so the rule rests on the targets alone. A switch that carries a target and never enabled the export is therefore silent, and a switch shipping its log somewhere else than to a syslog target is reported. The rule reads the targets and nothing else: whether a target is reachable, and whether the log filter attached to it forwards anything, is outside what a configuration can answer."
+    },
+    {
+      "id": "exos.time.no-sntp-client",
+      "version": 2,
+      "check": "exos_no_sntp_client",
+      "sections": [
+        "netTools"
+      ],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "reason"
+      ],
+      "title": "The switch synchronizes its clock from no time server, neither SNTP nor NTP, so its log timestamps cannot be lined up with another device.",
+      "remediation": "Name a server and turn the client on: configure sntp-client primary with enable sntp-client, or configure ntp server add with enable ntp.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable sntp-client",
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure sntp-client",
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable ntp",
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure ntp server add"
+      ],
+      "known_false_positives": "33.7.1 states no default for either client - the enable sntp-client and the disable sntp-client entry both read Default: N/A - so the rule infers no state and reads presence alone. Four commands silence it, each on its own: enable sntp-client, a configure sntp-client primary entry carrying a host, enable ntp, or a configure ntp server add entry carrying a host. The two clients are separate features of 33.7.1 and the rule does not judge which one a switch should use, only that it uses one; version 2 added the NTP half after a real dump was reported for holding its clock that way. A configuration naming only configure sntp-client secondary is still reported, because the rule accepts the primary entry alone, and so is one naming a server for a client that is turned off, because the dump does not carry the off state."
+    },
+    {
+      "id": "exos.management.vlan-empty",
+      "version": 1,
+      "check": "management_exos_vlan_empty",
+      "sections": [],
+      "class": "fakt",
+      "severity": "info",
+      "evidence_fields": [
+        "code",
+        "count"
+      ],
+      "title": "Configuration management check: vlan-empty",
+      "remediation": "Review the identified object and the administrator policy; correct the finding before confirming a change.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure vlan add ports"
+      ],
+      "known_false_positives": "Evaluates only visible configuration. Optional policy rules need an explicit operator policy. Unused objects are informational; absent evidence is not proof of a complete configuration."
+    },
+    {
+      "id": "exos.management.vlan-policy",
+      "version": 1,
+      "check": "management_exos_vlan_policy",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "code",
+        "count"
+      ],
+      "title": "Configuration management check: vlan-policy",
+      "remediation": "Review the identified object and the administrator policy; correct the finding before confirming a change.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure vlan add ports"
+      ],
+      "known_false_positives": "Evaluates only visible configuration. Optional policy rules need an explicit operator policy. Unused objects are informational; absent evidence is not proof of a complete configuration."
+    },
+    {
+      "id": "exos.management.port-policy",
+      "version": 1,
+      "check": "management_exos_port_policy",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "code",
+        "count"
+      ],
+      "title": "Configuration management check: port-policy",
+      "remediation": "Review the identified object and the administrator policy; correct the finding before confirming a change.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure vlan add ports"
+      ],
+      "known_false_positives": "Evaluates only visible configuration. Optional policy rules need an explicit operator policy. Unused objects are informational; absent evidence is not proof of a complete configuration."
+    },
+    {
+      "id": "exos.management.port-native",
+      "version": 1,
+      "check": "management_exos_port_native",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "code",
+        "count"
+      ],
+      "title": "Configuration management check: port-native",
+      "remediation": "Review the identified object and the administrator policy; correct the finding before confirming a change.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure vlan add ports"
+      ],
+      "known_false_positives": "Evaluates only visible configuration. Optional policy rules need an explicit operator policy. Unused objects are informational; absent evidence is not proof of a complete configuration."
+    },
+    {
+      "id": "exos.management.port-description",
+      "version": 1,
+      "check": "management_exos_port_description",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "code",
+        "count"
+      ],
+      "title": "Configuration management check: port-description",
+      "remediation": "Review the identified object and the administrator policy; correct the finding before confirming a change.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure vlan add ports"
+      ],
+      "known_false_positives": "Evaluates only visible configuration. Optional policy rules need an explicit operator policy. Unused objects are informational; absent evidence is not proof of a complete configuration."
+    },
+    {
+      "id": "exos.mgmt.http-enabled",
+      "version": 1,
+      "check": "exos_http_enabled",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The switch exposes plaintext HTTP management.",
+      "remediation": "Disable HTTP with disable web http and use encrypted management.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable web http"
+      ],
+      "known_false_positives": "An omitted HTTP switch does not establish the listener state."
+    },
+    {
+      "id": "exos.mgmt.idle-timeout",
+      "version": 1,
+      "check": "exos_idle_timeout",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The CLI idle timer is disabled.",
+      "remediation": "Enable the CLI idle timeout and choose an operationally appropriate limit.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable cli idle-timeout"
+      ],
+      "known_false_positives": "Both the legacy and current idle-timer syntax are accepted."
+    },
+    {
+      "id": "exos.mgmt.lockout",
+      "version": 1,
+      "check": "exos_lockout",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "An account selected for login lockout has lockout disabled.",
+      "remediation": "Review the account lockout policy and keep an available administrator account.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure account password-policy lockout-on-login-failures"
+      ],
+      "known_false_positives": "The switch keeps at least one administrator available. Ambiguous exceptions need a password-policy readback."
+    },
+    {
+      "id": "exos.mgmt.access-acl",
+      "version": 1,
+      "check": "exos_access_acl",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "SSH accepts sources outside the declared management prefixes.",
+      "remediation": "Bind an SSH2 access profile that permits only the approved management prefixes.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure ssh2 access-profile"
+      ],
+      "known_false_positives": "A named external policy needs its ordered source rules to establish the effective filter."
+    },
+    {
+      "id": "exos.aaa.external-login",
+      "version": 1,
+      "check": "exos_external_login",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "Required external login authentication is disabled or lacks a server.",
+      "remediation": "Configure and enable a RADIUS management or TACACS+ server.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure radius server client-ip",
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure tacacs server client-ip"
+      ],
+      "known_false_positives": "This rule checks configuration. It does not measure server reachability."
+    },
+    {
+      "id": "exos.snmp.v1v2c-community",
+      "version": 1,
+      "check": "exos_v1v2c_community",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "SNMPv1/v2c community-based access is enabled.",
+      "remediation": "Migrate needed monitoring to SNMPv3 with authentication and privacy, then disable SNMPv1/v2c access.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: disable snmp access"
+      ],
+      "known_false_positives": "One finding per switch covers the visible active scope. Community values are omitted."
+    },
+    {
+      "id": "exos.snmp.v3-auth-priv",
+      "version": 1,
+      "check": "exos_v3_auth_priv",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "An effective SNMPv3 access path lacks authentication or privacy.",
+      "remediation": "Require privacy for the USM users and their effective VACM access.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure snmpv3 add access"
+      ],
+      "known_false_positives": "Unlinked users and notification-only groups do not establish management access."
+    },
+    {
+      "id": "exos.time.ntp-auth",
+      "version": 1,
+      "check": "exos_ntp_auth",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "Required time-source authentication is missing.",
+      "remediation": "Enable NTP authentication and assign a trusted key to every configured NTP server or peer.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable ntp authentication"
+      ],
+      "known_false_positives": "The rule evaluates configuration, without inferring clock synchronization."
+    },
+    {
+      "id": "exos.logging.syslog-level",
+      "version": 1,
+      "check": "exos_syslog_level",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "An active syslog target filters events required by policy.",
+      "remediation": "Set the required severity or broader and use a filter that includes those events.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure log target filter"
+      ],
+      "known_false_positives": "Delivery to or retention at the collector is outside configuration evidence."
+    },
+    {
+      "id": "exos.services.edge-discovery",
+      "version": 1,
+      "check": "exos_edge_discovery",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared edge port transmits discovery traffic where policy forbids it.",
+      "remediation": "Disable EDP and LLDP transmission on the identified port.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable lldp ports",
+        "Switch Engine v33.7.1 Command References, chapter Commands: disable edp ports"
+      ],
+      "known_false_positives": "Receive-only LLDP does not count as transmission."
+    },
+    {
+      "id": "exos.l2.bpdu-guard",
+      "version": 1,
+      "check": "exos_bpdu_guard",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared edge port lacks BPDU Restrict in an active STP domain.",
+      "remediation": "Enable BPDU Restrict in the applicable STP domain after configuring edge safeguard.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure stpd ports bpdu-restrict"
+      ],
+      "known_false_positives": "An edge-safeguard setting alone does not prove BPDU Restrict."
+    },
+    {
+      "id": "exos.l2.default-vlan",
+      "version": 1,
+      "check": "exos_default_vlan",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared active physical edge port has untagged VLAN 1 against policy.",
+      "remediation": "Move the edge port to the intended untagged VLAN.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure vlan add ports"
+      ],
+      "known_false_positives": "Tagged membership and link status alone do not establish an active untagged edge port."
+    },
+    {
+      "id": "exos.l2.dhcp-snooping",
+      "version": 1,
+      "check": "exos_dhcp_snooping",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared untrusted client port lacks DHCP snooping enforcement.",
+      "remediation": "Enable DHCP snooping with drop-packet on applicable client ports and review trusted DHCP paths.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable ip-security dhcp-snooping"
+      ],
+      "known_false_positives": "Trust and client scope come from audit intent."
+    },
+    {
+      "id": "exos.l2.storm-control",
+      "version": 1,
+      "check": "exos_storm_control",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared edge port has an unlimited broadcast flood rate.",
+      "remediation": "Configure a finite broadcast flood limit suitable for the port.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: configure ports rate-limit flood"
+      ],
+      "known_false_positives": "Hardware or effective limits that the configuration cannot establish are left unevaluated."
+    },
+    {
+      "id": "exos.ports.unused-up",
+      "version": 1,
+      "check": "exos_unused_up",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A port declared unused is administratively enabled.",
+      "remediation": "Disable the unused physical port after verifying its purpose.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable ports",
+        "Switch Engine v33.7.1 Command References, chapter Commands: disable ports"
+      ],
+      "known_false_positives": "A down link does not establish that a port is unused."
+    },
+    {
+      "id": "exos.mgmt.unsaved-configuration",
+      "version": 1,
+      "check": "exos_saved_configuration",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The running configuration differs from the selected saved configuration.",
+      "remediation": "Review the changes and decide which configuration should be used at the next boot.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: show configuration difference"
+      ],
+      "known_false_positives": "Intentional changes awaiting review also produce a difference."
+    },
+    {
+      "id": "exos.ports.poe-admin-state",
+      "version": 1,
+      "check": "exos_poe_admin_state",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A port's configured PoE administrative state differs from intent.",
+      "remediation": "Verify the connected equipment and reconcile the configured PoE state with the policy.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: show inline-power info ports"
+      ],
+      "known_false_positives": "A device drawing no power can still have PoE administratively enabled."
+    },
+    {
+      "id": "exos.l2.lag-membership",
+      "version": 1,
+      "check": "exos_lag_membership",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared load-sharing group is missing or has different configured members.",
+      "remediation": "Compare the declared physical members with the intended load-sharing configuration.",
+      "refs": [
+        "Switch Engine v33.7.1 Command References, chapter Commands: enable sharing"
+      ],
+      "known_false_positives": "Configured membership is independent of member link state or peer agreement."
+    }
+  ]
+}

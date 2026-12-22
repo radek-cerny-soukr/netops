@@ -7,6 +7,7 @@ for the measured model, firmware, table and attribute.
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import json
 import re
 from pathlib import Path
@@ -14,8 +15,11 @@ from pathlib import Path
 import pytest
 
 from conftest import request_bytes
-from netops_admin import engine, fortios, fortios_redact
-from netops_admin.errors import Rejected, SnapshotRejected
+from netops_admin import plugin_host
+from netops_admin import engine
+from netops_core.plugins.ft.plan import fortios
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from test_af2_fortios_redaction import HEADER, KEY
 from test_af2_r2_review import _device_access
@@ -34,8 +38,8 @@ def _marked(text) -> bool:
 def _refused(text):
     """The read is refused with the fixed message; otherwise the failure names where the mark went."""
     try:
-        public, marks, tags = fortios_redact.redact(text, KEY)
-    except SnapshotRejected as caught:
+        public, marks, tags = fortios_redact.redact(text, KEY, configuration=plugin_host.host().configuration)
+    except fortios_redact.SecretUnredacted as caught:
         assert caught.reason_codes == ["snapshot_secret_unredacted"]
         assert not _marked(str(caught)) and "ENC" not in str(caught)
         return
@@ -117,7 +121,7 @@ def test_the_allowlist_accepts_the_measured_table_names():
     assert fortios_redact._TABLE_NAMESPACES == namespaces
     text = "".join('config %s\n    edit "x"\n        config %s\n        end\n    next\nend\n' % (name, name)
                    for name in sorted(measured))
-    assert fortios_redact.public_text(text, KEY) == text
+    assert fortios_redact.public_text(text, KEY, configuration=plugin_host.host().configuration) == text
 
 
 @pytest.mark.parametrize("text", [
@@ -128,7 +132,7 @@ def test_the_allowlist_accepts_the_measured_table_names():
 ])
 def test_an_unmeasured_plain_table_name_is_refused(text):
     with pytest.raises(fortios_redact.UnknownTable) as caught:
-        fortios_redact.public_text(text)
+        fortios_redact.public_text(text, configuration=plugin_host.host().configuration)
     assert caught.value.reason_codes == ["fortios_unknown_table"]
     assert "system sdn-connector-absent" not in str(caught.value) and not _marked(str(caught.value))
 
@@ -168,11 +172,13 @@ def test_r5_2_every_object_the_nested_key_names_is_checked_by_rule_7(monkeypatch
 
 
 def test_r5_2_the_search_of_the_target_keeps_resolve_nested_key_unchanged():
-    snapshot = fortios.load(fortios_redact.public_text(HEADER + SERVER_TEXT % (RESERVATION % "")), None)
+    snapshot = fortios.load(fortios_redact.public_text(HEADER + SERVER_TEXT % (RESERVATION % ""),
+                                configuration=plugin_host.host().configuration), None,
+                   requests=plugin_host.host().request)
     assert fortios.nested_targets(snapshot, fortios.DHCP_TABLE, "quarantine@00:00:5e:00:53:01") == ["3:1"]
     assert fortios.nested_targets(snapshot, fortios.DHCP_TABLE, "other@00:00:5e:00:53:01") == []
     assert fortios.nested_targets(snapshot, fortios.DHCP_TABLE, "3:1") == []
-    with pytest.raises(Rejected):
+    with pytest.raises(plugin_api.Rejected):
         fortios.resolve_nested_key(snapshot, fortios.DHCP_TABLE, "quarantine@00:00:5e:00:53:01", "update",
                                    {"mac": "00:00:5e:00:53:02"})
 
@@ -184,13 +190,13 @@ def test_r5_2_the_search_of_the_target_keeps_resolve_nested_key_unchanged():
 def test_r5_3_a_set_or_unset_line_after_the_last_end_refuses_every_reader(monkeypatch, tail):
     text = CLEAN + tail
     _refused(text)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, text)._snapshot(False)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, text)._snapshot(False, raw=True)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, text)._observe(OBSERVED)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         _n1_access(monkeypatch, text).query("show")
     with pytest.raises(Rejected) as caught:
         _device_access({"show system global": text}).query("show system global")
@@ -201,18 +207,18 @@ def test_r5_3_a_set_line_only_in_the_vdom_answer_refuses_the_snapshot_and_the_ob
     access = _n1_access(monkeypatch, CLEAN)
     answers = {None: CLEAN, "root": CLEAN + "set password canary0r5\n"}
     access._context_raw = lambda domain, command, check=False, allow_not_found=False: answers[domain]
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         access._snapshot(False)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         access._snapshot(False, raw=True)
-    with pytest.raises(fortios_redact.SecretUnredacted):
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.SecretUnredacted()))):
         access._observe({"schema_plan": {"operations": [{"operation": {"scope": "root"}}]},
                          "generated_bindings": {}})
 
 
 def test_r5_3_a_set_line_before_the_first_block_is_refused_and_a_clean_read_stays():
     _refused("set password canary0r5\n" + CLEAN)
-    assert fortios_redact.public_text(CLEAN, KEY) == CLEAN
+    assert fortios_redact.public_text(CLEAN, KEY, configuration=plugin_host.host().configuration) == CLEAN
 
 
 # --- 4: the volatile ciphertext is bound to the measured model, firmware, table and attribute ------------------------
@@ -223,7 +229,7 @@ FG80F = HEADER.replace("FGT60F", "FGT80F")
 
 
 def _digest(text, **options):
-    return fortios_redact.public_text(text, KEY, **options).secret_digest
+    return fortios_redact.public_text(text, KEY, **options, configuration=plugin_host.host().configuration).secret_digest
 
 
 def test_only_entry_tables_are_listed_as_volatile():
@@ -259,7 +265,8 @@ def test_r5_4_another_model_with_the_measured_build_binds_the_vap_ciphertext():
 
 def test_r5_4_the_plan_and_verify_of_an_fg_80f_see_the_changed_ciphertext():
     def snapshot(header, value):
-        return fortios_redact.public_text(header + VAP % value + ADDRESS, KEY).encode()
+        return fortios_redact.public_text(header + VAP % value + ADDRESS, KEY,
+                   configuration=plugin_host.host().configuration).encode()
 
     request = parse_request(request_bytes())
     plan = engine.build_plan("fortios", snapshot(FG80F, "canary0r5"), request)

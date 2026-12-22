@@ -11,7 +11,9 @@ from test_execute_exos import make_runtime as make_exos_runtime, request as exos
 from test_schema_plan import TEXT as SCHEMA_TEXT, op
 from test_schema_runtime import request as schema_request, setup as schema_setup
 
-from netops_admin import audit_gate, execute, schema_runtime
+from netops_admin import plugin_host
+from netops_admin import audit_gate, execute
+from netops_core.plugins.ft.plan import schema_runtime
 from approved_apply import approved_apply
 
 DEFAULT_ADMIN = "fortios.mgmt.default-admin-account"
@@ -108,19 +110,20 @@ def test_the_predicted_switch_configuration_keeps_every_module_of_the_snapshot(t
 
 def test_the_schema_audit_tolerates_only_what_its_baseline_recorded(tmp_path, monkeypatch):
     _lib, device = schema_setup(tmp_path)
-    plan = schema_runtime.build(device, schema_request([op()]), SCHEMA_TEXT)
+    plan = schema_runtime.build(device, schema_request([op()]), SCHEMA_TEXT, host=plugin_host.host())
     rule = json.dumps(["root", DEFAULT_ADMIN], separators=(",", ":"))
     reason = ["section-missing: system admin"]
     monkeypatch.setattr(schema_runtime.scoped_fortios, "run",
                         lambda *_args, engine: ([], {rule: (audit_gate.NOT_EVALUATED, reason[0])}))
-    with pytest.raises(audit_gate.Incomplete):
-        schema_runtime.audit_snapshot(plan, SCHEMA_TEXT, None)
-    before, _coverage = schema_runtime.audit_snapshot(plan, SCHEMA_TEXT, None, None, audit_gate.BASELINE)
+    with pytest.raises(schema_runtime.Incomplete):
+        schema_runtime.audit_snapshot(plan, SCHEMA_TEXT, None, engine=plugin_host.native("schema.engine"))
+    before, _coverage = schema_runtime.audit_snapshot(plan, SCHEMA_TEXT, None, None, audit_gate.BASELINE,
+                            engine=plugin_host.native("schema.engine"))
     assert audit_gate.unevaluated(before) == {rule: reason[0]}
-    assert schema_runtime.after_audit(plan, before, SCHEMA_TEXT, None)[0] == []
+    assert schema_runtime.after_audit(plan, before, SCHEMA_TEXT, None, engine=plugin_host.native("schema.engine"))[0] == []
     reason[0] = UNPROVEN
-    with pytest.raises(audit_gate.Incomplete):
-        schema_runtime.after_audit(plan, before, SCHEMA_TEXT, None)
+    with pytest.raises(schema_runtime.Incomplete):
+        schema_runtime.after_audit(plan, before, SCHEMA_TEXT, None, engine=plugin_host.native("schema.engine"))
 
 
 @pytest.mark.parametrize("view", [LIVE_RO_VIEW, LIVE_RW_VIEW], ids=["read-account", "write-account"])

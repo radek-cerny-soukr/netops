@@ -2,6 +2,8 @@
 
 [Current changelog](../CHANGELOG.md)
 
+> **Note** ExtremeXOS is the former name of Switch Engine (EXOS), and both names refer to the same `exos` family.
+
 ## 1.0.11 - 2026-11-17
 
 ### Removed
@@ -129,7 +131,7 @@
 - Admin `doctor` validates and parses each journal record once per request in its local checks instead of three times; output, ordering, refusal of a corrupted journal and fresh time budgets are unchanged, and `apply` still reads the journal itself.
 - Make response redaction spans follow `sort_keys` ordering and tuples. Direct serialization of these shapes left a marked synthetic value unmasked on the 1.0.7 code; no shipped tool response path producing them was identified in the review. Add regression tests for the value-less `unset password` exception and the audit class of a failed `switch_read`.
 - Document the Wi-Fi triage behavior after a failed or empty last signal sample, the per-target REST read reservation and the historical-notice rule for old client errors.
-- Release tooling: the scan gate and the daily rescan accept a fixable High or Critical finding only with a dated assessment recording that the fixed version is not yet released and linking the source; CI runs the four-role engine regression and keeps full logs.
+- Release tooling: in 1.0.8, the scan gate and the daily rescan accepted a fixable High or Critical finding only with a dated assessment documenting the unreleased fix and its source. For the current rule, see the [release checks](../release/README.md). CI runs the four-role engine regression and keeps full logs.
 - Update version metadata, the 1.0.7 → 1.0.8 upgrade pin and the build lock (`setuptools` 84.2.1, build time only). The base image and runtime packages are those of 1.0.7; open findings in Python 3.14.10, SQLite 3.53.4 and BusyBox 1.37.0 are listed with assessments in the [release notes](https://github.com/radek-cerny-soukr/netops/blob/v1.0.22/release/notes-1.0.8.md#known-dependency-findings).
 - Document runs of the 1.0.7 quickstart text and image on Ubuntu 24.04 and 26.04, rootless Docker (Ubuntu 24.04, Debian 13) and Raspberry Pi OS 64-bit, including physical arm64 hardware with 4 KiB pages. VM runs replaced `cat .env` with `grep`; the physical arm64 host used existing Docker, private Compose/cosign tools, an isolated directory/project and Compose `down`/`up` rather than a host reboot. All final checks passed after a transient initial healthcheck failure on the physical arm64 host; no independent tester ran them. Kernels with 16 KiB pages are not verified.
 

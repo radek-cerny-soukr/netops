@@ -172,7 +172,8 @@ def test_service_in_an_unlisted_vr_names_the_requested_vr(tmp_path):
 
 
 def test_unlisted_user_vr_is_named_as_a_requested_vr():
-    from netops_admin import exos_services
+    from netops_admin import plugin_host
+    exos_services = plugin_host.xt_layer("plan.exos_services")
 
     transport = ServiceExos("x440", "ntp-server")
     with pytest.raises(Rejected) as refused:
@@ -264,7 +265,8 @@ def test_refused_or_truncated_operational_read(tmp_path, table):
 
 
 def test_measured_sntp_and_ntp_status_are_distinct():
-    from netops_admin import exos_services
+    from netops_admin import plugin_host
+    exos_services = plugin_host.xt_layer("plan.exos_services")
 
     class Cli:
         def check_query_status(self, command):
@@ -279,7 +281,8 @@ def test_measured_sntp_and_ntp_status_are_distinct():
 
 
 def test_ntp_readback_refuses_to_query_a_missing_system_vr(monkeypatch):
-    from netops_admin import exos_services
+    from netops_admin import plugin_host
+    exos_services = plugin_host.xt_layer("plan.exos_services")
 
     access = FakeExos(vr_profile="x435")
     check = access.check_query_status
@@ -426,7 +429,8 @@ def test_save_preview_of_the_live_aaa_objects_keeps_names_engine_id_and_algorith
 
 
 def test_save_plan_of_the_earlier_public_form_is_refused_with_replan_advice():
-    from netops_admin import exos_save
+    from netops_admin import plugin_host
+    exos_save = plugin_host.xt_layer("adapter.exos_save")
     before = {"selected": "primary.cfg", "prompt_dirty": True, "unsaved_changes": True, "changed_lines": 1,
               "diff": ["+ [redacted: radius secret]"]}
     for old in (before, {**before, "snapshot_input": "redacted-v1"}):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from fake_fortios import FakeFortiOS, quoted
 
 from netops_admin.access import AccessError
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 OWN_SECTIONS = ("system api-user", "system accprofile")
 NAME_LISTS = ("srcintf", "dstintf", "srcaddr", "dstaddr", "service")

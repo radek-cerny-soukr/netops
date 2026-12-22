@@ -1,13 +1,15 @@
+from netops_helper import configuration as config_host
 from unittest import TestCase
 
-from netops_admin import fortios
-from netops_helper import configuration as c, config_fortios
+from netops_core.plugins.ft.plan import fortios
+from netops_helper import configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios
 
 TOKEN = "tk0000000000000000000000000042"
 
 
 def render(raw, chunk):
-    stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(('FortiGate-VM64', '8.0.2', '0251')))
+    stream = c.StreamRedactor((), 'all', policy=config_fortios.policy_for(('FortiGate-VM64', '8.0.2', '0251'), configuration=config_host))
     data = raw.encode()
     for start in range(0, len(data), chunk):
         stream.feed(data[start:start + chunk])

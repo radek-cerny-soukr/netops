@@ -14,7 +14,8 @@ from history_support import eos, exos, fortigate, history  # noqa: F401
 from netops import access_tokens, gateway, ipc, state_seal, worker
 from netops.files import write_private
 from netops_core.disclosure_strict import strict_layer
-from netops_helper import endpoint_worker, engine, proxy, strict_tools, wifi_rest
+from netops_helper import endpoint_worker, engine, proxy, strict_tools
+from netops_core.plugins.ft.read import wifi_rest
 from support.wifi_plugin import patch_get
 from support.shells import patch_shell
 from test_derived_visibility import _agent, flow, ipsec, locate_real, policies, rest, routing
@@ -112,8 +113,7 @@ def test_helper_registry_through_mcp(tmp_path, monkeypatch, history):
     tls_peer = SimpleNamespace(minimum_version=ssl.TLSVersion.TLSv1_2, wrap_socket=lambda *a, **k: wrapped_tls())
     monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: tls_peer)
 
-    rest.fake_get(monkeypatch)
-    wifi_get = wifi_rest.get
+    wifi_get = rest.fake_get(monkeypatch)
     rest_answers = {wifi_rest.POLICY_HITS: policies.document(),
                     wifi_rest.SWITCH_STATUS: switches.document("managed_switch_status"),
                     wifi_rest.SWITCH_HEALTH: switches.document("managed_switch_health")}

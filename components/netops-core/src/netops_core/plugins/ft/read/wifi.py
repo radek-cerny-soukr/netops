@@ -495,5 +495,3 @@ def parse_rf_analysis(text: str) -> dict[str, Any]:
                                     "overlap_ap": values[3], "interfere_ap": values[4],
                                     "chan_utilization_percent": values[5]})
     return _result(records, unparsed)
-
-

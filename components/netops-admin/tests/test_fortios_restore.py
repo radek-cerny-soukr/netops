@@ -9,6 +9,7 @@ envelope and showed that FortiOS processes an accepted restore after its answer 
 import base64
 from datetime import datetime, timezone
 import hashlib
+from http.client import HTTPMessage
 import json
 import os
 from pathlib import Path
@@ -19,9 +20,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import plugin_host
 
-from netops_admin import backup, cli, config as config_module, execute, fortios_maintenance, fortios_restore as restore
+from netops_admin import plugin_host
+from netops_admin import backup, cli, config as config_module, execute
+from netops_core.plugins.ft.adapter import fortios_maintenance, fortios_restore as restore
 from netops_admin import gate as admin_gate, state
 from netops_admin.config import Config, DEFAULT_LIMITS, Device
 from netops_admin.errors import Rejected
@@ -200,6 +202,8 @@ class FortiGate:
 class Reply:
     def __init__(self, status, body, cookies=()):
         self.status, self.body = status, body
+        self.msg = HTTPMessage()
+        self.msg["Content-Length"] = str(len(body))
         self.chunked = False
         self.cookies = list(cookies)
 

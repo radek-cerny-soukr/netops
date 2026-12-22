@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.query_catalog.model import Query, SequenceQuery
 from netops_helper.read_policy import _validate_query_command, render_read_query
 

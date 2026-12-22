@@ -39,11 +39,13 @@
 !tests/
 !tests/**
 !release/
+!release/api_changes.py
 !release/engine_regression.py
 !release/unit_shards.py
 !release/notes-*.md
 !release/acceptance/
 !release/acceptance/api-changes-*.json
+!release/acceptance/verify_state.py
 !release/tests/
 !release/tests/support/
 !release/tests/support/parity_record.py

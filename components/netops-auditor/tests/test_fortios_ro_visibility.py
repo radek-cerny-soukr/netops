@@ -9,7 +9,9 @@ import pytest
 
 from netops_core.plugins.ft.audit import collect_ssh as fortios_ssh
 
-from netops_auditor import cli, collect, engine, l1_fortios, platforms
+from netops_auditor import cli, collect, engine, platforms
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_core.plugins.ft.audit import fortios_audit
 from test_cli import audit, clean_text, write_config
 from test_channel_events_on_failure import (

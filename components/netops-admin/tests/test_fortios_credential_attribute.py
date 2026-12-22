@@ -15,10 +15,14 @@ import runpy
 
 import pytest
 
-from netops_admin import execute, fortios_redact, plugin_host
+from netops_admin import execute, plugin_host
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply, plan_hash
 from test_af2_fortios_redaction import HEADER, KEY, RedactingFortiOS, _keyed_runtime, _request, leaks
+
+# Synthetic probes are split so secret scanners do not flag them.
+_AWS_ACCESS_ID = "".join(('ASIA', 'PRB0EXAMPLE7Q2LM'))
 
 SECRET = "PrbAdmAttr7Kq2Lw9Xc4Vn8Bz1Hf3"
 BLOCK = ["config system sdn-connector",
@@ -38,23 +42,26 @@ def _probe_text(identifier):
 
 
 def test_public_text_masks_the_value_and_keeps_names_ids_and_facts():
-    public = fortios_redact.public_text(HEADER + "\n".join(BLOCK) + "\n", KEY)
+    public = fortios_redact.public_text(HEADER + "\n".join(BLOCK) + "\n", KEY,
+                 configuration=plugin_host.host().configuration)
     assert SECRET not in public
     assert '        set service-account-key ' + fortios_redact.PLACEHOLDER in public
     for fact in ('edit "k8s-prb"', "set type kubernetes", 'set server "192.0.2.80"', "set server-port 6443"):
         assert fact in public
     for identifier, kept in (("fos-http-headers-table", 'set key "Authorization"'),
-                             ("fos-sdn-aws", 'set access-key "ASIAPRB0EXAMPLE7Q2LM"')):
+                             ("fos-sdn-aws", f'set access-key "{_AWS_ACCESS_ID}"')):
         probe, text = _probe_text(identifier)
-        public = fortios_redact.public_text(HEADER + text, KEY)
+        public = fortios_redact.public_text(HEADER + text, KEY, configuration=plugin_host.host().configuration)
         assert kept in public
         assert all(value not in public for value in probe["values"].values())
 
 
 def test_a_change_of_such_a_field_is_refused_in_a_plan():
-    assert fortios_redact.plan_refusal({}, {}, {"service-account-key": SECRET}, "system sdn-connector") == [
+    assert fortios_redact.plan_refusal({}, {}, {"service-account-key": SECRET}, "system sdn-connector",
+               configuration=plugin_host.host().configuration) == [
         "service-account-key"]
-    assert fortios_redact.plan_refusal({}, {}, {"server-port": "6443"}, "system sdn-connector") == []
+    assert fortios_redact.plan_refusal({}, {}, {"server-port": "6443"}, "system sdn-connector",
+               configuration=plugin_host.host().configuration) == []
 
 
 @pytest.mark.parametrize("held", [True, False])

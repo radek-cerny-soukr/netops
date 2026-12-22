@@ -12,8 +12,8 @@ from release_pins import check_release
 from netops_core.api import CapabilityKind, PluginResources
 from netops_core.domain import Role
 from netops_core.plugins.ft.read import triage_flow, triage_vpn as plugin
-from netops_helper import triage_vpn as original
-from netops_helper.sanitize import redact_fortios_ipsec_keys
+from netops_helper import plugin_host
+from netops_core.plugins.ft.disclosure.sanitize_forti import redact_fortios_ipsec_keys
 from test_ipsec_status_fortios_ipsec import DOWN, OUTPUTS, UP, cleaned
 
 
@@ -21,11 +21,8 @@ def test_query_contract():
     cap = plugin.CAPABILITY
     assert (cap.role, cap.kind, cap.operation, cap.slots) == (
         Role.HELPER, CapabilityKind.QUERY, "triage_vpn", ("tunnel",))
-    assert plugin.STEPS == original.STEPS
-    assert plugin.DETAIL_STEPS == original.DETAIL_STEPS
-    assert plugin.REQUIRED == original.REQUIRED
-    assert plugin.PLANNED_READS == original.PLANNED_READS == 6
-    assert plugin.DETAIL_IDENTITIES == original.DETAIL_IDENTITIES
+    assert plugin.PLANNED_READS == 6
+    assert plugin.DETAIL_STEPS == plugin_host.capability("proxy.family", "fortios").vpn_detail_steps
 
 
 def invoke(module, tunnel, changes):
@@ -41,8 +38,9 @@ def invoke(module, tunnel, changes):
         return changes[query]
 
     try:
-        if module is original:
-            result = original.run(read, clock, tunnel)
+        if module is plugin_host:
+            result = plugin_host.triage_call("triage_vpn", {"tunnel": tunnel},
+                                             services=SimpleNamespace(read=read, clock=clock))
         else:
             resources = PluginResources("device", services=SimpleNamespace(read=read, clock=clock))
             result = plugin.CAPABILITY.handler(resources, {"tunnel": tunnel})
@@ -60,13 +58,13 @@ def test_full_response_and_slots(request, tunnel):
     names = list(OUTPUTS.values())
     files = names[:4] + (names[6:] if tunnel == DOWN else names[4:6])
     values = {query: reply(redact_fortios_ipsec_keys(cleaned(name)))
-              for (_, query), name in zip(original.STEPS + original.DETAIL_STEPS, files, strict=True)}
+              for (_, query), name in zip(plugin.STEPS + plugin.DETAIL_STEPS, files, strict=True)}
     calls, result = invoke(plugin, tunnel, values)
-    assert (calls, result) == invoke(original, tunnel, values)
+    assert (calls, result) == invoke(plugin_host, tunnel, values)
     check_release(request.node.name, (calls, result))
     assert result["missing"] == []
-    assert calls == [(q, None) for _, q in original.STEPS] + (
-        [] if tunnel == "absent" else [(q, {"tunnel": tunnel}) for _, q in original.DETAIL_STEPS])
+    assert calls == [(q, None) for _, q in plugin.STEPS] + (
+        [] if tunnel == "absent" else [(q, {"tunnel": tunnel}) for _, q in plugin.DETAIL_STEPS])
 
 
 @pytest.mark.parametrize("query,answer", [
@@ -80,11 +78,11 @@ def test_full_response_and_slots(request, tunnel):
                             "Virtual domain configuration: multiple\nCurrent virtual domain: blue\n")),
 ])
 def test_partial_results(request, query, answer):
-    values = {q: reply(cleaned(name)) for (_, q), name in zip(original.STEPS, list(OUTPUTS.values())[:4], strict=True)}
-    values.update({q: {"ok": False, "reason": "not_enrolled"} for _, q in original.DETAIL_STEPS})
+    values = {q: reply(cleaned(name)) for (_, q), name in zip(plugin.STEPS, list(OUTPUTS.values())[:4], strict=True)}
+    values.update({q: {"ok": False, "reason": "not_enrolled"} for _, q in plugin.DETAIL_STEPS})
     values[query] = answer
     actual = invoke(plugin, UP, values)
-    assert actual == invoke(original, UP, values)
+    assert actual == invoke(plugin_host, UP, values)
     check_release(request.node.name, actual)
     assert actual[1]["verdict"] == ("fault_found" if answer == reply("") else "incomplete")
 
@@ -96,7 +94,7 @@ def test_partial_results(request, query, answer):
 def test_refusal_stops_reads(request, tunnel, status):
     answers = {"system_status": status}
     calls, result = invoke(plugin, tunnel, answers)
-    assert (calls, result) == invoke(original, tunnel, answers)
+    assert (calls, result) == invoke(plugin_host, tunnel, answers)
     check_release(request.node.name, (calls, result))
     assert calls == ([] if status is None else [("system_status", None)])
     assert result[0] == ("ValueError" if status is None else "UnsupportedPlatform")

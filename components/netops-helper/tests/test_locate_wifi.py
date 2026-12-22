@@ -31,7 +31,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from conftest import FORTIOS_STATUS
-from netops_helper import endpoint_worker, engine, locate, locate_wifi, wifi_rest as r
+from netops_helper import endpoint_worker, engine, locate, locate_wifi
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.auth import TargetAuth
 from netops_helper.query_catalog import READ_QUERIES

@@ -25,8 +25,8 @@ class VerifiedFirmwareTest(unittest.TestCase):
         independent = {
             "fortios": ("fortigate-60f", "fortigate-80f"),
             "fortiadc": ("fortiadc-kvm",),
-            "exos": ("exos-vm", "x435", "x440-g2", "4220", "5320"),
-            "fabric_engine": ("fabric-engine-vm", "fabric-engine-5320", "fabric-engine-4220"),
+            "exos": ("exos-vm", "x435", "x440-g2", "exos.4220", "exos.5320"),
+            "fabric_engine": ("fabric_engine.vm", "fabric_engine.5320", "fabric_engine.4220"),
             "cisco_ios": ("iosv", "iosvl2"),
             "cisco_xe": ("iol-xe", "iol-l2-xe"),
             "cisco_nxos": ("nexus-9000v",),
@@ -36,12 +36,12 @@ class VerifiedFirmwareTest(unittest.TestCase):
             "ruckus_unleashed": ("ruckus-unleashed",),
             "ruckus_zoneflex": ("ruckus-zoneflex",),
         }
-        models = {"ceoslab": evidence["platforms"]["ceoslab"]["name"], "fabric-engine-vm": "5520-24T",
-                  "fabric-engine-5320": evidence["platforms"]["fabric-engine-5320"]["name"],
-                  "fabric-engine-4220": evidence["platforms"]["fabric-engine-4220"]["name"], "ruckus-zoneflex": "7055",
+        models = {"ceoslab": evidence["platforms"]["ceoslab"]["name"], "fabric_engine.vm": "5520-24T",
+                  "fabric_engine.5320": evidence["platforms"]["fabric_engine.5320"]["name"],
+                  "fabric_engine.4220": evidence["platforms"]["fabric_engine.4220"]["name"], "ruckus-zoneflex": "7055",
                   # Switch Engine on universal hardware: the System Type that show switch prints for the model
-                  "4220": evidence["platforms"]["4220"]["name"] + "-SwitchEngine",
-                  "5320": evidence["platforms"]["5320"]["name"] + "-SwitchEngine"}
+                  "exos.4220": evidence["platforms"]["exos.4220"]["name"] + "-SwitchEngine",
+                  "exos.5320": evidence["platforms"]["exos.5320"]["name"] + "-SwitchEngine"}
         self.assertEqual(registered.keys(), independent.keys())
         for platform, entries in registered.items():
             evidence_ids = independent[platform]
@@ -63,7 +63,11 @@ class VerifiedFirmwareTest(unittest.TestCase):
                 # Fallback for evidence without live ZoneFlex rows; the current evidence has them, so it is unused.
                 expected = {("7055", "104.0.0.0.1347")}
             self.assertTrue(expected, platform)
-            self.assertEqual(set(entries), expected, platform)
+            pending = {build for device in evidence["devices"]["rows"] for item in device["firmware"]
+                       if item.get("awaiting_live") for key in evidence_ids
+                       for build in item["builds"].get(key, ())}
+            self.assertTrue(expected.isdisjoint(pending), platform)
+            self.assertEqual(set(entries), expected | pending, platform)
 
     def test_tested_fortiswitch_builds_track_the_auditor_evidence(self):
         # Managed switches keep their own tested list in the FortiSwitch Auditor (firmware warnings only).

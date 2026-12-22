@@ -2,8 +2,6 @@
 
 from types import SimpleNamespace
 
-import pytest
-
 from netops_core import legacy
 from netops_core.api import CapabilityKind
 from netops_core.domain import Role
@@ -21,9 +19,3 @@ def test_auditor_declares_only_rules_and_disclosure():
                 (CapabilityKind.DISCLOSURE, "disclosure"),
                 (CapabilityKind.RULE, "example-rule"),
             ]
-
-
-def test_pair_table_requires_a_matching_profile():
-    profile = SimpleNamespace(platform="fabric_engine", table="smlt", ops=("update",), undo_ops=())
-    with pytest.raises(ValueError, match="missing Fabric Engine pair profile"):
-        legacy.admin([profile], pair_tables={"smlt", "virtual-ist"}, zoneflex_tables=())

@@ -18,8 +18,8 @@ import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project, strict_layer
 from netops_core.disclosure_strict import projection as projection_module
-from netops_core.disclosure_strict.grammars import forti
-from netops_core.disclosure_strict.tables.forti import TABLES
+from netops_core.plugins.ft.disclosure import forti
+from netops_core.plugins.ft.disclosure.tables.forti import TABLES
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "forti"
 MANIFEST_1_0_17 = json.loads((FIXTURES / "manifest-1.0.17.json").read_text(encoding="utf-8"))

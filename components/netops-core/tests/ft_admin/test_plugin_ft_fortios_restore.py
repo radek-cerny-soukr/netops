@@ -1,11 +1,10 @@
 """Restore using Admin's FortiOS transcripts, simulated HTTPS wire and persistent journal."""
 from datetime import datetime, timezone
-import re
 from types import SimpleNamespace
 
 import pytest
 
-from ft_admin_pins import pin
+from ft_admin_pins import pin, recorded
 from ft_parity import digest
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -50,16 +49,15 @@ def test_preview_identity_and_rejections_match_admin(resources, bench):
     pin(adapter.source_identity(resources, bench.runtime))
     request = body(bench)
     preview = invoke(resources, bench, request)
-    # The approval digest binds both paths. Verify it before translating the engine's
-    # numbered pytest directory to the one used to record the 1.0.23 preview.
+    # The approval digest binds both paths. Verify it before translating the base temporary
+    # directory of this run to the one used to record the 1.0.23 preview.
     plan = dict(preview["plan"])
     approval = {key: request[key] for key in ("reason", "user_request", "request_id")}
     actual = plan.pop("plan_sha256")
     assert actual == preview["plan_sha256"] == digest({**plan, "request": approval})
     assert plan["directory"] == request["directory"] and plan["archive"]["path"] == request["archive"]
-    plan["directory"] = re.sub(r"^/pytmp/pytest-\d+/", "/pytmp/pytest/", plan["directory"])
-    path = re.sub(r"^/pytmp/pytest-\d+/", "/pytmp/pytest/", plan["archive"]["path"])
-    plan["archive"] = dict(plan["archive"], path=path)
+    plan["directory"] = recorded(plan["directory"])
+    plan["archive"] = dict(plan["archive"], path=recorded(plan["archive"]["path"]))
     reference = digest({**plan, "request": approval})
     pin(dict(preview, plan_sha256=reference, plan=dict(plan, plan_sha256=reference)))
     for change in ({"endpoint_impact": "other"}, {"request_id": ""}, {"expected_serial": SERIAL[::-1]}):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from netops_helper import plugin_host, read_policy
-from netops_helper.query_catalog.fortiadc import QUERIES
+from netops_core.plugins.ft.read.query_catalog.fortiadc import QUERIES
 
 
 EXPECTED = {

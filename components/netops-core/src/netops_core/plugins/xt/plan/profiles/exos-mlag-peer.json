@@ -1,0 +1,44 @@
+{
+  "platform": "exos",
+  "table": "mlag-peer",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "EXOS-VM", "version": "33.6.1.14", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
+  "versions": [
+    "33.6.1.14",
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "protected_keys": [],
+  "attributes": {
+    "peer-ip": {
+      "type": "ipv4-address",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "vr": {
+      "type": "text",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "max_length": 32,
+      "default": "VR-Default"
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin creates, changes or deletes an MLAG peer next to the active pair peer; the check account reads it in show mlag peer (VLAN, virtual router and addresses), and undo returns the earlier state and the original running configuration SHA-256; the partner switch stays unchanged. A peer address needs a directly connected ISC VLAN, which Admin checks before any write. Admin reads peer existence, address and VR, and refuses a peer with port bindings or an active checkpoint."
+}

@@ -1,12 +1,18 @@
 """Parity of the FortiOS plugin with the Helper's operational and schema reads."""
+from netops_core.plugins.ft.read.bindings import _schema_reader
+from netops_helper import plugin_host
 from functools import partial
+from types import SimpleNamespace
+import json
 
 import pytest
 
-from netops_core import fortios, inputs, platforms, schema
+from netops_core import inputs, platforms, schema
+from netops_core.plugins.ft.identity import fortios
 from netops_core.plugins.ft.read import fortios_monitoring as monitor, schema_read as reader
-from netops_helper import config_fortios, configuration, fortigate_tables, fortios_vdom, read_policy, wifi_parse
-from netops_helper import fortios_monitoring as original, schema_read as legacy
+from netops_core.plugins.ft.disclosure import config_fortios
+from netops_helper import configuration, read_policy, wifi_parse
+from netops_core.plugins.ft.read import fortigate_tables, fortios_vdom
 from netops_helper.sanitize import redact
 from test_fortios_operational_reads import FIRMWARE, FIXTURES, fixture
 from test_schema_read import auth, registry
@@ -15,8 +21,12 @@ from test_schema_read import auth, registry
 project = partial(monitor.project, station_signal=wifi_parse.fortios_station_signal,
                   lldp_details=fortigate_tables.lldp_details, assign=fortios_vdom.assign)
 snapshot = partial(reader.snapshot, fortios=fortios, config_instances=schema.config_instances,
-                   config_fortios=config_fortios, community_paths=configuration._SNMP_COMMUNITY_PATHS,
+                   config_fortios=SimpleNamespace(
+                       policy_for=partial(config_fortios.policy_for, configuration=configuration),
+                       default_policy=partial(config_fortios.default_policy, configuration=configuration)),
+                   community_paths=configuration._SNMP_COMMUNITY_PATHS,
                    redact=redact)
+EXPECTED = json.loads((FIXTURES / "expected.json").read_text())
 CASES = {
     "admin_sessions": ("admin", "get system admin list"),
     "banned_ip_list": ("banned_ip", "diagnose user banned-ip list"),
@@ -49,7 +59,7 @@ SLOTS = {
 
 @pytest.mark.parametrize("query", CASES)
 def test_operational_projection(query):
-    assert monitor.QUERIES == original.QUERIES == CASES.keys()
+    assert monitor.QUERIES == CASES.keys()
     name, command = CASES[query]
     params = SLOTS.get(query, {})
     definition = read_policy.read_query_definition("fortinet", query)
@@ -69,43 +79,48 @@ def test_operational_projection(query):
     if query == "lldp_details":
         options.update(owners={"lan1": "root", "wan1": "other", "wan2": "other"}, vdom="root")
     # Derived cases omit the last line or the entire response.
-    for text in (body, body.rstrip().rpartition("\n")[0], ""):
-        assert project(query, text, **options) == original.project(query, text, **options)
+    inputs = (body, body.rstrip().rpartition("\n")[0], "")
+    for text, expected in zip(inputs, EXPECTED["results"][query], strict=True):
+        result = project(query, text, **options)
+        # A pair (JSON lines, metadata), stored as a JSON list: list() keeps both members whole.
+        assert isinstance(result, tuple) and len(result) == 2
+        assert list(result) == expected
 
 
 def test_refusal_classification():
-    assert monitor.ADMIN_REQUIRED == original.ADMIN_REQUIRED
-    assert monitor.UNAVAILABLE_FORM_QUERIES == original.UNAVAILABLE_FORM_QUERIES
-    assert monitor.WIFI_PERMISSION_ADVICE == original.WIFI_PERMISSION_ADVICE
+    assert monitor.ADMIN_REQUIRED == set(EXPECTED["admin"])
+    assert monitor.UNAVAILABLE_FORM_QUERIES == set(EXPECTED["unavailable"])
+    assert monitor.WIFI_PERMISSION_ADVICE == EXPECTED["advice"]
     command = CASES["configuration_revisions"][1]
     body = "command parse error before 'config'\nCommand fail. Return code -61\n"
     assert monitor.REFUSED_61.search(body)
     for build, expected in (("0251", True), ("0252", False)):
         identity = ("FortiGate-80F", "8.0.2", build)
-        assert monitor.syntax_unavailable(command, body, identity) == original.syntax_unavailable(command, body, identity) == expected
+        assert monitor.syntax_unavailable(command, body, identity) == expected
 
 
 @pytest.mark.parametrize("view", ["get", "show"])
 def test_schema_projection(tmp_path, view):
     path, _ = registry(tmp_path)
     target = auth()
+    bound = _schema_reader(plugin_host.host())["reader"]
     binding = partial(reader.binding, inputs=inputs, load=schema.load)
     library = binding(target, path)
-    assert library.sha256 == legacy.binding(target, path).sha256
+    assert library.sha256 == bound.binding(target, path).sha256
     status = "Version: FortiGate-VM64-KVM v8.0.0,build0167,release\nCurrent virtual domain: root\n"
-    assert reader.verify_status(library, status, platforms=platforms) == legacy.verify_status(library, status) == "root"
+    assert reader.verify_status(library, status, platforms=platforms) == bound.verify_status(library, status) == "root"
     section = "firewall address"
     reader.selectors(target, library, section, view, "root", ["one"])
     # Derived from the schema contract's unwrapped address table.
     text = 'config firewall address\n edit "one"\n set comment "visible"\n set password "fixture"\n next\nend\n'
     args = (library, text, section, view, "root", ["one"])
     report = snapshot(*args, current_vdom="root")
-    assert report == legacy.snapshot(*args, current_vdom="root")
+    assert report == bound.snapshot(*args, current_vdom="root")
     assert report["objects"][0]["attributes"] == {"password": ["<REDACTED>"], "comment": ["visible"]}
     for new, old, args in (
-        (reader.selectors, legacy.selectors, (target, library, section, "invalid", None, [])),
-        (snapshot, legacy.snapshot, args),
-        (partial(reader.verify_status, platforms=platforms), legacy.verify_status, (library, status * 2)),
+        (reader.selectors, bound.selectors, (target, library, section, "invalid", None, [])),
+        (snapshot, bound.snapshot, args),
+        (partial(reader.verify_status, platforms=platforms), bound.verify_status, (library, status * 2)),
     ):
         with pytest.raises(schema.SchemaError) as before:
             old(*args)

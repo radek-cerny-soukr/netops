@@ -20,7 +20,8 @@ from test_schema_runtime import request as schema_request, setup as schema_setup
 from test_admin_wait_and_recovery_regressions import (DeviceTime, changed_back_by_hand, changed_elsewhere_by_hand, killed_after_the_change,
                                          killed_in_the_removal, safeguard_deleted_by_hand, wait_for_expiry)
 
-from netops_admin import enrollment, execute, schema_runtime
+from netops_admin import enrollment, execute
+from netops_core.plugins.ft.plan import schema_runtime
 from netops_admin.fortinet_execution import exec_schema_fortios
 from netops_admin.config import DEFAULT_LIMITS, Config
 from netops_admin.errors import BudgetExhausted, Rejected
@@ -752,15 +753,15 @@ def schema_bench(tmp_path, monkeypatch):
     calls = {"access": [], "before": [], "after": [], "absent": [], "removed": [], "fortios": []}
     audit_before = {}
 
-    def access(base, named):
+    def access(base, named, *, host):
         calls["access"].append(named)
         return base
 
-    def before(*arguments):
+    def before(*arguments, engine):
         calls["before"].append(arguments)
         return audit_before, {"phase": "before"}
 
-    def after(*arguments):
+    def after(*arguments, engine):
         calls["after"].append(arguments)
         return [], {"phase": "after %d" % len(calls["after"])}
 
@@ -886,7 +887,8 @@ class PromptExos(FakeExos):
 
 
 def test_the_switch_prechecks_read_the_prompt_of_the_snapshot_hostname(tmp_path):
-    from netops_admin import exec_exos
+    from netops_admin import plugin_host
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     device = PromptExos()
     runtime = make_exos_runtime(tmp_path, device)

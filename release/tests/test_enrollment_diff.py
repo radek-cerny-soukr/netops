@@ -12,6 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "release"))
+import api_changes  # noqa: E402
 import enrollment_diff  # noqa: E402
 from git_tree import Tree  # noqa: E402
 
@@ -322,6 +323,129 @@ class SourceTrees(unittest.TestCase):
         current = enrollment_diff.snapshot(Tree(ROOT))
         self.assertEqual(current["protocol"], "netops-enrollment/1")
         self.assertGreater(len(current["profiles"]), 100)
+
+
+    def move(self, name, directory):
+        target = self.repo / directory
+        target.mkdir(parents=True, exist_ok=True)
+        (self.repo / enrollment_diff.PROFILES / name).rename(target / name)
+
+    def test_a_profile_moved_to_a_plugin_keeps_its_fingerprint(self):
+        # Admin keys the fingerprint by the file name over all profile directories (profiles.profile_sources()).
+        self.move(self.profiles[0], enrollment_diff.PROFILE_DIRECTORIES[1])
+        self.move(self.profiles[1], enrollment_diff.PROFILE_DIRECTORIES[2])
+        result = enrollment_diff.compare(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")),
+                                         enrollment_diff.snapshot(Tree(self.repo)))
+        self.assertFalse(result["re_enroll"], result["reasons"])
+        self.assertEqual(result["profiles"], {"from": 3, "to": 3, "added": [], "removed": [], "changed": []})
+
+    def test_a_profile_in_two_directories_is_refused(self):
+        directory = self.repo / enrollment_diff.PROFILE_DIRECTORIES[1]
+        directory.mkdir(parents=True)
+        shutil.copyfile(self.repo / enrollment_diff.PROFILES / self.profiles[0], directory / self.profiles[0])
+        with self.assertRaisesRegex(ValueError, "more than one profile directory"):
+            enrollment_diff.snapshot(Tree(self.repo))
+
+    def write_declaration(self, records):
+        path = self.repo / api_changes.declaration_path("1.0.13", "1.0.14")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"from": "1.0.13", "to": "1.0.14", "changes": [], "behavior": records}))
+        return path
+
+    def declaration(self, profiles):
+        before = {name: "0" * 64 for name in profiles}
+        tagged = enrollment_diff.snapshot(Tree(self.repo, "v1.0.13"))
+        before.update({name: tagged["profiles"][name] for name in profiles if name in tagged["profiles"]})
+        after = {name: enrollment_diff.snapshot(Tree(self.repo))["profiles"].get(name, "1" * 64) for name in profiles}
+        return self.write_declaration([
+            {"operation": "admin_enroll", "aspect": "state", "point": "fingerprint", "before": before, "after": after,
+             "reason": "test"},
+            {"operation": "admin_apply", "aspect": "rejection", "point": "enrollment", "before": {"enrolled": "accepted"},
+             "after": {"enrolled": "enrollment_required"}, "reason": "test"}])
+
+    def declared_check(self, profiles, *, edit=(1,)):
+        for index in edit:
+            profile = self.repo / enrollment_diff.PROFILES / self.profiles[index]
+            profile.write_bytes(profile.read_bytes() + b"\n")
+        path = self.declaration(profiles)
+        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13",
+                               "--declared", "1.0.13", "1.0.14"], capture_output=True, text=True, timeout=60)
+        return proc, enrollment_diff.check_declared(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")),
+                                                    enrollment_diff.snapshot(Tree(self.repo)),
+                                                    enrollment_diff.declared(path))
+
+    def test_declared_fingerprints_match(self):
+        proc, check = self.declared_check([self.profiles[1]])
+        self.assertEqual(check, {"verdict": "PASS", "changed": 1, "declared": 1, "extra": [], "missing": []})
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("enrollment_diff: declared fingerprints PASS: changed=1 declared=1", proc.stdout)
+
+    def test_an_undeclared_changed_profile_fails(self):
+        proc, check = self.declared_check([self.profiles[1]], edit=(1, 2))
+        self.assertEqual((check["verdict"], check["extra"], check["missing"]), ("FAIL", [self.profiles[2]], []))
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("enrollment_diff: extra: " + self.profiles[2], proc.stdout)
+
+    def test_a_declared_profile_that_did_not_change_fails(self):
+        proc, check = self.declared_check([self.profiles[1], self.profiles[0]])
+        self.assertEqual((check["verdict"], check["extra"], check["missing"]), ("FAIL", [], [self.profiles[0]]))
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("enrollment_diff: missing: " + self.profiles[0], proc.stdout)
+
+    def test_a_path_dependent_fingerprint_fails(self):
+        # The moved profile keeps its fingerprint (PASS); profiles read by path would vanish and fail as extra.
+        self.move(self.profiles[0], enrollment_diff.PROFILE_DIRECTORIES[1])
+        proc, check = self.declared_check([self.profiles[1]])
+        self.assertEqual(check["verdict"], "PASS", check)
+        removed = dict(enrollment_diff.snapshot(Tree(self.repo)), profiles={})
+        failed = enrollment_diff.check_declared(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")), removed,
+                                                enrollment_diff.declared(self.declaration([self.profiles[1]])))
+        self.assertEqual((failed["verdict"], failed["extra"]), ("FAIL", sorted(self.profiles)))
+
+    def test_declaration_without_one_fingerprint_record_is_unreadable(self):
+        for records in ([], [{"operation": "admin_enroll", "point": "fingerprint", "before": {"a": "0"}, "after": {}}]):
+            path = self.write_declaration(records)
+            with self.assertRaises(ValueError):
+                enrollment_diff.declared(path)
+
+
+def successor_declaration(version):
+    """The API change declaration from a release to the next one (the checked candidate)."""
+    major, minor, patch = version.split(".")
+    return api_changes.declaration_path(version, f"{major}.{minor}.{int(patch) + 1}")
+
+
+class DeclaredRelease(unittest.TestCase):
+    """Check the declared fingerprint changes against the profiles shipped in 1.0.24."""
+
+    def test_changed_fingerprints_since_1_0_24_equal_the_declaration(self):
+        # SHA-256 by basename of all Admin and Fortinet plan profile JSON files in
+        # v1.0.24 (2da7c92fb), including unchanged files to catch undeclared edits.
+        fixture = HERE / "fixtures" / "profile-fingerprints-1.0.24.json"
+        profiles = json.loads(fixture.read_text(encoding="utf-8"))
+        new = enrollment_diff.snapshot(Tree(ROOT))
+        declaration = enrollment_diff.declared(ROOT / successor_declaration("1.0.24"))
+        self.assertEqual((len(profiles), len(new["profiles"])), (459, 459))
+        self.assertEqual(enrollment_diff.check_declared({"profiles": profiles}, new, declaration),
+                         {"verdict": "PASS", "changed": 29, "declared": 29, "extra": [], "missing": []})
+
+        if shutil.which("git"):
+            for ref in ("v1.0.24", "2da7c92fb"):
+                if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "-q", ref + "^{commit}"],
+                                  capture_output=True).returncode == 0:
+                    old = enrollment_diff.snapshot(Tree(ROOT, ref))
+                    self.assertEqual(old["profiles"], profiles)
+                    self.assertEqual(enrollment_diff.compare(old, new)["profiles"]["changed"], sorted(declaration))
+                    break
+
+    def test_admin_import_table_equals_the_declaration(self):
+        # The import summary of Admin lists these profiles; its table repeats the declared 1.0.24 values.
+        source = (ROOT / enrollment_diff.ADMIN / "import_state.py").read_text(encoding="utf-8")
+        table = next(ast.literal_eval(node.value) for node in ast.parse(source).body if isinstance(node, ast.Assign)
+                     and any(isinstance(t, ast.Name) and t.id == "PREDECESSOR_PROFILES" for t in node.targets))
+        version = next(iter(table))
+        declaration = enrollment_diff.declared(ROOT / successor_declaration(version))
+        self.assertEqual(table, {version: {name: values[0] for name, values in declaration.items()}})
 
 
 class FreshEnrollment(unittest.TestCase):

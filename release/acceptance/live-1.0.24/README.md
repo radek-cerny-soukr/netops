@@ -56,6 +56,7 @@ in network-disabled containers. The Gateway returns parsed rows without the pars
 3. Use a delegated Auditor token with collection rights on the standalone device.
    Compare the committed `audit_collect` receipt, including evaluation completeness,
    all rule outcomes and visibility gaps. Restricted accounts may have identical gaps.
+   The private protocol labels audit evaluation as complete or partial. Each text response must match the structured JSON result.
 4. Use the same Admin request for a new unreferenced firewall address with subnet
    `192.0.2.248/30`. Verify this documentation range is suitable for the target.
    Require ready plans and matching plan digests. The release ends here.
@@ -87,6 +88,8 @@ collection run ID and the per-preview ID including its command suffix.
 A failed or missing step stops acceptance. The private `protocol.json` contains step
 results and fingerprints. Check the sequence, zero differences, matching common
 digests, confirmed restoration and the SHA-256 of the exact protocol bytes independently.
+After undo, check that `restoration` is `readback_confirmed`. A `service_confirmed` result
+means the service reported success but the independent read did not verify removal.
 Only `acceptance-live-scenario.json` goes to the collector on success. Keep the
 configuration, protocol and interactive session private.
 

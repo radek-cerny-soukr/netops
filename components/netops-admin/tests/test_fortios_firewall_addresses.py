@@ -10,10 +10,12 @@ from fake_020 import FortiOS767
 from fake_fortios import FakeFortiOS, quoted
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios, profiles
+from netops_admin import plugin_host
+from netops_admin import engine, execute, profiles
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from netops_core import prompt
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 from approved_apply import approved_apply
 
 ADDRESS, GROUP = fortios.ADDRESS_TABLES
@@ -89,7 +91,8 @@ class FortiOSG21(FakeFortiOS):
 
     def seed(self, table, suffix, capture):
         target = self.addresses if table == ADDRESS else self.groups
-        target[key(suffix)] = fortios.shown_object(fixture(capture), table, key(suffix))
+        target[key(suffix)] = fortios.shown_object(fixture(capture), table, key(suffix),
+                                  requests=plugin_host.host().request)
 
     def check_query(self, command):
         self._fire()
@@ -148,7 +151,7 @@ def undo(rt, device, record):
 def test_create_and_undo_address_via_admin_and_real_readback(tmp_path, suffix):
     device = FortiOSG21()
     capture = suffix + "-created"
-    expected = fortios.shown_object(fixture(capture), ADDRESS, key(suffix))
+    expected = fortios.shown_object(fixture(capture), ADDRESS, key(suffix), requests=plugin_host.host().request)
     device.readbacks[key(suffix)] = (capture,)
     rt = make_runtime(tmp_path, device)
     record, before = apply_preview(rt, device, ask(ADDRESS, suffix, "create", CASES[suffix]))
@@ -201,7 +204,7 @@ def test_group_lifecycle_and_undo_with_real_readbacks(tmp_path, op):
     record, _ = apply_preview(rt, device, ask(GROUP, "group", op, changes))
     readback = fixture({"create": "group-created", "update": "group-updated", "delete": "group-absent"}[op])
     assert device.check_query(f'show {GROUP} "{key("group")}"') == readback
-    observed = fortios.shown_object(readback, GROUP, key("group"))
+    observed = fortios.shown_object(readback, GROUP, key("group"), requests=plugin_host.host().request)
     assert engine.observed_state(record["plan"], observed) == record["plan"]["predicted"]["after"]
     undo(rt, device, record)
 
@@ -216,7 +219,7 @@ def test_group_digest_treats_explicit_and_omitted_empty_sections_equally(tmp_pat
     omitted = device.snapshot()
     assert f"config {GROUP}\n" not in omitted
     assert engine.verify(record["plan"], omitted.encode())["rest_matches"]
-    assert fortios.load(omitted, FIRMWARE).rest_digest(ADDRESS, key("mask")) == record["plan"]["rest_sha256"]
+    assert fortios.load(omitted, FIRMWARE, requests=plugin_host.host().request).rest_digest(ADDRESS, key("mask")) == record["plan"]["rest_sha256"]
 
 
 def test_group_delete_preview_refuses_oversized_cli_inverse(tmp_path):
@@ -238,7 +241,8 @@ def test_group_delete_preview_refuses_oversized_cli_inverse(tmp_path):
 @pytest.mark.parametrize("op", ["create", "update", "delete"])
 def test_group_preserves_measured_interface_address_name(tmp_path, op):
     device = FortiOSG21(omit_empty_groups=False)
-    device.addresses[INTERFACE_ADDRESS] = fortios.shown_object(INTERFACE_CAPTURE.read_text(), ADDRESS, INTERFACE_ADDRESS)
+    device.addresses[INTERFACE_ADDRESS] = fortios.shown_object(INTERFACE_CAPTURE.read_text(), ADDRESS, INTERFACE_ADDRESS,
+                                              requests=plugin_host.host().request)
     device.seed(ADDRESS, "mask", "mask-created")
     if op != "create":
         device.seed(GROUP, "group", "group-created")

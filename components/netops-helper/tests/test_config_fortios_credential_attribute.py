@@ -4,13 +4,15 @@ A newer firmware adds a field named like a credential that the field policy does
 the FortiOS 7.6.8 SDN connector, netops-core/tests/fixtures/secret_value_probes.py `fos-sdn-kubernetes-secret-token`):
 The current reader still masks this value when a record with the current identifier predates this class.
 """
+from netops_helper import configuration as config_host
 import hashlib
 import json
 import re
 
 import pytest
 
-from netops_helper import config_fortios, configuration
+from netops_core.plugins.ft.disclosure import config_fortios
+from netops_helper import configuration
 from test_config_diff_ios_family import env  # noqa: F401
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec  # noqa: F401
@@ -45,7 +47,7 @@ def _without_class(text):
 
 
 def test_the_capture_masks_the_unlisted_credential_field_and_keeps_the_facts():
-    redactor = configuration.StreamRedactor((), 'all', policy=config_fortios.policy_for(FIRMWARE['7.6.8']))
+    redactor = configuration.StreamRedactor((), 'all', policy=config_fortios.policy_for(FIRMWARE['7.6.8'], configuration=config_host))
     try:
         redactor.feed(SCENARIO.encode())
         text, _, count = redactor.finish()
@@ -69,7 +71,7 @@ def test_a_record_written_before_the_class_reads_as_the_current_capture(env, arc
     assert not first['isError'], first
     first = first['structuredContent']
     identity, current_profile = first['snapshot_id'], first['redaction_profile']
-    assert current_profile == config_fortios.policy_for(FIRMWARE['7.6.8']).identifier
+    assert current_profile == config_fortios.policy_for(FIRMWARE['7.6.8'], configuration=config_host).identifier
     fresh_text = snapshot_text(identity)
     assert SECRET not in fresh_text and all(fact in fresh_text for fact in KEPT)
     path, = archive_paths[0].glob('*/%s-*.json' % identity)

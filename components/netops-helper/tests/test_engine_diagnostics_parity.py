@@ -145,7 +145,7 @@ class Rest:
 
 
 def certificate_inventory(monkeypatch, rc, session, credential=""):
-    from netops_core import fortiadc_https
+    from netops_core.plugins.ft.identity import fortiadc_https
 
     reader = SimpleNamespace(target=lambda platform: ("192.0.2.1", None))
     auth = SimpleNamespace(alias="unit", credential_kind="password", fortios_rest_port=443, login="user01",

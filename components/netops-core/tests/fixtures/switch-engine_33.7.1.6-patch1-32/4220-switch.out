@@ -1,0 +1,35 @@
+
+SysName:          host01
+SysLocation:
+SysContact:       https://www.extremenetworks.com/support/
+System MAC:       00:00:5E:00:53:01
+System MAC Used:  Factory MAC
+System Type:      4220-12P-4X-SwitchEngine
+
+SysHealth check:  Enabled (Normal)
+Recovery Mode:    All
+System Watchdog:  Enabled
+
+Current Time:     Sat Dec  5 20:34:42 2026
+Timezone:         [Auto DST Disabled] GMT Offset: 0 minutes, name is UTC.
+Boot Time:        Sat Dec  5 19:01:05 2026
+Boot Count:       3
+Next Reboot:      None scheduled
+System UpTime:    1 hour 33 minutes 36 seconds
+
+Current State:    OPERATIONAL
+Image Selected:   secondary
+Image Booted:     secondary
+Primary ver:      33.1.1.31
+Secondary ver:    33.7.1.6
+                  patch1-32
+
+Config Selected:  primary.cfg
+Config Booted:    primary.cfg
+Config Automatic: NONE (Disabled)
+
+primary.cfg       Created by Extreme Networks Switch Engine version 33.7.1.6
+                  243792 bytes saved on Sat Dec  5 19:34:40 2026
+
+
+LAA MAC:          Locally Administered MAC Address Disabled

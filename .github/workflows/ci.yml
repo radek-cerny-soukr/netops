@@ -31,7 +31,7 @@ jobs:
     env:
       # CI scripts of this workflow revision (a manual run tests a tree that may predate them)
       CI_TOOLS: ${{ github.event_name == 'workflow_dispatch' && 'ci-tools' || '.' }}
-    # Keep the existing tooling budget from release/tests/test_unit_shards.py.
+    # Keep the existing tooling budget from release/tests/test_unit_shards.py: every leg is estimated below 60 % of it.
     # The root leg checks the except branch baseline and exercises the gate on a small fixture.
     timeout-minutes: 8
     strategy:
@@ -45,9 +45,32 @@ jobs:
             item: release
           - test_dir: release/acceptance/tests
             item: acceptance
+          # ci-tooling: the signing tests are the longest leg (up to 436 s of 480 s on one runner); two runners
+          # run one half each (NETOPS_SIGN_TEST_PART, every second test ID), together every test once
           - test_dir: release/sign/tests
-            item: sign
+            item: sign-1
+            part: 1/2
+          - test_dir: release/sign/tests
+            item: sign-2
+            part: 2/2
     steps:
+      # report: Re-run failed jobs keeps the items that passed in an earlier attempt; the newest attempt in which
+      # an item ran decides its result
+      - name: Mark that this job ran in this attempt
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-ran"
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/ci-ran/attempt"
+
+      - name: Keep the mark of this attempt for the report
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-ran-${{ github.run_attempt }}-tooling-${{ matrix.item }}
+          path: ${{ runner.temp }}/ci-ran/attempt
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -95,10 +118,10 @@ jobs:
         shell: bash
         run: bash "$CI_TOOLS"/release/describe_runner.sh
 
-      - name: Set up Python 3.15.2
+      - name: Set up Python 3.15.3
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: 3.15.2
+          python-version: 3.15.3
 
       - name: Check public source, product identity and Core, plugin and role imports
         if: ${{ matrix.item == 'root' }}
@@ -117,6 +140,11 @@ jobs:
       - name: Install locked SBOM validation tooling
         run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
 
+      # release/execution_ids.py: the RealPytest tests of release/tests/test_engine_completion.py need pytest
+      - name: Install locked product and test dependencies for the real pytest runs
+        if: ${{ matrix.item == 'release' }}
+        run: 'python3 -m pip install --only-binary=:all: --require-hashes -r requirements.lock -r requirements-test.lock'
+
       - name: Check that the unit test shards cover every installed test
         if: ${{ github.event_name != 'workflow_dispatch' }}
         run: python3 -B release/unit_shards.py --shards "$UNIT_SHARDS" --check
@@ -134,15 +162,39 @@ jobs:
             -r requirements.lock -r requirements-test.lock
           python3 -B tests/test_release_gate.py --quick 2>&1 | tee test-logs/except-branch-coverage.log
 
+      - name: Name the tested commit and run attempt in the tooling logs
+        run: |
+          mkdir -p test-logs
+          printf '%s %s\n' "$TESTED_SHA" "$GITHUB_RUN_ATTEMPT" > test-logs/tested-commit
+
       - name: Run the tests of this tooling directory
         env:
           NETOPS_SIGN_TEST_WORKERS: "4"
+          # empty outside the signing legs: the whole directory
+          NETOPS_SIGN_TEST_PART: ${{ matrix.part }}
           TEST_DIRECTORY: ${{ matrix.test_dir }}
         run: |
           set -euo pipefail
           mkdir -p test-logs/tooling
+          # a manual run of a tree without the part harness of the signing tests (it ignores NETOPS_SIGN_TEST_PART):
+          # the first signing leg runs the whole directory once, the other leg only records the compatibility mode
+          if [ -n "${NETOPS_SIGN_TEST_PART:-}" ] && ! grep -q NETOPS_SIGN_TEST_PART "$TEST_DIRECTORY/test_sign_tool.py"; then
+            if [ "${NETOPS_SIGN_TEST_PART%%/*}" != 1 ]; then
+              echo "compatibility mode: the tested tree does not split the signing tests; part 1 runs all of them" \
+                | tee test-logs/tooling/compatibility-mode.log
+              exit 0
+            fi
+            echo "compatibility mode: the tested tree does not split the signing tests; this part runs all of them"
+            unset NETOPS_SIGN_TEST_PART
+          fi
+          # T1: every leg must run a positive number of tests; a file or a discovery that runs none fails the leg
           if [ "$TEST_DIRECTORY" = tests ]; then
             python3 -B -m unittest discover -s tests -v 2>&1 | tee test-logs/root.log
+            ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' test-logs/root.log)"
+            case "$ran" in ''|*[!0-9]*) echo "::error::tests: expected exactly one test count, found: ${ran:-none}"; exit 1 ;; esac
+            test "$((10#$ran))" -gt 0 || { echo "::error::tests: discovery ran 0 tests"; exit 1; }
+            # release/execution_ids.py (transfer job): the transfer modules alone, each skipped as a module outside the product
+            python3 -B -m unittest discover -s tests -p 'test_*port*.py' -v 2>&1 | tee test-logs/transfer-root.log
             exit 0
           fi
           status=0
@@ -151,10 +203,18 @@ jobs:
             | xargs -0 -n1 -P "$(nproc)" bash -c '
               log="test-logs/tooling/${1//\//_}.log"
               start=$SECONDS
-              python3 -u -B "$1" > "$log" 2>&1
+              # release/execution_ids.py (transfer job) reads the verbose test IDs of the real pytest runs
+              verbose=()
+              if [ "${1##*/}" = test_engine_completion.py ]; then verbose=(-v); fi
+              python3 -u -B "$1" "${verbose[@]}" > "$log" 2>&1
               code=$?
-              printf "[%s] exit=%s seconds=%s\n" "$1" "$code" "$((SECONDS - start))"
-              test "$code" -eq 0
+              ran="$(sed -n "s/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p" "$log")"
+              printf "[%s] exit=%s tests=%s seconds=%s\n" "$1" "$code" "${ran:-none}" "$((SECONDS - start))"
+              test "$code" -eq 0 || exit 1
+              case "$ran" in
+                ""|*[!0-9]*) printf "::error::%s: expected exactly one test count, found: %s\n" "$1" "$(printf "%s" "${ran:-none}" | tr "\n" " ")"; exit 1 ;;
+              esac
+              test "$((10#$ran))" -gt 0 || { printf "::error::%s: ran 0 tests\n" "$1"; exit 1; }
             ' _ || status=$?
           for test in "$TEST_DIRECTORY"/test_*.py; do
             printf "::group::%s\n" "$test"
@@ -207,32 +267,44 @@ jobs:
         # The timeouts keep the 304 s estimate of the former split (55 s job overhead + 249 s) until measured
         # runs of this split justify lower ones; a manual run of an older tree without parts keeps the whole
         # corpus in shard 1 (1091 s measured with three shards) and the other shards stay short (at most 226 s).
+        # A manual run can also split the corpus across all shards. Only shard 1 needs legacy_timeout.
+        # Shards 2 to 8 use matrix.timeout for both manual and automatic runs.
         include:
           - shard: 1
             timeout: 11 # 304 s estimate
             legacy_timeout: 37 # 1091 s
           - shard: 2
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
           - shard: 3
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
           - shard: 4
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
           - shard: 5
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
           - shard: 6
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
           - shard: 7
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
           - shard: 8
             timeout: 11 # 304 s estimate
-            legacy_timeout: 8 # 226 s
     steps:
+      # report: Re-run failed jobs keeps the items that passed in an earlier attempt; the newest attempt in which
+      # an item ran decides its result
+      - name: Mark that this job ran in this attempt
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-ran"
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/ci-ran/attempt"
+
+      - name: Keep the mark of this attempt for the report
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-ran-${{ github.run_attempt }}-unit-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ci-ran/attempt
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -262,10 +334,10 @@ jobs:
         shell: bash
         run: bash "$CI_TOOLS"/release/describe_runner.sh
 
-      - name: Set up Python 3.15.2
+      - name: Set up Python 3.15.3
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: 3.15.2
+          python-version: 3.15.3
 
       - name: Build the native product image from locked dependencies
         run: |
@@ -281,6 +353,23 @@ jobs:
           [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
           mkdir -p test-logs
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 51000:51000 "$ref" selftest 2>&1 | tee test-logs/selftest.log
+
+      # The Fortinet replay worker test needs the tested source tree and the product dependencies (the tooling leg skips it).
+      - name: Run the Fortinet replay worker test with the tested product
+        if: ${{ matrix.shard == 1 && (github.event_name != 'workflow_dispatch' || hashFiles('release/tests/test_ft_replay.py') != '') }}
+        run: |
+          set -euo pipefail
+          ref="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
+          [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p test-logs
+          pythonpath=/repo/src:/repo/components/netops-core/src:/repo/components/netops-helper/src:/repo/components/netops-auditor/src:/repo/components/netops-admin/src
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,exec,size=256m --memory 2g --cap-drop ALL \
+            --security-opt no-new-privileges --user 51000:51000 -e HOME=/tmp -e PYTHONPATH="$pythonpath" \
+            -v "$PWD:/repo:ro" --workdir /repo --entrypoint python "$ref" -B release/tests/test_ft_replay.py -v \
+            2>&1 | tee test-logs/ft-replay-worker.log
+          # the worker test must run here, never be skipped
+          if grep -Eq '^(OK|FAILED) \(.*skipped=' test-logs/ft-replay-worker.log; then echo "::error::Fortinet replay worker test skipped tests"; exit 1; fi
+          grep -q '^OK$' test-logs/ft-replay-worker.log
 
       # The test stage checks installed packages, plugin data, catalog order and slots on both architectures.
       - name: Build the unit test image on top of the tested product image
@@ -398,9 +487,167 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  transfer:
+    # release/execution_ids.py: the transfer modules skip outside the installed product (root tooling leg, release/transfer-tests.json).
+    # Here they run in the tested product image as root without network, with the capabilities of release/acceptance/upgrade-check.sh,
+    # and the check reads their IDs with the root and release tooling logs of the tested commit. A job of its own: the one process took
+    # 822 s on a 4 CPU runner (about 300 s on GitHub, 55 s job overhead), and beside the unit tests its 30 s subprocess limits failed.
+    needs: tooling
+    runs-on: ubuntu-24.04
+    env:
+      CI_TOOLS: ${{ github.event_name == 'workflow_dispatch' && 'ci-tools' || '.' }}
+    timeout-minutes: 10 # 370 s estimate
+    steps:
+      # report: Re-run failed jobs keeps the items that passed in an earlier attempt; the newest attempt in which
+      # an item ran decides its result
+      - name: Mark that this job ran in this attempt
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-ran"
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/ci-ran/attempt"
+
+      - name: Keep the mark of this attempt for the report
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-ran-${{ github.run_attempt }}-transfer
+          path: ${{ runner.temp }}/ci-ran/attempt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}
+          persist-credentials: false
+
+      - name: Identify the tested commit
+        id: tested
+        run: |
+          set -euo pipefail
+          # push and pull_request keep testing GITHUB_SHA; a manual run names the checked-out commit of ref
+          sha="$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then sha="$(git rev-parse HEAD)"; fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'TESTED_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the CI tools of this workflow revision
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          path: ci-tools
+          persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash "$CI_TOOLS"/release/describe_runner.sh
+
+      - name: Set up Python 3.15.3
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: 3.15.3
+
+      # a manual run of a tree without the declaration has no transfer check
+      - name: Build the native product image for the transfer tests
+        if: ${{ github.event_name != 'workflow_dispatch' || hashFiles('release/transfer-tests.json') != '' }}
+        run: |
+          set -euo pipefail
+          docker build --pull --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" --iidfile "$RUNNER_TEMP/netops-ci-transfer.iid" .
+
+      - name: Run the transfer tests in the installed product as root
+        if: ${{ github.event_name != 'workflow_dispatch' || hashFiles('release/transfer-tests.json') != '' }}
+        run: |
+          set -euo pipefail
+          ref="$(cat "$RUNNER_TEMP/netops-ci-transfer.iid")"
+          [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p test-logs
+          status=0
+          docker run --rm --network none --read-only --security-opt no-new-privileges --cap-drop ALL --user 0:0 \
+            --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 --tmpfs /pytmp:rw,nosuid,nodev,size=2g,mode=1777 \
+            -e TMPDIR=/pytmp -e HOME=/tmp -v "$PWD/components/netops-admin/tests:/repo/admin-tests:ro" -e PYTHONPATH=/repo/admin-tests \
+            -v "$PWD/tests:/repo/tests:ro" -w /repo/tests --entrypoint python "$ref" \
+            -B -m unittest -v test_export test_import test_export_import_e2e test_transfer_import \
+            > test-logs/transfer.log 2>&1 < /dev/null || status=$?
+          printf "::group::transfer\n"
+          cat test-logs/transfer.log
+          printf "::endgroup::\n"
+          printf "transfer: exit=%s\n" "$status"
+          test "$status" -eq 0
+
+      - name: Keep complete transfer test logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-transfer-logs-${{ github.run_attempt }}
+          path: |
+            test-logs/
+          if-no-files-found: warn
+          retention-days: 30
+
+      # actions/download-artifact extracts a pattern that matches one artifact straight into the path and several each
+      # into path/<artifact name>: one pattern for the logs of every leg, so the root and the release logs the check
+      # needs are always at least two artifacts, each in the directory of its name
+      - name: Download the tooling logs of every attempt
+        if: ${{ github.event_name != 'workflow_dispatch' || hashFiles('release/transfer-tests.json') != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-tooling-logs-*
+          path: tooling-logs
+
+      - name: Check the executed transfer and real pytest test IDs
+        if: ${{ github.event_name != 'workflow_dispatch' || hashFiles('release/transfer-tests.json') != '' }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          # Re-run failed jobs keeps the passed tooling legs of an earlier attempt: the logs of the newest attempt of
+          # this run whose leg names the commit this job tested and that attempt
+          tooling_logs() {
+            local attempt
+            for attempt in $(seq "$GITHUB_RUN_ATTEMPT" -1 1); do
+              if [ "$(cat "tooling-logs/ci-tooling-logs-$attempt-$1/tested-commit" 2>/dev/null)" = "$TESTED_SHA $attempt" ]; then
+                echo "tooling-logs/ci-tooling-logs-$attempt-$1"
+                return 0
+              fi
+            done
+            echo "::error::$1: no tooling logs of the tested commit in this run" >&2
+            return 1
+          }
+          root="$(tooling_logs root)"
+          release="$(tooling_logs release)"
+          echo "tooling logs: $root $release"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # the check of this workflow revision reads its own declaration and test sources: they must be the tested ones
+            for file in release/transfer-tests.json release/tests/test_engine_completion.py tests/test_export.py \
+              tests/test_import.py tests/test_export_import_e2e.py tests/test_transfer_import.py; do
+              cmp "$file" "$CI_TOOLS/$file"
+            done
+          fi
+          python3 -B "$CI_TOOLS"/release/execution_ids.py --root "$root/transfer-root.log" \
+            --engine "$release/tooling/release_tests_test_engine_completion.py.log" \
+            --installed-product-root test-logs/transfer.log
+
+      - name: Record that this job passed on the tested commit
+        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          mkdir -p ci-result
+          printf '%s %s\n' "$TESTED_SHA" "$GITHUB_RUN_ATTEMPT" > ci-result/sha
+
+      - name: Keep the result of this job for the report
+        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-result-${{ github.run_attempt }}-transfer
+          path: ci-result/sha
+          if-no-files-found: error
+          retention-days: 30
+
   report:
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
-    needs: [tooling, unit]
+    needs: [tooling, unit, transfer]
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # One 5 s sample; retain the floor for artifact retrieval and check publishing.
     permissions:
@@ -417,13 +664,21 @@ jobs:
         shell: bash
         run: bash release/describe_runner.sh
 
-      # every matrix item uploads ci-result-<attempt>-<job>[-<item>] with its tested commit and run attempt only when it passed; the
-      # aggregated needs.<job>.result and the shared matrix outputs cannot tell a missing or cancelled item
+      # every matrix item uploads ci-ran-<attempt>-<job>[-<item>] when it starts and ci-result-<attempt>-<job>[-<item>] with its
+      # tested commit and run attempt only when it passed; the aggregated needs.<job>.result and the shared matrix outputs
+      # cannot tell a missing or cancelled item. Re-run failed jobs keeps the items of an earlier attempt.
       - name: Collect the results of every job and matrix item
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ci-result-${{ github.run_attempt }}-*
+          pattern: ci-result-*
+          path: ci-results
+
+      - name: Collect the attempts in which every job and matrix item ran
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-ran-*
           path: ci-results
 
       - name: Record the result as the check run CI on the tested commit
@@ -432,23 +687,30 @@ jobs:
           REF: ${{ inputs.ref }}
           ATTEMPT: ${{ github.run_attempt }}
           # must equal the items of the tooling matrix (release/tests/test_workflow_calls.py checks it)
-          TOOLING_ITEMS: root release acceptance sign
+          TOOLING_ITEMS: root release acceptance sign-1 sign-2
         run: |
           set -euo pipefail
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$(jq -rn --arg ref "$REF" '$ref | @uri')" --jq .sha)"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           [[ "$UNIT_SHARDS" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           expected=()
           for item in $TOOLING_ITEMS; do expected+=("tooling-$item"); done
           for shard in $(seq 1 "$UNIT_SHARDS"); do expected+=("unit-$shard"); done
+          expected+=("transfer")
           conclusion=success
           missing=()
           rows=""
           # every expected item must have passed and tested the commit of ref (a tag moved during the run fails it)
+          # in the newest attempt in which it ran (an item kept by Re-run failed jobs ran last in an earlier attempt)
           for item in "${expected[@]}"; do
-            file="ci-results/ci-result-$ATTEMPT-$item/sha"
+            ran=""
+            for attempt in $(seq "$ATTEMPT" -1 1); do
+              if [ -e "ci-results/ci-ran-$attempt-$item" ]; then ran="$attempt"; break; fi
+            done
+            file="ci-results/ci-result-${ran:-none}-$item/sha"
             tested=""; attempt=""
-            if [ -f "$file" ] && [ ! -L "$file" ]; then read -r tested attempt _ < <(head -c 100 "$file") || true; [ "${attempt:-}" = "$ATTEMPT" ] || tested=""; fi
+            if [ -n "$ran" ] && [ -f "$file" ] && [ ! -L "$file" ]; then read -r tested attempt _ < <(head -c 100 "$file") || true; [ "${attempt:-}" = "$ran" ] || tested=""; fi
             if [ -z "$tested" ]; then
               state=missing
             elif [ "$tested" = "$sha" ]; then
@@ -464,7 +726,8 @@ jobs:
           if [ -d ci-results ]; then
             for found in ci-results/*; do
               [ -e "$found" ] || continue
-              item="${found#"ci-results/ci-result-$ATTEMPT-"}"
+              item="${found#ci-results/}"
+              if [[ "$item" =~ ^ci-(result|ran)-[1-9][0-9]*-(.+)$ ]]; then item="${BASH_REMATCH[2]}"; fi
               known=0
               for name in "${expected[@]}"; do if [ "$item" = "$name" ]; then known=1; fi; done
               if [ "$known" -eq 0 ]; then conclusion=failure; missing+=("$item (unexpected)"); fi

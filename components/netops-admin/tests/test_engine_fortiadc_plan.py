@@ -148,7 +148,11 @@ def test_stored_secret_attribute_is_refused_before_comparison(monkeypatch, verif
     raw, change = community_change()
     plan = engine.build_plan("fortios", raw, change)
     # The plugin owns the secret attribute list even if the role has a stale copy.
-    monkeypatch.setattr(engine.fortios_tables, "secret_attrs", lambda table: ())
+    from unittest.mock import Mock
+
+    tables = Mock(wraps=engine.fortios_tables)
+    monkeypatch.setattr(engine, "fortios_tables", tables)
+    monkeypatch.setattr(tables, "secret_attrs", lambda table: ())
     plan["predicted"]["after"]["name"] = "private-fixture-marker"
     plan["plan_sha256"] = engine.plan_digest(plan)
     assert engine._read_plan(plan) == plan

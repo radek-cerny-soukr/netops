@@ -246,7 +246,8 @@ def detail(port, alias=None):
 
 
 def observed(port, table, information):
-    from netops_admin import exec_exos
+    from netops_admin import plugin_host
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     account = CheckAccount(port, table, information)
     return exec_exos.observe(account, {"table": VLAN_MEMBERSHIP, "key": port}), account.queries

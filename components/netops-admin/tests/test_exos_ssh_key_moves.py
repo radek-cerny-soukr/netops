@@ -1,8 +1,8 @@
 """after a reboot the X435-8P-4S (ExtremeXOS 33.7.1.6-patch1-11) printed the user keys of
 module exsshd in another order. `show configuration difference primary | count` answered Total lines: 18 although the
 set of lines was the same (the create and configure line of one key moved to the front of
-their lists). Helper config_diff and the Auditor take such exact moves as no change through the Core function
-netops_core.exos_config.difference_lines (_without_ssh_key_moves); Admin reads the same counted comparison with
+their lists). Helper config_diff and the Auditor take such exact moves as no change through the P/xt function
+netops_core.plugins.xt.identity.exos_config.difference_lines (_without_ssh_key_moves); Admin reads the same counted comparison with
 context 256 through that function, so the moves neither block a change as unsaved nor appear in the save preview.
 
 The configuration around the keys is the real X435-8P-4S dump of the golden tree; key names, key data and user names
@@ -18,8 +18,12 @@ from fake_exos import counted
 from test_execute_exos import make_runtime, request
 from test_exos_switch_dhcp import ServiceExos
 
-from netops_admin import exec_exos, execute, exos_save
-from netops_core import exos_config
+from netops_admin import execute, plugin_host
+from netops_core.plugins.xt.identity import exos_config
+
+exos_save = plugin_host.xt_layer("adapter.exos_save")
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
 GOLDEN = (Path(__file__).parent / "golden/exos/33.7.1.6-patch1-11/X435-8P-4S/show-configuration"
           / "X435-8P-4S__normal-redacted-secrets.conf")

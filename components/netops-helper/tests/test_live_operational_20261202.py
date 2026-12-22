@@ -111,9 +111,9 @@ def test_live_nxos_upgrade_impact(monkeypatch, scenario, ok, complete):
     ('arista_eos/supervisor_redundancy/ceos_4.36.1F_fixed_system', False, 'unsupported'),
     ('arista_eos/chassis_modules/ceos_4.36.1F_fixed_system', False, 'unsupported'),
     ('arista_eos/supervisor_file_replication/ceos_4.36.1F_fixed_system', True, 'ok'),
-    ('extreme_exos/stacking_detail/exos_vm_33.6.1.14_standalone', False, None),
-    ('extreme_exos/stacking_ports/exos_vm_33.6.1.14_standalone', False, 'unsupported'),
-    ('extreme_exos/stack_slot_detail/exos_vm_33.6.1.14_standalone', False, 'unsupported'),
+    ('exos/stacking_detail/exos_vm_33.6.1.14_standalone', False, None),
+    ('exos/stacking_ports/exos_vm_33.6.1.14_standalone', False, 'unsupported'),
+    ('exos/stack_slot_detail/exos_vm_33.6.1.14_standalone', False, 'unsupported'),
 ))
 def test_live_chassis_reads_on_virtual_platforms(monkeypatch, key, ok, status):
     profile, query, _ = key.split('/')

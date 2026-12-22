@@ -68,7 +68,7 @@ def test_plan_changed_carries_its_code_and_both_hashes(tmp_path):
 
 def test_schema_transaction_is_bound_to_its_preview_like_every_apply():
     from types import SimpleNamespace
-    from netops_admin.schema_request import Transaction
+    from netops_core.plugins.ft.plan.schema_request import Transaction
 
     transaction = Transaction('lab', [], 'reason', 'request', 'req-code-0002')
     assert execute._expected_plan(transaction, 'a' * 64) == 'a' * 64
@@ -116,14 +116,26 @@ CODE_PATTERNS = (
 )
 
 
+# The native plugin packages whose plan and adapter layers raise the Admin refusals (1.0.25: the Extreme
+# plan moved from netops_admin.exos to netops_core.plugins.xt.plan, the FortiOS layers to netops_core.plugins.ft).
+PLUGIN_PACKAGES = ("ft", "xt")
+
+
+def _source_roots() -> list:
+    import netops_core.plugins
+
+    plugins = Path(netops_core.plugins.__file__).parent
+    return [Path(execute.__file__).parent, *(plugins / name for name in PLUGIN_PACKAGES)]
+
+
 def _source_codes() -> set:
-    """The reason codes of the Admin source, its subpackages (netops_admin.changeset) included, and the codes that
-    A-REG founded for the 1.0.14 groups (netops_admin.slots), which hold from the commit that founded them."""
+    """The reason codes of the Admin source, its subpackages (netops_admin.changeset) included, of the plugin
+    packages that hold the Admin layers (PLUGIN_PACKAGES), and the codes that A-REG founded for the 1.0.14 groups
+    (netops_admin.slots), which hold from the commit that founded them."""
     from netops_admin import changeset, port_guard, slots
 
-    source = Path(execute.__file__).parent
     codes = set(slots.REASON_CODES) | set(changeset.CODES) | set(port_guard.CODES)
-    for path in sorted(source.rglob("*.py")):
+    for path in sorted(path for root in _source_roots() for path in root.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         for pattern in CODE_PATTERNS:
             codes.update(pattern.findall(text))
@@ -139,6 +151,14 @@ def test_the_source_scan_reaches_the_subpackages_and_the_slots():
     assert "changeset_input_invalid" in {code for path in Path(execute.__file__).parent.rglob("*.py")
                                          if path.name == "cli.py"
                                          for pattern in CODE_PATTERNS for code in pattern.findall(path.read_text())}
+
+
+def test_the_source_scan_reaches_the_plugin_packages():
+    roots = _source_roots()
+    assert all((root / "__init__.py").is_file() for root in roots)
+    # poe_unsupported is raised only in the Extreme plan layer of the plugin
+    plan = (roots[PLUGIN_PACKAGES.index("xt") + 1] / "plan" / "exos.py").read_text(encoding="utf-8")
+    assert "poe_unsupported" in {code for pattern in CODE_PATTERNS for code in pattern.findall(plan)}
 
 
 def test_port_and_poe_refusals_carry_named_codes():

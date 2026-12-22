@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
-from netops_helper import engine, fortios_vdom, triage_health
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_helper import engine, triage_health
+from netops_core.plugins.ft.read import fortios_vdom
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.read_policy import _validate_query_command
 
 FIXTURES = Path(__file__).parent / "fixtures/real/fortinet/fortigate80f_8.0.2_build0251"

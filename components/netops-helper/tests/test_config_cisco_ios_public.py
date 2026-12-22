@@ -31,7 +31,8 @@ from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
 from netops_helper import audit as helper_audit, config_cisco_ios, configuration, engine, server
-from netops_helper import config_cisco_ios_adapter as adapter, config_exos_adapter
+from netops_helper import config_cisco_ios_adapter as adapter
+from netops_core.plugins.xt.disclosure import config_exos_adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
 from test_proxy import DEVICE_PIN, _section
@@ -423,7 +424,7 @@ def test_proxy_refuses_without_config_access_before_ssh(env):
 
 
 @pytest.mark.parametrize('target, platform', [
-    ('router-b', 'fortios'), ('router-b', 'fortiadc'), ('router-b', 'extreme_exos'), ('fw-c', 'cisco_ios'),
+    ('router-b', 'fortios'), ('router-b', 'fortiadc'), ('router-b', 'exos'), ('fw-c', 'cisco_ios'),
 ])
 def test_proxy_refuses_platform_mismatch_before_ssh(env, target, platform):
     error = _refused(_call(env, 'config_read', {**_b(), 'target': target, 'platform': platform}))
@@ -682,16 +683,16 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
             _read(auth, snapshot_id=identity)
     configuration._SNAPSHOTS[identity] = stored
     # Another platform or another credential cannot page this snapshot.
-    exos = replace(auth, ssh_platform='extreme_exos')
+    exos = replace(auth, ssh_platform='exos')
     with pytest.raises(ValueError, match='scope mismatch|not_supported'):
-        engine.config_read(exos, 'extreme_exos', 'all', True, identity, 0, 200, 'full')
+        engine.config_read(exos, 'exos', 'all', True, identity, 0, 200, 'full')
     with pytest.raises(ValueError, match='scope mismatch'):
         _read(replace(auth, secret='another-secret'), snapshot_id=identity, offset=1)
     assert _read(auth, snapshot_id=identity)['snapshot_sha256'] == first['snapshot_sha256']
     assert len(env['wire'].calls) == 2
 
     configuration._snapshot_profile(adapter.PROFILE, 'cisco_ios')
-    for profile, platform in ((adapter.PROFILE, 'fortios'), (adapter.PROFILE, 'extreme_exos'),
+    for profile, platform in ((adapter.PROFILE, 'fortios'), (adapter.PROFILE, 'exos'),
                               (config_exos_adapter.PROFILE, 'cisco_ios'), ('cisco_ios-full-1:' + '0' * 64, 'cisco_ios'),
                               (adapter.PROFILE.upper(), 'cisco_ios'), (None, 'cisco_ios')):
         with pytest.raises(ValueError, match='invalid configuration profile'):

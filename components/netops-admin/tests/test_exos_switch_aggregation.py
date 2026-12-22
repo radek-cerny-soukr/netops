@@ -6,11 +6,14 @@ import shlex
 import pytest
 
 from fake_exos import FakeExos
-from netops_admin import engine, exos, exos_g44
+from netops_admin import engine, errors, plugin_host
 from netops_admin.request import parse_request
 from test_execute_exos import after_removal, before_save, foreign_description
 from test_exos_switch_vlan_admin import args, audit_policy, preview_apply, setup, undo
 from test_mcp_server import call
+
+exos = plugin_host.xt_layer("plan.exos")
+exos_g44 = plugin_host.xt_layer("plan.exos_g44")
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_aggregation"
@@ -192,7 +195,7 @@ def test_sharing_does_not_change_ports_with_unrestorable_vm_scheduler():
     request = parse_request(
         b'{"device":"sw","table":"sharing","key":"10","op":"create","changes":{"members":["10","11"]},'
         b'"reason":"isolation","user_request":"lab","request_id":"switch-aggregation-qos-test"}')
-    with pytest.raises(exos_g44.Rejected, match="discard a configured QoS scheduler"):
+    with pytest.raises(errors.Rejected, match="discard a configured QoS scheduler"):
         engine.build_plan("exos", body.encode(), request, firmware="33.6.1.14", ports=["10","11"])
 
 
@@ -210,6 +213,27 @@ def test_stp_uses_captured_preview_apply_readback_and_undo(monkeypatch, tmp_path
     assert switch.stp_lines
     undo(switch, applied)
     assert switch.snapshot() == before
+
+
+def test_stp_preview_preserves_missing_module_refusal_on_readback(monkeypatch, tmp_path):
+    switch = Links()
+    switch.stp = True
+    setup(monkeypatch, tmp_path, switch)
+    answer = switch.answer
+
+    def incomplete_readback(command):
+        text = answer(command)
+        if command == "show configuration stp":
+            return text.removeprefix("# Module stp configuration.\n")
+        return text
+
+    switch.answer = incomplete_readback
+    result = call("admin_preview", args("stpd-port", {"cost": 30000}, "g44stp:10"))
+    assert result["result"] == "rejected", result
+    assert result["reason_codes"] == ["port_usage_unreadable"], result
+    assert "answer about the object before the change was refused: the stp configuration module is missing" in (
+        result["reasons"][0])
+    assert not switch.applied_blocks
 
 
 def test_stp_priority_with_active_port_outside_management(monkeypatch, tmp_path):
@@ -371,7 +395,7 @@ def test_sharing_algorithm_protects_ssh_path(monkeypatch, tmp_path):
 def test_missing_lacp_group_row_is_incomplete():
     fixture = reading("x440-sharing-two__cli.out")
     truncated = "\n".join(line for line in fixture.splitlines() if not line.strip().startswith(("10", "L3_L4")))
-    with pytest.raises(exos_g44.Rejected) as caught:
+    with pytest.raises(errors.Rejected) as caught:
         exos_g44.sharing_readback(truncated, "10", {"algorithm": "L3_L4"})
     assert caught.value.reason_codes == ["port_usage_unreadable"]
 

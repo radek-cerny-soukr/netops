@@ -7,6 +7,7 @@ import shlex
 from netops_core.api import UnsupportedConfigurationFirmware
 from netops_core.host import HelperConfiguration
 from netops_core.formats import Content
+from ..identity.fortios import without_utf8_bom
 
 # Tested builds, one field policy config-fortios-<version>.json each. They are not a
 # gate: another version or build is read with the nearest policy (policy_firmware) and firmware_support "untested".
@@ -165,7 +166,9 @@ _ACCOUNT_OVERRIDES = frozenset(('accprofile-override', 'vdom-override', 'wildcar
 
 def _visibility_entries(content, section):
     stack, name, fields, depth = [], None, None, None
-    for raw in content.lines():
+    for index, raw in enumerate(content.lines()):
+        if index == 0:
+            raw = without_utf8_bom(raw)
         line = raw.decode('ascii').strip()
         if not line or line.startswith('#'):
             continue

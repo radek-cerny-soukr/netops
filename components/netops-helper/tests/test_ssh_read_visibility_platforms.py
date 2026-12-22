@@ -9,14 +9,14 @@ from string import Formatter
 
 import pytest
 
-from conftest import _target
-from netops_core import disclosure_strict, fabric_engine_ssh
+from conftest import IDENTITY_FIXTURES, _target
+from netops_core import disclosure_strict
+from netops_core.plugins.xt.identity import fabric_engine_ssh
 from netops_core.disclosure_strict import markers
 from netops_core.disclosure_strict.projection import Projection, Provenance, split_lines
 from netops_core.platforms import normalize as core_platform
-from netops_helper import disclosure, engine, read_visibility
+from netops_helper import disclosure, engine, plugin_host, read_visibility
 from netops_helper.query_catalog import READ_QUERIES
-from netops_helper.query_catalog.fabric_engine import PRIVILEGED_QUERIES
 from netops_helper.read_policy import render_read_query
 from netops_helper.sanitize import redact_response, strip_terminal_controls
 from test_fabric_engine_public import ADDRESS, FABRIC3, FABRIC3_SERVICES, HOST_KEY, PIN, VM, Wire
@@ -25,7 +25,7 @@ from test_ssh_read_visibility import FIXTURES, STANDARD, STRICT, assert_facts_pa
 
 JUNOS = "juniper_junos"
 ELS = "juniper_junos_els"
-EXOS = "extreme_exos"
+EXOS = "exos"
 FABRIC = "fabric_engine"
 PROFILES = (JUNOS, ELS, EXOS, FABRIC)
 
@@ -196,7 +196,7 @@ def _device(monkeypatch, profile, query, command, parameters, body, rc):
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     calls = []
     if profile == FABRIC:
-        admin = query in PRIVILEGED_QUERIES
+        admin = query in plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").PRIVILEGED_QUERIES
         wire = Wire(output={rendered: body}, admin=admin)
         monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
         auth = replace(auth, host=ADDRESS, login=wire.login, host_key=HOST_KEY, host_key_fingerprint=PIN,
@@ -205,7 +205,7 @@ def _device(monkeypatch, profile, query, command, parameters, body, rc):
         calls = wire.commands
     else:
         version = READ_QUERIES[profile]["version"].command
-        identity = (FIXTURES / f"identity/{profile}.txt").read_text()
+        identity = (FIXTURES / ("identity/" + IDENTITY_FIXTURES.get(profile, f"{profile}.txt"))).read_text()
 
         def read(_auth, _profile, sent, **kwargs):
             calls.append(sent)

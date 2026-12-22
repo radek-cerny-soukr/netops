@@ -1,12 +1,19 @@
+from netops_core.plugins.ft.read.bindings import _schema_reader
+from netops_helper import plugin_host
 import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from netops_admin import access as admin_access
+from netops_admin import plugin_host as admin_plugin_host
 from netops_admin.errors import Rejected
 from netops_core import platforms, schema
-from netops_helper import engine, read_policy, schema_read
+from netops_helper import engine, read_policy
+
+# admin_access.schema_runtime is the plugin module seen through a ConvertingObject (it looks every member up on each
+# call); a stand-in is set on the plugin module itself.
+SCHEMA_RUNTIME = admin_plugin_host.native("admin.schema_runtime")
 
 
 ADC_STATUS = "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)\n"
@@ -180,7 +187,7 @@ class FortiAdcF1Contract(unittest.TestCase):
         for status in malformed_or_duplicate(FORTIOS_STATUS):
             with self.subTest(status=status):
                 with self.assertRaises(schema.SchemaError, msg="F1-TIGHTEN-SCHEMA-READ-VERSION-RECORD"):
-                    schema_read.verify_status(
+                    _schema_reader(plugin_host.host())["reader"].verify_status(
                         AcceptMeasuredIdentity(),
                         status + "Current virtual domain: root\n",
                     )
@@ -193,7 +200,7 @@ class FortiAdcF1Contract(unittest.TestCase):
                 identities.append(identity)
 
         self.assertEqual(
-            schema_read.verify_status(RecordIdentity(), FORTIOS_STATUS + "Current virtual domain: root\n"),
+            _schema_reader(plugin_host.host())["reader"].verify_status(RecordIdentity(), FORTIOS_STATUS + "Current virtual domain: root\n"),
             "root",
         )
         self.assertEqual(identities, [FORTIOS_IDENTITY])
@@ -208,8 +215,8 @@ class FortiAdcF1Contract(unittest.TestCase):
                     query=lambda command: calls.append(command) or status + "Hostname: test-f1-device\n",
                 )
                 library = SimpleNamespace(require_identity=lambda *_identity: None)
-                with patch.object(admin_access.schema_runtime, "policy", return_value=(library, None)), \
-                     patch.object(admin_access.schema_runtime.exec_fortios, "prompt_spec", return_value=object()):
+                with patch.object(SCHEMA_RUNTIME, "policy", return_value=(library, None)), \
+                     patch.object(SCHEMA_RUNTIME.exec_fortios, "prompt_spec", return_value=object()):
                     with self.assertRaises(Rejected, msg="F1-TIGHTEN-ADMIN-VERSION-RECORD"):
                         admin_access.SchemaAccess(base, SimpleNamespace())
                 self.assertEqual(calls, ["get system status"])
@@ -223,8 +230,8 @@ class FortiAdcF1Contract(unittest.TestCase):
             query=lambda command: calls.append(command) or FORTIOS_STATUS + "Hostname: test-f1-device\n",
         )
         library = SimpleNamespace(require_identity=lambda *identity: identities.append(identity))
-        with patch.object(admin_access.schema_runtime, "policy", return_value=(library, None)), \
-             patch.object(admin_access.schema_runtime.exec_fortios, "prompt_spec", return_value=object()):
+        with patch.object(SCHEMA_RUNTIME, "policy", return_value=(library, None)), \
+             patch.object(SCHEMA_RUNTIME.exec_fortios, "prompt_spec", return_value=object()):
             access = admin_access.SchemaAccess(base, SimpleNamespace())
         self.assertEqual(access.hostname, "test-f1-device")
         self.assertEqual(identities, [FORTIOS_IDENTITY])

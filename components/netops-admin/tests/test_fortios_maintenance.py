@@ -8,9 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import execute, fortios_maintenance as maintenance, mcp_server, plugin_host
+from netops_admin import execute, mcp_server, plugin_host
+from netops_core.plugins.ft.adapter import fortios_maintenance as maintenance
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.config import Config, DEFAULT_LIMITS, Device
+from netops_core import api as plugin_api
 from netops_admin.errors import Rejected
 from netops_core.session import SessionError
 
@@ -147,7 +149,7 @@ def firmware_request(**changes):
 
 
 def run(bench, action, body=None, **options):
-    return maintenance.run(bench.runtime, "gate", action, body, **options)
+    return execute.run_maintenance(bench.runtime, "gate", action, body, **options)
 
 
 def apply(bench, action, body):
@@ -235,7 +237,7 @@ def test_fortigate_without_revision_on_logout_can_pass_restart_preflight():
     state = maintenance._identity(gate)
     assert maintenance._guard_gate(gate, state)["revision_backup_on_logout"] is None
     gate.transcript["get system global | grep revision-backup-on-logout"] = "unexpected output"
-    with pytest.raises(Rejected, match="unambiguous answer"):
+    with pytest.raises(plugin_api.Rejected, match="unambiguous answer"):
         maintenance._guard_gate(gate, state)
 
 
@@ -294,7 +296,7 @@ def test_both_pinned_ha_views_used_for_identity_and_sync(asymmetry):
         peer.transcript[maintenance.HA_CHECKSUM] = "\n".join(
             "all: " + "01 " * 15 + "01" if line.startswith("all: ") else line for line in lines)
     if asymmetry != "none":
-        with pytest.raises(Rejected) as caught:
+        with pytest.raises(plugin_api.Rejected) as caught:
             maintenance._states([primary, peer])
         assert caught.value.reason_codes == ["fortios_ha_config_unsynced"]
     else:
@@ -353,7 +355,7 @@ def test_ap_restart_needs_no_download_or_staged_image_when_auto_download_is_enab
         assert identity["serial_sha256"] == maintenance._serial(serial)
         assert impact["ssid_interfaces"] == ["ssid"]
     else:
-        with pytest.raises(Rejected) as caught:
+        with pytest.raises(plugin_api.Rejected) as caught:
             maintenance._managed(*parameters)
         assert caught.value.reason_codes == ["fortios_auto_upgrade_pending"]
 
@@ -418,10 +420,10 @@ def test_declared_cluster_management_limits_which_actions_can_use_in_band_ssh(ac
             for state in states:
                 state["settings"]["override"] = "enable"
                 state["priorities"][identities[0]["serial_sha256"]] = 250
-            with pytest.raises(Rejected, match="can become primary"):
+            with pytest.raises(plugin_api.Rejected, match="can become primary"):
                 maintenance._plan_cluster(*parameters)
     else:
-        with pytest.raises(Rejected) as caught:
+        with pytest.raises(plugin_api.Rejected) as caught:
             maintenance._plan_cluster(*parameters)
         assert caught.value.reason_codes == ["fortios_mgmt_path_lost"]
 
@@ -610,7 +612,8 @@ def test_firmware_dialog_preserves_complete_lines_before_disconnect(fragment, st
 
 def test_unexpected_dialog_is_never_answered_affirmatively(monkeypatch):
     from contextlib import nullcontext
-    from netops_admin import access, fortinet_cli
+    from netops_admin import access
+    from netops_core.plugins.ft.identity import fortinet_cli
 
     lines = []
     shell = SimpleNamespace(context=None, close=lambda: lines.append("closed"))
@@ -627,3 +630,38 @@ def test_unexpected_dialog_is_never_answered_affirmatively(monkeypatch):
         access.DeviceAccess.fortios_maintenance_command(transport, "execute reboot",
             question=maintenance.QUESTIONS["restart"], required=True)
     assert lines == ["execute reboot", "closed"]
+
+
+def test_recovery_of_an_interrupted_ha_restart_opens_no_member(secondary_restart):
+    """execute.recover settles the journal of an interrupted HA maintenance (gate with its peer) without opening
+    either member: the plugin's recover only completes the journal, so unlike run_maintenance it needs no wrapped
+    access_factory. A later verification of the pair goes through run_maintenance."""
+    from netops_admin.access import AuditSessionLost
+
+    bench, primary, secondary, body = secondary_restart
+    preview = run(bench, "restart", body)
+    bench.advance(20)
+    send = secondary.fortios_maintenance_command
+
+    def interrupt(*args, **kwargs):
+        send(*args, **kwargs)
+        raise AuditSessionLost()
+
+    secondary.fortios_maintenance_command = interrupt
+    with pytest.raises(AuditSessionLost):
+        run(bench, "restart", body, expected_plan_sha256=preview["plan_sha256"])
+    record = bench.runtime.store.operation_for_request(body["request_id"])
+    assert record["status"] == "running"
+    assert [item["device"] for item in record["plan"]["inventory"]] == ["gate", "peer"]
+    opened = []
+
+    def forbidden(device):
+        opened.append(device.name)
+        raise AssertionError("recovery opened " + device.name)
+
+    bench.runtime.access_factory = forbidden
+    settled = execute.recover(bench.runtime, "gate")
+    assert [(item["change_id"], item["result"]) for item in settled] == [(record["change_id"], "unknown")]
+    assert opened == []
+    assert bench.runtime.store.operation(record["change_id"])["status"] != "running"
+    assert secondary.writes == ["execute reboot"] and primary.writes == []

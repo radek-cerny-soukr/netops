@@ -16,13 +16,17 @@ from netops_core import transport_rest
 from netops_auditor import cli
 from netops_auditor import sarif
 from netops_auditor.collect import ChannelEvent, CollectError, Snapshot
-from netops_auditor import l1_exos, l1_fortios, platforms
+from netops_auditor import platforms
+from netops_auditor.plugin_host import xt_layer
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_auditor.engine import catalog_path, available_platforms, load_catalog
 from netops_auditor.store import Store
 from netops_auditor.findings import fingerprint_of
 from netops_auditor.suppressions import FILE_VERSION as SUPPRESSION_FILE_VERSION
 from netops_auditor.suppressions import SuppressionError, load_for_tenant
 from netops_core.ssh import SshError, UNKNOWN_REASON, reason
+
+l1_exos = xt_layer("audit.l1_exos")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CANARY = "CANARY-STRING-MUST-NOT-LEAK"

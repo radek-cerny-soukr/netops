@@ -4,6 +4,7 @@ import json
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
+from netops_core.domain import Operation, Role
 
 from . import __version__
 from .plugin_host import native_registry, plugin_call
@@ -103,15 +104,14 @@ def _project_device(device, *, merged):
     platform = device.get("platform") if merged else device["platform"]
     view = native_registry()
     canonical = view.aliases.get(platform, platform) if isinstance(platform, str) else None
-    if canonical not in view.systems:
+    name = "sarif.merged_device" if merged else "sarif.device_properties"
+    # A native platform without the projection (Extreme) keeps the role's projection, as before its registration.
+    if canonical not in view.systems or Operation(Role.AUDITOR, canonical, name) not in view.operations:
         return device if merged else {key: device[key] for key in DEVICE_KEYS if key in device}
 
     # The plugin applies platform-specific omissions by canonical name. Keep the report's label.
     source = device if canonical == platform else dict(device, platform=canonical)
-    if merged:
-        result = plugin_call("sarif.merged_device", platform, dict(device=source))
-    else:
-        result = plugin_call("sarif.device_properties", platform, dict(report=source))
+    result = plugin_call(name, platform, dict(device=source) if merged else dict(report=source))
     return result if canonical == platform else dict(result, platform=platform)
 
 

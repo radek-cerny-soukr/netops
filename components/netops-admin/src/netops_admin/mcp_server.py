@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from netops_admin import plugin_host
 import functools
 import json
 import os
@@ -19,7 +20,7 @@ except ModuleNotFoundError:
 try:
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
-    from pydantic import WithJsonSchema
+    from pydantic import Field, WithJsonSchema
 except ModuleNotFoundError:
     sys.stderr.write(
         "netops-admin mcp: the MCP surface needs fastmcp, which netops-admin does not install itself;"
@@ -29,17 +30,22 @@ except ModuleNotFoundError:
 
 from netops_core.firmware_warnings import with_firmware_warnings
 
-from netops_admin import (__version__, approval, changeset, eos_cycle, exec_nxos, execute, exos_poe,
-                          fortios_maintenance, fortios_scoped_actions, gate, ios, ios_cycle, junos_cycle,
-                          public_output)
+from netops_admin import (
+    __version__, approval, changeset, eos_cycle, exec_nxos, execute, gate, ios, ios_cycle,
+    junos_cycle, public_output,
+)
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
 from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable, require_current_plan
 from netops_admin.request import parse_request
-from netops_admin.schema_request import parse as parse_schema_request
 from netops_admin.slots import SECRET_REMOVE
 from netops_admin.state import APPLY_SUBMISSION_TOOLS, REQUEST_NAME, SUBMISSION_FINGERPRINT_PREFIX
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
+fortios_maintenance = plugin_host.exports("fortios_maintenance")
+fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
+parse_schema_request = plugin_host.exports("schema_request").parse
 
 CONFIG_VARIABLE = "NETOPS_ADMIN_CONFIG"
 TOOL_NAMES = ("admin_apply", "admin_status", "admin_preview", "admin_doctor", "admin_schema_apply", "admin_schema_preview",
@@ -101,6 +107,9 @@ ADMIN_GATE_SCHEMA = {"type": "string", "enum": [gate.ENFORCE],
                      "description": "Optional: enforce the Admin gate for this call even where the operator set warn "
                                     "(only enforce is accepted; relaxing is operator-only: netops mode set)"}
 AdminGate = Annotated[str | None, WithJsonSchema(ADMIN_GATE_SCHEMA)]
+# The Python default of admin_gate: a default factory, so tools/list publishes no default (null is not of its type);
+# FastMCP passes None when the call omits it, and a direct call that omits it gets None from _admin_gate.
+ADMIN_GATE_OMITTED = Field(default_factory=lambda: None)
 # admin_submit: the admin_gate of the submitted tool in arguments, with the same single value
 SubmitArguments = Annotated[dict[str, Any], WithJsonSchema({
     "type": "object", "additionalProperties": True, "properties": {gate.AXIS: ADMIN_GATE_SCHEMA}})]
@@ -125,6 +134,11 @@ def _invalid_admin_gate(field=gate.AXIS):
     return ToolError(json.dumps({"code": -32602, "message": gate.INVALID_PARAMETER,
                                  "data": {"category": "invalid_params", "field": field,
                                           "hint": gate.AXIS + " accepts only " + gate.ENFORCE}}))
+
+
+def _admin_gate(value):
+    """admin_gate of a call: None when omitted."""
+    return None if value is ADMIN_GATE_OMITTED else value
 
 
 def _gated(admin_gate):
@@ -359,14 +373,14 @@ def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] 
         runtime = configured_runtime()
         body = {"device": device, "action": action, "request": request}
         if action in ("status", "verify"):
-            return fortios_maintenance.run(runtime, device, action, request,
+            return execute.run_maintenance(runtime, device, action, request,
                                            expected_plan_sha256=expected_plan_sha256, change_id=change_id)
         if expected_plan_sha256 is None:
             return _approval_issued(runtime, "admin_fortios_maintenance", device, body,
-                                    fortios_maintenance.run(runtime, device, action, request, change_id=change_id))
+                                    execute.run_maintenance(runtime, device, action, request, change_id=change_id))
         request_id = request.get("request_id") if isinstance(request, dict) else None
         _approved(runtime, "admin_fortios_maintenance", device, body, expected_plan_sha256, request_id)
-        return fortios_maintenance.run(runtime, device, action, request,
+        return execute.run_maintenance(runtime, device, action, request,
                                        expected_plan_sha256=expected_plan_sha256, change_id=change_id)
     finally:
         _release_operation()
@@ -477,12 +491,13 @@ def admin_apply(
     request_id: str,
     expected_plan_sha256: str | None = None,
     endpoint_impact: str | None = None,
-    admin_gate: AdminGate = None,
+    admin_gate: AdminGate = ADMIN_GATE_OMITTED,
 ) -> dict[str, Any]:
     body = {"device": device, "table": table, "op": op, "key": key, "changes": changes, "reason": reason,
             "user_request": user_request, "request_id": request_id}
     if endpoint_impact is not None:
         body["endpoint_impact"] = endpoint_impact
+    admin_gate = _admin_gate(admin_gate)
     with _gated(admin_gate):
         return _admin_apply(device, body, expected_plan_sha256, admin_gate)
 
@@ -499,8 +514,8 @@ def _admin_apply(device, body, expected_plan_sha256, admin_gate):
             if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
                 return summary(module.apply(runtime, device, action, request,
                                                expected_plan_sha256=expected_plan_sha256))
-            if module is exos_poe:
-                return summary(exos_poe.apply(runtime, device, request, action=action, require_preview=True,
+            if module is not None and runtime.config.devices[device].platform == "exos":
+                return summary(module.apply(runtime, device, request, action=action, require_preview=True,
                                                expected_plan_sha256=expected_plan_sha256))
             return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256,
                                          allow_lab=False))
@@ -656,13 +671,13 @@ def admin_preview(
     user_request: str,
     request_id: str,
     endpoint_impact: str | None = None,
-    admin_gate: AdminGate = None,
+    admin_gate: AdminGate = ADMIN_GATE_OMITTED,
 ) -> dict[str, Any]:
     body = {"device": device, "table": table, "op": op, "key": key, "changes": changes, "reason": reason,
             "user_request": user_request, "request_id": request_id}
     if endpoint_impact is not None:
         body["endpoint_impact"] = endpoint_impact
-    with _gated(admin_gate):
+    with _gated(_admin_gate(admin_gate)):
         return _admin_preview(device, body)
 
 
@@ -676,8 +691,8 @@ def _admin_preview(device, body):
             request = parse_request(json.dumps(body).encode("utf-8"))
             if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
                 result = module.preview(runtime, device, action, request)
-            elif module is exos_poe:
-                result = exos_poe.preview(runtime, device, request, action=action)
+            elif module is not None and runtime.config.devices[device].platform == "exos":
+                result = module.preview(runtime, device, request, action=action)
             else:
                 result = execute.preview(runtime, device, request, allow_lab=False)
             return _approval_issued(runtime, "admin_apply", device, body, result)
@@ -689,7 +704,7 @@ def _admin_preview(device, body):
 
 def _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id, endpoint_impact,
                         *, apply=False, expected=None):
-    from . import fabric_engine_pair
+    fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
     if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
@@ -882,6 +897,7 @@ def _schema_call(device, operations, reason, user_request, request_id, preview, 
                  admin_gate=None):
     body = {"device": device, "operations": operations, "reason": reason,
             "user_request": user_request, "request_id": request_id}
+    admin_gate = _admin_gate(admin_gate)
     with _gated(admin_gate):
         return _schema_run(device, body, preview, expected_plan_sha256, admin_gate)
 
@@ -926,7 +942,7 @@ def admin_schema_apply(
     user_request: str,
     request_id: str,
     expected_plan_sha256: str | None = None,
-    admin_gate: AdminGate = None,
+    admin_gate: AdminGate = ADMIN_GATE_OMITTED,
 ) -> dict[str, Any]:
     return _schema_call(device, operations, reason, user_request, request_id, False, expected_plan_sha256,
                         admin_gate)
@@ -949,7 +965,7 @@ def admin_schema_preview(
     reason: str,
     user_request: str,
     request_id: str,
-    admin_gate: AdminGate = None,
+    admin_gate: AdminGate = ADMIN_GATE_OMITTED,
 ) -> dict[str, Any]:
     return _schema_call(device, operations, reason, user_request, request_id, True, admin_gate=admin_gate)
 
@@ -1160,7 +1176,7 @@ def _submission_status(runtime, request_id, refresh):
 def _submission_arguments(handler, arguments):
     bound = signature(handler).bind(**arguments)
     bound.apply_defaults()
-    if bound.arguments.get(gate.AXIS, ...) is None:
+    if _admin_gate(bound.arguments.get(gate.AXIS, ...)) is None:
         # without admin_gate the fingerprint of a submission stays the one of 1.0.18
         del bound.arguments[gate.AXIS]
     return json.dumps([handler.__name__, bound.arguments], sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -1188,7 +1204,7 @@ def _journal_replay(runtime, record, tool, arguments, refresh):
     parser = parse_schema_request if tool == "admin_schema_apply" else parse_request
     try:
         if tool == "admin_fabric_engine_pair_apply":
-            from . import fabric_engine_pair
+            fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
             requests = fabric_engine_pair.requests(**body)
             request = requests[0]
@@ -1399,4 +1415,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Started directly (python -m netops_admin.mcp_server), this module is the application boundary: it supplies the
+    # configuration group of the Admin host as the worker does through netops.bootstrap.role_environment.
+    from netops.bootstrap import provide_admin_configuration
+
+    provide_admin_configuration()
     sys.exit(main())

@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, INDEX, LOCAL_ENGINE_ROWS,  # noqa: E402
                                 PLATFORMS, AcceptanceDir, admin_shards, blind_install, engine, probe, COUNT_CASES, install_cases,
-                                NEXT_VERSION, SCOPED_VERSION, scope_cases, transfer, transfer_tree)
+                                NEXT_VERSION, SCOPED_VERSION, scope_cases, scoped_sample, transfer, transfer_tree)
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
@@ -75,7 +75,7 @@ class RealReleaseReports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             shutil.copyfile(os.path.join(FIXTURE, DEBIAN), os.path.join(directory, DEBIAN))
             self.assertEqual(run_gate(directory)[0], 0)
-            rc, out = run_gate(directory, "--acceptance")
+            rc, out = run_gate(directory, "--acceptance", "--release-type", "major")
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL acceptance: no acceptance manifest", out)
 
@@ -115,7 +115,7 @@ with mock.patch.object(report_gate, "CLIENT_CHECK_SETS_FILE", sys.argv[2]):
     sys.argv = [report_gate.__file__] + sys.argv[3:]
     sys.exit(report_gate.main())
 """
-        proc = subprocess.run([sys.executable, "-B", "-c", script, str(release), str(check_sets), "--acceptance",
+        proc = subprocess.run([sys.executable, "-B", "-c", script, str(release), str(check_sets), "--acceptance", "--release-type", "major",
                                self.set.path], capture_output=True, text=True, timeout=300)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -153,12 +153,44 @@ class ScopedSet(unittest.TestCase):
                 set_candidate_version(assets, version, update_installs=False)
                 with tempfile.TemporaryDirectory() as root:
                     release = transfer_tree(root, version)
-                    proc = subprocess.run([sys.executable, "-B", release / "report_gate.py", "--acceptance", assets.path],
+                    proc = subprocess.run([sys.executable, "-B", release / "report_gate.py", "--acceptance", "--release-type", "major", assets.path],
                                           capture_output=True, text=True, timeout=300)
                 self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
                 self.assertIn("report_gate=" + ("FAIL" if expected else "PASS"), proc.stdout)
                 if case == "extra row":
                     self.assertNotIn("extra", proc.stdout)
+
+    def test_minor_set_omits_local_engine_and_client_rows(self):
+        major_only = [*LOCAL_ENGINE_ROWS, "codex-cli-e2e", "claude-code-e2e"]
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        release = transfer_tree(root, SCOPED_VERSION)
+
+        def gate(release_type, missing=()):
+            manifest, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [])
+            assets = AcceptanceDir().complete().use_local_engine_rows()
+            self.addCleanup(assets.close)
+            for row in ("blind-upgrade-amd64", "probe-amd64", "probe-arm64", "blind-install-fedora-amd64",
+                        *major_only, *missing):
+                assets.drop_report(row)
+            for row, report in reports.items():
+                if row not in major_only:
+                    assets.set_report(row, report)
+            assets.write(MANIFEST, dict(assets.load(MANIFEST), **manifest))
+            set_candidate_version(assets, SCOPED_VERSION, update_installs=False)
+            proc = subprocess.run([sys.executable, "-B", release / "report_gate.py", "--acceptance",
+                                   "--release-type", release_type, assets.path], capture_output=True, text=True, timeout=300)
+            return proc.returncode, proc.stdout + proc.stderr
+
+        rc, out = gate("minor")
+        self.assertEqual(rc, 0, out)
+        rc, out = gate("major")
+        self.assertEqual(rc, 1, out)
+        for row in major_only:
+            self.assertIn("required scope report missing: " + row, out)
+        for value in ("minor", "major"):
+            rc, out = gate(value, missing=("actions-arm64-syslog",))
+            self.assertEqual(rc, 1, out)
+            self.assertIn("required scope report missing: actions-arm64-syslog", out)
 
 
 class TransferSet(AcceptanceSetCase):
@@ -176,7 +208,7 @@ class TransferSet(AcceptanceSetCase):
 
     def candidate(self, report, *, keep_upgrade=False, missing_pin=None):
         self.prepare_transfer(report, keep_upgrade=keep_upgrade, missing_pin=missing_pin)
-        return self.archived_gate("--acceptance")
+        return self.archived_gate("--acceptance", "--release-type", "major")
 
     def test_closed_transfer_replaces_upgrade(self):
         rc, out = self.candidate(transfer(COMMIT, INDEX))
@@ -185,7 +217,7 @@ class TransferSet(AcceptanceSetCase):
 
     def test_manifest_rejects_rehearsal_even_without_acceptance_flag(self):
         self.prepare_transfer(dict(transfer(COMMIT, INDEX), rehearsal=True))
-        for options in ((), ("--acceptance",)):
+        for options in ((), ("--acceptance", "--release-type", "major")):
             with self.subTest(options=options):
                 rc, out = self.archived_gate(*options)
                 self.assertEqual(rc, 1, out)
@@ -251,11 +283,27 @@ class TransferSet(AcceptanceSetCase):
 
 
 class CompleteSet(AcceptanceSetCase):
+    def test_release_type_required(self):
+        for args in ((), ("--release-type", "patch")):
+            with self.subTest(args=args):
+                rc, _ = run_gate(self.set.path, "--acceptance", *args)
+                self.assertEqual(rc, 2)
+
+    def test_release_type_checks_reports(self):
+        for value in ("minor", "major"):
+            rc, out = run_gate(self.set.path, "--acceptance", "--release-type", value)
+            self.assertEqual(rc, 0, out)
+        self.set.drop_report("actions-arm64-syslog")
+        for value in ("minor", "major"):
+            rc, out = run_gate(self.set.path, "--acceptance", "--release-type", value)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("actions-arm64-syslog", out)
+
     def test_install_release_verdicts(self):
         for label, report, expected in install_cases("1.0.13", PLATFORMS["amd64"]):
             with self.subTest(case=label):
                 self.set.set_report("blind-install-debian-amd64", report)
-                rc, out = run_gate(self.set.path, "--acceptance")
+                rc, out = run_gate(self.set.path, "--acceptance", "--release-type", "major")
                 self.assertEqual(rc, expected, out)
                 if label.startswith("{'overall'"):
                     self.assertIn("overall FAIL", out)
@@ -278,7 +326,7 @@ class CompleteSet(AcceptanceSetCase):
         report["checks"] = [c for c in report["checks"] if c["check"] != "syslog-delivery"]
         report["summary"] = {"PASS": 1}
         self.set.set_report(row, report)
-        self.assertIn("syslog-delivery", run_gate(self.set.path, "--acceptance")[1])
+        self.assertIn("syslog-delivery", run_gate(self.set.path, "--acceptance", "--release-type", "major")[1])
 
     def test_complete_set_passes(self):
         rc, out = self.gate()
@@ -474,7 +522,7 @@ class ClientReports(AcceptanceSetCase):
                     client = self.set.load("acceptance-%s.json" % row)
                     client["checks"][0]["status"] = "NOT RUN"
                     self.client(row, checks=client["checks"], overall=overall)
-                    rc, out = run_gate(self.set.path, "--acceptance")
+                    rc, out = run_gate(self.set.path, "--acceptance", "--release-type", "major")
                     self.assertEqual(rc, 1, out)
                     self.assertIn("FAIL acceptance-%s.json" % row, out)
 
@@ -487,7 +535,7 @@ class RequiredSetMaterial(AcceptanceSetCase):
     """Finding 1: a signed set is checked only together with its release manifest and checksum list."""
 
     def test_checksum_list_and_release_manifest_are_required(self):
-        for options in ((), ("--acceptance",)):
+        for options in ((), ("--acceptance", "--release-type", "major")):
             with self.subTest(options=options):
                 self.setUp()
                 self.set.remove(SUMS)
@@ -504,7 +552,7 @@ class RequiredSetMaterial(AcceptanceSetCase):
         for name in (MANIFEST, RELEASE_MANIFEST, SUMS):
             self.set.remove(name)
         self.assertEqual(run_gate(self.set.path)[0], 0)
-        rc, out = run_gate(self.set.path, "--acceptance")
+        rc, out = run_gate(self.set.path, "--acceptance", "--release-type", "major")
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL acceptance: no acceptance manifest", out)
 
@@ -664,11 +712,24 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(failures(out), [])
 
+    def test_candidate_check_sets_match_client_reports(self):
+        table = json.loads(Path(GATE).with_name("client-check-sets.json").read_text())["sets"]
+        for steps, name in (([], "netops-client-short/1"), (["clients-full"], "netops-client-acceptance/1")):
+            with self.subTest(name=name):
+                _, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, steps, NEXT_VERSION)
+                approved = table[name]
+                for row in ("codex-cli-e2e", "claude-code-e2e"):
+                    checks = [item["check"] for item in reports[row]["checks"]]
+                    self.assertEqual(approved["checks"], checks)
+                    self.assertEqual(reports[row]["check_set"], dict(
+                        name=name, count=len(checks), sha256=approved["sha256"]))
+                self.assertIn(NEXT_VERSION, approved["versions"])
+
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
         self.set.use_local_engine_rows()
         for row in ("codex-cli-e2e", "claude-code-e2e"):
             self.client(row, lambda report: report.update(date="2026-12-14"))
-        set_candidate_version(self.set, "1.0.25")
+        set_candidate_version(self.set, "1.0.26")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertIn("FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version", out)
 

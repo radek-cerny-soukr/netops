@@ -25,6 +25,18 @@ DOCUMENTATION_ADDRESS = "192.0.2.1"
 
 
 
+def test_missing_socket_plugin_points_to_test_lock(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pytest_socket", None)
+    with pytest.raises(pytest.UsageError, match=r"pytest-socket from requirements-test\.lock\b"):
+        GUARD.pytest_configure(None)
+
+    lock = COMPONENT.parents[1] / "requirements-test.lock"
+    if not lock.exists() and COMPONENT.parents[1] == Path("/repo"):
+        # The engine image copies the test lock under a different name.
+        lock = Path("/test-requirements.lock")
+    assert any(line.startswith("pytest-socket==") for line in lock.read_text(encoding="utf-8").splitlines())
+
+
 def _refused(call, fragment: str) -> None:
     with pytest.raises(GUARD.SandboxViolation) as caught:
         call()

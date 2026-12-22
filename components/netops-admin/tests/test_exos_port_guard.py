@@ -16,13 +16,17 @@ from pathlib import Path
 import pytest
 
 from fake_exos import MANAGEMENT_FIXTURES
-from netops_admin import exos, exos_poe, gate
+from netops_admin import gate, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_core import firmware_warnings
 from test_exos_oneshot_endpoints import (TAGGED_VLANS, Port3Switch, X435PoweredSwitch,
                                          endpoint_request, full_fdb, poe_runtime, preview_port3)
 from test_port_guard import enforcing, recorded, refused
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 CAPTURES = Path(__file__).parent / "fixtures" / "mgmt-path" / "exos"
 FIRMWARE_CAPTURES = CAPTURES.parents[1] / "exos_maintenance"

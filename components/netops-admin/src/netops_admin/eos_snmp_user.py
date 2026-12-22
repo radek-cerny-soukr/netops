@@ -4,8 +4,11 @@ from hmac import compare_digest
 import json
 import re
 
-from netops_admin import eos, eos_maintenance as maintenance, fortios_secrets
+from netops_admin import plugin_host
+from netops_admin import eos, eos_maintenance as maintenance
 from netops_admin.cisco_snmp_profile import UserSpec
+
+fortios_secrets = plugin_host.exports("fortios_secrets")
 
 TABLE = "snmpv3-user"
 KIND = "eos-snmpv3-user"
@@ -168,9 +171,9 @@ def prepare(runtime, access, device, request, running):
                 or not any((match := GROUP_LINE.fullmatch(block.header)) and match[1] == after
                            for block in snapshot.blocks)):
             raise _refuse("select a configured v3 priv group and two distinct vault slots")
-        bundle = fortios_secrets.SecretBundle.load(
-            access, {name: (ref, profile.attributes[name + "-ref"]) for name, ref in refs.items()}
-        )
+        bundle = plugin_host.plugin_call(
+            "secret_bundle.load", "fortios", dict(access=plugin_host.as_api(access),
+            refs={name: (ref, profile.attributes[name + "-ref"]) for name, ref in refs.items()}))
         try:
             bundle.check_public_values((key, after, request.reason, request.user_request, request.request_id,
                                         device.name, *refs.values(), *_commands(key, before, after, refs)))

@@ -5,7 +5,7 @@ import itertools
 import re
 from types import SimpleNamespace
 
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 HEADER = "#config-version=FGT60F-%s-FW-build%s-260420:opmode=1:vdom=0:user=netops-rw"
 

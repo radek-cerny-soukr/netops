@@ -14,10 +14,11 @@ from fake_fortios import FakeFortiOS
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime as fortios_runtime, request as fortios_request
 from test_fortiadc_admin_runtime import Stub, make_runtime as adc_runtime, request as adc_request
-from netops_admin import access, enrollment, execute, fortios, readiness
+from netops_admin import access, enrollment, execute, readiness
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios
-from netops_admin import plugin_host
 
+from netops_admin import plugin_host
 from netops_core import hostkey
 from approved_apply import approved_apply, preview_hash
 

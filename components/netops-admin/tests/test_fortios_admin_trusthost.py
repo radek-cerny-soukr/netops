@@ -12,7 +12,10 @@ import types
 import pytest
 
 from fake_fortios import FakeFortiOS
-from netops_admin import admin_accounts, audit_gate, engine, enrollment, execute, fortios, fortios_tab_admin as trust
+from netops_admin import admin_accounts, audit_gate, engine, enrollment, execute
+from netops_admin import plugin_host
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_core.plugins.ft.plan import fortios, fortios_tab_admin as trust
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.config import _trusthost_fields
 from netops_admin.errors import Rejected, StateUnreadable
@@ -1149,7 +1152,8 @@ def test_fresh_query_opens_a_new_session_of_the_named_account(monkeypatch, check
         handle.query("get system status")
         for check in (False, True):
             answer = handle.fresh_fortios_query(command, check=check)
-            assert answer == access.fortios_redact.public_text(access.prompt.cleaned(admin, "fortios"))
+            assert answer == fortios_redact.public_text(access.prompt.cleaned(admin, "fortios"),
+                                                      configuration=plugin_host.host().configuration)
             assert "af6-synthetic-password-canary" not in answer
         # the new logins are not the held ones and leave the login times of the held sessions alone
         assert handle.fortios_login_times() == {WRITER: (1.0, 2.0)}

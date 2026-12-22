@@ -27,7 +27,7 @@ import pytest
 from netops_helper import configuration
 from netops_helper.config_buffers import HiddenRecords
 from netops_helper.config_limits import ConfigurationLimits
-from netops_helper import config_exos
+from netops_core.plugins.xt.disclosure import config_exos
 
 LEAK_CASE = bytes.fromhex(
     "656e61626c6520706f72747320310a636f6e66696775726520756e6b6e6f776e2022615c62222022686561640a"

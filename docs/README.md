@@ -25,7 +25,7 @@
 
 ## Security
 
-- [Security policy](../SECURITY.md) explains how to report vulnerabilities and describes supported releases.
+- [Security policy](../SECURITY.md) explains how to report vulnerabilities, what to do when a secret leaks and which release it applies to.
 - [Architecture](architecture-1.0.md) covers role isolation, HTTPS trust, access tokens and audit.
 - [Device accounts and roles](account-model.md) lists the permissions required for each role.
 - [CIS Docker Benchmark mapping](security/cis-docker-benchmark.md) describes how the deployment maps to the benchmark.

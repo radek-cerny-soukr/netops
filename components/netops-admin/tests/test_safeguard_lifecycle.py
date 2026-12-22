@@ -1,11 +1,16 @@
 from types import SimpleNamespace
 import pytest
-from netops_admin import fortios, exec_exos, exos, execute
+from netops_admin import execute, plugin_host
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
-from netops_core.fortios import parse
+from netops_core.plugins.ft.identity.fortios import parse
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request, audit_lines
 from approved_apply import approved_apply, preview_hash
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 CHANGE = "ab12cd" + "0" * 26
 FIRE = "2026-10-13 12:00:00"
@@ -49,7 +54,10 @@ def test_exos_rejects_a_periodic_or_foreign_timer(flags, profile):
     assert exec_exos.install_safeguard(Access(), record, {"inverse": INVERSE}, SimpleNamespace(safeguard_seconds=180), None)
 
 
-@pytest.mark.parametrize("adapter", [exec_exos, exec_fortios])
+@pytest.mark.parametrize("adapter", [
+    pytest.param(exec_exos, id="netops_admin.exec_exos"),  # The original test ID, before the move to the plugin.
+    exec_fortios,
+])
 def test_safeguard_query_failure_never_means_cleaned(adapter):
     class Access:
         def query(self, command):

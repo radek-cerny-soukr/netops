@@ -59,7 +59,7 @@ def install(monkeypatch, error):
             return 0, (Path(__file__).parent / 'fixtures/identity/extreme_exos.txt').read_text()
         raise error
     monkeypatch.setattr(engine, '_exec_read', transport)
-    auth = replace(_target('extreme_exos', 'mac_table'), device_types=('switch',),
+    auth = replace(_target('exos', 'mac_table'), device_types=('switch',),
                    egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,)))
     return auth, calls
 

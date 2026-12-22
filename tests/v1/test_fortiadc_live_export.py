@@ -17,7 +17,8 @@ from pathlib import Path
 from unittest import TestCase
 
 from netops.redaction import redact
-from netops_auditor import checks_fortiadc, cli, l1_fortios
+from netops_auditor import checks_fortiadc, cli
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 from netops_helper.proxy_sanitize import sanitize_object
 
 FIXTURES = Path(__file__).parent / "fixtures"

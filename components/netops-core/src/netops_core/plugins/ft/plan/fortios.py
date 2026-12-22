@@ -13,6 +13,7 @@ from netops_core.api import (
     SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable,
 )
 from netops_core.host import AdminProfiles, AdminRequests
+from netops_core.plan_state import SAFEGUARD_PREFIX
 from netops_core.profiles import LIST_TYPES
 
 from ..identity import fortios as l1_fortios
@@ -2512,7 +2513,6 @@ def policy_prechecks(snapshot, op, before, after, protected, *, impact=None, ord
     return list(dict.fromkeys(reasons))
 
 
-SAFEGUARD_PREFIX = "netops-sg-"
 CLOCK_LINE = re.compile(r"^System time: (\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s*$", re.MULTILINE)
 CLOCK_FORMAT = "%a %b %d %H:%M:%S %Y"
 TRIGGER_FORMAT = "%Y-%m-%d %H:%M:%S"

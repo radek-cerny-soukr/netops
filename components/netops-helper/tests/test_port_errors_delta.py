@@ -15,7 +15,7 @@ from netops_helper import engine, port_errors, tables
 from netops_helper.normalization import counter_delta
 from netops_helper.page_metadata import BASELINE_PATTERN, page_metadata, strip_page_metadata
 from netops_helper.query_catalog import READ_QUERIES
-from conftest import _target
+from conftest import IDENTITY_FIXTURES, _target
 
 ROOT = Path(__file__).parent / 'fixtures'
 REAL = ROOT / 'real'
@@ -26,7 +26,7 @@ IOSV = REAL / 'cisco_ios/iosv_15.9.3M12/interfaces_details.txt'
 def setup_reads(monkeypatch, profile, outputs, interfaces=()):
     auth = replace(_target(profile, next(iter(outputs))), enabled_queries=tuple(outputs),
                    read_inventory={'interfaces': interfaces})
-    version = (ROOT / 'identity' / (profile + '.txt')).read_text()
+    version = (ROOT / 'identity' / IDENTITY_FIXTURES.get(profile, profile + '.txt')).read_text()
     commands = {READ_QUERIES[profile][query].command: body for query, body in outputs.items()}
     if len(interfaces) == 1:
         commands = {command.replace('{interface}', interfaces[0]): body for command, body in commands.items()}
@@ -72,7 +72,7 @@ def test_counter_delta_states():
 
 
 def test_exos_two_times_delta_and_short_modes(monkeypatch):
-    auth, calls = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, calls = setup_reads(monkeypatch, 'exos', exos_bodies())
     first = engine.switch_read(auth, 'interface_errors')
     assert first['status'] == 'ok' and first['ok']
     token = first['counter_baseline']
@@ -81,7 +81,7 @@ def test_exos_two_times_delta_and_short_modes(monkeypatch):
     assert 'baseline' not in first['summary'] and 'delta' not in first['records'][0]
     # Second time: port 3 got 5 new CRC errors.
     rx = set_exos_crc((EXOS / 'ports_rx_errors.txt').read_text(), '3', 5)
-    setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=rx))
+    setup_reads(monkeypatch, 'exos', exos_bodies(rx=rx))
     second = engine.switch_read(auth, 'interface_errors', baseline=token)
     assert second['status'] == 'ok' and second['coverage']['complete']
     row = next(r for r in second['records'] if r['port'] == '3')
@@ -103,7 +103,7 @@ def test_exos_two_times_delta_and_short_modes(monkeypatch):
     assert counts['summary']['baseline']['ports_increased'] == 1
     assert counts['summary']['ports_listed'] == 0 and counts['ok']
     # Each read carries its own capture time; the counters of both new tokens are those of the second time.
-    key = port_errors._key(auth.alias, 'extreme_exos', None)
+    key = port_errors._key(auth.alias, 'exos', None)
     assert port_errors.decode_baseline(counts['counter_baseline'], key)[1] == \
         port_errors.decode_baseline(changes['counter_baseline'], key)[1] != port_errors.decode_baseline(token, key)[1]
     assert port_errors.decode_baseline(counts['counter_baseline'], key)[1]['3']['crc'] == 5
@@ -111,10 +111,10 @@ def test_exos_two_times_delta_and_short_modes(monkeypatch):
 
 def test_exos_reset_or_wrap_has_no_invented_increase(monkeypatch):
     high = set_exos_crc((EXOS / 'ports_rx_errors.txt').read_text(), '1', 2**32 - 3)
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=high))
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies(rx=high))
     token = engine.switch_read(auth, 'interface_errors')['counter_baseline']
     low = set_exos_crc((EXOS / 'ports_rx_errors.txt').read_text(), '1', 4)
-    setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=low))
+    setup_reads(monkeypatch, 'exos', exos_bodies(rx=low))
     result = engine.switch_read(auth, 'interface_errors', baseline=token, summary='changes')
     row, = result['records']
     assert row['port'] == '1' and row['crc'] == 4
@@ -125,7 +125,7 @@ def test_exos_reset_or_wrap_has_no_invented_increase(monkeypatch):
 
 def test_without_baseline_changes_lists_nonzero_ports(monkeypatch):
     rx = set_exos_crc((EXOS / 'ports_rx_errors.txt').read_text(), '7', 17)
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=rx))
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies(rx=rx))
     result = engine.switch_read(auth, 'interface_errors', summary='changes')
     assert [r['port'] for r in result['records']] == ['7']
     assert result['summary']['ports_with_nonzero_counters'] == 1
@@ -134,7 +134,7 @@ def test_without_baseline_changes_lists_nonzero_ports(monkeypatch):
 
 
 def test_summary_counts_cover_all_ports_before_paging(monkeypatch):
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies())
     result = engine.switch_read(auth, 'interface_errors', limit=1)
     assert len(result['records']) == 1 and result['has_more']
     assert result['summary']['ports'] == 12 and result['summary']['ports_listed'] == 12
@@ -216,7 +216,7 @@ def test_ios_last_clearing_tracks_counter_epoch(monkeypatch, profile, before, af
 
 
 def test_refused_or_incomplete_second_read_is_not_a_delta(monkeypatch):
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies())
     token = engine.switch_read(auth, 'interface_errors')['counter_baseline']
     # Missing TX authorization: status stays permission_denied, no new baseline, no lost ports claimed.
     denied = replace(auth, enabled_queries=('ports_rx_errors',))
@@ -227,7 +227,7 @@ def test_refused_or_incomplete_second_read_is_not_a_delta(monkeypatch):
     assert all(row['delta']['tx_errors'] is None for row in result['records'])
     # A pager-terminated capture is truncated: no records, no baseline.
     paged = (EXOS / 'ports_rx_errors.txt').read_text() + 'Press <SPACE> to continue or <Q> to quit:'
-    setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=paged))
+    setup_reads(monkeypatch, 'exos', exos_bodies(rx=paged))
     result = engine.switch_read(auth, 'interface_errors', baseline=token)
     assert result['status'] == 'truncated' and not result['ok']
     assert result['counter_baseline'] is None and result['records'] == []
@@ -235,7 +235,7 @@ def test_refused_or_incomplete_second_read_is_not_a_delta(monkeypatch):
 
 
 def test_shape_interval_new_and_missing_ports():
-    key = port_errors._key('sw', 'extreme_exos', None)
+    key = port_errors._key('sw', 'exos', None)
     old = [port_errors.record('1') | {'crc': 1}, port_errors.record('2') | {'crc': 0}]
     token = port_errors.encode_baseline(key, '2026-11-17T09:00:00+00:00', old)
     result = {'status': 'ok', 'captured_at': '2026-11-17T09:05:30.500000+00:00', 'warnings': [], 'unparsed': [],
@@ -251,14 +251,14 @@ def test_shape_interval_new_and_missing_ports():
 
 @pytest.mark.parametrize('token', ['nb1.' + 'A' * 40, 'nb1.short', 'x' * 20, 'nb1.' + 'A' * 32001])
 def test_malformed_baseline_is_refused_before_any_read(monkeypatch, token):
-    auth, calls = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, calls = setup_reads(monkeypatch, 'exos', exos_bodies())
     with pytest.raises(ValueError, match='counter_baseline'):
         engine.switch_read(auth, 'interface_errors', baseline=token)
     assert calls == []
 
 
 def test_baseline_of_another_target_and_other_tables_are_refused(monkeypatch):
-    auth, calls = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, calls = setup_reads(monkeypatch, 'exos', exos_bodies())
     token = engine.switch_read(auth, 'interface_errors')['counter_baseline']
     calls.clear()
     with pytest.raises(ValueError, match='another target'):
@@ -274,7 +274,7 @@ def test_baseline_of_another_target_and_other_tables_are_refused(monkeypatch):
 
 def test_baseline_survives_response_redaction_as_metadata():
     from netops_helper.proxy_sanitize import sanitize_object
-    key = port_errors._key('sw', 'extreme_exos', None)
+    key = port_errors._key('sw', 'exos', None)
     token = port_errors.encode_baseline(key, '2026-11-17T09:00:00+00:00', [port_errors.record('1') | {'crc': 1}])
     secret = token[10:18]
     structured = {'ok': True, 'status': 'ok', 'counter_baseline': token, 'records': []}
@@ -309,7 +309,7 @@ def test_proxy_accepts_baseline_and_summary_only_for_interface_errors():
 
 
 def test_managed_fortiswitch_rows_share_the_delta_interface():
-    from netops_helper import fortiswitch_ports as ports
+    from netops_core.plugins.ft.read import fortiswitch_ports as ports
     text = (REAL / 'fortinet/fortigate80f_8.0.2_build0251/captures_20261110/port_stats_1.txt').read_text()
     key = port_errors._key('fgt', 'fortinet', None, 'S000SSSS00000001')
     first = port_errors.shape(tables.parse('fortinet', 'interface_errors', ports.STATS, text), key)
@@ -331,11 +331,11 @@ def test_managed_fortiswitch_rows_share_the_delta_interface():
 def test_proxy_refuses_foreign_or_damaged_baseline_as_argument_error(target, interface, token_kind):
     from types import SimpleNamespace
     from netops_helper.proxy import Proxy, ToolArgumentsError
-    key = port_errors._key('switch', 'extreme_exos', None)
+    key = port_errors._key('switch', 'exos', None)
     token = port_errors.encode_baseline(key, '2026-11-17T09:00:00+00:00', [port_errors.record('1') | {'crc': 1}])
     if token_kind == 'damaged':
         token = token[:-6] + 'AAAAAA'
-    section = SimpleNamespace(catalog_platform=lambda: 'extreme_exos', device_types=('switch',), egress={},
+    section = SimpleNamespace(catalog_platform=lambda: 'exos', device_types=('switch',), egress={},
                               account_role='read-only')
     args = {'target': target, 'table': 'interface_errors', 'baseline': token}
     if interface:
@@ -357,8 +357,8 @@ def json_dumps(value):
 # (fixtures/real/<os>/<device>/captures_20261117_device_inventory, index.json holds command, exit status and time).
 DEVICE_INVENTORY = 'captures_20261117_device_inventory'
 TWO_TIMES = [
-    ('extreme_exos', REAL / 'exos/x435-8p-4s_33.7.1.6' / DEVICE_INVENTORY, ('ports_rx_errors', 'ports_tx_errors'), '1', 12, None),
-    ('extreme_exos', REAL / 'exos/x440g2-12p-10g4_33.7.1.6' / DEVICE_INVENTORY, ('ports_rx_errors', 'ports_tx_errors'), '1', 16, None),
+    ('exos', REAL / 'exos/x435-8p-4s_33.7.1.6' / DEVICE_INVENTORY, ('ports_rx_errors', 'ports_tx_errors'), '1', 12, None),
+    ('exos', REAL / 'exos/x440g2-12p-10g4_33.7.1.6' / DEVICE_INVENTORY, ('ports_rx_errors', 'ports_tx_errors'), '1', 16, None),
     ('cisco_ios', REAL / 'cisco_ios/iosv_15.9.3M12' / DEVICE_INVENTORY, ('interfaces_counters_errors', 'interfaces_details'),
      'Gi0/1', 7, 'permission_denied'),
     ('cisco_ios', REAL / 'cisco_ios/iosvl2_15.2.20200924' / DEVICE_INVENTORY, ('interfaces_counters_errors', 'interfaces_details'),
@@ -442,11 +442,11 @@ def set_exos_tx(text, port, value):
 
 
 def test_incomplete_exos_read_without_tx_gives_no_new_baseline(monkeypatch):
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies())
     first = engine.switch_read(auth, 'interface_errors')
     assert first['status'] == 'ok' and first['coverage']['complete'] and first['counter_baseline']
     # Second read: RX as before, TX answers with an empty output and rc 0.
-    setup_reads(monkeypatch, 'extreme_exos', exos_bodies(tx='\n'))
+    setup_reads(monkeypatch, 'exos', exos_bodies(tx='\n'))
     second = engine.switch_read(auth, 'interface_errors', baseline=first['counter_baseline'])
     assert [s['status'] for s in second['sources']] == ['ok', 'empty']
     assert not second['coverage']['complete']
@@ -455,7 +455,7 @@ def test_incomplete_exos_read_without_tx_gives_no_new_baseline(monkeypatch):
     # Third, complete read: TX errors on port 1 rose to 5. The caller keeps the last issued token (the first).
     token = second['counter_baseline'] or first['counter_baseline']
     tx = set_exos_tx((EXOS / 'ports_tx_errors.txt').read_text(), '1', 5)
-    setup_reads(monkeypatch, 'extreme_exos', exos_bodies(tx=tx))
+    setup_reads(monkeypatch, 'exos', exos_bodies(tx=tx))
     third = engine.switch_read(auth, 'interface_errors', baseline=token, summary='changes')
     assert third['status'] == 'ok' and third['coverage']['complete'] and third['counter_baseline']
     row, = third['records']
@@ -466,7 +466,7 @@ def test_incomplete_exos_read_without_tx_gives_no_new_baseline(monkeypatch):
 
 
 def test_shape_never_issues_baseline_or_missing_ports_for_incomplete_coverage():
-    key = port_errors._key('sw', 'extreme_exos', None)
+    key = port_errors._key('sw', 'exos', None)
     old = [port_errors.record('1') | {'crc': 1}, port_errors.record('2') | {'crc': 0}]
     token = port_errors.encode_baseline(key, '2026-11-17T09:00:00+00:00', old)
     result = {'status': 'ok', 'captured_at': '2026-11-17T09:05:30+00:00', 'warnings': [], 'unparsed': [],
@@ -480,7 +480,7 @@ def test_shape_never_issues_baseline_or_missing_ports_for_incomplete_coverage():
 
 # Review finding 2: the short summaries tell a measured zero from an unavailable or incomparable counter.
 def test_counts_summary_tells_measured_zero_from_unavailable_counter(monkeypatch):
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies())
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies())
     counts = engine.switch_read(auth, 'interface_errors', summary='counts')
     assert counts['status'] == 'ok' and counts['coverage']['complete'] and counts['records'] == []
     summary = counts['summary']
@@ -503,10 +503,10 @@ def test_counts_summary_tells_measured_zero_from_unavailable_counter(monkeypatch
 
 def test_reset_or_wrap_is_not_a_comparable_delta(monkeypatch):
     high = set_exos_crc((EXOS / 'ports_rx_errors.txt').read_text(), '1', 2**32 - 3)
-    auth, _ = setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=high))
+    auth, _ = setup_reads(monkeypatch, 'exos', exos_bodies(rx=high))
     token = engine.switch_read(auth, 'interface_errors')['counter_baseline']
     low = set_exos_crc((EXOS / 'ports_rx_errors.txt').read_text(), '1', 4)
-    setup_reads(monkeypatch, 'extreme_exos', exos_bodies(rx=low))
+    setup_reads(monkeypatch, 'exos', exos_bodies(rx=low))
     base = engine.switch_read(auth, 'interface_errors', baseline=token, summary='counts')['summary']['baseline']
     assert base['ports_reset_or_wrap'] == 1
     assert base['compared_ports_by_counter']['crc'] == 11 and base['compared_ports_by_counter']['tx_errors'] == 12

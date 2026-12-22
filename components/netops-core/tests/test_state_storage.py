@@ -87,11 +87,55 @@ def test_invalid_json_settings(tmp_path, raw):
 @pytest.mark.parametrize("version", ["1.0.22", "1.0.23"])
 def test_transfer_guidance_for_1024(monkeypatch, version):
     monkeypatch.setattr(state, "__version__", "1.0.24")
+    monkeypatch.setattr(state, "TRANSFER_VERSION", "1.0.23")
     with pytest.raises(state.StateCompatibilityError) as caught:
         state.check_state_version(dict(version=1, product_version=version))
     message = str(caught.value)
     assert "image 1.0.23" in message and "netops export --check" in message
     assert "empty NetOps 1.0.24" in message and "1.0.22" not in message
+
+
+@pytest.mark.parametrize("version", ["1.0.23", "1.0.24"])
+def test_transfer_guidance_tracks_release(monkeypatch, version):
+    monkeypatch.setattr(state, "__version__", "1.0.25")
+    monkeypatch.setattr(state, "TRANSFER_VERSION", "1.0.24")
+    with pytest.raises(state.StateCompatibilityError) as caught:
+        state.check_state_version(dict(version=1, product_version=version))
+    message = str(caught.value)
+    assert "Using NetOps image 1.0.24" in message
+    assert "empty NetOps 1.0.25" in message
+    assert ("Follow the NetOps 1.0.24 transfer instructions first" in message) == (version == "1.0.23")
+
+
+def test_transfer_source_matches_installed_release():
+    line, _, patch = __version__.rpartition(".")
+    assert state.TRANSFER_VERSION == f"{line}.{int(patch) - 1}"
+
+
+@pytest.mark.parametrize("version, source", [
+    ("1.0.25", "1.0.24"), ("1.0.25rc1", "1.0.24"), ("1.0.25.dev0", "1.0.24"), ("1.0.25+local", "1.0.24"),
+    ("1.0.0", None), ("1.0.0rc1", None), ("1.1", None), ("dev", None), ("", None)])
+def test_transfer_source_of_a_non_numeric_patch(tmp_path, version, source):
+    # The installed version comes from the application package; a pre-release or local build must not stop the
+    # import of Core, and its predecessor is that of the numeric release.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    (tmp_path / "netops").mkdir()
+    (tmp_path / "netops" / "__init__.py").write_text(f"__version__ = {version!r}\n")
+    core = Path(state.__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", "from netops_core import state; print(repr(state.TRANSFER_VERSION))"],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), str(core)])},
+        capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stdout.strip(), result.stderr) == (0, repr(source), "")
+
+
+def test_malformed_long_version_is_refused_without_transfer_advice():
+    version = __version__.rpartition(".")[0] + "." + "9" * 5000
+    with pytest.raises(state.StateCompatibilityError, match="Use the matching release"):
+        state.check_state_version(dict(version=1, product_version=version))
 
 
 def test_version_errors():

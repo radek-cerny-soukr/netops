@@ -162,7 +162,7 @@ def _gateway(tmp_path, monkeypatch, outputs, rc=0):
 def _ssh_read(contracts, gateway, index, **arguments):
     from netops_helper import engine
     from netops_helper.auth import TargetAuth
-    forwarded = gateway.request(contracts._request(index, "ssh_read", {"target": "device-a", "platform": "extreme_exos", **arguments}))
+    forwarded = gateway.request(contracts._request(index, "ssh_read", {"target": "device-a", "platform": "exos", **arguments}))
     assert forwarded is not None
     args = json.loads(forwarded)["params"]["arguments"]
     auth = TargetAuth.decode(args["target"], args["auth_context"])

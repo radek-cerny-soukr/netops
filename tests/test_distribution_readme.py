@@ -278,7 +278,7 @@ class DistributionReadmeTest(unittest.TestCase):
             if not line.startswith('| ') or line.startswith('| OS '):
                 continue
             cells = [cell.strip() for cell in line.split('|')[1:-1]]
-            if any(profile in cells[0] for profile in ('extreme_exos', 'cisco_', 'arista_eos', 'juniper_junos')):
+            if any(profile in cells[0] for profile in ('exos', 'cisco_', 'arista_eos', 'juniper_junos')):
                 self.assertIn('⁶', cells[lag_column], cells[0])
             for label in ('replay', 'transit', 'ARP'):
                 if label in cells[-1]:

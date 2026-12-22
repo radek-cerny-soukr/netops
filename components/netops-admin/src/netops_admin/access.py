@@ -10,15 +10,21 @@ from socket import SOCK_STREAM, getaddrinfo
 
 from netops_auditor import collect
 from netops_core import firmware_warnings, session_steps, transport_access
+from netops_core.host import role_callback
 from netops_core.session_steps import (
     LINE_TIMEOUT_SECONDS, LINGER_MAX_SECONDS, PASSWORD_FRAGMENT_BYTES, _answer, _line_seconds,
     _linger_disconnect, _login_anchor, _where, _without_secret,
 )
 from netops_admin import plugin_host
-from netops_core import fabric_engine_ssh, hostkey, platforms, prompt, ruckus_zoneflex_ssh, session, ssh, vault, schema
-from netops_admin import fortios, fortios_redact, fortios_write_scope, schema_runtime
+from netops_core import hostkey, platforms, prompt, ruckus_zoneflex_ssh, session, ssh, vault, schema
 from netops_admin.errors import Rejected
 from netops_core.validation import unprintable_character
+
+fortios = plugin_host.exports("fortios")
+fortios_redact = plugin_host.exports("fortios_redact")
+fortios_write_scope = plugin_host.exports("fortios_write_scope")
+schema_runtime = plugin_host.exports("schema_runtime")
+fabric_engine_ssh = plugin_host.xt_layer("identity.fabric_engine_ssh")
 
 QUERY_TIMEOUT_SECONDS = 60.0
 NXOS_IMPACT_TIMEOUT_SECONDS = 300.0
@@ -148,8 +154,9 @@ class FabricEngineAdminShell:
             return self.shell._run(command)
         return self.shell.run(command)
 
+    @role_callback
     def read_startup(self, path):
-        from .fabric_engine_save import read
+        read = plugin_host.xt_layer("adapter.fabric_engine_save").read
 
         if self._startup_reader is not None:
             try:
@@ -230,12 +237,14 @@ class FabricEngineAdminShell:
             if result.rc or self.shell.prompt.context != "config":
                 raise session.SessionError("Fabric Engine could not enter global configuration", code="unexpected_prompt")
 
+    @role_callback
     def run_config(self, command, *, confirmation):
         return self._run_profile_command(command, confirmation=confirmation)
 
     def _run_profile_command(self, command, *, confirmation=None, host=None, hidden=()):
-        from .exec_fabric_engine import _require_config_commands
-        from .fabric_engine_fabric import ISIS_CONFIRMATION, ISIS_DISABLE_WARNING
+        _require_config_commands = plugin_host.xt_layer("adapter.exec_fabric_engine")._require_config_commands
+        ISIS_CONFIRMATION = plugin_host.xt_layer("plan.fabric_engine_fabric").ISIS_CONFIRMATION
+        ISIS_DISABLE_WARNING = plugin_host.xt_layer("plan.fabric_engine_fabric").ISIS_DISABLE_WARNING
 
         _require_config_commands((command,), domain=True)
         self._enter_config()
@@ -254,8 +263,9 @@ class FabricEngineAdminShell:
     def _question(text):
         return re.compile(rb"(?m)^[\x07 \t]*" + re.escape(text.encode("ascii")) + rb"[ \t]{0,8}\Z")
 
+    @role_callback
     def run_interactive_config(self, command, plan, *, undo, credentials, confirmation):
-        from .fabric_engine_l2 import Plan
+        Plan = plugin_host.xt_layer("plan.fabric_engine_l2").Plan
 
         if isinstance(plan, Plan):
             previous, following = plan.prompt_transition[::(-1 if undo else 1)]
@@ -269,8 +279,9 @@ class FabricEngineAdminShell:
             hidden = tuple((self._question(text), credentials[slot]) for slot, text in prompts)
         return self._run_profile_command(command, confirmation=confirmation, hidden=hidden)
 
+    @role_callback
     def recover_config(self, command):
-        from .fabric_engine_fabric import ISIS_ENABLE
+        ISIS_ENABLE = plugin_host.xt_layer("plan.fabric_engine_fabric").ISIS_ENABLE
 
         if command != ISIS_ENABLE:
             raise session.SessionError("Unsupported Fabric Engine recovery command", code="invalid_command")
@@ -288,8 +299,9 @@ class FabricEngineAdminShell:
             raise session.SessionError("Invalid Fabric Engine reset interval", code="invalid_command")
         return self._send(f"reset -in {minutes}", "privileged_exec", question=_FABRIC_RESET_QUESTION)
 
+    @role_callback
     def configure(self, commands):
-        from .exec_fabric_engine import _require_config_commands
+        _require_config_commands = plugin_host.xt_layer("adapter.exec_fabric_engine")._require_config_commands
 
         _require_config_commands(commands)
         result = self._send("configure terminal", "config")
@@ -303,7 +315,8 @@ class FabricEngineAdminShell:
         return self._send("end", "privileged_exec")
 
     def execute(self, command):
-        from . import exec_fabric_engine, fabric_engine_save
+        exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+        fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
 
         if command not in (exec_fabric_engine.CANCEL, fabric_engine_save.COMMAND):
             raise session.SessionError("Invalid Fabric Engine EXEC write", code="invalid_command")
@@ -420,7 +433,7 @@ class DeviceAccess:
 
     @contextmanager
     def fabric_engine_shell(self, *, check=False):
-        from .backup_fabric_engine import read_startup
+        read_startup = plugin_host.xt_layer("adapter.backup_fabric_engine").read_startup
 
         credential = self.check_credential if check else self.credential
         address = (self.device.check_address or self.device.address) if check else self.device.address
@@ -1170,12 +1183,14 @@ class DeviceAccess:
                     if resolve is not None:
                         # wireless dhcp: a vault reference in the line becomes its secret only here, in the transport
                         try:
-                            typed = resolve(typed, self)
+                            with plugin_host.converting():
+                                typed = resolve(typed, self)
                         except AccessError as exc:
                             # the line was not sent; the lines before it were (their count, not 0)
                             raise AccessError(str(exc), accepted) from None
                     if answer_secrets is not None:
-                        secret_values.update(answer_secrets(typed))
+                        with plugin_host.converting():
+                            secret_values.update(answer_secrets(typed))
                     shell.send(typed)
                     if sent is not None:
                         sent(number)
@@ -1342,7 +1357,8 @@ class SchemaAccess:
 
     def _public_fortios(self, answer, *, prompt_hostname=None):
         return fortios_redact.public_text(answer, self.base.secret_tag_key, getattr(self, "firmware", None),
-                                          prompt_hostname=prompt_hostname, forbidden=self.fortios_redaction_values)
+                                          prompt_hostname=prompt_hostname, forbidden=self.fortios_redaction_values,
+                                          configuration=plugin_host.host().configuration)
 
     def _require_vdom(self,domain):
         if domain not in self.device.schema["vdoms"]:
@@ -1474,7 +1490,8 @@ class SchemaAccess:
         # snapshot can bind them to their global or VDOM paths.
         lines=[]
         fortios_redact.redact(answer, normalized_lines=lines, prompt_hostname=getattr(self,"hostname",None),
-                              forbidden=self.fortios_redaction_values)
+                              forbidden=self.fortios_redaction_values,
+                              configuration=plugin_host.host().configuration)
         start=next((i for i,x in enumerate(lines) if re.match(r"[ \t]*config[ \t]+",x)),None)
         end=max((i for i,x in enumerate(lines) if x.strip()=="end"),default=-1)
         if start is not None and end>=start:

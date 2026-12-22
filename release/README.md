@@ -11,7 +11,16 @@ Sign the assembled `testing-kit/netops-$VERSION-SHA256SUMS` with the TEST key an
 
 ## Acceptance before signing
 
-Both the Codex CLI and the Claude Code report must exist and pass before signing. The PowerShell gate refuses signing when either report is missing (`NOT RUN`) or has checks that did not run. For 1.0.24, it also requires the two amd64 installations and the completed amd64 transfer from the pinned 1.0.23 release. Signing also requires an API change declaration for the 1.0.23–1.0.24 pair. The gate rejects the earlier amd64 upgrade report. A supplied Debian arm64 installation must pass as well.
+Both gates take the release type, `minor` or `major` (`--release-type` of the report gate, `-ReleaseType` of the PowerShell gate), and expand it with `release/acceptance-sets.json`. From 1.0.24 the required reports are:
+
+| Release type | Required reports |
+|---|---|
+| `minor` | the 12 GitHub Actions reports (`actions-<arch>-<suite>` for `amd64` and `arm64`), `code-review`, `transfer-amd64` from the preceding release and `blind-install-debian-amd64` |
+| `major` | the `minor` reports, both client reports (`codex-cli-e2e`, `claude-code-e2e`) and the four local engine regressions (`engine-amd64-core`, `engine-amd64-helper`, `engine-amd64-auditor`, `engine-amd64-admin`) |
+
+Debian amd64 is the only required installation. The Fedora amd64 and Debian arm64 installations are optional. The `scope` of the acceptance manifest selects optional steps in `steps`; the mode is `standard` without steps and `extended` with them. Every selected step requires its report and must pass: `blind-install-fedora-amd64` and `blind-install-debian-arm64` an installation report, `probe` the reports `probe-amd64` and `probe-arm64`, and `freeze-tests`, `text-review`, `blind-install-rehearsal`, `task-review`, `collection-rehearsal` and `live-scenario` a receipt with one check of the same name. `clients-full` selects the full client check set instead of the short one. The gates refuse a report that is neither required nor selected, a missing required or selected report, and a report with a failed check or a check that did not run (`NOT RUN`); only the arm64 image probe may record `openssl-padlock-engine` as `NOT RUN` with a detail. Both gates reject the earlier `blind-upgrade-amd64` report. Signing also requires an API change declaration for the preceding release and the candidate (`release/acceptance/api-changes-<previous>-<candidate>.json`).
+
+Before 1.0.24 the acceptance manifest had no scope and the release type did not change the set: both client reports, the engine regression reports of the release and the Debian amd64 and Fedora amd64 installations were required, and a supplied Debian arm64 installation had to pass as well.
 
 Run the report gate with `--acceptance` and the PowerShell gate with `-CheckOnly` and `-Cosign` on the same assets. Only the release workflow signs the checksum list.
 

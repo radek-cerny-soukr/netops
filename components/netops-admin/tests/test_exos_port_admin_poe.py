@@ -15,11 +15,17 @@ from conftest import request_bytes
 from enrollment_helpers import certify
 from fake_exos import FIRMWARE, FakeExos, fixture
 
-from netops_admin import engine, exec_exos, execute, exos, exos_poe, profiles, readiness
+from netops_admin import engine, errors, execute, profiles, readiness, plugin_host
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.errors import BudgetExhausted, Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply, approved_cycle
+
+exos_poe = plugin_host.xt_layer("plan.exos_poe")
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 GOLDEN = Path(__file__).parent / "golden" / "exos" / "33.7.1.6-patch1-11"
 X435_CONFIGURATION = GOLDEN / "X435-8P-4S" / "show-configuration" / "X435-8P-4S__normal-redacted-secrets.conf"
@@ -260,7 +266,7 @@ def test_inline_power_rows_and_refusals():
     assert exos.poe_info(fixture("x440__11c-ip-info.out"), "10") == {
         "state": "searching", "class": "------", "power_watts": "0.000", "fault": "None"}
     for name, port in (("x435__27-ip-nopoe.out", "9"), ("x440__27-ip-nopoe.out", "13")):
-        with pytest.raises(exos.NotInlinePower) as caught:
+        with pytest.raises(errors.NotInlinePower) as caught:
             exos.poe_info(fixture(name), port)
         assert caught.value.reason_codes == ["poe_not_capable"]
     with pytest.raises(Rejected) as caught:
@@ -689,7 +695,7 @@ def test_port_without_poe_gives_its_code_with_the_measured_exit_status(legacy_cy
         device.query("show inline-power info ports 13")
     assert "exit status 250" in str(caught.value)
     plan = {"key": "13", "prechecks": []}
-    with pytest.raises(exos.NotInlinePower) as refused:
+    with pytest.raises(errors.NotInlinePower) as refused:
         exec_exos._poe_prechecks(device, None, plan, "")
     assert refused.value.reason_codes == ["poe_not_capable"]
 
@@ -991,7 +997,7 @@ def test_inline_power_profile_updates_admin_state():
     untested = "33.7." + "1.7"
     assert profiles.find_profile("exos", "inline-power", untested).versions == loaded.versions
     assert profiles.firmware_support(loaded, untested)["status"] == "untested"
-    data = json.loads((Path(profiles.__file__).parent / "profiles" / "exos-inline-power.json").read_text())
+    data = json.loads((profiles.resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles" / "exos-inline-power.json").read_text())
     with pytest.raises(profiles.ProfileError):
         profiles.parse_profile(dict(data, platform="nxos", action="poe-cycle"))
     with pytest.raises(profiles.ProfileError):

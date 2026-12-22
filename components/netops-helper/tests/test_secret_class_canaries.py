@@ -18,6 +18,7 @@ package and a closed former gap (SYNTAX_KEPT) must also keep its syntax around t
 """
 from __future__ import annotations
 
+from netops_helper import configuration as config_host
 import base64
 import hashlib
 import json
@@ -31,7 +32,7 @@ from conftest import _plain_query, _target
 from netops_core.audit import Recorder
 from netops_core.secret_classes import BY_ID, CLASSES, PLATFORMS
 import netops_helper.audit as audit
-from netops_helper import configuration, engine, sanitize, sanitize_ruckus
+from netops_helper import configuration, engine, plugin_host, sanitize, sanitize_ruckus
 from test_config_diff_ios_family import _call, env  # noqa: F401 (pytest fixture)
 from test_config_history_fortios import fortios_spec  # noqa: F401 (pytest fixture)
 from test_secret_canaries import canary_forms
@@ -40,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 REPOSITORY = ROOT.parents[1]
 HELPER_PLATFORM = {
-    "ios": "cisco_ios", "nxos": "cisco_nxos", "eos": "arista_eos", "exos": "extreme_exos",
+    "ios": "cisco_ios", "nxos": "cisco_nxos", "eos": "arista_eos", "exos": "exos",
     "junos": "juniper_junos", "voss": "fabric_engine", "fortios": "fortinet", "fortiadc": "fortiadc",
     "ruckus": "ruckus_unleashed", "linux": "linux",
 }
@@ -100,7 +101,9 @@ def _stream(redactor, text: str, *, normalizer=None):
 
 def config_capture(platform: str, text: str):
     """Capture with the platform adapter. A refusal propagates as a typed error."""
-    from netops_helper import config_cisco_ios, config_exos, config_fabric_engine_adapter, config_fortiadc, config_indented
+    from netops_helper import config_cisco_ios, config_indented
+    from netops_core.plugins.xt.disclosure import config_exos, config_fabric_engine_adapter
+    from netops_core.plugins.ft.disclosure import config_fortiadc
     from netops_helper.config_junos_adapter import JunosSetRedactor
     if platform == "ios":
         return _stream(config_cisco_ios.StreamRedactor((), "all"),
@@ -121,11 +124,11 @@ def config_capture(platform: str, text: str):
         return _stream(configuration.StreamRedactor((), "all"), CONFIG_BASE["fortios"].read_text()
                        + fortios_block(text))
     if platform == "fortiadc":
-        policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+        policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
         capture = configuration.StreamRedactor((), "all", policy=policy)
         normalizer = config_fortiadc.Normalizer(capture.feed, capture.maximum)
         return _stream(capture, fortios_block(text), normalizer=normalizer)
-    if platform == "voss":
+    if platform == "fabric_engine":
         projected, _ = config_fabric_engine_adapter.project(text, "snapshot", transport_complete=True)
         return projected
     raise AssertionError("no configuration capture for " + platform)
@@ -155,7 +158,8 @@ def config_sinks(platform: str, text: str) -> dict[str, bytes]:
 
 
 def _ipsec(text):
-    return sanitize.redact_fortios_ipsec_keys(text)
+    from netops_core.plugins.ft.disclosure import sanitize_forti
+    return sanitize_forti.redact_fortios_ipsec_keys(text)
 
 
 def _junos_diff(text):
@@ -175,10 +179,10 @@ READ_STEPS = (
     ("nxos", r"network-operator$",
      lambda text: sanitize.nxos_management_output("snmp_statistics", text)[0]),
     ("eos", r"^Community name:", lambda text: sanitize.eos_management_status("snmp_status", text)),
-    ("exos", r"<Warn:SNMP", lambda text: sanitize.redact_exos_log_commands(
-        "12/05/2026 10:00:00.00 " + text)),
-    ("exos", r"^Shared secret", lambda text: __import__(
-        "netops_helper.exos_services", fromlist=["x"]).redact_credentials(text)),
+    ("exos", r"<Warn:SNMP", lambda text: plugin_host.xt_layer("disclosure.sanitize_exos").redact_exos_log_commands(
+        "12/05/2026 10:00:00.00 " + text, sanitize.redact_device_log)),
+    ("exos", r"^Shared secret", lambda text: plugin_host.xt_layer("read.read_exos_services").redact_credentials(
+        text, mask_log_values=sanitize._mask_log_values)),
     ("junos", r"Encryption key", sanitize.redact_junos_sa_keys),
     ("junos", r"^encrypted-password|^community .*\{$", _junos_diff),
     ("junos", r"^snmp\s*\{", lambda text: text),

@@ -14,7 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from netops_core.plugins.ft.read import schema_operation, wifi_rest as plugin_rest
-from netops_helper import engine, schema_read, switch_pages, triage_wifi, wifi_relevance
+from netops_helper import engine, switch_pages, triage_wifi, wifi_relevance
+from netops_core.plugins.ft.read import schema_read
 from support import wifi_schema_cases as C
 from support.k_parity import load
 
@@ -121,7 +122,12 @@ def _replay_schema(scenario, monkeypatch):
         monkeypatch.delenv("NETOPS_SCHEMA_REGISTRY", raising=False)
     reader = world.reader()
     for attribute in ("binding", "selectors", "verify_status", "snapshot", "MAX_SNAPSHOT"):
-        monkeypatch.setattr(schema_read, attribute, getattr(reader, attribute))
+        method = getattr(reader, attribute)
+        if callable(method):
+            monkeypatch.setattr(schema_read, attribute, lambda *args, _fn=method, **kw: _fn(
+                *args, **{k: v for k, v in kw.items() if k == "current_vdom"}))
+        else:
+            monkeypatch.setattr(schema_read, attribute, method)
     arguments = dict(arguments)
     auth = C.auth()
     if arguments.pop("preload", None) == "cached":
@@ -162,7 +168,12 @@ def test_schema_keys_match_the_reference(monkeypatch):
     world = C.SchemaWorld({})
     reader = world.reader()
     for attribute in ("binding", "selectors", "verify_status", "snapshot", "MAX_SNAPSHOT"):
-        monkeypatch.setattr(schema_read, attribute, getattr(reader, attribute))
+        method = getattr(reader, attribute)
+        if callable(method):
+            monkeypatch.setattr(schema_read, attribute, lambda *args, _fn=method, **kw: _fn(
+                *args, **{k: v for k, v in kw.items() if k == "current_vdom"}))
+        else:
+            monkeypatch.setattr(schema_read, attribute, method)
     monkeypatch.setattr(engine, "_ssh_cache_key", world.ssh_cache_key)
     auth = C.auth()
     arguments = {"path": "system global", "view": "show", "vdom": None, "owners": None}

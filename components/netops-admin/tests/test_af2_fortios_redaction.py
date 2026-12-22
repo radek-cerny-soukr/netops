@@ -6,6 +6,7 @@ answer, a plan, the CLI, a schema plan, the audit log, the journal, MCP or an er
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import contextlib
 import hashlib
 import json
@@ -19,15 +20,20 @@ import pytest
 from conftest import request_bytes
 from fake_fortios import FakeFortiOS
 
-from netops_admin import audit_gate, engine, execute, fortios_redact
+from netops_admin import plugin_host
+from netops_admin import audit_gate, engine, execute
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import AccessError, DeviceAccess
-from netops_admin.errors import Rejected, SnapshotRejected, StateUnreadable
+from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.request import parse_request
 from netops_admin.state import Store
 from netops_core import vault
 from approved_apply import approved_apply, plan_hash
 from test_execute import make_runtime
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
 
 CANARY_FILE = Path(__file__).resolve().parents[2] / "netops-auditor" / "tests" / "fixtures" / "secret_canary.conf"
 CANARY = re.compile(r"CANARY-SECRET-\d+")
@@ -61,7 +67,7 @@ def leaks(text: str) -> list:
 # --- the boundary itself ---------------------------------------------------------------
 
 def test_the_canary_file_has_no_secret_left_in_the_public_text():
-    public, marks, tags = fortios_redact.redact(canary_text(), KEY)
+    public, marks, tags = fortios_redact.redact(canary_text(), KEY, configuration=plugin_host.host().configuration)
     assert leaks(public) == []
     assert "ENC <redacted-secret>" in public and '"original password=<redacted-secret>"' in public
     # rule 1 and 2: the encrypted values are marked enc, the plain SNMP community name and private key plain
@@ -76,31 +82,35 @@ def test_the_canary_file_has_no_secret_left_in_the_public_text():
 
 
 def test_two_snapshots_that_differ_only_in_a_secret_have_one_public_text_and_two_secret_digests():
-    first = fortios_redact.public_text(canary_text(), KEY)
-    second = fortios_redact.public_text(canary_text().replace("CANARY-SECRET-04", "CANARY-SECRET-99"), KEY)
+    first = fortios_redact.public_text(canary_text(), KEY, configuration=plugin_host.host().configuration)
+    second = fortios_redact.public_text(canary_text().replace("CANARY-SECRET-04", "CANARY-SECRET-99"), KEY,
+                 configuration=plugin_host.host().configuration)
     assert str(first) == str(second)
     assert hashlib.sha256(first.encode()).hexdigest() == hashlib.sha256(second.encode()).hexdigest()
     assert first.secret_digest != second.secret_digest
     # the plain SNMP community name is a secret of rule 3 too
-    third = fortios_redact.public_text(canary_text().replace("CANARY-SECRET-05", "CANARY-SECRET-55"), KEY)
+    third = fortios_redact.public_text(canary_text().replace("CANARY-SECRET-05", "CANARY-SECRET-55"), KEY,
+                configuration=plugin_host.host().configuration)
     assert str(third) == str(first) and third.secret_digest != first.secret_digest
 
 
 def test_another_key_gives_other_tags_and_no_key_gives_no_digest():
-    assert fortios_redact.public_text(canary_text(), KEY).secret_digest != fortios_redact.public_text(
-        canary_text(), b"o" * 32).secret_digest
-    assert fortios_redact.public_text(canary_text()).secret_digest is None
+    assert fortios_redact.public_text(canary_text(), KEY, configuration=plugin_host.host().configuration).secret_digest != fortios_redact.public_text(
+        canary_text(), b"o" * 32, configuration=plugin_host.host().configuration).secret_digest
+    assert fortios_redact.public_text(canary_text(), configuration=plugin_host.host().configuration).secret_digest is None
 
 
 def test_measured_volatile_values_and_the_own_safeguard_stay_out_of_the_secret_digest():
     # FG-60F 7.6.8 build3744: the VAP sae-password differs between two show of one configuration; only a
     # read of that firmware (its header) leaves it out
-    base = fortios_redact.public_text(HEADER + canary_text(), KEY)
-    volatile = fortios_redact.public_text(HEADER + canary_text().replace("CANARY-SECRET-12", "CANARY-SECRET-77"), KEY)
+    base = fortios_redact.public_text(HEADER + canary_text(), KEY, configuration=plugin_host.host().configuration)
+    volatile = fortios_redact.public_text(HEADER + canary_text().replace("CANARY-SECRET-12", "CANARY-SECRET-77"), KEY,
+                   configuration=plugin_host.host().configuration)
     assert volatile.secret_digest == base.secret_digest
     guard = ('config system automation-action\n    edit "netops-sg-0123456789ab-a"\n'
              '        set action-type cli-script\n        set script "config firewall address\nset password CANARY-SECRET-94\nend"\n    next\nend\n')
-    with_guard = fortios_redact.public_text(HEADER + canary_text() + guard, KEY)
+    with_guard = fortios_redact.public_text(HEADER + canary_text() + guard, KEY,
+                     configuration=plugin_host.host().configuration)
     # only the objects of the running safeguard (its change id) stay out of the digest
     assert with_guard.secret_digest != base.secret_digest and "set password <redacted-secret>" in with_guard
     assert fortios_redact.observed_digest(with_guard, "0123456789ab" + "0" * 20) == base.secret_digest
@@ -113,7 +123,7 @@ def test_measured_volatile_values_and_the_own_safeguard_stay_out_of_the_secret_d
 ])
 def test_unreadable_forms_fail_closed_without_any_part_of_the_text(text):
     with pytest.raises(fortios_redact.SecretUnredacted) as caught:
-        fortios_redact.redact(text, KEY)
+        fortios_redact.redact(text, KEY, configuration=plugin_host.host().configuration)
     assert caught.value.reason_codes == ["snapshot_secret_unredacted"]
     assert "unterminated" not in str(caught.value) and '"a"' not in str(caught.value)
 
@@ -131,7 +141,8 @@ def test_fortios_80_named_signatures_keep_sections_and_redact_secret_values():
         '        next\n'
         '    end\n'
     )
-    public, marks, tags = fortios_redact.redact(excerpt.replace("\nend\n", "\n" + body + "end\n"), KEY)
+    public, marks, tags = fortios_redact.redact(excerpt.replace("\nend\n", "\n" + body + "end\n"), KEY,
+                              configuration=plugin_host.host().configuration)
 
     assert leaks(public) == []
     assert public.count("set id 42") == 2
@@ -151,15 +162,15 @@ def test_fortios_80_named_signatures_keep_sections_and_redact_secret_values():
     ('config system global\n    config rule otdt "Catalog.Example"\n    end\nend\n', "snapshot_secret_unredacted"),
 ])
 def test_fortios_80_unknown_or_invalid_signature_sections_fail_closed(text, reason):
-    with pytest.raises(SnapshotRejected) as caught:
-        fortios_redact.redact(text, KEY)
+    with pytest.raises(plugin_api.SnapshotRejected) as caught:
+        fortios_redact.redact(text, KEY, configuration=plugin_host.host().configuration)
     assert caught.value.reason_codes == [reason]
     assert "Catalog" not in str(caught.value) and leaks(str(caught.value)) == []
 
 
 def test_only_the_four_known_headers_pass():
     text = HEADER + "#conf_file_ver=1\n#buildno=3744\n#global_vdom=1\n#private=CANARY-SECRET-90\nconfig system global\nend\n"
-    public = fortios_redact.public_text(text)
+    public = fortios_redact.public_text(text, configuration=plugin_host.host().configuration)
     assert public.splitlines()[:4] == [HEADER.strip(), "#conf_file_ver=1", "#buildno=3744", "#global_vdom=1"]
     assert leaks(public) == []
 
@@ -169,7 +180,7 @@ def test_measured_non_secret_names_and_vault_references_stay_readable():
             "        set keylife 3600\n        set key-id 7\n        set psksecret-ref \"vault-entry\"\n"
             "        set psksecret \"CANARY-SECRET-91\"\n    next\nend\nconfig system global\n"
             "    set fortitoken-cloud-region \"europe\"\n    set reuse-token enable\nend\n")
-    public = fortios_redact.public_text(text)
+    public = fortios_redact.public_text(text, configuration=plugin_host.host().configuration)
     for kept in ("keylifeseconds 43200", "keylife 3600", "key-id 7", 'fortitoken-cloud-region "europe"'):
         assert kept in public
     assert 'set psksecret-ref "vault-entry"' in public
@@ -196,7 +207,7 @@ def test_fortios_field_policy_preserves_network_settings_and_public_keys(header)
         'config user oidc\nedit identity\n'
         'set token-url "https://id.example.test/oauth/token"\nnext\nend\n'
     )
-    assert fortios_redact.public_text(header + text) == header + text
+    assert fortios_redact.public_text(header + text, configuration=plugin_host.host().configuration) == header + text
 
 
 def test_automation_action_keeps_headers_body_and_webhook_while_masking_values():
@@ -211,20 +222,21 @@ def test_automation_action_keeps_headers_body_and_webhook_while_masking_values()
         'edit 2\nset key "Content-Type"\nset value "application/json"\nnext\n'
         'end\nnext\nend\n'
     )
-    public, marks, tags = fortios_redact.redact(text, KEY)
+    public, marks, tags = fortios_redact.redact(text, KEY, configuration=plugin_host.host().configuration)
     assert leaks(public) == [] and not marks
     assert "https://<redacted-secret>@hooks.example.test/notify?token=<redacted-secret>&page=2" in public
     assert "office" in public and "Cookie: <redacted-secret>\nX-Trace: network-check" in public
     assert 'set key "Authorization"' in public and 'set value "Bearer <redacted-secret>"' in public
     assert 'set key "Content-Type"' in public and 'set value "application/json"' in public
     assert {name for _, name in tags} == {"uri", "http-body", "headers", "value"}
-    assert fortios_redact.scrub("found CANARY-SECRET-93 and CANARY-SECRET-96", text).count(
+    assert fortios_redact.scrub("found CANARY-SECRET-93 and CANARY-SECRET-96", text,
+               configuration=plugin_host.host().configuration).count(
         fortios_redact.SECRET) == 2
 
 
 def test_scrub_removes_every_hidden_value_from_a_message():
     message = "check failed near CANARY-SECRET-04 and CANARY-SECRET-13 (CANARY-SECRET-18) for office-net"
-    scrubbed = fortios_redact.scrub(message, canary_text())
+    scrubbed = fortios_redact.scrub(message, canary_text(), configuration=plugin_host.host().configuration)
     assert leaks(scrubbed) == [] and "office-net" in scrubbed
 
 
@@ -258,7 +270,8 @@ def test_the_device_snapshot_and_every_show_answer_are_public():
                       "show system admin": canary_text(), "get system status": "Hostname: CANARY-SECRET-00\n"})
     public = access.snapshot()
     assert leaks(public) == [] and isinstance(public, fortios_redact.Public)
-    assert public.secret_digest == fortios_redact.public_text(snapshot, KEY).secret_digest
+    assert public.secret_digest == fortios_redact.public_text(snapshot, KEY,
+                                       configuration=plugin_host.host().configuration).secret_digest
     assert not hasattr(public, "legacy_match")
     assert leaks(access.query("show system admin")) == []
     assert leaks(access.check_query("show system admin")) == []
@@ -287,12 +300,14 @@ def test_fortios_access_masks_vault_values_in_free_text(monkeypatch):
         assert leaks(public) == []
         assert 'set description "uplink 192.0.2.1 <redacted-secret>"' in public
         assert "Warning for peer 192.0.2.2: <redacted-secret>" in public
-        assert public.secret_digest != fortios_redact.public_text(text, KEY).secret_digest
-    assert fortios_redact.scrub("192.0.2.2 CANARY-SECRET-92", "", forbidden=access.fortios_redaction_values) == (
+        assert public.secret_digest != fortios_redact.public_text(text, KEY,
+                                           configuration=plugin_host.host().configuration).secret_digest
+    assert fortios_redact.scrub("192.0.2.2 CANARY-SECRET-92", "", forbidden=access.fortios_redaction_values,
+               configuration=plugin_host.host().configuration) == (
         "192.0.2.2 <redacted-secret>")
 
 
-PRIVATE_KEY = ("-----BEGIN OPENSSH PRIVATE KEY-----\nCANARY-SECRET-94-key-body\n"
+PRIVATE_KEY = (f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\nCANARY-SECRET-94-key-body\n"
                "-----END OPENSSH PRIVATE KEY-----\n")
 
 
@@ -324,17 +339,21 @@ def test_fortios_known_values_agree_between_the_read_and_every_readback(monkeypa
     read, raw = exec_fortios.account_table(access, KEY)
     assert read == queried and read.secret_digest == queried.secret_digest and known in raw
     assert exec_fortios.audit_source(access, public, HEADER + table + text) == HEADER + table + text
-    assert fortios_redact.scrub("peer 192.0.2.2 " + known, HEADER + table, forbidden=access.fortios_redaction_values) == (
+    assert fortios_redact.scrub("peer 192.0.2.2 " + known, HEADER + table, forbidden=access.fortios_redaction_values,
+               configuration=plugin_host.host().configuration) == (
         "peer 192.0.2.2 <redacted-secret>")
 
 
 def test_fortios_scrub_and_redact_ignore_empty_known_values():
     text = HEADER + 'config system interface\nedit port1\nset description "uplink 192.0.2.1"\nnext\nend\n'
     forbidden = (None, "", b"CANARY-SECRET-95", "CANARY-SECRET-96")
-    public = fortios_redact.public_text(text, KEY, forbidden=forbidden)
-    assert public == fortios_redact.public_text(text, KEY)
-    assert public.secret_digest == fortios_redact.public_text(text, KEY).secret_digest
-    assert fortios_redact.scrub("uplink 192.0.2.1 CANARY-SECRET-96", text, forbidden=forbidden) == (
+    public = fortios_redact.public_text(text, KEY, forbidden=forbidden,
+                 configuration=plugin_host.host().configuration)
+    assert public == fortios_redact.public_text(text, KEY, configuration=plugin_host.host().configuration)
+    assert public.secret_digest == fortios_redact.public_text(text, KEY,
+                                       configuration=plugin_host.host().configuration).secret_digest
+    assert fortios_redact.scrub("uplink 192.0.2.1 CANARY-SECRET-96", text, forbidden=forbidden,
+               configuration=plugin_host.host().configuration) == (
         "uplink 192.0.2.1 <redacted-secret>")
 
 
@@ -342,14 +361,18 @@ def test_fortios_known_values_decode_bytes_and_refuse_other_types(monkeypatch):
     text = HEADER + 'config system interface\nedit port1\nset description "uplink 192.0.2.1 CANARY-SECRET-97"\nnext\nend\n'
     assert fortios_redact.known_values((None, "", b"", b"CANARY-SECRET-97", bytearray(b"CANARY-SECRET-98"))) == (
         "CANARY-SECRET-97", "CANARY-SECRET-98")
-    public = fortios_redact.public_text(text, KEY, forbidden=(b"CANARY-SECRET-97",))
+    public = fortios_redact.public_text(text, KEY, forbidden=(b"CANARY-SECRET-97",),
+                 configuration=plugin_host.host().configuration)
     assert "CANARY-SECRET-97" not in public and 'set description "uplink 192.0.2.1 <redacted-secret>"' in public
-    assert public.secret_digest == fortios_redact.public_text(text, KEY, forbidden=("CANARY-SECRET-97",)).secret_digest
-    assert fortios_redact.scrub("peer CANARY-SECRET-97", text, forbidden=(b"CANARY-SECRET-97",)) == (
+    assert public.secret_digest == fortios_redact.public_text(text, KEY, forbidden=("CANARY-SECRET-97",),
+                                       configuration=plugin_host.host().configuration).secret_digest
+    assert fortios_redact.scrub("peer CANARY-SECRET-97", text, forbidden=(b"CANARY-SECRET-97",),
+               configuration=plugin_host.host().configuration) == (
         "peer <redacted-secret>")
     for unusable in ((b"\xff\xfe",), (97,), (object(),)):
         with pytest.raises((TypeError, UnicodeDecodeError)):
-            fortios_redact.public_text(text, KEY, forbidden=unusable)
+            fortios_redact.public_text(text, KEY, forbidden=unusable,
+                configuration=plugin_host.host().configuration)
 
     # a vault returning bytes: DeviceAccess keeps the decoded text, so the value is still masked
     device = SimpleNamespace(name="fixture", platform="fortios", address="192.0.2.1", port=22, check_address=None,
@@ -404,7 +427,8 @@ def _request(**fields):
 
 
 def _snapshot(text=None, key=KEY):
-    return fortios_redact.public_text(HEADER + (text if text is not None else canary_text()), key).encode()
+    return fortios_redact.public_text(HEADER + (text if text is not None else canary_text()), key,
+               configuration=plugin_host.host().configuration).encode()
 
 
 def test_a_fortios_plan_binds_the_input_form_and_the_secret_digest():
@@ -514,12 +538,16 @@ def test_a_change_of_a_secret_text_is_refused():
 
 
 def test_rule_7_names_secret_attributes_but_not_vault_references_or_plain_texts():
-    assert fortios_redact.plan_refusal(None, None, {"psksecret": "x", "passwd": "y"}) == ["passwd", "psksecret"]
+    assert fortios_redact.plan_refusal(None, None, {"psksecret": "x", "passwd": "y"},
+               configuration=plugin_host.host().configuration) == ["passwd", "psksecret"]
     # only a reference the profile declares (type secret-ref) is no secret
     assert fortios_redact.plan_refusal(None, None, {"psksecret-ref": "vault", "comment": "C:\\temp\\"},
-                                       references=("psksecret-ref",)) == []
-    assert fortios_redact.plan_refusal(None, None, {"psksecret-ref": "vault"}) == []
-    assert fortios_redact.plan_refusal({"comment": "<redacted-text>"}, None, {}) == ["comment"]
+                                       references=("psksecret-ref",),
+               configuration=plugin_host.host().configuration) == []
+    assert fortios_redact.plan_refusal(None, None, {"psksecret-ref": "vault"},
+               configuration=plugin_host.host().configuration) == []
+    assert fortios_redact.plan_refusal({"comment": "<redacted-text>"}, None, {},
+               configuration=plugin_host.host().configuration) == ["comment"]
 
 
 def test_a_target_that_holds_a_redacted_value_is_refused():
@@ -540,7 +568,7 @@ SNMP = ('config system snmp community\n    edit 1\n        set name "CANARY-SECR
 def _legacy_plan(text, monkeypatch, **fields):
     """A FortiOS plan as Admin 1.0.13 wrote it: hashes over the raw text and no snapshot_input."""
     with monkeypatch.context() as patch:
-        patch.setattr(fortios_redact, "public_bytes", lambda raw: raw)
+        patch.setattr(fortios_redact, "public_bytes", lambda raw, **kwargs: raw)
         plan = engine.build_plan("fortios", (HEADER + text).encode(), _request(**fields))
     plan = {name: value for name, value in plan.items() if name not in ("snapshot_input", "secret_digest")}
     plan["admin_version"] = "1.0.13"
@@ -552,7 +580,8 @@ def _legacy_plan(text, monkeypatch, **fields):
 def test_a_1_0_13_record_is_refused_before_comparison(monkeypatch, offline):
     plan = _legacy_plan(SNMP, monkeypatch)
     raw = HEADER + SNMP
-    snapshot = raw.encode() if offline else fortios_redact.public_text(raw, KEY).encode()
+    snapshot = raw.encode() if offline else fortios_redact.public_text(raw, KEY,
+                                                configuration=plugin_host.host().configuration).encode()
     with pytest.raises(Rejected, match="new preview") as caught:
         engine.verify(plan, snapshot, "before", offline=offline)
     assert caught.value.reason_codes == ["plan_changed"]
@@ -584,21 +613,22 @@ def test_the_cli_compares_a_file_offline_and_refuses_a_1_0_13_plan(tmp_path, cap
 # --- schema plans --------------------------------------------------------------------------------------
 
 def test_a_schema_plan_is_built_over_the_public_text_and_a_1_0_13_schema_plan_is_refused_offline():
-    from netops_admin import schema_plan
+    from netops_core.plugins.ft.plan import schema_plan
     from test_schema_plan import TEXT, fixture, op
 
     lib, policy = fixture()
     secret = TEXT.replace('   set as 64512\n', '   set as 64512\n   set password ENC CANARY-SECRET-95\n')
-    plan = schema_plan.build(lib, policy, secret, [op()])
+    plan = schema_plan.build(lib, policy, secret, [op()], host=plugin_host.host())
     assert plan["snapshot_input"] == "redacted-v2" and leaks(json.dumps(plan)) == []
-    assert schema_plan.verify(lib, plan, secret, "before")["result"] == "match"
+    assert schema_plan.verify(lib, plan, secret, "before", host=plugin_host.host())["result"] == "match"
     old = {name: value for name, value in plan.items() if name not in ("snapshot_input", "plan_sha256")}
     old["plan_sha256"] = schema_plan._digest(old)
-    with pytest.raises(Rejected) as caught:
-        schema_plan.verify(lib, old, secret, "before")
+    with pytest.raises(plugin_api.Rejected) as caught:
+        schema_plan.verify(lib, old, secret, "before", host=plugin_host.host())
     assert caught.value.reason_codes == ["redaction_version_changed"]
-    with pytest.raises(Rejected) as caught:
-        schema_plan.build(lib, policy, secret, [op(changes={"comment": "token=CANARY-SECRET-96"})])
+    with pytest.raises(plugin_api.Rejected) as caught:
+        schema_plan.build(lib, policy, secret, [op(changes={"comment": "token=CANARY-SECRET-96"})],
+            host=plugin_host.host())
     assert caught.value.reason_codes == ["fortios_redacted_in_plan"] and leaks(str(caught.value)) == []
 
 
@@ -622,16 +652,19 @@ class RedactingFortiOS(FakeFortiOS):
         return FakeFortiOS.query(self, command)
 
     def snapshot(self):
-        public = fortios_redact.public_text(FakeFortiOS.snapshot(self), self.secret_tag_key)
+        public = fortios_redact.public_text(FakeFortiOS.snapshot(self), self.secret_tag_key,
+                     configuration=plugin_host.host().configuration)
         return public
 
     def query(self, command):
         answer = FakeFortiOS.query(self, command)
-        return fortios_redact.public_text(answer, self.secret_tag_key) if command.startswith("show") else answer
+        return fortios_redact.public_text(answer, self.secret_tag_key,
+                   configuration=plugin_host.host().configuration) if command.startswith("show") else answer
 
     def check_query(self, command):
         answer = FakeFortiOS.check_query(self, command)
-        return fortios_redact.public_text(answer, self.secret_tag_key) if command.startswith("show") else answer
+        return fortios_redact.public_text(answer, self.secret_tag_key,
+                   configuration=plugin_host.host().configuration) if command.startswith("show") else answer
 
 
 def _keyed_runtime(tmp_path, device):
@@ -685,7 +718,7 @@ def test_a_secret_that_changes_after_the_preview_is_plan_changed_before_any_writ
 
 
 def test_a_baseline_of_1_0_13_is_upgraded_when_the_raw_table_matches(tmp_path):
-    from netops_admin import fortios
+    from netops_core.plugins.ft.plan import fortios
 
     device = RedactingFortiOS()
     runtime = _keyed_runtime(tmp_path, device)

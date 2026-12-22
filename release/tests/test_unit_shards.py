@@ -49,40 +49,68 @@ UNIT_TIMEOUT_FACTOR = 2.0
 ARM64_UNIT_RATIO = 1874 / 1994
 
 # Preserve the currently deployed pair until the two workflow matrices are updated together.
-# The 1.0.19 values were 304 s for automatic amd64, 1091 s for a manual amd64 run
-# with the whole corpus, and at most 226 s for a manual shard without the corpus.
+# The 1.0.19 values were 304 s for automatic amd64 and 1091 s for a manual amd64
+# run of shard 1 with the whole corpus.
 DEPLOYED_UNIT_SHARD_SECONDS = {"ci": 304, "candidate": 304 * ARM64_UNIT_RATIO}
-DEPLOYED_MANUAL_SHARD_SECONDS = (1091, 226)
+DEPLOYED_MANUAL_SHARD_1_SECONDS = 1091
 
 # Median automatic job durations in 1.0.19 candidate 2 (CI 48439345791 and
 # release candidate 48439345936). The arm64 factor applies only to the manual
 # estimates, for which the candidate has no new timing.
 UNIT_SHARD_SECONDS = {"ci": 461, "candidate": 369}
 # Rounded up from the updated step estimates plus the historical 55 s job overhead.
-MANUAL_SHARD_SECONDS = (2580, 360)
+MANUAL_SHARD_1_SECONDS = 2580
 
 
 def job_estimate_seconds():
-    # Gates, build without unit tests, and each tooling directory.
-    return {"candidate": {"gates": 90, "build": 240}, "ci": {"tooling": 300}}
+    # Gates and build without unit tests; the tooling legs have their own budget (TOOLING_LEG_SECONDS).
+    # transfer (release/execution_ids.py): 55 s job overhead as the unit job, the transfer modules alone (822 s on a 4 CPU
+    # runner; GitHub runners took 0.365 of the 4 CPU time for the signing tests, so 300 s) and 15 s for the downloads and the check.
+    return {"candidate": {"gates": 90, "build": 240}, "ci": {"transfer": 370}}
+
+
+# diff C: unit shard 1 runs release/tests/test_ft_replay.py (WorkerTest) in the product image it built, before its unit
+# tests. 38 s for the whole step on a 4 CPU runner (Ran 19, two runs, 38 and 39 s), counted in full with 2 s for the start.
+# Shard 1 = 55 s job overhead + the --check estimate of its test step + this step; it must stay below UNIT_LIMIT_SHARE
+# of its automatic limit.
+FT_REPLAY_WORKER_SECONDS = 40
+UNIT_JOB_OVERHEAD_SECONDS = 55
+UNIT_LIMIT_SHARE = 0.6
+
+# ci-tooling: longest successful job of each tooling leg in seconds (GitHub Actions Jobs API, the three CI runs of
+# 2026-12-17 on the 1.0.24 tree). The former sign leg took up to 436 s (424 s for test_sign_tool.py); sign-1 and
+# sign-2 run one half of its tests each (NETOPS_SIGN_TEST_PART). The longer half took 630 of 1162 s on a 4 CPU
+# runner, so each half is estimated at 424 x 630 / 1162 = 230 s plus 12 s of job overhead.
+# The release leg installs the product and test locks for the RealPytest tests (42 s on a 4 CPU runner) and the root leg
+# runs the transfer modules alone once more (16 s on a 4 CPU runner, at most 6 s on GitHub); both counted in full.
+# Every leg must stay below TOOLING_LIMIT_SHARE of the unchanged limit of the tooling job.
+TOOLING_LEG_SECONDS = {"root": 243, "release": 266, "acceptance": 173, "sign-1": 242, "sign-2": 242}
+TOOLING_TIMEOUT_MINUTES = 8
+TOOLING_LIMIT_SHARE = 0.6
 
 
 def estimated_timeout(seconds, factor=1.5):
     return max(5, math.ceil(factor * seconds / 60))
 
 
-def unit_timeouts(count, automatic, manual):
-    with_corpus, without_corpus = manual
+def unit_timeouts(count, automatic, manual_shard_1):
     matrices = {}
     for workflow in UNIT_JOBS:
         ratio = ARM64_UNIT_RATIO if workflow == "candidate" else 1.0
+        limit = estimated_timeout(automatic[workflow], UNIT_TIMEOUT_FACTOR)
+        # Only shard 1 needs a separate manual limit for trees with the whole corpus in one shard.
+        legacy_limit = estimated_timeout(manual_shard_1 * ratio, UNIT_TIMEOUT_FACTOR)
         matrices[workflow] = {
-            shard: (estimated_timeout(automatic[workflow], UNIT_TIMEOUT_FACTOR),
-                    estimated_timeout((with_corpus if shard == 1 else without_corpus) * ratio,
-                                      UNIT_TIMEOUT_FACTOR))
+            shard: (limit, legacy_limit if shard == 1 else limit)
             for shard in range(1, count + 1)
         }
     return matrices
+
+
+def unit_timeout_rows(body):
+    return re.findall(r"(?m)^          - shard: (\d+)\n"
+                      r"            timeout: (\d+)(?: #.*)?$"
+                      r"(?:\n            legacy_timeout: (\d+)(?: #.*)?$)?", body)
 
 
 def workflow_unit_timeouts():
@@ -90,10 +118,8 @@ def workflow_unit_timeouts():
     limits = {}
     for workflow, job in UNIT_JOBS.items():
         body = job_bodies(WORKFLOW.with_name(workflow + ".yml").read_text(encoding="utf-8"))[job]
-        rows = re.findall(r"(?m)^          - shard: (\d+)\n"
-                          r"            timeout: (\d+)(?: #.*)?$"
-                          r"\n            legacy_timeout: (\d+)(?: #.*)?$", body)
-        limits[workflow] = {int(shard): (int(normal), int(legacy)) for shard, normal, legacy in rows}
+        limits[workflow] = {int(shard): (int(normal), int(legacy or normal))
+                            for shard, normal, legacy in unit_timeout_rows(body)}
     return limits
 
 
@@ -258,10 +284,19 @@ class SerialModules(unittest.TestCase):
                 self.assertTrue(any(expected in error for error in errors), errors)
 
     def test_the_repository_lists_the_time_sensitive_modules_once(self):
-        self.assertIn("test_admin_text_limits", shards.SERIAL_MODULES)
         self.assertEqual(len(shards.SERIAL_MODULES), len(set(shards.SERIAL_MODULES)))
         self.assertTrue(set(shards.SERIAL_MODULES) <= set(shards.modules()))
         self.assertTrue(set(shards.SERIAL_MODULES) <= set(shards.WEIGHTS))
+
+    def test_the_admin_text_limits_run_in_parallel_because_their_hard_stop_is_cpu_time(self):
+        # The module was serial for a 10 s wall-clock budget; its hard stop is now CPU time of the worker process
+        # (ITIMER_PROF), which competing test containers do not consume. A wall-clock budget again needs the module
+        # back in SERIAL_MODULES.
+        source = (ROOT / "tests" / "v1" / "test_admin_text_limits.py").read_text(encoding="utf-8")
+        self.assertIn("signal.setitimer(signal.ITIMER_PROF,120)", source)
+        for wall_clock in ("ITIMER_REAL", "perf_counter", "time.time(", "monotonic"):
+            self.assertNotIn(wall_clock, source)
+        self.assertNotIn("test_admin_text_limits", shards.SERIAL_MODULES)
 
 
 class SplitModules(unittest.TestCase):
@@ -359,8 +394,17 @@ class RepositoryShards(unittest.TestCase):
             self.assertIn("CI: %s split into %d parts" % (module, parts), default.stdout)
         estimates = [int(value) for value in re.findall(r"estimated (\d+) s", default.stdout)]
         self.assertEqual(len(estimates), count)
-        serial_seconds = sum(shards.WEIGHTS[name] for name in shards.SERIAL_MODULES)
-        self.assertLessEqual(max(estimates) - min(estimates), math.ceil(serial_seconds))
+        # A serial module can land on the busiest shard. Compare each shard with
+        # its own parallel schedule so ordinary slot imbalance is counted once.
+        names, weights = shards.units(shards.modules(), shards.WEIGHTS, shards.SPLIT_MODULES)
+        plan, parallel = shards.assign(names, count, weights, serial=())
+        # Without serial modules the many small units fill the slots: the shards differ by a few seconds.
+        self.assertLessEqual(max(parallel) - min(parallel),
+                             max((weights[name] for name in shards.SERIAL_MODULES), default=5.0))
+        for estimate, load, members in zip(estimates, parallel, plan, strict=True):
+            serial_seconds = sum(weights[name] for name in members if name in shards.SERIAL_MODULES)
+            self.assertLessEqual(round(load), estimate)
+            self.assertLessEqual(estimate - round(load), math.ceil(serial_seconds))
 
     def test_ci_modes_keep_redaction_within_the_deployed_workflow_timeouts(self):
         count, _ = configured_shards()
@@ -381,8 +425,42 @@ class RepositoryShards(unittest.TestCase):
                         with self.subTest(workflow=workflow, shard=shard):
                             automatic_limit, manual_limit = limits[shard]
                             self.assertLess(estimate + 55, (manual_limit if manual else automatic_limit) * 60)
+                            if manual and shard != 1:
+                                self.assertEqual(manual_limit, automatic_limit)
                 if manual:
                     self.assertEqual(report.stdout, self.run_tool(*args, "--check", *check_args, event="push").stdout)
+
+    def test_unit_shard_1_with_the_fortinet_replay_step_is_estimated_below_60_percent_of_its_limit(self):
+        text = workflow_text()
+        self.assertEqual(text.count("      - name: Run the Fortinet replay worker test with the tested product\n"), 1)
+        count, _ = configured_shards()
+        report = self.run_tool("--tests", "tests/v1", "--shards", str(count), "--check", event="push")
+        self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+        estimates = [int(value) for value in re.findall(r"estimated (\d+) s", report.stdout)]
+        self.assertEqual(len(estimates), count)
+        automatic_limit = workflow_unit_timeouts()["ci"][1][0]
+        shard_1 = UNIT_JOB_OVERHEAD_SECONDS + estimates[0] + FT_REPLAY_WORKER_SECONDS
+        self.assertLessEqual(shard_1, UNIT_LIMIT_SHARE * automatic_limit * 60)
+
+    def test_every_manual_shard_after_the_first_is_estimated_below_60_percent_of_its_manual_limit(self):
+        # A manual run (workflow_dispatch, limit legacy_timeout) of a tree that declares the parts spreads the corpus
+        # over every shard like branch CI. Shards 2..N keep the CI rule of shard 1 and the tooling legs: job overhead
+        # plus the --check estimate of the test step stays below UNIT_LIMIT_SHARE of the limit (the arm64 ratio of the
+        # candidate is not applied, so the check holds for both workflows without it).
+        count, _ = configured_shards()
+        report = self.run_tool("--tests", "tests/v1", "--shards", str(count), "--check", "--ignore-stale-weights",
+                               event="workflow_dispatch")
+        self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+        self.assertIn("CI: %s split into" % shards.REDACTION_FLOOR, report.stdout)
+        estimates = [int(value) for value in re.findall(r"estimated (\d+) s", report.stdout)]
+        self.assertEqual(len(estimates), count)
+        for workflow, limits in workflow_unit_timeouts().items():
+            self.assertEqual(sorted(limits), list(range(1, count + 1)))
+            for shard in range(2, count + 1):
+                with self.subTest(workflow=workflow, shard=shard):
+                    manual_limit = limits[shard][1]
+                    self.assertLessEqual(UNIT_JOB_OVERHEAD_SECONDS + estimates[shard - 1],
+                                         UNIT_LIMIT_SHARE * manual_limit * 60)
 
     def test_a_manual_run_of_a_tree_without_parts_keeps_every_module_whole(self):
         # an older release tree: the same modules, no SPLIT_MARKER in the split modules
@@ -435,7 +513,9 @@ class RepositoryShards(unittest.TestCase):
         self.assertEqual(len(union), len(set(union)))
         # every time-sensitive module runs alone in exactly one shard
         self.assertEqual(sorted(alone), sorted(shards.SERIAL_MODULES))
-        self.assertIn("run alone afterwards: test_admin_text_limits", check.stdout)
+        for name in shards.SERIAL_MODULES:
+            self.assertIn("run alone afterwards: " + name, check.stdout)
+        self.assertEqual(check.stdout.count("(0 run alone afterwards)"), count - len(shards.SERIAL_MODULES))
         for wrong in (("--shards", str(count), "--check", "--part", "serial"), ("--shards", str(count), "--part", "parallel")):
             with self.subTest(arguments=wrong):
                 self.assertNotEqual(self.run_tool(*wrong).returncode, 0)
@@ -464,10 +544,12 @@ class RepositoryShards(unittest.TestCase):
                 union += result.stdout.split()
             self.assertEqual(sorted(union), sorted(names))
             self.assertEqual(len(union), len(set(union)))
-            # a tree without a serial module: strict --check names it, the manual run ignores it
-            (tree / "test_admin_text_limits.py").unlink()
-            strict = self.run_tool("--tests", str(tree), "--shards", str(count), "--check")
-            self.assertIn("serial modules name missing test modules: test_admin_text_limits", strict.stderr)
+            # a tree without a serial module: strict --check names it, the manual run ignores it (check() with a
+            # missing serial module: SerialModules.test_check_proves_every_serial_module_is_in_one_serial_part)
+            for name in shards.SERIAL_MODULES:
+                (tree / (name + ".py")).unlink(missing_ok=True)
+                strict = self.run_tool("--tests", str(tree), "--shards", str(count), "--check")
+                self.assertIn("serial modules name missing test modules: " + name, strict.stderr)
             lenient = self.run_tool("--tests", str(tree), "--shards", str(count), "--check", "--ignore-stale-weights")
             self.assertEqual(lenient.returncode, 0, lenient.stdout + lenient.stderr)
             for number in range(1, count + 1):
@@ -517,7 +599,7 @@ class Workflow(unittest.TestCase):
     def test_workflow_timeouts_match_the_measured_and_estimated_budgets(self):
         count, _ = configured_shards()
         estimates = job_estimate_seconds()
-        actual = {}
+        actual = workflow_unit_timeouts()
         manual_timeout = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
         for workflow, measured in JOB_MAX_SECONDS.items():
             path = WORKFLOW.with_name(f"{workflow}.yml")
@@ -527,6 +609,8 @@ class Workflow(unittest.TestCase):
                 # One 5 s sample; the floor covers artifact retrieval and check publishing.
                 expected["report"] = 5
             expected.update({key: estimated_timeout(seconds) for key, seconds in estimates[workflow].items()})
+            if workflow == "ci":
+                expected["tooling"] = TOOLING_TIMEOUT_MINUTES
             self.assertEqual(set(jobs), set(expected) | {UNIT_JOBS[workflow]})
             for job, body in jobs.items():
                 with self.subTest(workflow=workflow, job=job):
@@ -536,14 +620,20 @@ class Workflow(unittest.TestCase):
                         continue
                     self.assertEqual(limits, [manual_timeout])
                     matrix = re.search(r"(?m)^        shard: \[([^\]]+)\]$", body)[1].split(", ")
-                    rows = re.findall(r"(?m)^          - shard: (\d+)\n"
-                                      r"            timeout: (\d+)(?: #.*)?$"
-                                      r"\n            legacy_timeout: (\d+)(?: #.*)?$", body)
+                    rows = unit_timeout_rows(body)
                     self.assertCountEqual([member for member, _, _ in rows], matrix)
-                    actual[workflow] = {int(member): (int(normal), int(legacy)) for member, normal, legacy in rows}
-        deployed = unit_timeouts(count, DEPLOYED_UNIT_SHARD_SECONDS, DEPLOYED_MANUAL_SHARD_SECONDS)
+                    self.assertEqual([member for member, _, legacy in rows if legacy], ["1"])
+        deployed = unit_timeouts(count, DEPLOYED_UNIT_SHARD_SECONDS, DEPLOYED_MANUAL_SHARD_1_SECONDS)
         if actual != deployed:
-            self.assertEqual(actual, unit_timeouts(count, UNIT_SHARD_SECONDS, MANUAL_SHARD_SECONDS))
+            self.assertEqual(actual, unit_timeouts(count, UNIT_SHARD_SECONDS, MANUAL_SHARD_1_SECONDS))
+
+    def test_every_tooling_leg_is_estimated_below_60_percent_of_its_limit(self):
+        items = re.findall(r"(?m)^            item: (\S+)$", job_bodies(workflow_text())["tooling"])
+        self.assertEqual(items, list(TOOLING_LEG_SECONDS))
+        self.assertEqual(REPORT_TOOLING.split(), items)
+        for item, seconds in TOOLING_LEG_SECONDS.items():
+            with self.subTest(item=item):
+                self.assertLessEqual(seconds, TOOLING_LIMIT_SHARE * TOOLING_TIMEOUT_MINUTES * 60)
 
     def test_the_candidate_runs_the_ci_unit_shards_on_the_pushed_arm64_image(self):
         count, matrix = configured_shards()
@@ -810,11 +900,12 @@ CHECKOUT_TOOLS = """      - name: Check out the CI tools of this workflow revisi
 """
 HEAD = "1" * 40
 TAGGED = "2" * 40
-REPORT_TOOLING = "root release acceptance sign"
+REPORT_TOOLING = "root release acceptance sign-1 sign-2"
 
 
 def expected_items(shards):
-    return ["tooling-" + item for item in REPORT_TOOLING.split()] + ["unit-%d" % shard for shard in range(1, shards + 1)]
+    return (["tooling-" + item for item in REPORT_TOOLING.split()] + ["unit-%d" % shard for shard in range(1, shards + 1)]
+            + ["transfer"])
 
 
 class ManualRun(unittest.TestCase):
@@ -829,8 +920,8 @@ class ManualRun(unittest.TestCase):
 
     def test_manual_jobs_test_the_input_ref_and_load_tools_from_the_workflow_revision(self):
         jobs = job_bodies()
-        self.assertEqual(set(jobs), {"tooling", "unit", "report"})
-        for job in ("tooling", "unit"):
+        self.assertEqual(set(jobs), {"tooling", "unit", "transfer", "report"})
+        for job in ("tooling", "unit", "transfer"):
             with self.subTest(job=job):
                 body = jobs[job]
                 self.assertEqual(body.count("uses: actions/checkout@"), 2)
@@ -846,16 +937,17 @@ class ManualRun(unittest.TestCase):
     def test_the_tested_commit_names_the_image(self):
         text = workflow_text()
         identity = run_block("Identify the tested commit")
-        # GITHUB_SHA / github.sha only in the identity step (push, pull_request) of tooling and unit
-        # and for the CI tools checkouts of tooling, unit and report
-        self.assertEqual(text.count("GITHUB_SHA"), 2 * identity.count("GITHUB_SHA"))
-        self.assertEqual(text.count("github.sha"), 3)
+        # GITHUB_SHA / github.sha only in the identity step (push, pull_request) of tooling, unit and transfer
+        # and for the CI tools checkouts of tooling, unit, transfer and report
+        self.assertEqual(text.count("GITHUB_SHA"), 3 * identity.count("GITHUB_SHA"))
+        self.assertEqual(text.count("github.sha"), 4)
         build = run_block("Build the native product image from locked dependencies")
         self.assertIn('--build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"', build)
         self.assertEqual(build.count('"netops-ci-product:$TESTED_SHA"'), 2)
         self.assertEqual(text.count("      - name: Build the native product image from locked dependencies\n"), 1)
-        # no engine job: the engine regression runs outside GitHub Actions on the candidate image
-        self.assertNotIn("engine", text)
+        # no engine job: the engine regression runs outside GitHub Actions on the candidate image; only the log of
+        # test_engine_completion.py is read by release/execution_ids.py (--engine)
+        self.assertNotIn("engine", text.replace("test_engine_completion", "").replace('--engine "$release/', ""))
 
     def run_identity(self, event):
         with tempfile.TemporaryDirectory(prefix="tested-commit-") as directory:
@@ -891,15 +983,17 @@ class ManualRun(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^ *[a-z-]+: write$", text), ["      checks: write"])
         report = job_bodies(text)["report"]
         self.assertIn("    if: ${{ always() && github.event_name == 'workflow_dispatch' }}\n"
-                      "    needs: [tooling, unit]\n", report)
+                      "    needs: [tooling, unit, transfer]\n", report)
         self.assertIn("    permissions:\n      checks: write\n      contents: read\n", report)
         self.assertIn("          GH_TOKEN: ${{ github.token }}\n", report)
         # inputs reach the shell only through the environment
-        self.assertEqual(text.count("inputs.ref"), 3)
+        self.assertEqual(text.count("inputs.ref"), 4)
         self.assertIn("          REF: ${{ inputs.ref }}\n", report)
 
-    def run_report(self, results, ref="v1.0.12", shards="5", extra=()):
-        """results maps an item (tooling-<item>, unit-<n>) to the SHA it uploaded; absent = no artifact."""
+    def run_report(self, results, ref="v1.0.12", shards="5", extra=(), kept=(), marks=True):
+        """results maps an item (tooling-<item>, unit-<n>) to the SHA it uploaded; absent = no artifact.
+        Every expected item ran in attempt 2 (mark ci-ran-2-<item>) except the items in kept, which Re-run failed
+        jobs kept from attempt 1 (mark ci-ran-1-<item>); marks=False: no mark at all."""
         with tempfile.TemporaryDirectory(prefix="ci-report-") as directory:
             root = Path(directory)
             tools = root / "bin"
@@ -927,6 +1021,11 @@ class ManualRun(unittest.TestCase):
                 name = "ci-result-%s-%s" % ("1" if old else "2", item[4:] if old else item)
                 (root / "ci-results" / name).mkdir(parents=True)
                 (root / "ci-results" / name / "sha").write_text(sha + (" 1\n" if old else " 2\n"), encoding="utf-8")
+            for item in expected_items(int(shards)) if marks else ():
+                # actions/download-artifact: the file "attempt" in the directory of the artifact
+                name = "ci-ran-%s-%s" % ("1" if item in kept else "2", item)
+                (root / "ci-results" / name).mkdir(parents=True)
+                (root / "ci-results" / name / "attempt").write_text(name.split("-")[2] + "\n", encoding="utf-8")
             import urllib.parse
             environment = dict(os.environ, CALLS=str(calls), TAGGED=TAGGED, EXPECTED_PATH=urllib.parse.quote(ref, safe=""),
                                GITHUB_REPOSITORY="owner/repo", GITHUB_SERVER_URL="https://server.invalid",
@@ -953,7 +1052,8 @@ class ManualRun(unittest.TestCase):
             self.assertIn("output[summary]=" + summary, "\n".join(post))
             for item in expected_items(int(shards)):
                 # an empty result file counts as missing
-                state = "missing" if not results.get(item) else ("success" if results[item] == TAGGED else "other commit")
+                result = results.get("old:" + item if item in kept else item) if marks else None
+                state = "missing" if not result else ("success" if result == TAGGED else "other commit")
                 self.assertIn("| %s | %s |" % (item, state), summary)
                 if state != "success":
                     self.assertIn(item + " (" + state + ")", summary.split("missing or failed: ", 1)[1])
@@ -962,7 +1062,7 @@ class ManualRun(unittest.TestCase):
 
     def test_report_is_success_only_when_every_matrix_item_passed_on_the_commit_of_ref(self):
         everything = {item: TAGGED for item in expected_items(5)}
-        self.assertEqual(len(everything), len(REPORT_TOOLING.split()) + 5)
+        self.assertEqual(len(everything), len(REPORT_TOOLING.split()) + 5 + 1)
         conclusion, summary = self.run_report(everything)
         self.assertEqual(conclusion, "success")
         self.assertNotIn("missing or failed", summary)
@@ -989,6 +1089,32 @@ class ManualRun(unittest.TestCase):
             conclusion, summary = self.run_report({})
             self.assertEqual(conclusion, "failure")
             self.assertEqual(summary.split("missing or failed: ", 1)[1].count("(missing)"), len(everything))
+        with self.subTest(artifacts="results without marks"):
+            conclusion, summary = self.run_report(everything, marks=False)
+            self.assertEqual(conclusion, "failure")
+            self.assertEqual(summary.split("missing or failed: ", 1)[1].count("(missing)"), len(everything))
+
+    def test_report_after_a_rerun_of_only_the_failed_signing_leg(self):
+        # Re-run failed jobs: attempt 1 passed everything but tooling-sign-1; attempt 2 runs only sign-1 (and transfer,
+        # which needs the tooling job) and the report. The other items keep their results of attempt 1.
+        rerun = ("tooling-sign-1", "transfer")
+        kept = [item for item in expected_items(5) if item not in rerun]
+        results = dict({"old:" + item: TAGGED for item in kept}, **{item: TAGGED for item in rerun})
+        conclusion, summary = self.run_report(results, kept=kept)
+        self.assertEqual(conclusion, "success", summary)
+        self.assertNotIn("missing or failed", summary)
+        # sign-1 failed again: no result of attempt 2, and attempt 1 had none either
+        failed = dict(results)
+        del failed["tooling-sign-1"]
+        conclusion, summary = self.run_report(failed, kept=kept)
+        self.assertEqual(conclusion, "failure")
+        self.assertIn("missing or failed: tooling-sign-1 (missing)", summary)
+        # a kept item counts only with the result of its own attempt and the commit of ref
+        for item in ("tooling-root", "unit-3"):
+            for stale in ({"old:" + item: HEAD}, {"old:" + item: None}):
+                with self.subTest(item=item, stale=stale):
+                    changed = {key: value for key, value in dict(results, **stale).items() if value is not None}
+                    self.assertEqual(self.run_report(changed, kept=kept)[0], "failure")
 
     def test_report_expects_one_result_per_configured_shard_and_no_other(self):
         # a sixth shard that never ran fails a run configured for six shards

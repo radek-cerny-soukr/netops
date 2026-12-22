@@ -1,5 +1,6 @@
 """Exercise the shared import with the schema 1 fixture and real Auditor store."""
 from contextlib import redirect_stdout
+import copy
 from functools import partial
 import hashlib
 import io
@@ -14,9 +15,9 @@ from test_export_format import example
 from netops import auditor_delegation, files, import_state, init
 from netops.audit import audit_limits
 from netops.state import validate_syslog_host
-from netops_admin.import_state import enrollment_option
+from netops_admin.import_state import changed_profiles, enrollment_option
 from netops_auditor import store, suppressions
-from netops_core import __version__, transfer_export, transfer_import as transfer
+from netops_core import __version__, platforms, transfer_export, transfer_import as transfer
 
 
 class DirectoryTarget:
@@ -24,8 +25,10 @@ class DirectoryTarget:
     def __init__(self, state):
         self.state = state
         self.order = []
+        self.prepared = False
 
     def prepare(self, rollback):
+        self.prepared = True
         self.state.mkdir()
         rollback.callback(self.state.rmdir)
 
@@ -63,7 +66,110 @@ class TransferTests(unittest.TestCase):
                            validate_limits=init.validate_limits, validate_syslog_host=validate_syslog_host,
                            check_syslog_ca=self.fail, check_ca=import_state._check_ca, delegation=auditor_delegation)
         return transfer.apply_payload(self.payload, check_payload=transfer_export.check_payload,
-                                      validate_gateway=validate, target=self.target, check=check)
+                                      validate_gateway=validate, target=self.target,
+                                      platform_ids=import_state.platform_ids(), check=check)
+
+    def listing(self):
+        return sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*"))
+
+    def locations(self):
+        """Every platform field of the example, with a Helper target too (the example Helper has none)."""
+        devices = self.payload["helper"]["inventory"]["devices"]
+        if not devices:
+            devices.append(dict(copy.deepcopy(self.payload["auditor"]["inventory"]["devices"][0]), name="helper-a"))
+        return list(transfer.platform_fields(self.payload))
+
+    def test_unknown_platform_id_refused_before_writing(self):
+        before = self.listing()
+        fields = [(role, record, field) for role, record, field, _, _ in self.locations()]
+        self.assertTrue({("helper", "inventory.devices[].platform"), ("auditor", "catalog"),
+                         ("auditor", "inventory.devices[].platform"), ("admin", "config.devices[].platform")}
+                        <= {(role, field) for role, _, field in fields})
+        self.assertTrue(any(field.startswith("delegated.") for _, _, field in fields))
+        original = copy.deepcopy(self.payload)
+        # fabric-engine is only an Auditor catalogue key; an empty or missing value is outside the 1.0.24 schema too.
+        for index, (role, record, field) in enumerate(fields):
+            # The schema check already refuses a catalogue that is not a string.
+            for value in ("unknown-os", "", *(() if field == "catalog" else (None, 7, "fabric-engine"))):
+                for check in (True, False):
+                    with self.subTest(role=role, field=field, value=value, check=check):
+                        self.payload = copy.deepcopy(original)
+                        _, _, _, holder, key = self.locations()[index]
+                        holder[key] = value
+                        with self.assertRaises(transfer.ImportRefused) as refused:
+                            self.apply(check=check)
+                        self.assertEqual(str(refused.exception),
+                                         f"Import refused: {role}: {record}: {field} is not a platform ID or an "
+                                         "alias of one. Nothing was written.")
+                        self.assertEqual(self.target.order, [])
+                        self.assertEqual(self.listing(), before)
+
+        for index, (role, record, field) in enumerate(fields):
+            if field == "catalog":
+                continue
+            self.payload = copy.deepcopy(original)
+            _, _, _, holder, key = self.locations()[index]
+            del holder[key]
+            self.assert_platform_refusal(f"{role}: {record}: {field}")
+
+        self.payload = copy.deepcopy(original)
+        self.payload["helper"]["inventory"] = None
+        self.assert_platform_refusal("helper: settings: inventory")
+
+        self.payload = copy.deepcopy(original)
+        delegated = self.payload["auditor"]["delegated"]
+        profile = delegated.pop("perimeter")
+        delegated["bad\nname"] = profile
+        device = profile["inventory"]["devices"][0]
+        device.update(name="edge", platform="unknown-os")
+        with self.assertRaises(transfer.ImportRefused) as refused:
+            transfer.map_platforms(self.payload, import_state.platform_ids())
+        self.assertEqual(str(refused.exception),
+                         "Import refused: auditor: device edge: delegated.#1.inventory.devices[].platform "
+                         "is not a platform ID or an alias of one. Nothing was written.")
+
+    def assert_platform_refusal(self, location):
+        for action in ("map", "check", "apply"):
+            with self.subTest(location=location, action=action):
+                with self.assertRaises(transfer.ImportRefused) as refused:
+                    if action == "map":
+                        transfer.map_platforms(self.payload, import_state.platform_ids())
+                    else:
+                        self.apply(check=action == "check")
+                self.assertIn(f"Import refused: {location} ", str(refused.exception))
+                self.assertTrue(str(refused.exception).endswith("Nothing was written."))
+                self.assertFalse(self.target.prepared)
+                self.assertEqual(self.listing(), [])
+
+    def test_aliases_of_the_one_table_reach_the_roles_as_canonical_ids(self):
+        staged = {}
+
+        class Recording(DirectoryTarget):
+            def stage(self, role, data, rollback):
+                staged[role] = copy.deepcopy(data)
+                return super().stage(role, data, rollback)
+
+        self.target = Recording(self.target.state)
+        locations = self.locations()
+        self.assertTrue(locations)
+        aliases = sorted(platforms.ALIASES)
+        template = next(entry[3] for entry in locations if entry[0] == "helper")
+        self.payload["helper"]["inventory"]["devices"] = [dict(template, name=f"alias-{index}", platform=alias)
+                                                          for index, alias in enumerate(aliases)]
+        auditor = self.payload["auditor"]
+        auditor["catalog"] = "fabric-engine"
+        for row in auditor["suppressions"]:
+            row["rule_id"] = "fabric-engine.system.ssh"
+        auditor["inventory"]["devices"] = [dict(template, name="fe-a", platform="voss"),
+                                           dict(template, name="fe-b", platform="fabric_engine")]
+        self.apply()
+        self.assertEqual([d["platform"] for d in staged["helper"]["inventory"]["devices"]],
+                         [platforms.ALIASES[alias] for alias in aliases])
+        self.assertEqual(staged["auditor"]["catalog"], "fabric_engine")
+        self.assertEqual([d["platform"] for d in staged["auditor"]["inventory"]["devices"]], ["fabric_engine"] * 2)
+        # Values that are not platform IDs travel unchanged: Auditor rule IDs and Admin profile names.
+        self.assertEqual(staged["auditor"]["suppressions"], self.payload["auditor"]["suppressions"])
+        self.assertEqual(staged["admin"], self.payload["admin"])
 
     def test_invalid_field_refused_before_writing(self):
         self.payload["helper"]["files"] = {"unexpected": True}
@@ -98,7 +204,8 @@ class TransferTests(unittest.TestCase):
                 (True, "14b22087abdfd2307b56f3ba4b07c0651b61012ade5ea96d70b0d97856609181"),
                 (False, "b533e07e3cad274d7fedc3224a1c362b91ac510fad5c12e7426bc78da61654f9")):
             with redirect_stdout(io.StringIO()) as actual:
-                transfer.summary(*args, check=check, enrollment_option=enrollment_option, key_path=lambda: "/state.key")
+                transfer.summary(*args, check=check, enrollment_option=enrollment_option, key_path=lambda: "/state.key",
+                                 changed_profiles=changed_profiles)
             self.assertEqual(hashlib.sha256(actual.getvalue().encode()).hexdigest(), expected)
 
     def test_failure_after_commit_removes_published_files(self):

@@ -11,12 +11,16 @@ import api_declarations
 from fastmcp import Client, FastMCP
 
 from netops import gateway, worker
-from netops_admin import cli, config, exec_exos, exos_g44, mcp_server
+from netops_admin import cli, config, mcp_server, plugin_host
 from netops_admin.errors import Rejected
 from netops_core import security_modes
 from test_exos_switch_aggregation import Links
 from test_exos_switch_vlan_admin import args, audit_policy, setup
 from test_mcp_server import call
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos_g44 = plugin_host.xt_layer("plan.exos_g44")
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_stpd_vlan_port"
@@ -338,7 +342,8 @@ EXPECTED_TOOLS = ("admin_preview", "admin_apply", "admin_undo_preview", "admin_u
 
 
 def test_profile_matches_the_api_change_declaration():
-    from netops_admin import exec_exos, profiles
+    from netops_admin import profiles
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     profile = profiles.find_profile("exos", TABLE, "33.7.1.6")
     assert profile.key_pattern.fullmatch(KEY)

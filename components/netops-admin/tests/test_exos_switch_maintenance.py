@@ -4,9 +4,11 @@ from pathlib import Path
 import pytest
 
 from fake_exos import FakeExos
-from netops_admin import engine, execute, exos
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from test_execute_exos import make_runtime, request, steps
+
+exos = plugin_host.xt_layer("plan.exos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_maintenance"
 FIRMWARE = "33.6.1.14"

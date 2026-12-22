@@ -31,6 +31,21 @@ BLOCKED = ("Export refused: Admin device {device} is blocked ({reason}). Resolve
 LAUNCH = "from netops.launcher import main; raise SystemExit(main(container=True))"
 
 
+def transfer_versions(candidate):
+    line, _, patch = candidate.rpartition(".")
+    if line != "1.0" or not patch.isdecimal() or int(patch) < 1:
+        raise SystemExit(f"Expected a NetOps 1.0.x candidate, got {candidate!r}")
+    return f"{line}.{int(patch) - 1}", candidate
+
+
+def check_transfer(source, target, installed, *, sample, expected_sample):
+    previous, candidate = transfer_versions(target)
+    if (source or previous, installed) != (previous, candidate):
+        raise SystemExit(f"Expected a NetOps {previous} export and a NetOps {candidate} candidate")
+    if sample != expected_sample:
+        raise SystemExit(f"Expected a NetOps {expected_sample} export sample")
+
+
 def fingerprint(*roots):
     return [(p.relative_to(root.parent), s.st_mode, s.st_uid, s.st_gid, s.st_mtime_ns,
              hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None)
@@ -222,15 +237,21 @@ store.block('other', None, 'administrator table')
                 self.export(refusal=BUSY)
 
     def test_old_volumes_refused_before_lock_or_export(self):
+        from netops import __version__
+
+        previous, candidate = transfer_versions(__version__)
+        advice = f"Using NetOps image {previous}, run netops export --check, then netops export.".encode()
         path = self.state / "gateway/config.json"
         settings = json.loads(path.read_bytes())
         (self.state / "gateway/instance.lock").unlink()
-        for version in ("1.0.21", "1.0.22"):
+        older, _ = transfer_versions(previous)
+        for version in transfer_versions(older):
             path.write_text(json.dumps(dict(settings, product_version=version)))
             for args in ((), ("--check",)):
                 with self.subTest(version=version, args=args):
                     result = self.export(*args, refusal=True)
-                    self.assertIn(b"1.0.22", result.stderr)
+                    self.assertIn(advice, result.stderr)
+                    self.assertIn(f"empty NetOps {candidate} instance".encode(), result.stderr)
                     self.assertIn(b"docs/transfer.md", result.stderr)
                     self.assertNotIn(b"Start NetOps", result.stderr)
 
@@ -256,3 +277,25 @@ store.block('other', None, 'administrator table')
     def test_broken_vault_is_not_exported_or_echoed(self):
         (self.state / "helper/vault.json").write_bytes(b"PRIVATE")
         self.export(refusal="Export refused: cannot read the private helper state. Nothing was written.")
+
+
+class TransferVersionTests(unittest.TestCase):
+    def test_supported_pairs(self):
+        for source, target in (("1.0.23", "1.0.24"), ("1.0.24", "1.0.25")):
+            with self.subTest(source=source, target=target):
+                self.assertEqual(transfer_versions(target), (source, target))
+
+    def test_older_sample_is_independent(self):
+        check_transfer("1.0.24", "1.0.25", "1.0.25", sample="1.0.22", expected_sample="1.0.22")
+
+    def test_wrong_predecessor(self):
+        with self.assertRaisesRegex(SystemExit, "Expected a NetOps 1[.]0[.]24 export"):
+            check_transfer("1.0.22", "1.0.25", "1.0.25", sample="1.0.22", expected_sample="1.0.22")
+
+    def test_wrong_candidate(self):
+        with self.assertRaisesRegex(SystemExit, "NetOps 1[.]0[.]25 candidate"):
+            check_transfer("1.0.24", "1.0.25", "1.0.24", sample="1.0.22", expected_sample="1.0.22")
+
+    def test_wrong_sample(self):
+        with self.assertRaisesRegex(SystemExit, "sample"):
+            check_transfer("1.0.24", "1.0.25", "1.0.25", sample="1.0.24", expected_sample="1.0.22")

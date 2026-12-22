@@ -1,4 +1,5 @@
 """Operator diagnostic acceptance: measured shapes and explicit missing evidence."""
+from netops_helper.engine import _wifi_services
 import copy
 import dataclasses
 from datetime import timedelta
@@ -7,7 +8,8 @@ import json
 
 import pytest
 
-from netops_helper import engine, wifi_parse, wifi_policy, wifi_rest as r, triage_wifi as t
+from netops_helper import engine, wifi_parse, wifi_policy, triage_wifi as t
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.proxy import Proxy, ToolArgumentsError
 from test_wifi_rest import auth, fixture
@@ -20,8 +22,8 @@ def audit(monkeypatch):
 
 
 def live_answer(rssi=-45, snr=50):
-    client = r.parse(r.MONITOR + 'client', fixture('monitor_wifi_client'))[0]
-    ap = r.parse(r.MONITOR + 'managed_ap', fixture('monitor_wifi_managed_ap'))[0]
+    client = r.parse(r.MONITOR + 'client', fixture('monitor_wifi_client'), services=_wifi_services(None))[0]
+    ap = r.parse(r.MONITOR + 'managed_ap', fixture('monitor_wifi_managed_ap'), services=_wifi_services(None))[0]
     ap.update(serial=AP2, name='Example AP', wtp_id=AP2)
     radio = ap['radio'][1]
     radio.update(oper_chan=116, channel_width_mhz=40, channel_utilization_percent=1,
@@ -49,7 +51,7 @@ def test_rest_history_is_preferred_and_missing_ssh_history_does_not_block_live_r
     calls=[]
     def events(mac):
         calls.append('REST')
-        return {'ok':True, 'events':r.parse(r.WIRELESS_LOG, fixture('wireless_log')),
+        return {'ok':True, 'events':r.parse(r.WIRELESS_LOG, fixture('wireless_log'), services=_wifi_services(None)),
                 'sources':[{'endpoint':r.WIRELESS_LOG,'content_sha256':'c'*64,'captured_at':NOW.isoformat()}]}
     result=triage(event_read=events, refused=('wifi_events',))
     assert calls == ['REST'] and 'wifi_events_rest' in result['checked']
@@ -71,7 +73,7 @@ def test_identity_hostname_exact_casefold_and_unknown(monkeypatch):
     assert (client['hostname'],client['os'],client['vendor'],client['device_type'])==('TabletExample','iPadOS','Apple','Tablet')
     assert client['identity_sources']['hostname']==r.DEVICES
     assert not engine.wifi_clients(auth(),name='Tablet')['records']
-    assert r.parse(r.MONITOR+'client',fixture('monitor_wifi_client'))[0]['hostname']=='unknown'
+    assert r.parse(r.MONITOR+'client',fixture('monitor_wifi_client'), services=_wifi_services(None))[0]['hostname']=='unknown'
     assert triage(name='tabletexample')['client']['mac']==CLIENT
     duplicated=live_answer(); duplicated['records']*=2
     assert any(m['reason']=='ambiguous' for m in triage(live=duplicated,name='TabletExample')['missing'])
@@ -109,14 +111,14 @@ def test_summary_and_full_keep_radio_evidence_and_separate_wired_gap():
     assert triage(refused=('wifi_rf_analysis',))['rf_verdict']=='no_rf_fault_found'
     live=live_answer(); live['records'][0]['snr_db']=None
     assert triage(live=live)['rf_verdict']=='incomplete'
-    ap=r.parse(r.MONITOR+'managed_ap',fixture('monitor_wifi_managed_ap'))[0]
+    ap=r.parse(r.MONITOR+'managed_ap',fixture('monitor_wifi_managed_ap'), services=_wifi_services(None))[0]
     ap['radio'].append({'radio_id':5,'mode':'unknown','radio_type':'unknown','noise_floor':0})
     assert len(r.ap_overview(ap)['radios'])==len([x for x in ap['radio'] if r.real_radio(x)])
     assert all(x.get('noise_floor')!=0 for x in r.ap_overview(ap)['radios'])
 
 
 def test_link_rates_are_separate_and_traffic_retry_discard_retained():
-    client=r.parse(r.MONITOR+'client',fixture('monitor_wifi_client'))[0]
+    client=r.parse(r.MONITOR+'client',fixture('monitor_wifi_client'), services=_wifi_services(None))[0]
     assert client['link_rx_mbps']==client['link_tx_mbps']==573.5
     assert 'data_rate_bps' not in client
     assert client['bandwidth_rx']==0 and client['tx_retry_percentage']==client['tx_discard_percentage']==0
@@ -125,7 +127,7 @@ def test_link_rates_are_separate_and_traffic_retry_discard_retained():
 def test_rogue_relevance_overlap_band_signal_and_dedup(monkeypatch):
     from netops_helper.wifi_relevance import relevant
     context=[{'ap_id':'name-2','band':'5ghz','channel':44,'channel_width_mhz':40}]
-    row=r.parse(r.MONITOR+'rogue_ap',fixture('monitor_wifi_rogue_ap'))[0]
+    row=r.parse(r.MONITOR+'rogue_ap',fixture('monitor_wifi_rogue_ap'), services=_wifi_services(None))[0]
     assert relevant(row,context)  # neighbor primary 48 overlaps client's 44/40 MHz
     assert not relevant(row,[{**context[0],'band':'24ghz'}])
     assert not relevant(row,[{**context[0],'channel':124}])
@@ -189,11 +191,11 @@ def test_proxy_new_selectors(tool,args):
 def test_untrusted_identity_and_radio_types_stay_unknown():
     doc=fixture('monitor_wifi_client')
     doc['results'][0].update(host=['bad'],os={'bad':1},manufacturer=True)
-    row=r.parse(r.MONITOR+'client',doc)[0]
+    row=r.parse(r.MONITOR+'client',doc, services=_wifi_services(None))[0]
     assert row['hostname']==row['os']==row['vendor']=='unknown'
     doc=fixture('monitor_wifi_managed_ap')
     doc['results'][0]['radio'][0].update(channel_utilization_percent='wrong',noise_floor=0,tx_retries_percent=True)
-    radio=r.parse(r.MONITOR+'managed_ap',doc)[0]['radio'][0]
+    radio=r.parse(r.MONITOR+'managed_ap',doc, services=_wifi_services(None))[0]['radio'][0]
     assert radio['noise_floor'] is radio['channel_utilization_percent'] is radio['tx_retries_percent'] is None
 
 
@@ -247,7 +249,7 @@ def test_targeted_history_reaches_client_older_than_global_window():
     requested=[]
     def events(mac):
         requested.append(mac)
-        return {'ok': True, 'events': r.parse(path, doc),
+        return {'ok': True, 'events': r.parse(path, doc, services=_wifi_services(None)),
                 'sources': [{'endpoint': path, 'content_sha256': 'a'*64, 'captured_at': NOW.isoformat()}]}
     result=triage(event_read=events)
     assert requested == [CLIENT]
@@ -361,8 +363,8 @@ def test_triage_neighbor_finding_requires_scoped_spectral_relevance(changes, exp
     raw['detected_by_wtp'][0].update(serial=AP2, name='Example AP', signal_strength=-40)
     raw['detected_by_wtp'][1]['signal_strength'] = -10  # unrelated AP is not the selected observer
     raw.update(changes)
-    observations = {'ok': True, 'rogue': r.parse(r.MONITOR+'rogue_ap', document),
-                    'interfering': r.parse(r.MONITOR+'interfering_ap', fixture('monitor_wifi_interfering_ap')),
+    observations = {'ok': True, 'rogue': r.parse(r.MONITOR+'rogue_ap', document, services=_wifi_services(None)),
+                    'interfering': r.parse(r.MONITOR+'interfering_ap', fixture('monitor_wifi_interfering_ap'), services=_wifi_services(None)),
                     'sources': [{'endpoint': r.MONITOR+'rogue_ap', 'content_sha256': 'd'*64}]}
     result = triage(neighbor_read=lambda: observations)
     assert any(f['id'] == 'F-WIFI-STRONG-COCHANNEL-NEIGHBOR' for f in result['findings']) is expected
@@ -390,7 +392,7 @@ def test_rogue_preserves_context_read_failures(monkeypatch, code, status, endpoi
 def test_unknown_own_width_retains_exact_primary_and_reports_incomplete_overlap(monkeypatch):
     from netops_helper.wifi_relevance import relevant, context_status
     contexts = [{'ap_id': 'name-2', 'band': '5ghz', 'channel': 48, 'channel_width_mhz': None}]
-    row = r.parse(r.MONITOR+'rogue_ap', fixture('monitor_wifi_rogue_ap'))[0]
+    row = r.parse(r.MONITOR+'rogue_ap', fixture('monitor_wifi_rogue_ap'), services=_wifi_services(None))[0]
     assert relevant(row, contexts)
     assert context_status(contexts) == 'width_unknown'
     assert not relevant(row, [{**contexts[0], 'channel': 44}])

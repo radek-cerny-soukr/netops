@@ -1,4 +1,5 @@
 """Profile writes over the production DeviceAccess and the Fortinet SSH fixture."""
+from netops_core import api as plugin_api
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -12,8 +13,10 @@ from test_execute import request
 from test_e15_fortios_webfilter import ENTRIES, device as url_device
 from test_fortios_tables_registry import runtime_for  # noqa: F401
 
-from netops_admin import access, admin_accounts, cli, config, engine, enrollment, execute, fortios, mcp_server
-from netops_admin.errors import Rejected, SNAPSHOT_SCOPE_UNSUPPORTED, SnapshotRejected
+from netops_admin import plugin_host
+from netops_admin import access, admin_accounts, cli, config, engine, enrollment, execute, mcp_server
+from netops_core.plugins.ft.plan import fortios
+from netops_admin.errors import Rejected, SNAPSHOT_SCOPE_UNSUPPORTED
 from netops_core import prompt
 from netops_core.firmware_warnings import firmware_result
 
@@ -40,7 +43,7 @@ class ScopedFortiOS(FakeFortiOS):
             selected.uuids = Counter(next(selected.uuids))
         mask = prompt.cleaned((FIXTURES / "mask-created.txt").read_text(), "fortios")
         node, = fortios.parse_snapshot(mask).section(TABLE).entries.values()
-        self.domains[SECOND].addresses[KEY] = fortios._shown_attributes(node)
+        self.domains[SECOND].addresses[KEY] = fortios._shown_attributes(node, requests=plugin_host.host().request)
         self.reads = []
 
     def scope_query(self, domain, scope, check, command):
@@ -106,7 +109,7 @@ def scoped(tmp_path, runtime_for):
     with access.operation(runtime.access_factory(device)) as held:
         text = held.snapshot()
         accounts = admin_accounts.observe(runtime, execute._adapter("fortios"), held, device, text)
-    firmware = fortios.load(text, device.firmware, vdom=FIRST).firmware
+    firmware = fortios.load(text, device.firmware, vdom=FIRST, requests=plugin_host.host().request).firmware
     runtime.store.save_enrollment("lab", {"protocol": enrollment.PROTOCOL,
                                          "binding": enrollment.binding(device, accounts, firmware, runtime.config),
                                          "firmware": firmware, "change_id": "0" * 32})
@@ -269,11 +272,11 @@ def test_a_wrapped_snapshot_requires_explicit_vdom_and_excludes_other_domains(tm
     other = body.replace('"all"', f'"{KEY}"')
     snapshot = (HEADER + '\nconfig global\nconfig system global\nset vdom-mode multi-vdom\nend\nend\n'
                 f'config vdom\nedit "{FIRST}"\n{body}next\nedit "{SECOND}"\n{other}next\nend\n')
-    with pytest.raises(SnapshotRejected) as caught:
-        fortios.load(snapshot, None)
+    with pytest.raises(plugin_api.SnapshotRejected) as caught:
+        fortios.load(snapshot, None, requests=plugin_host.host().request)
     assert caught.value.category == SNAPSHOT_SCOPE_UNSUPPORTED
-    assert KEY not in fortios.load(snapshot, None, vdom=FIRST).entries(TABLE)
-    assert KEY in fortios.load(snapshot, None, vdom=SECOND).entries(TABLE)
+    assert KEY not in fortios.load(snapshot, None, vdom=FIRST, requests=plugin_host.host().request).entries(TABLE)
+    assert KEY in fortios.load(snapshot, None, vdom=SECOND, requests=plugin_host.host().request).entries(TABLE)
     plan = engine.build_plan("fortios", snapshot.encode(), create(), vdom=FIRST)
     assert engine.verify(plan, snapshot.encode(), "before", offline=True)["result"] == "match"
     registered = request(table="firewall address6", key=KEY, op="create", changes={"ip6": "2001:db8:20::/64"})
@@ -311,3 +314,51 @@ def test_access_refuses_writes_without_the_approved_vdom_or_safeguard_context(sc
                 held.apply(commands, spec)
             assert caught.value.reason_codes == ["fortios_vdom_scope"]
     assert not scoped.lab.device.applied_blocks
+
+
+@pytest.mark.parametrize("operation", ["query", "apply"])
+def test_scoped_callback_refusal_crosses_the_plugin_boundary(scoped, monkeypatch, operation):
+    current = scoped.lab.device
+    current.status_mode = "Virtual domain configuration: disable"
+    scoped.lab.store(current)
+    if operation == "query":
+        adapter, entry, callback = access._read._target, "query_read", "_profile_read"
+        args = ["show firewall address"]
+    else:
+        adapter, entry, callback = access._apply._target, "fortinet_apply", "_require_vdom"
+        spec = execute._adapter("fortios").prompt_spec(current.hostname)
+        args = [["config vdom", f'edit "{FIRST}"', "config firewall address", "end", "end"], spec]
+
+    # Observe the real refusal at both ends of the callback, before the outer
+    # access service can translate a leaked role error and hide the difference.
+    role_errors, plugin_errors = [], []
+    invoke = getattr(adapter, entry)
+
+    def plugin(*args, **kwargs):
+        try:
+            return invoke(*args, **kwargs)
+        except plugin_api.Rejected as error:
+            plugin_errors.append(error)
+            raise
+
+    monkeypatch.setattr(adapter, entry, plugin)
+    with access.operation(scoped.access_factory(scoped.config.devices["lab"])) as held:
+        method = getattr(held, callback)
+
+        def role(*args, **kwargs):
+            try:
+                return method(*args, **kwargs)
+            except Rejected as error:
+                role_errors.append(error)
+                raise
+
+        monkeypatch.setattr(held, callback, role)
+        with pytest.raises(Rejected) as caught, plugin_host.converting():
+            getattr(plugin_host.as_api(held), operation)(*args)
+
+    assert caught.value.reason_codes == ["fortios_vdom_scope"]
+    assert caught.value.reasons == ["FortiOS VDOM profiles refuse no-vdom; multi-vdom is required"]
+    assert isinstance(caught.value.__cause__, plugin_api.Rejected)
+    assert not scoped.lab.device.applied_blocks
+    assert len(role_errors) == len(plugin_errors) == 1
+    assert plugin_errors[0].__cause__ is role_errors[0]

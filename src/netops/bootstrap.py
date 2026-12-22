@@ -27,9 +27,24 @@ def demote(uid, target_lock=False):
     if LIBC.prctl(4, 0, 0, 0, 0) != 0:
         raise OSError("Cannot disable process dumps")
 
+def provide_admin_configuration():
+    """Supply the configuration group of the Admin host (Core HelperConfiguration: the Helper's configuration
+    redaction, as the Admin uses it for its snapshots) at the application boundary. The Admin role imports neither
+    the Helper nor this package; the group is assembled when the Admin host is first built."""
+    from netops_admin import plugin_host
+
+    def configuration():
+        from netops_helper import plugin_host as helper
+
+        return helper.host().configuration
+
+    plugin_host.provide_configuration(configuration)
+
 def role_environment(role):
     directory = STATE / role
     os.environ["HOME"] = str(directory)
+    if role == "admin":
+        provide_admin_configuration()
     if role == "auditor" and not os.environ.get("NETOPS_AUDITOR_SUPPRESSIONS", "").strip():
         from netops_auditor.suppressions import imported_path
         path = imported_path(directory)

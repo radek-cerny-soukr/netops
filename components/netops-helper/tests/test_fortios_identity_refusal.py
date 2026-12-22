@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from conftest import FORTIADC_STATUS, _fortinet_wire, _target
-from netops_helper import engine, wifi_rest
+from netops_helper import engine
+from netops_core.plugins.ft.read import wifi_rest
 from support.wifi_plugin import patch_get
 from test_network_overview import setup  # noqa: F401 (pytest fixture)
 from test_network_overview_fortinet import controller, read

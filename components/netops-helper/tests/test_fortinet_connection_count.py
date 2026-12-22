@@ -7,7 +7,8 @@ import pytest
 
 from conftest import FORTIADC_STATUS, FORTIOS_STATUS, KEYSCAN_CLIENT, _target, _write_client
 from netops_core.hostkey import fingerprint_of
-from netops_helper import engine, fortigate_tables
+from netops_helper import engine
+from netops_core.plugins.ft.read import fortigate_tables
 from netops_helper.auth import EgressPolicy
 
 KEY = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(32))).decode()
@@ -263,7 +264,7 @@ def test_fortios_cleanup_opens_a_single_repair_connection(replay):
 
 
 def test_fortiadc_cleanup_opens_a_single_repair_connection(replay):
-    from netops_helper.fortiadc_diagnostics import _state_filter
+    from netops_core.plugins.ft.read.fortiadc_diagnostics import _state_filter
 
     install, verify = replay
     prefix = "diagnose server-load-balance session"

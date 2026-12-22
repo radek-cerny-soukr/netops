@@ -191,6 +191,14 @@ def execute(args):
     return result
 
 
+# Client limit of the admin_* tools. An Admin call answers only when its operation has finished, so the limit is the sum
+# of the product limits: reading the configuration (SNAPSHOT_TIMEOUT_SECONDS, also docs/admin-configuration.md, "Submit
+# and track a long operation") and the longest wait for the safeguard (config.SAFEGUARD_MAX_SECONDS and execute
+# EXPIRY_GRACE_SECONDS, EXPIRY_WAIT_SLACK_SECONDS). Measured on FortiADC: apply and undo take more than 90 s.
+READ_SECONDS = 90
+ADMIN_SECONDS = 180 + 900 + 20 + 60
+
+
 class LiveGateway:
     """Keep delegated and instance credentials in separate MCP sessions."""
 
@@ -201,6 +209,14 @@ class LiveGateway:
         self.request_id = 1
 
     def __call__(self, tool, arguments):
+        result = self.result(tool, arguments)
+        if result.get("isError") is not False:
+            raise ValueError("Gateway call failed")
+        return result
+
+    def result(self, tool, arguments):
+        """The tools/call result, also when the tool failed (isError true with its error object); a JSON-RPC
+        error, another HTTP status or a reply without a result still raises."""
         role = "auditor_token_file" if tool == "audit_collect" else "token_file"
         url = self.endpoint["url"]
         if role not in self.sessions:
@@ -221,9 +237,10 @@ class LiveGateway:
         status, headers, raw = blackbox.post(
             url, {"jsonrpc": "2.0", "id": self.request_id, "method": "tools/call",
                   "params": {"name": tool, "arguments": arguments}},
-            token=token, context=context, session=session, timeout=90)
+            token=token, context=context, session=session,
+            timeout=ADMIN_SECONDS if tool.startswith("admin_") else READ_SECONDS)
         reply = blackbox.decode_rpc(headers, raw, request_id=self.request_id)
-        if status != 200 or "error" in reply or reply["result"].get("isError") is not False:
+        if status != 200 or "error" in reply or not isinstance(reply.get("result"), dict):
             raise ValueError("Gateway call failed")
         return reply["result"]
 

@@ -8,6 +8,7 @@ safeguard rendering, the journal and the audit are real; only the device and the
 """
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import json
 import re
 import time
@@ -21,7 +22,10 @@ from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime
 from test_fortios_tables_registry import Wired, approved, ask, undone
 
-from netops_admin import access, engine, execute, fortios, fortios_redact, fortios_tab_ipv6, fortios_tables, profiles
+from netops_admin import plugin_host
+from netops_admin import access, engine, execute, profiles
+from netops_core.plugins.ft.plan import fortios, fortios_tab_ipv6, fortios_tables
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import Rejected
 from netops_admin.request import group_members_text
 from netops_core import hostkey
@@ -661,10 +665,10 @@ def test_the_local_in_hook_reads_every_protected_interface_key(protected_key, st
     """The hook itself (no execute path): the same rule is refused whichever inventory key protects wan1, on apply
     and on undo, enabled or disabled, with and without endpoint_impact."""
     device = local_in_protected_interfaces(local_in(management_group(lab()), "sprava-v6", intf=intf, status=status))
-    snapshot = fortios.Snapshot(device.snapshot())
+    snapshot = fortios.Snapshot(device.snapshot(), requests=plugin_host.host().request)
     for impact in (None, "spravci-v6"):
         for undo in (False, True):
-            with pytest.raises(Rejected) as caught:
+            with pytest.raises(plugin_api.Rejected) as caught:
                 fortios_tab_ipv6.local_in6_use(snapshot, "spravci-v6", {"spravci-v6", "sprava-v6"},
                                                {protected_key: ["wan1"]}, impact, undo)
             assert caught.value.reason_codes == [PROTECTED_LOCAL_IN]
@@ -681,8 +685,8 @@ def test_local_in_policy6_without_a_proven_management_path_fails_closed(runtime_
     table, key, changes = LOCAL_IN_UPDATES[0]
     preview = refused(runtime, ask(table, key, "update", changes, endpoint_impact=key), PROTECTED_LOCAL_IN)
     assert "management path is unproven" in " ".join(preview["reasons"]), preview
-    snapshot = fortios.Snapshot(runtime.lab.device.snapshot())
-    with pytest.raises(Rejected) as caught:
+    snapshot = fortios.Snapshot(runtime.lab.device.snapshot(), requests=plugin_host.host().request)
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios_tab_ipv6.local_in6_use(snapshot, key, {key, "sprava-v6"}, protected, key, True)
     assert caught.value.reason_codes == [PROTECTED_LOCAL_IN]
     fortios_tab_ipv6.local_in6_use(snapshot, "jini-v6", {"jini-v6"}, protected, None)
@@ -738,10 +742,10 @@ def test_undo_after_a_local_in_policy6_rule_was_enabled_needs_no_new_impact(runt
     # rule enabled after apply on purpose)
     assert show(runtime.lab.device, table, key) == original
     refused(runtime, ask(table, key, "update", changes), IMPACT_REQUIRED)
-    snapshot = fortios.Snapshot(runtime.lab.device.snapshot())
+    snapshot = fortios.Snapshot(runtime.lab.device.snapshot(), requests=plugin_host.host().request)
     names = {key} | fortios.containing_groups(snapshot.entries(GROUP6), key)
     fortios_tab_ipv6.local_in6_use(snapshot, key, names, {"interface": ["wan1"]}, None, True)
-    with pytest.raises(Rejected) as caught:
+    with pytest.raises(plugin_api.Rejected) as caught:
         fortios_tab_ipv6.local_in6_use(snapshot, key, names, {"interface": ["wan1"]}, None)
     assert caught.value.reason_codes == [IMPACT_REQUIRED]
 
@@ -841,7 +845,7 @@ def test_ipv6_address_update_accepts_omitted_tables_in_a_real_show():
 def test_the_snapshot_gives_its_logical_lines():
     """The local-in hook reads the block structure through the public Snapshot method, not the private text."""
     text = lab().snapshot()
-    assert list(fortios.Snapshot(text).logical_lines()) == list(fortios.l1_fortios.logical_lines(text))
+    assert list(fortios.Snapshot(text, requests=plugin_host.host().request).logical_lines()) == list(fortios.l1_fortios.logical_lines(text))
 
 
 # ------------------------------------------------------------------------------------------- A2 compatibility
@@ -959,7 +963,8 @@ def test_the_simulator_shows_names_with_a_space_as_the_lab_device():
 def test_the_captured_policy_names_an_address_with_a_space_as_one_token():
     header = "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=x\n"
     snapshot = fortios.Snapshot(header + "".join((FIXTURES / name).read_text()
-                                                 for name in (SPACED_ADDRESS6, SPACED_GROUP6, SPACED_POLICY)))
+                                                 for name in (SPACED_ADDRESS6, SPACED_GROUP6, SPACED_POLICY)),
+                   requests=plugin_host.host().request)
     assert fortios.policy_use(snapshot, {"netops a3s a"}, ("srcaddr6", "dstaddr6"), {}) == ([], [])
     assert fortios.policy_use(snapshot, {"netops a3s a"}, ("srcaddr6", "dstaddr6"),
                               {fortios.POLICY_TABLE: [SPACED_POLICY_ID]}) == ([SPACED_POLICY_ID], [])
@@ -1022,19 +1027,20 @@ def test_ipv6_group_member_names_with_a_space_are_read_like_ipv4(name):
     expected = '"netops net6 a" netops-net6-b'
     # derived: the header of a whole configuration, which the single show answer does not carry
     header = "#config-version=FGT80F-8.0.2-FW-build0251-260928:opmode=1:vdom=0:user=netops-rw\n"
-    snapshot = fortios.load(header + text, "8.0.2 build0251")
+    snapshot = fortios.load(header + text, "8.0.2 build0251", requests=plugin_host.host().request)
     state, unsupported = snapshot.entry_state(snapshot.entries(GROUP6)["netops-grp6-space"], lists=("member",))
     assert unsupported == [] and state["member"] == expected
-    ipv4 = fortios.load(header + text.replace("addrgrp6", "addrgrp"), "8.0.2 build0251")
+    ipv4 = fortios.load(header + text.replace("addrgrp6", "addrgrp"), "8.0.2 build0251",
+               requests=plugin_host.host().request)
     v4 = ipv4.entry_state(ipv4.entries(fortios.GROUP_TABLE)["netops-grp6-space"], lists=("member",))
     assert v4 == (state, unsupported)
-    assert fortios.shown_object(text, GROUP6, "netops-grp6-space")["member"] == expected
+    assert fortios.shown_object(text, GROUP6, "netops-grp6-space", requests=plugin_host.host().request)["member"] == expected
     profile = profiles.load_profiles()[("fortios", GROUP6)]
     assert engine.normalize(profile, {"member": expected}) == ({"member": expected}, [])
     # derived: the two members as the address6 objects they were created as, so the members resolve one by one
     members = ("config firewall address6\n    edit \"netops net6 a\"\n        set ip6 2001:db8:a3:24::/64\n    next\n"
                "    edit \"netops-net6-b\"\n        set ip6 2001:db8:a3:25::/64\n    next\nend\n")
-    snapshot = fortios.load(header + members + text, "8.0.2 build0251")
+    snapshot = fortios.load(header + members + text, "8.0.2 build0251", requests=plugin_host.host().request)
     state = {"member": expected}
     assert fortios_tab_ipv6.addrgrp6_prechecks(
         snapshot, profile, "update", "netops-grp6-space", state, state, {}, None, False) == []

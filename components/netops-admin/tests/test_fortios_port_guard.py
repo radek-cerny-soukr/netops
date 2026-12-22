@@ -17,7 +17,8 @@ import pytest
 from test_fortios_oneshot import Switch, capture as cycle_capture, runtime_for
 from test_port_guard import enforcing, recorded, refused
 
-from netops_admin import fortios, gate, plugin_host, port_guard
+from netops_admin import gate, plugin_host, port_guard
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected, StateUnreadable
 
@@ -672,7 +673,7 @@ def test_missing_managed_switch_or_port_in_the_snapshot_is_unreadable():
 
     switch = LabSwitch()
     switch.port_lines = "                set allowed-vlans-all enable\n"
-    snapshot = fortios.load(switch.snapshot(), None)
+    snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
     device = SimpleNamespace(protected={}, address="192.0.2.254", check_address=None)
     with pytest.raises(StateUnreadable) as caught:
         exec_fortios._protect_management_vlans(_WithoutManagedSwitch(snapshot), device, switch.key)

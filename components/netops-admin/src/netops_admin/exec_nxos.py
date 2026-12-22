@@ -65,7 +65,7 @@ from netops_admin.access import AccessError
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, eos_save
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.fortinet_execution import PromptSpec
-from netops_helper.secret_syntax import cisco
+from netops_core.disclosure import secret_syntax_cisco as cisco
 
 FIRING_OBSERVED = True
 # the safeguard is watched on the monotonic clock of Admin and by reading the scheduler, never by the device clock
@@ -1414,8 +1414,9 @@ SAVE_NEW_RANGE = re.compile(r"--- (\d+)(?:,(\d+))? ----")
 
 
 # Every diff row is published as the device printed it; only the values of the secret classes are masked by the
-# shared Cisco dialect rules (netops_helper.secret_syntax.cisco, docs/security/secret-classes.md), together with
-# the login secrets of the session. The state names its public form (eos_save.SNAPSHOT_INPUT, redacted-v2).
+# shared Cisco dialect rules (netops_core.disclosure.secret_syntax_cisco, docs/security/secret-classes.md),
+# together with the login secrets of the session. The state names its public form (eos_save.SNAPSHOT_INPUT,
+# redacted-v2).
 def _public_save_row(line, secrets, masker=None):
     masker = cisco.Masker("nxos", secrets) if masker is None else masker
     return line[:2] + masker.command(line[2:])[0]

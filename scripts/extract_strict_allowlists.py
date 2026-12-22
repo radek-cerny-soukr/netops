@@ -4,15 +4,16 @@
 import argparse
 import ast
 import hashlib
-import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = Path("components/netops-helper/src/netops_helper")
 CORE = Path("components/netops-core/src/netops_core")
+FORTI = CORE / "plugins/ft/disclosure"
 TABLES = CORE / "disclosure_strict/tables"
 TAG = "refs/tags/v1.0.17"
 TAG_OBJECT = "5791f7d11a9b3e00770ecf516f05bc4c1c4adbcf"
@@ -90,61 +91,15 @@ def table_paths(root=ROOT):
                 continue
             with path.open("rb") as source:
                 generated = source.readline() == GENERATED.encode("ascii")
-            # A plugin may re-export a Core table under the same filename.
+            # A plugin may re-export a Core table under the same filename. A plugin table named table_<name>.py (the
+            # name of a role module is taken) keeps its logical filename <name>.py.
             if not generated:
                 continue
-            if path.name in paths:
-                raise ValueError(f"duplicate strict table {path.name}")
-            paths[path.name] = path
+            name = path.name.removeprefix("table_")
+            if name in paths:
+                raise ValueError(f"duplicate strict table {name}")
+            paths[name] = path
     return paths
-
-
-def forti_policy(platform, version, root=ROOT):
-    path = policy_path(f"config-{platform}-{version}.json", root)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if data["version"] != version:
-        raise ValueError(f"configuration policy identity mismatch in {path.name}")
-    policy = {key: tuple(sorted((tuple(path), field) for path, field in data[key]))
-              for key in ("fields", "secret_fields", "unverified_fields")}
-    policy.update({key: tuple(sorted(map(tuple, data[key]))) for key in ("edits", "opaque")})
-    policy["inline_header_fields"] = tuple(sorted((tuple(path), field) for path, field in
-                                                  data.get("inline_header_fields", ())))
-    return policy
-
-
-def forti_tables():
-    fortios = released("config_fortios.py")
-    adc = released("config_fortiadc.py")
-    os_constants, adc_constants = assignments(fortios), assignments(adc)
-    os_policy, adc_policy = function(fortios, "_policy"), function(adc, "_policy")
-    os_policy_values = assignments(os_policy)
-    backup_block = next(node for node in os_policy.body if isinstance(node, ast.If)
-                        and isinstance(node.test, ast.Name) and node.test.id == "backup")
-    backup_fields, = memberships(backup_block, "field")
-    adc_return = next(node for node in adc_policy.body if isinstance(node, ast.Return))
-    adc_sibling_headers = next(item.value for item in adc_return.value.keywords if item.arg == "sibling_header_fields")
-    builds = literal(os_constants["_BUILDS"])
-    adc_firmware = literal(adc_constants["SUPPORTED"])
-    return {
-        "fortios": {
-            "builds": builds,
-            "policies": {version: forti_policy("fortios", version) for version in builds},
-            "headers": literal(os_constants["_HEADERS"]),
-            "prefixes": literal(os_policy_values["prefixes"]),
-            "root_edits": literal(os_policy_values["edits"].right),
-            "backup_fields": backup_fields,
-            "backup_location_paths": literal(assignments(backup_block)["location_paths"]),
-            "sibling_header_fields": tuple(sorted(literal(os_policy_values["sibling_headers"]))),
-        },
-        "fortiadc": {
-            "supported_firmware": adc_firmware,
-            "policies": {adc_firmware[1]: forti_policy("fortiadc", adc_firmware[1])},
-            "admin_rights": literal(adc_constants["RIGHTS"]),
-            "schedule_member": literal(adc_constants["SCHEDULE_MEMBER"]),
-            "schedule_member_fields": tuple(sorted(literal(adc_constants["SCHEDULE_MEMBER_FIELDS"]))),
-            "sibling_header_fields": literal(adc_sibling_headers),
-        },
-    }
 
 
 def fabric_engine_tables():
@@ -205,7 +160,8 @@ def extract():
             "secret_data": literal(junos["_SECRET_DATA"]),
             "statement_verbs": statement_verbs,
         },
-        "forti": forti_tables(),
+        "forti": runpy.run_path(str(ROOT / FORTI / "_generate_forti.py"))["forti_tables"](
+            released, assignments, function, memberships, literal, policy_path),
         "ruckus": {
             "sections": tuple(sorted(literal(ruckus["RUCKUS_CONFIG_SECTIONS"]))),
             "protocol_setting": protocol_setting,
@@ -261,6 +217,7 @@ def main():
                 parser.exit(1, "strict allowlist tables differ: " + ", ".join(changed) + "\n")
             return 0
         (ROOT / TABLES).mkdir(parents=True, exist_ok=True)
+        paths.setdefault("forti.py", ROOT / FORTI / "tables/forti.py")
         for name, content in sorted(files.items()):
             path = paths.get(name, ROOT / TABLES / name)
             if not path.is_file() or path.read_bytes() != content:

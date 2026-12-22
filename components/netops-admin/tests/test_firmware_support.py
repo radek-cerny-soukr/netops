@@ -12,7 +12,8 @@ from conftest import request_bytes
 from fake_fortios import FakeFortiOS
 from test_execute import audit_lines, make_runtime, request
 
-from netops_admin import engine, execute, fortios_redact, mcp_server, notify, readiness
+from netops_admin import engine, execute, mcp_server, notify, readiness
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 

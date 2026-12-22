@@ -25,7 +25,7 @@ class OtherFamilies:
         return None
 
     def vr_applies(self, ask):
-        return ask.profile == 'extreme_exos' and ask.table in ('route', 'neighbor_l3')
+        return ask.profile == 'exos' and ask.table in ('route', 'neighbor_l3')
 
     def local_request(self, s, ask):
         profile, table = ask.profile, ask.table
@@ -60,8 +60,8 @@ class OtherFamilies:
             profile.startswith('juniper_junos') and table in ('ospf_neighbor', 'bgp_peer') and both
             or profile == 'arista_eos' and table in FAMILY_AF_TABLES and both
             or profile in IOS and table == 'neighbor_l3' and both
-            or profile == 'extreme_exos' and table == 'neighbor_l3' and both
-            or profile == 'extreme_exos' and role.exos_routing_query(table, family) is not None
+            or profile == 'exos' and table == 'neighbor_l3' and both
+            or profile == 'exos' and role.exos_routing_query(table, family) is not None
             or profile == 'cisco_nxos' and table in FAMILY_AF_TABLES and both
         )
 
@@ -73,7 +73,7 @@ class OtherFamilies:
     def table_request(self, s, ask):
         profile, table = ask.profile, ask.table
         if table == 'dhcp_binding':
-            if profile == 'extreme_exos':
+            if profile == 'exos':
                 if ask.managed_switch is not None or ask.vlan_id is not None:
                     raise ValueError('Switch Engine DHCP bindings apply to enrolled local VLAN names')
                 return 'dhcp_server', {'vlan': s.validate_slot(ask.interface, 'vlan_name')} if ask.interface is not None else {}, {
@@ -101,7 +101,7 @@ class OtherFamilies:
     def port_tables(self, s, ask):
         profile, table = ask.profile, ask.table
         vlan_id, mac, ip, interface, managed_switch = ask.vlan_id, ask.mac, ask.ip, ask.interface, ask.managed_switch
-        if profile == 'extreme_exos' and table in s.exos_ports.BINDINGS:
+        if profile == 'exos' and table in s.exos_ports.BINDINGS:
             if any(v is not None for v in (vlan_id, mac, ip, managed_switch)):
                 raise ValueError('filter does not apply to this table')
             if table == 'poe_budget':
@@ -156,7 +156,7 @@ class OtherFamilies:
                                         ask.enabled_queries)
 
     def scoped_query(self, s, ask, query, key, filters):
-        if ask.profile == 'extreme_exos' and ask.vr is None:
+        if ask.profile == 'exos' and ask.vr is None:
             # Keep combined filters local after choosing the most selective supported
             # device-side lookup. No device-wide FDB/ARP read for a scoped request.
             scoped_parameters = {}
@@ -193,7 +193,7 @@ class OtherFamilies:
             if table == 'bgp_peer':
                 filters['address_family'] = family
             return (query,)
-        if profile == 'extreme_exos' and table in ('ospf_neighbor', 'bgp_peer'):
+        if profile == 'exos' and table in ('ospf_neighbor', 'bgp_peer'):
             return (s.exos_routing_query(table, family),)
         if family == 'ipv6' and profile == 'arista_eos':
             return ({'route': 'ipv6_route_lookup' if ask.ip else 'ipv6_route_table', 'neighbor_l3': 'ipv6_neighbors',
@@ -220,7 +220,7 @@ class OtherFamilies:
         return None
 
     def vr_query(self, s, ask, query, parameters):
-        if ask.profile == 'extreme_exos' and ask.vr is not None:
+        if ask.profile == 'exos' and ask.vr is not None:
             # A VR-qualified read is already scoped to one VR; vlan/mac filters stay local.
             query += '_vr'
             parameters['vr'] = ask.vr
@@ -234,10 +234,10 @@ class OtherFamilies:
         facts = ctx.facts
         if (profile, table, query) in s.CISCO_OPERATIONAL_TABLES and ctx.state == 'empty' and not ctx.entry.empty_allowed:
             ctx.state = 'unparsed'
-        facts['exos_dhcp'] = exos_dhcp = (profile, table, query) == ('extreme_exos', 'dhcp_binding', 'dhcp_server')
+        facts['exos_dhcp'] = exos_dhcp = (profile, table, query) == ('exos', 'dhcp_binding', 'dhcp_server')
         if exos_dhcp and ctx.state == 'empty':
             ctx.state = 'unparsed'
-        facts['exos_routing'] = exos_routing = profile == 'extreme_exos' and query in role.EXOS_ROUTING_QUERIES.values()
+        facts['exos_routing'] = exos_routing = profile == 'exos' and query in role.EXOS_ROUTING_QUERIES.values()
         if exos_routing and ctx.state in ('empty', 'not_applicable'):
             # The only blank answer qualified for these tables is the EXOS OSPFv2
             # newline with exit 250, recognized by the engine after checking stderr.
@@ -278,7 +278,7 @@ class OtherFamilies:
     def late_answer(self, s, ctx):
         # Exact EXOS negative answers are evidence of absence, not failed reads.
         # Keep transport/pager failures and every unrecognized error fail-closed.
-        if (ctx.profile == 'extreme_exos' and ctx.rc in (0, None, 250)
+        if (ctx.profile == 'exos' and ctx.rc in (0, None, 250)
                 and ctx.state not in ('truncated', 'timeout')
                 and s.exos_ports.not_applicable(ctx.table, ctx.text, ctx.command)):
             return k.answer(s, ctx, 'not_applicable')
@@ -360,7 +360,7 @@ class OtherFamilies:
             ctx.unknown.extend(s.ios_forwarding_scope(query, command, ctx.rows))
             if ctx.unknown:
                 ctx.state = 'unparsed'
-        if profile == 'extreme_exos' and table == 'route' and command:
+        if profile == 'exos' and table == 'route' and command:
             selected_vr = re.search(r' vr ([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})$', command)
             if selected_vr:
                 for row in ctx.rows:

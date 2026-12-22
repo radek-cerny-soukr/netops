@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor.l1_fortios import ParseError, TruncatedError, parse, tokenize
+from netops_core.plugins.ft.identity.fortios import ParseError, TruncatedError, parse, tokenize
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

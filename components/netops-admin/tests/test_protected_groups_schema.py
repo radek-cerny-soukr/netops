@@ -1,7 +1,8 @@
 import pytest
+from netops_admin import plugin_host
 from netops_core.schema import Library
-from netops_admin import schema_plan, schema_policy
-from netops_admin.errors import Rejected
+from netops_core.plugins.ft.plan import schema_plan, schema_policy
+from netops_core.api import Rejected
 
 LINKED = "schema transaction changes an object linked to a protected name"
 
@@ -60,7 +61,7 @@ def build(path, outer, protected):
     operation = {"path": path, "owners": ["servers"], "op": "update", "changes": {"member": ["a1", "a2"]},
                  "scope": "root"}
     text = snapshot("6" if path.endswith("6") else "", outer)
-    return schema_plan.build(library, policy, text, [operation], {path: protected})
+    return schema_plan.build(library, policy, text, [operation], {path: protected}, host=plugin_host.host())
 
 
 NESTED = '   edit "admin-hosts"\n    set member "outer"\n   next\n   edit "outer"\n    set member "servers"\n   next\n'
@@ -84,7 +85,8 @@ def test_schema_change_of_a_group_outside_a_protected_group_is_planned(path):
 def run(path, outer, operation, protected):
     library, policy = fixture()
     operation = dict({"op": "update", "scope": "root", "path": path}, **operation)
-    return schema_plan.build(library, policy, snapshot("6" if path.endswith("6") else "", outer), [operation], protected)
+    return schema_plan.build(library, policy, snapshot("6" if path.endswith("6") else "", outer), [operation], protected,
+               host=plugin_host.host())
 
 
 TOP = '   edit "top"\n    set member "middle" "a1"\n   next\n'

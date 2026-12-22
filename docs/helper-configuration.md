@@ -72,11 +72,11 @@ Use these names for `helper.ssh_platform` and the `platform` argument to `ssh_re
 
 | Platform | `helper.ssh_platform` | `platform` in tool calls and `ssh_platform` in `target_scope` | Accepted alternative inputs in both places |
 |---|---|---|---|
-| Extreme Switch Engine (EXOS) | `extreme_exos` | `extreme_exos` | `exos`, `extreme_switch_engine` |
+| Extreme Switch Engine (EXOS) | `exos` | `exos` | `exos`, `exos` |
 | FortiOS | `fortios` | `fortinet` | Both `fortios` and `fortinet` work in both places |
 | Extreme Fabric Engine (VOSS) | `fabric_engine` | `fabric_engine` | `voss`, `vsp`, `extreme_fabric_engine`, `fabric engine` |
 
-For example, enroll a Switch Engine target with `"ssh_platform": "extreme_exos"` and enable the `version` query. Call `read_query_catalog` with `{"platform":"extreme_exos","query_prefix":"version"}` and `ssh_read` with `{"target":"switch-a","platform":"extreme_exos","query":"version"}`.
+For example, enroll a Switch Engine target with `"ssh_platform": "exos"` and enable the `version` query. Call `read_query_catalog` with `{"platform":"exos","query_prefix":"version"}` and `ssh_read` with `{"target":"switch-a","platform":"exos","query":"version"}`.
 
 The common [inventory fields](../components/netops-core/docs/inventory.md), [credential records](../components/netops-core/docs/vault.md) and Helper section fields below remain strict: unknown fields, duplicate JSON keys, invalid types and missing credential references are refused. The configuration command validates the entire input before replacing role files. Validation feedback names the expected schema without echoing credential values.
 
@@ -321,7 +321,7 @@ FortiOS backups and ordinary reads use the same field policy. When reading a bac
 The `strict` view can replace them with `<UNVERIFIED:unclassified-field>`
 ([Disclosure modes](security/disclosure-modes.md#fortios-and-fortiadc)).
 
-Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory.
+Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory. On upgrade, capture can take ownership of an empty, singly linked, regular root:root lock (0600) directly under the private gateway directory. Supply its exact path with `--lock-file`. Prepare other locks for UID 51000 yourself. Separate containers share the capture lock only through the same `--lock-file` on a volume that all of them mount, for example `/var/lib/netops/gateway/capture-<instance>-<kind>.lock`; see the [history guide](../components/netops-helper/docs/history.md#timer).
 
 For configuration backups the timer exits 0 for a complete run, 2 for partial success (including a retained backup with limited visibility), and 1 for failure. See [Timer](../components/netops-helper/docs/history.md#timer) for the per-unit results.
 
@@ -464,7 +464,7 @@ Configuration SSH reads default to a 30-second idle timeout, reset only by recei
 
 ## Configuration captures on Switch Engine, Cisco and Arista
 
-The same `config_access` opt-in supports `extreme_exos`, `cisco_ios`, `cisco_xe`,
+The same `config_access` opt-in supports `exos`, `cisco_ios`, `cisco_xe`,
 `cisco_nxos`, `arista_eos`, `juniper_junos` and `juniper_junos_els`. For a whole capture use
 `section="all", include_all=true, redaction="full", include_defaults=false`; `redaction` may be
 omitted (`full` is the default, other values are refused; before 1.0.18 an omitted `redaction` was refused
@@ -476,8 +476,8 @@ read before capture. The table lists tested identities for ordinary reads.
 
 | Platform | Tested identity |
 |---|---|
-| `extreme_exos` | X440G2-12p-10G4, 33.7.1.6-patch1-11; EXOS-VM, 33.6.1.14 |
-| `extreme_exos` | 5320-48T-8XE-SwitchEngine and 4220-12P-4X-SwitchEngine, both on 33.7.1.6 patch1-32 |
+| `exos` | X440G2-12p-10G4, 33.7.1.6-patch1-11; EXOS-VM, 33.6.1.14 |
+| `exos` | 5320-48T-8XE-SwitchEngine and 4220-12P-4X-SwitchEngine, both on 33.7.1.6 patch1-32 |
 | `cisco_ios` | IOSv 15.9(3)M12, fc1 |
 | `cisco_xe` | IOL-XE 17.18.2, fc3 (the image's identity reports model `Linux`) |
 | `cisco_nxos` | Nexus9000 C9300v, 9.3(12) |
@@ -1295,7 +1295,7 @@ webhook); no real webhook was called.
 
 ## Helper capability overview
 
-Named queries against enrolled targets, using a catalogue of **1,302 query templates across 13 platform profiles** (`linux`, `fortinet`, `extreme_exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`, `juniper_junos`, `juniper_junos_els`, `ruckus_unleashed`, `ruckus_zoneflex`, `fortiadc`). The `ssh_read` catalogue excludes arbitrary CLI, debug activation, packet capture, shells, configuration writes and software installation. Its only running, startup or full configuration reads are Ruckus Unleashed `config_settings` and Fabric Engine `snapshot` and `snapshot_vlan`. In `standard` mode, these return all sections of `show config` on Unleashed or typed JSON Lines on Fabric Engine, with secret values masked. The default `strict` view can hide additional lines or values. Fabric Engine snapshots require `config_access: [read]`, an `admin-bounded` catalogue enrollment, verified classic mode and a local `rw` or `rwa` role. The NX-OS installer precheck `upgrade_impact` is available by explicit target opt-in. Selected FortiSwitch queries read enrolled managed-switch state and configuration. Separately, `fortios_diagnostics` offers bounded sniffer and flow diagnostics, and `config_read` offers opt-in configuration capture. Each query accepts its documented parameter types and enrollment scope. See the [query catalogue](../components/netops-helper/docs/query-catalog.md) and [parameter exceptions](helper-configuration.md#optional-helper-fields).
+Named queries against enrolled targets, using a catalogue of **1,302 query templates across 13 platform profiles** (`linux`, `fortinet`, `exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`, `juniper_junos`, `juniper_junos_els`, `ruckus_unleashed`, `ruckus_zoneflex`, `fortiadc`). The `ssh_read` catalogue excludes arbitrary CLI, debug activation, packet capture, shells, configuration writes and software installation. Its only running, startup or full configuration reads are Ruckus Unleashed `config_settings` and Fabric Engine `snapshot` and `snapshot_vlan`. In `standard` mode, these return all sections of `show config` on Unleashed or typed JSON Lines on Fabric Engine, with secret values masked. The default `strict` view can hide additional lines or values. Fabric Engine snapshots require `config_access: [read]`, an `admin-bounded` catalogue enrollment, verified classic mode and a local `rw` or `rwa` role. The NX-OS installer precheck `upgrade_impact` is available by explicit target opt-in. Selected FortiSwitch queries read enrolled managed-switch state and configuration. Separately, `fortios_diagnostics` offers bounded sniffer and flow diagnostics, and `config_read` offers opt-in configuration capture. Each query accepts its documented parameter types and enrollment scope. See the [query catalogue](../components/netops-helper/docs/query-catalog.md) and [parameter exceptions](helper-configuration.md#optional-helper-fields).
 
 | Tool | Behavior |
 |---|---|

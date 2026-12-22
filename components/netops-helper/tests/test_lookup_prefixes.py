@@ -6,6 +6,8 @@ flow filters) and only inside an enrolled `lookup_prefixes` entry; egress is not
 
 from __future__ import annotations
 
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_helper import plugin_host
 from dataclasses import replace
 import ipaddress
 from types import SimpleNamespace
@@ -14,7 +16,7 @@ import pytest
 
 from conftest import _target
 from netops_helper import engine, inventory as helper_inventory, proxy as proxy_module
-from netops_helper import fortios_diagnostics as diag
+from netops_core.plugins.ft.read import fortios_diagnostics as diag
 from netops_helper.auth import _normalize_inventory
 from netops_helper.read_policy import canonical_prefix, enrolled_lookup, render_read_query
 from test_fortios_diagnostics import INTERFACE, Shell
@@ -234,19 +236,19 @@ class DiagAuth:
 
 
 def _validate(recipe, address, **tuple_values):
-    diag.validate(recipe, address, INTERFACE, 2, 1, 1000, **tuple_values)
+    _diagnostics(plugin_host.host()).validate(recipe, address, INTERFACE, 2, 1, 1000, **tuple_values)
 
 
 @pytest.mark.parametrize("recipe", ["sessions", "flow"])
 def test_the_filter_recipes_take_a_prefix_inside_an_enrolled_prefix(recipe):
     _validate(recipe, PREFIX)
-    diag.authorize(DiagAuth(), recipe, PREFIX, INTERFACE)
-    diag.authorize(DiagAuth(), recipe, "198.51.100.112/28", INTERFACE, source_address="198.51.100.128/28")
+    _diagnostics(plugin_host.host()).authorize(DiagAuth(), recipe, PREFIX, INTERFACE)
+    _diagnostics(plugin_host.host()).authorize(DiagAuth(), recipe, "198.51.100.112/28", INTERFACE, source_address="198.51.100.128/28")
     for outside in ("203.0.113.0/24", "198.51.100.0/22", "198.51.100.5"):
         with pytest.raises(ValueError):
-            diag.authorize(DiagAuth(), recipe, outside, INTERFACE)
+            _diagnostics(plugin_host.host()).authorize(DiagAuth(), recipe, outside, INTERFACE)
     with pytest.raises(ValueError):
-        diag.authorize(DiagAuth(), recipe, PREFIX, INTERFACE, source_address="203.0.113.0/26")
+        _diagnostics(plugin_host.host()).authorize(DiagAuth(), recipe, PREFIX, INTERFACE, source_address="203.0.113.0/26")
 
 
 @pytest.mark.parametrize("recipe", ["ping", "traceroute", "sniffer", "logs"])
@@ -339,7 +341,7 @@ def test_measured_80f_range_commands_have_no_refusal(recipe):
 def test_80f_filter_preserves_both_prefix_ends_and_cleans_up(recipe, with_tuple):
     shell = GrammarShell(recipe)
     options = dict(source_address="198.51.100.128/28", source_port=49152, destination_port=443, protocol=6) if with_tuple else {}
-    diag.run(shell, recipe, PREFIX, INTERFACE, 2, 1, **options)
+    _diagnostics(plugin_host.host()).run(shell, recipe, PREFIX, INTERFACE, 2, 1, **options)
     dest = "dst" if recipe == "sessions" else "daddr" if with_tuple else "addr"
     assert shell.applied[dest] == ("198.51.100.0", "198.51.100.255")
     if with_tuple:
@@ -354,7 +356,7 @@ def test_80f_filter_preserves_both_prefix_ends_and_cleans_up(recipe, with_tuple)
 def test_existing_60f_tuple_range_grammar_keeps_prefix_support(recipe):
     shell = GrammarShell(recipe)
     shell.status_line = "Version: FortiGate-60F v7.6.8,build3744,240101"
-    diag.run(shell, recipe, PREFIX, INTERFACE, 2, 1, source_address="198.51.100.128/28",
+    _diagnostics(plugin_host.host()).run(shell, recipe, PREFIX, INTERFACE, 2, 1, source_address="198.51.100.128/28",
              source_port=49152, destination_port=443, protocol=6)
     assert shell.applied["src" if recipe == "sessions" else "saddr"] == ("198.51.100.128", "198.51.100.143")
     assert shell.applied["dst" if recipe == "sessions" else "daddr"] == ("198.51.100.0", "198.51.100.255")
@@ -372,7 +374,7 @@ def test_untested_prefix_runs_with_the_range_and_reports_untested(recipe, identi
     shell = GrammarShell(recipe)
     shell.status_line = "Version: %s v%s,build%s,240101" % identity
     support = []
-    diag.run(shell, recipe, PREFIX, INTERFACE, 2, 1, support=support)
+    _diagnostics(plugin_host.host()).run(shell, recipe, PREFIX, INTERFACE, 2, 1, support=support)
     assert shell.applied["dst" if recipe == "sessions" else "addr"] == ("198.51.100.0", "198.51.100.255")
     assert support[0]["status"] == "untested" and support[0]["message"] is None
     assert not shell.enabled and shell.filter == "any"
@@ -386,7 +388,7 @@ def test_untested_prefix_refused_by_the_device_is_cleaned_up(recipe, identity):
     shell = GrammarShell(recipe, ranges=False)
     shell.status_line = "Version: %s v%s,build%s,240101" % identity
     with pytest.raises(diag.StepRefused):
-        diag.run(shell, recipe, PREFIX, INTERFACE, 2, 1)
+        _diagnostics(plugin_host.host()).run(shell, recipe, PREFIX, INTERFACE, 2, 1)
     assert any(command.endswith("filter clear") for command in shell.commands)
     assert "diagnose sys session list" not in shell.commands
     assert "diagnose debug enable" not in shell.commands
@@ -396,7 +398,7 @@ def test_untested_prefix_refused_by_the_device_is_cleaned_up(recipe, identity):
 def test_tested_prefix_identity_reports_tested():
     shell = GrammarShell("sessions")
     support = []
-    diag.run(shell, "sessions", PREFIX, INTERFACE, 2, 1, support=support)
+    _diagnostics(plugin_host.host()).run(shell, "sessions", PREFIX, INTERFACE, 2, 1, support=support)
     assert support[0]["status"] == "tested" and support[0]["message"] is None
 
 
@@ -404,7 +406,7 @@ def test_tested_prefix_identity_reports_tested():
 def test_a_rejected_range_is_cleaned_up_without_listing_or_enabling_debug(recipe):
     shell = GrammarShell(recipe, refuse=True)
     with pytest.raises(diag.StepRefused):
-        diag.run(shell, recipe, PREFIX, INTERFACE, 2, 1)
+        _diagnostics(plugin_host.host()).run(shell, recipe, PREFIX, INTERFACE, 2, 1)
     assert any(command.endswith("filter clear") for command in shell.commands)
     assert "diagnose sys session list" not in shell.commands
     assert "diagnose debug enable" not in shell.commands
@@ -421,7 +423,7 @@ def test_flow_filter_summary_includes_both_prefix_ends():
 
 def test_a_single_address_keeps_its_exact_commands():
     shell = Shell("sessions")
-    diag.run(shell, "sessions", "192.0.2.183", INTERFACE, 2, 1)
+    _diagnostics(plugin_host.host()).run(shell, "sessions", "192.0.2.183", INTERFACE, 2, 1)
     assert "diagnose sys session filter dst 192.0.2.183" in shell.commands
 
 

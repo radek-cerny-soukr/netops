@@ -21,7 +21,7 @@ from fake_fortios import DeviceRefused, FakeFortiOS, quoted
 from fake_webhook import FakeFortiOSWebhook
 
 from netops_admin.request import group_members_text
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 USED_BY = "Command fail. Return code -23"
 

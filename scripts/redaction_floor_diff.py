@@ -41,7 +41,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import difflib
-from functools import cache
+from functools import cache, partial
 from importlib import import_module
 import json
 from multiprocessing import Pool
@@ -74,7 +74,7 @@ PLATFORM_TOKENS = (
     ("fortiadc", ("fortiadc", "forti_adc", "forti-adc")),
     ("fortios", ("fortios", "fortinet", "fortigate", "fortiswitch", "fgt", "fg60f", "fg80f", "60f", "80f",
                  "forti", "fortilink", "security_fabric", "security-fabric", "security fabric")),
-    ("voss", ("voss", "vsp", "fabric_engine", "fabric-engine", "fabric engine")),
+    ("fabric_engine", ("voss", "vsp", "fabric_engine", "fabric-engine", "fabric engine")),
     ("ruckus", ("ruckus", "unleashed", "zoneflex", "r610", "r550")),
     ("junos", ("junos", "juniper", "srx", "vjunos", "ex2300", "ex4300")),
     ("nxos", ("nxos", "nx", "nexus", "n9k", "nx490")),
@@ -223,10 +223,15 @@ def _platform_layers(platform: str, stem: str, relative: str, text: str):
     if platform == "exos":
         name = query(EXOS_SERVICES)
         if name:
-            from netops_helper.exos_services import redact_credentials
-            layers.append(("exos_services.redact_credentials", redact_credentials))
+            from netops_helper import plugin_host
+            layers.append(("exos_services.redact_credentials", partial(
+                plugin_host.xt_layer("read.read_exos_services").redact_credentials,
+                mask_log_values=sanitize._mask_log_values)))
         if _LOG_READ.search(stem):
-            layers.append(("redact_exos_log_commands", sanitize.redact_exos_log_commands))
+            from netops_helper import plugin_host
+            exos_log = plugin_host.xt_layer("disclosure.sanitize_exos")
+            layers.append(("redact_exos_log_commands",
+                           lambda value: exos_log.redact_exos_log_commands(value, sanitize.redact_device_log)))
     elif platform == "ios":
         name = query(IOS_MANAGEMENT)
         if name:
@@ -252,10 +257,11 @@ def _platform_layers(platform: str, stem: str, relative: str, text: str):
         if name:
             layers.append(("eos_management_status",
                            lambda value, name=name: sanitize.eos_management_status(name, value)))
-    elif platform == "voss":
-        from netops_helper import fabric_engine_reads
-        from netops_helper.query_catalog.fabric_engine import QUERIES
-        name = next((item for item in sorted(QUERIES, key=len, reverse=True) if item == stem or stem.endswith(item)),
+    elif platform == "fabric_engine":
+        from netops_helper import plugin_host
+        fabric_engine_reads = plugin_host.xt_layer("read.fabric_engine_reads")
+        queries = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").QUERIES
+        name = next((item for item in sorted(queries, key=len, reverse=True) if item == stem or stem.endswith(item)),
                     None)
         if name:
             layers.append(("fabric_engine_reads.project",
@@ -265,9 +271,10 @@ def _platform_layers(platform: str, stem: str, relative: str, text: str):
             layers.append(("redact_fortios_ipsec_keys", _parser("sanitize_forti").redact_fortios_ipsec_keys))
     elif platform == "fortiadc":
         if "monitor" in lower or "ntp" in lower:
-            from netops_helper.sanitize_forti import redact_operational_credentials
+            from netops_helper import plugin_host
             safe_text = _parser("adc_monitoring").build_safe_text(
-                sanitize._LOG_CLI_VALUE, sanitize._mask_log_values, redact_operational_credentials)
+                sanitize._LOG_CLI_VALUE, sanitize._mask_log_values,
+                lambda text: plugin_host.plugin_call("redact_operational_credentials", "fortiadc", {"text": text}))
             layers.append(("adc_monitoring.safe_text", safe_text))
     elif platform == "ruckus":
         layers.append(("redact_ruckus_secrets", lambda value: sanitize.redact_ruckus_secrets(value, ())))
@@ -653,7 +660,7 @@ STRICT_SKIPPED_SUFFIXES = SKIPPED_SUFFIXES | {".sh"}
 # Fixture platform (platform_of) -> strict platform; refined by _strict_platform.
 STRICT_PLATFORMS = {
     "ios": "cisco_ios", "nxos": "cisco_nxos", "eos": "arista_eos", "exos": "exos", "junos": "juniper_junos",
-    "fortios": "fortios", "fortiadc": "fortiadc", "ruckus": "ruckus_unleashed", "voss": "fabric_engine",
+    "fortios": "fortios", "fortiadc": "fortiadc", "ruckus": "ruckus_unleashed", "fabric_engine": "fabric_engine",
     "linux": "linux", "other": "other",
 }
 _XE_PATH = re.compile(r"(?<![a-z0-9])(?:xe|iosxe|iolxe|iol-xe|cisco_xe|ios_xe|c9800|c9300|cat9k|csr)(?![a-z0-9])")
@@ -751,7 +758,7 @@ def config_kind(platform, relative, text):
         from netops_helper import config_indented
         return "config", lambda value: _stream(config_indented.EosStreamRedactor((), "all"), value)
     if platform == "exos" and _EXOS_CONFIG.search(text):
-        from netops_helper import config_exos
+        config_exos = _parser("config_exos")
         return "config", lambda value: _stream(config_exos.StreamRedactor((), "all"), value)
     if platform in ("juniper_junos", "juniper_junos_els"):
         if _JUNOS_DIFF.search(text) and _JUNOS_DIFF_LINE.search(text):
@@ -777,10 +784,11 @@ def config_kind(platform, relative, text):
         return "config_settings", lambda value: sanitize.ruckus_config_allowlist(
             sanitize.redact_ruckus_secrets(value, ()), ())
     if platform == "fabric_engine":
-        from netops_helper.query_catalog.fabric_engine import SNAPSHOT_QUERIES
-        query = next((name for name in sorted(SNAPSHOT_QUERIES, key=len, reverse=True) if stem.endswith(name)), None)
+        from netops_helper import plugin_host
+        snapshots = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").SNAPSHOT_QUERIES
+        query = next((name for name in sorted(snapshots, key=len, reverse=True) if stem.endswith(name)), None)
         if query or _FABRIC_CONFIG.search(text):
-            from netops_helper import fabric_engine_reads
+            fabric_engine_reads = plugin_host.xt_layer("read.fabric_engine_reads")
             query = query or "snapshot"
             return query, lambda value: fabric_engine_reads.project(query, value, "ok")[0]
     return None

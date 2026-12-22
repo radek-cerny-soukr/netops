@@ -91,7 +91,7 @@ LOG_FIELDS = [
     pytest.param("cisco_xe", "log_history", "log_history", id="xe"),
     pytest.param("cisco_ios", "log_history", "log_history", id="ios"),
     pytest.param("cisco_nxos", "log_history", "log_history", id="nxos"),
-    pytest.param("extreme_exos", "log_history", "log_history", id="exos"),
+    pytest.param("exos", "log_history", "log_history", id="exos"),
     pytest.param("arista_eos", "log_messages_range", "log_summary", id="eos-range"),
     pytest.param("arista_eos", "log_messages_last", "log_summary", id="eos-last"),
 ]

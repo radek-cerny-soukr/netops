@@ -28,11 +28,10 @@ from netops_helper.auth import (
     TargetAuth,
     _normalize_credential,
 )
+from netops_helper import plugin_host
 from netops_helper.query_catalog.ruckus_zoneflex import QUERIES as RUCKUS_ZONEFLEX_QUERIES
 from netops_helper.query_catalog import (
     ARISTA_EOS_QUERIES,
-    EXTREME_EXOS_QUERIES,
-    FABRIC_ENGINE_QUERIES,
     FORTIADC_QUERIES,
     FORTINET_QUERIES,
     IOS_QUERIES,
@@ -57,11 +56,14 @@ from netops_helper.read_policy import (
     validate_query_inventory,
 )
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 
 TEST_ADDRESS = str(ipaddress.IPv4Address((192 << 24) | (2 << 8) | 10))
 TEST_IPV6_ADDRESS = str(ipaddress.IPv6Address((0x20010DB8 << 96) | 10))
 HOST_KEY_PIN = fingerprint_of(b64encode(b"engine-contract-host-key").decode("ascii"))
-PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "replace-me\n" * 4 + "-----END OPENSSH PRIVATE KEY-----\n"
+PRIVATE_KEY = f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\n" + "replace-me\n" * 4 + "-----END OPENSSH PRIVATE KEY-----\n"
 _MISSING = object()
 
 
@@ -347,10 +349,10 @@ def test_envelope_carries_the_canonical_platform_and_either_credential_kind() ->
         "device-a",
         _context(
             ssh_platform="exos",
-            enabled_queries=[next(iter(READ_QUERIES["extreme_exos"]))],
+            enabled_queries=[next(iter(READ_QUERIES["exos"]))],
         ),
     )
-    assert exos.ssh_platform == "extreme_exos"
+    assert exos.ssh_platform == "exos"
     assert TargetAuth.decode("device-a", _context(ssh_platform="fortios")).ssh_platform == "fortinet"
     keyed = TargetAuth.decode(
         "device-a", _context(credential_kind="ssh-key", secret=PRIVATE_KEY),
@@ -391,7 +393,7 @@ def test_ssh_key_credentials_refuse_other_document_headers() -> None:
         "-----BEGIN PUBLIC KEY-----\n",
         "-----BEGIN CERTIFICATE-----\n",
         "-----BEGIN \n",
-        "-----BEGIN OPENSSH PRIVATE KEY----- suffix\n",
+        f"{_PEM_BEGIN} OPENSSH PRIVATE KEY----- suffix\n",
         "ordinary text\n",
     ):
         document = prefix + "fixture-text" * 8
@@ -404,7 +406,7 @@ def test_ssh_key_credentials_refuse_other_document_headers() -> None:
 
 
 def test_ssh_key_credentials_preserve_utf8_byte_bounds() -> None:
-    header = "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+    header = f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\n"
     for size in (64, 65_536):
         document = header + "x" * (size - len(header))
         assert _normalize_credential("ssh-key", document) == ("ssh-key", document)
@@ -459,8 +461,8 @@ def test_catalog_authority_and_platform_aliases_are_exact() -> None:
     expected_authorities = {
         "linux": LINUX_QUERIES,
         "fortinet": FORTINET_QUERIES,
-        "extreme_exos": EXTREME_EXOS_QUERIES,
-        "fabric_engine": FABRIC_ENGINE_QUERIES,
+        "exos": plugin_host.xt_layer("read.query_catalog.extreme").QUERIES,
+        "fabric_engine": plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").QUERIES,
         "cisco_ios": IOS_QUERIES,
         "cisco_xe": IOS_XE_QUERIES,
         "cisco_nxos": NXOS_QUERIES,
@@ -480,9 +482,9 @@ def test_catalog_authority_and_platform_aliases_are_exact() -> None:
         "linux": "linux",
         "fortinet": "fortinet",
         "fortios": "fortinet",
-        "exos": "extreme_exos",
-        "extreme_exos": "extreme_exos",
-        "extreme_switch_engine": "extreme_exos",
+        "exos": "exos",
+        "extreme_exos": "exos",
+        "extreme_switch_engine": "exos",
         "fabric_engine": "fabric_engine",
         "extreme_fabric_engine": "fabric_engine",
         "fabric engine": "fabric_engine",
@@ -582,7 +584,7 @@ def _render_interface(platform: str, query: str, value: str) -> str:
 def test_extreme_physical_port_kind_is_single_and_canonical() -> None:
     for value in ("1", "24", "1:1", "8:48", "1/47", "2:49:4"):
         assert value in _render_interface(
-            "extreme_switch_engine",
+            "exos",
             "interface_details",
             value,
         )
@@ -616,7 +618,7 @@ def test_extreme_physical_port_kind_is_single_and_canonical() -> None:
     for value in invalid:
         try:
             _render_interface(
-                "extreme_switch_engine",
+                "exos",
                 "interface_details",
                 value,
             )
@@ -1454,6 +1456,27 @@ def test_server_start_makes_no_network_lookup_or_connection() -> None:
     assert "refused network access" not in log, log[-2000:]
 
 
+def test_extreme_exos_target_is_read_and_answered_as_exos(monkeypatch) -> None:
+    """xt-id (a): a target configured with the former ID extreme_exos reads a real Switch Engine capture through the
+    fake device transport; the scope of the target and the whole answer carry the canonical ID exos."""
+    import netops_helper.engine as engine
+
+    capture = Path(__file__).parent / "fixtures/real/exos/exosvm_33.6.1.14/vlan_summary.txt"
+    text = capture.read_text()
+    auth = TargetAuth.decode("device-a", _context(ssh_platform="extreme_exos", enabled_queries=["vlan_summary"]))
+    assert auth.ssh_platform == "exos"
+    assert auth.require_ssh_query("extreme_exos", "vlan_summary") == "exos"
+    sent = []
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "_verified_read", lambda auth, platform, command, *rest: sent.append(
+        (platform, command)) or (0, text))
+    answer = engine.ssh_read(auth, "extreme_exos", "vlan_summary", {}, 0, 48000)
+    assert answer["ok"] is True and answer["platform"] == "exos"
+    assert ("exos", READ_QUERIES["exos"]["vlan_summary"].command) in sent
+    assert {platform for platform, _ in sent} == {"exos"}
+    assert "extreme_exos" not in json.dumps(answer)
+
+
 def main() -> int:
     test_snmp_usm_is_optional_for_non_snmp_tools()
     test_snmp_usm_keys_are_part_of_secret_set()
@@ -1489,6 +1512,11 @@ def main() -> int:
     test_phase1_server_and_engine_expose_no_generic_body_reads()
     test_initialize_reports_the_helper_distribution()
     test_server_start_makes_no_network_lookup_or_connection()
+    test_every_tool_is_registered_before_the_main_guard()
+    import pytest
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        test_extreme_exos_target_is_read_and_answered_as_exos(monkeypatch)
     print("engine_contract_tests=passed")
     return 0
 

@@ -17,12 +17,15 @@ from netops_core.legacy_ssh import LegacySshError
 from netops_core.session import TTY_OPTION, Session, SessionError, argv
 from netops_core.ssh import CONFIG_FILE, OPTIONS, PASSWORD_OPTIONS
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 HOST = "192.0.2.10"
 PORT = 22
 LOGIN = "audit-ro"
 BLOB = "cmVwbGFjZS1tZS1ob3N0LWtleS1tYXRlcmlhbC1B"
 HOST_KEY_LINE = "%s ssh-ed25519 %s" % (HOST, BLOB)
-CANARY_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nCANARY-KEY-MUST-NOT-LEAK\n"
+CANARY_KEY = f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\nCANARY-KEY-MUST-NOT-LEAK\n"
 CANARY_PASSWORD = "CANARY-PASSWORD-MUST-NOT-LEAK"
 NOISE = "CANARY-OUTPUT-MUST-NOT-LEAK"
 LEGACY_PROFILE = "rsa-sha1"

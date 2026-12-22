@@ -1,5 +1,6 @@
 """Offline transfers between independent volumes, then real TLS and role workers."""
 import base64
+import copy
 import hashlib
 import http.client
 import json
@@ -13,12 +14,16 @@ import sys
 import time
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
 import test_import as harness
 from test_export_format import FIXTURES, GOLDEN, GOLDEN_VERSION, KEY, example
 from netops import __version__, access_tokens, export_format, files, import_state, init, state_key, state_seal
 from netops_admin.config import load_config
 from netops_auditor.findings import Finding
 from netops_auditor.store import Store
+from netops_core import platforms
 
 
 def gateway_tokens(env):
@@ -63,6 +68,10 @@ class EnvelopeTests(harness.ImportHarness):
                    "voss": "fabric_engine", "vsp": "fabric_engine"}
         devices = self.payload["helper"]["inventory"]["devices"]
         self.assertEqual([d["platform"] for d in devices[1:]], list(aliases))
+        # Every alias of the one table (platforms.ALIASES), the Switch Engine and Fabric Engine ones included.
+        self.assertEqual(sorted(aliases), sorted(platforms.ALIASES))
+        self.assertTrue(all(platforms.ALIASES[alias] == os for alias, os in aliases.items()))
+        targets = {d["name"]: aliases[d["platform"]] for d in devices[1:]}
 
         # Force failure after all roles were staged, then retry on the same volume.
         def fail_commit(path, *args, **kwargs):
@@ -79,12 +88,141 @@ class EnvelopeTests(harness.ImportHarness):
 
         output = harness.command(self.env, "import", "--source-key", str(FIXTURES / "test-source-state.key"), data=data)
         self.assertIn(b"edge (fortios): netops admin enroll --device edge --probe", output)
+        # 1.0.23 exports changed no profile fingerprint that this release declares.
+        self.assertNotIn(b"changed their fingerprint", output)
         path = self.state / "helper/inventory.json"
-        self.assertEqual([d["platform"] for d in json.loads(path.read_bytes())["devices"][1:]], list(aliases))
-        self.assertEqual([(d.name, d.platform) for d in inventory.load(path)[1:]],
-                         [(d["name"], aliases[d["platform"]]) for d in devices[1:]])
+        # Both the inventory file and subsequent reads expose canonical IDs after import.
+        self.assertEqual({d["name"]: d["platform"] for d in json.loads(path.read_bytes())["devices"][1:]}, targets)
+        self.assertEqual({d.name: d.platform for d in inventory.load(path)[1:]}, targets)
+        self.as_role("helper", self.helper_targets, targets)
         self.assertTrue(state_key.master() != KEY)
         self.verify_import()
+
+    def helper_targets(self, expected):
+        from netops_helper import proxy
+        with patch.object(proxy, "INVENTORY", self.state / "helper/inventory.json"):
+            bridge = harness.worker.HelperBridge().proxy
+            self.assertEqual({name: bridge._target(name)[0].platform for name in expected}, expected)
+
+    def xt_payload(self):
+        """The template state as a 1.0.24 Helper, Auditor and Admin with Extreme targets would export it."""
+        payload = copy.deepcopy(self.payload)
+        helper = payload["helper"]["inventory"]["devices"]
+        template = helper[0]
+        aliases = sorted(alias for alias, os in platforms.ALIASES.items() if os in ("exos", "fabric_engine"))
+        for index, alias in enumerate(aliases):
+            address = f"192.0.2.{20 + index}"
+            section = dict(template["helper"], ssh_platform=None, enabled_queries=[],
+                           egress=dict(template["helper"]["egress"], addresses=[address]))
+            helper.append(dict(copy.deepcopy(template), name=f"xt-{index}", platform=alias, address=address,
+                               helper=section))
+        auditor = payload["auditor"]
+        auditor["catalog"] = "fabric-engine"
+        device = auditor["inventory"]["devices"][0]
+        # A Fabric Engine SSH target needs its pinned host key (synthetic, generated here).
+        public = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+        auditor["inventory"]["devices"].append(dict(copy.deepcopy(device), name="core-fe", platform="voss",
+                                                    host_key=public, host_key_fingerprint=harness.host_pin(public.split()[1]),
+                                                    auditor=dict(device["auditor"], required_sections=["ports"])))
+        payload["admin"]["config"]["devices"]["sw"] = {
+            "platform": "exos", "address": "192.0.2.2", "port": 22, "host_key_fingerprint": "SHA256:" + "A" * 43,
+            "credential": "rw", "check_credential": "ro", "firmware": "33.7.1.6", "legacy_ssh": "rsa-sha1",
+            "accounts": ["admin", "netops-rw"]}
+        return payload, {f"xt-{index}": platforms.ALIASES[alias] for index, alias in enumerate(aliases)}
+
+    def test_import_1_0_24_extreme_state_needs_manual_enrollment(self):
+        payload, targets = self.xt_payload()
+        with patch.object(export_format, "__version__", "1.0.24"):
+            data = export_format.seal(payload, self.original)
+        arguments = ("import", "--source-key", str(self.source_key))
+        checked = harness.command(self.env, *arguments, "--check", data=data)
+        for directory in (self.state, self.keys, self.runtime):
+            self.assertFalse(list(directory.iterdir()))
+        output = harness.command(self.env, *arguments, data=data)
+        for text in (checked, output):
+            lines = text.decode().splitlines()
+            self.assertIn("Admin: 29 profiles changed their fingerprint since NetOps 1.0.24. An enrollment that binds "
+                          "one of them is not valid; Admin refuses changes on such a device until it is enrolled "
+                          "again by hand:", lines)
+            changed = [line for line in lines if line.startswith("  exos-")]
+            self.assertEqual(len(changed), 29)
+            # edge (FortiOS) and sw (Switch Engine) both bind the exos-* profiles.
+            self.assertTrue(all(line.endswith(".json (exos, Switch Engine): 2 devices") for line in changed), changed)
+        self.assertIn(b"sw (exos): netops admin enroll --device sw --probe VALUE", output)
+        helper = json.loads((self.state / "helper/inventory.json").read_bytes())["devices"]
+        self.assertEqual({d["name"]: d["platform"] for d in helper[1:]}, targets)
+        self.assertEqual(set(targets.values()), {"exos", "fabric_engine"})
+        self.as_role("helper", self.helper_targets, targets)
+        self.assertEqual(json.loads((self.state / "auditor/config.json").read_bytes())["catalog"], "fabric_engine")
+        auditor = json.loads((self.state / "auditor/inventory.json").read_bytes())["devices"]
+        self.assertEqual([d["platform"] for d in auditor], ["fortios", "fabric_engine"])
+        self.as_role("admin", self.exos_cycle, load_config(self.state / "admin/config.json"))
+        # An export of the imported instance carries the canonical IDs.
+        _, again = export_format.open_export(harness.command(self.env, "export"), state_key.master())
+        self.assertEqual({d["name"]: d["platform"] for d in again["helper"]["inventory"]["devices"][1:]}, targets)
+        self.assertEqual(again["auditor"]["catalog"], "fabric_engine")
+        self.assertEqual([d["platform"] for d in again["auditor"]["inventory"]["devices"]], ["fortios", "fabric_engine"])
+
+    def test_export_writes_canonical_helper_ids(self):
+        harness.command(self.env, "init", "--audit", "local", "--accept-local-audit")
+        template = self.payload["helper"]["inventory"]["devices"][0]
+        device = dict(copy.deepcopy(template), name="switch", platform="extreme_exos",
+                      helper=dict(template["helper"], ssh_platform=None, enabled_queries=[]))
+        document = {"inventory": {"version": 2, "devices": [device]}, "vault": self.payload["helper"]["vault"]}
+        harness.command(self.env, "configure", "helper", data=json.dumps(document).encode())
+        self.assertEqual(json.loads((self.state / "helper/inventory.json").read_bytes())["devices"][0]["platform"],
+                         "extreme_exos")
+        _, payload = export_format.open_export(harness.command(self.env, "export"), state_key.master())
+        self.assertEqual([d["platform"] for d in payload["helper"]["inventory"]["devices"]], ["exos"])
+
+    def test_export_writes_canonical_auditor_ids(self):
+        harness.command(self.env, "init", "--audit", "local", "--accept-local-audit")
+        payload, _ = self.xt_payload()
+        auditor = payload["auditor"]
+        # Only the Fabric Engine target has a pinned public key for delegation.
+        inventory = dict(auditor["inventory"], devices=[auditor["inventory"]["devices"][-1]])
+        profile = {"inventory": inventory, "vault": auditor["vault"]}
+        document = dict(profile, tenant=auditor["tenant"], catalog=auditor["catalog"])
+        harness.command(self.env, "configure", "auditor", data=json.dumps(document).encode())
+        delegation = {"profiles": {"example": profile},
+                      "callers": {"reader": {"profile": "example", "collect": False, "token": secrets.token_urlsafe(48)}}}
+        harness.command(self.env, "configure", "auditor-delegation", data=json.dumps(delegation).encode())
+
+        _, exported = export_format.open_export(harness.command(self.env, "export"), state_key.master())
+        result = exported["auditor"]
+        for path, section in (("", result), ("delegated/example", result["delegated"]["example"])):
+            with self.subTest(profile=path):
+                source = json.loads((self.state / "auditor" / path / "inventory.json").read_bytes())
+                self.assertEqual(source["devices"][-1]["platform"], "voss")
+                self.assertEqual([d["platform"] for d in section["inventory"]["devices"]], ["fabric_engine"])
+        self.assertEqual(result["catalog"], "fabric_engine")
+
+    def exos_cycle(self, config):
+        from approved_apply import approved_apply
+        from fake_exos import FakeExos
+        from netops_admin import enrollment, execute
+        from netops_admin.errors import Rejected
+        from netops_admin.request import parse_request
+        device = FakeExos()
+        runtime = execute.Runtime(config, lambda _: device, notifier=lambda _: "sent", sleep=device.advance,
+                                  require_export=False)
+        runtime.monotonic = lambda: device.uptime
+        request = parse_request(json.dumps({"table": "vlan", "op": "create", "key": "guest",
+                                            "changes": {"tag": 3999, "description": "guest wifi"},
+                                            "reason": "add the guest VLAN", "user_request": "create a guest VLAN",
+                                            "request_id": "request-xt-example"}).encode())
+        # No enrollment travels with the export: the write plan is refused before any device write.
+        self.assertIsNone(runtime.store.enrollment("sw"))
+        with self.assertRaises(Rejected) as refused:
+            approved_apply(runtime, "sw", request)
+        self.assertEqual(refused.exception.reason_codes, ["enrollment_required"])
+        self.assertEqual(device.applied_blocks, [])
+        # The operator enrolls the device again by hand; then the same plan passes.
+        self.assertEqual(enrollment.run(runtime, "sw", "3998")["enrollment"], "valid")
+        record = approved_apply(runtime, "sw", request)
+        self.assertEqual(record["result"], "confirmed")
+        self.assertEqual(device.vlans["guest"]["tag"], "3999")
 
     def test_golden(self):
         header, payload = export_format.open_export(GOLDEN, KEY)

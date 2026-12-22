@@ -26,7 +26,7 @@ def test_the_80f_identity_is_measured_for_recipes_and_tuples() -> None:
 def test_the_80f_runs_a_recipe(recipe) -> None:
     shell = Shell(recipe)
     shell.status_line = STATUS
-    d.run(shell, recipe, _support.IP, _support.INTERFACE, 2, 1)
+    _support._diagnostics(_support.plugin_host.host()).run(shell, recipe, _support.IP, _support.INTERFACE, 2, 1)
 
 
 @pytest.mark.parametrize("status", [
@@ -38,7 +38,7 @@ def test_another_80f_build_runs_untested(status) -> None:
     shell = Shell("ping")
     shell.status_line = status
     support = []
-    result, _, _, _ = d.run(shell, "ping", _support.IP, _support.INTERFACE, 2, 1, support=support)
+    result, _, _, _ = _support._diagnostics(_support.plugin_host.host()).run(shell, "ping", _support.IP, _support.INTERFACE, 2, 1, support=support)
     assert result == "untrusted device output"
     assert support[0]["status"] == "untested"
     assert "FortiGate-80F 8.0.2 build0251" in support[0]["tested_versions"]
@@ -48,5 +48,5 @@ def test_the_80f_build_is_tested() -> None:
     shell = Shell("ping")
     shell.status_line = STATUS
     support = []
-    d.run(shell, "ping", _support.IP, _support.INTERFACE, 2, 1, support=support)
+    _support._diagnostics(_support.plugin_host.host()).run(shell, "ping", _support.IP, _support.INTERFACE, 2, 1, support=support)
     assert support[0]["status"] == "tested"

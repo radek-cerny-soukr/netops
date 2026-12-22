@@ -5,8 +5,10 @@ import os
 import pytest
 
 from netops.files import write_private
-from netops_admin import backup, backup_eos, backup_exos, backup_junos
+from netops_admin import backup, backup_eos, backup_junos, plugin_host
 from netops_admin.errors import Rejected
+
+backup_exos = plugin_host.xt_layer("adapter.backup_exos")
 
 K1, K2 = b"1" * 32, b"2" * 32
 

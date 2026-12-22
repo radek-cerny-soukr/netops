@@ -1,7 +1,9 @@
+from netops_helper import configuration as config_host
 from dataclasses import replace
 import json
 from unittest import TestCase, mock
-from netops_helper import engine, configuration as c, config_fortios, config_fortiadc
+from netops_helper import engine, configuration as c
+from netops_core.plugins.ft.disclosure import config_fortios, config_fortiadc
 from netops_helper.sanitize import redact_response
 from test_config_block import enrolled
 from test_config_full_engine import STATUS
@@ -17,9 +19,9 @@ class SNMPCredentials(TestCase):
         patch = mock.patch.object(engine, 'record'); patch.start(); self.addCleanup(patch.stop)
 
     def test_all_schema_versions_classify_community_and_usm_credentials(self):
-        for policy in (config_fortios.policy_for(('FortiGate-60F','7.6.8','3744')),
-                       config_fortios.policy_for(('FortiGate-VM64','8.0.2','0251')),
-                       config_fortiadc.policy_for(config_fortiadc.SUPPORTED)):
+        for policy in (config_fortios.policy_for(('FortiGate-60F','7.6.8','3744'), configuration=config_host),
+                       config_fortios.policy_for(('FortiGate-VM64','8.0.2','0251'), configuration=config_host),
+                       config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)):
             for field, path in (('name', ('system snmp community',)),
                                 ('auth-pwd', ('system snmp user',)), ('priv-pwd', ('system snmp user',))):
                 self.assertIn((path, field), policy.secret_fields)
@@ -49,7 +51,7 @@ class SNMPCredentials(TestCase):
 
     def test_fortiadc_health_check_community_is_also_a_credential(self):
         raw = 'config system health-check\n edit probe\n set community CANARY-health\nnext\nend\n'
-        policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+        policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED, configuration=config_host)
         self.assertIn((('system health-check',), 'community'), policy.secret_fields)
         content, _, _ = c.redact(raw, (), 'all', policy=policy)
         output = redact_response(content.page(0,content.total)[0])

@@ -5,7 +5,10 @@ with the intent the same rule is evaluated. One rule per platform, on the fixtur
 """
 import pytest
 
-from netops_auditor import cli, engine, l1_fabric_engine, l1_fortios, platforms, state
+from netops_auditor import cli, engine, platforms, state
+from netops_auditor.plugin_host import xt_layer
+
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 import test_arista_eos_taxonomy as eos
 import test_cisco_ios_taxonomy as ios
@@ -17,6 +20,7 @@ import test_fortiswitch_auditor as fortiswitch
 import test_juniper_junos_taxonomy as junos
 import test_linux_auditor as linux
 
+l1_fabric_engine = xt_layer("audit.l1_fabric_engine")
 NOT_REQUESTED = (engine.NOT_EVALUATED, "policy-not-configured")
 
 

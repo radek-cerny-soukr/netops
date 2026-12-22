@@ -2,6 +2,7 @@
 from ipaddress import IPv4Address
 import re
 
+from netops_admin import plugin_host
 import netops_admin
 from netops_admin import cisco_snmp_vacm as vacm
 from netops_admin.errors import Rejected
@@ -220,7 +221,8 @@ def reject_user_update(platform, request):
 
 
 def user_plan(platform, snapshot_text, device, access, request, tag_key):
-    from netops_admin import engine, fortios_secrets, ios, nxos
+    from netops_admin import engine, ios, nxos
+    fortios_secrets = plugin_host.exports("fortios_secrets")
     from netops_admin.profiles import find_profile, firmware_support
 
     model = nxos if platform == "nxos" else ios
@@ -260,8 +262,9 @@ def user_plan(platform, snapshot_text, device, access, request, tag_key):
                 group_state = parse(platform, GROUP, group, snapshot.lines)
             if not group_state or group_state.get(vacm.LEVEL, vacm.DEFAULT_LEVEL) != vacm.DEFAULT_LEVEL:
                 raise refuse("the user requires an existing authPriv group with an explicit read view")
-        bundle = fortios_secrets.SecretBundle.load(
-            access, {name: (ref, profile.attributes[name + "-ref"]) for name, ref in refs.items()})
+        bundle = plugin_host.plugin_call(
+            "secret_bundle.load", "fortios", dict(access=plugin_host.as_api(access),
+            refs={name: (ref, profile.attributes[name + "-ref"]) for name, ref in refs.items()}))
         command = user_command(platform, key, group, refs)
         try:
             bundle.check_public_values((key, group, *refs.values(), command, device.name, request.request_id))
@@ -298,7 +301,7 @@ def user_plan(platform, snapshot_text, device, access, request, tag_key):
 
 
 def user_command(platform, key, group, refs):
-    from netops_admin.fortios_secrets import placeholder
+    placeholder = plugin_host.exports("fortios_secrets").placeholder
 
     auth, priv = (placeholder(refs[name]) for name in USER_SLOTS)
     if platform == "nxos":
@@ -386,12 +389,12 @@ class UserSpec:
         return getattr(self.base, name)
 
     def value(self, attribute, ref):
-        from netops_admin.fortios_secrets import placeholder
+        placeholder = plugin_host.exports("fortios_secrets").placeholder
 
         return self.bundle.resolve('set %s "%s"' % (attribute, placeholder(ref))).split('"', 2)[1]
 
     def resolve(self, line, _access):
-        from netops_admin.fortios_secrets import placeholder
+        placeholder = plugin_host.exports("fortios_secrets").placeholder
 
         if line != self.plan["commands"][1]:
             return line

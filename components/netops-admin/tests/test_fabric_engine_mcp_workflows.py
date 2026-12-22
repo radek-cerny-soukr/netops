@@ -14,14 +14,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import backup_fabric_engine, cli, config, enrollment, execute, fabric_engine_restore, mcp_server
-from netops_admin import exec_fabric_engine, fabric_engine_fabric, readiness
+from netops_admin import cli, config, enrollment, execute, mcp_server
+from netops_admin import readiness
+from netops_core.plugins.xt.plan import fabric_engine_fabric
 from netops_admin.access import AccessError, FabricEngineAdminShell
-from netops_admin import fabric_engine_save
-from netops_admin.fabric_engine_accounts import SNMP_USER_QUERY
+from netops_admin import plugin_host
+from netops_core.plugins.xt.plan.fabric_engine_accounts import SNMP_USER_QUERY
 from netops_admin.errors import BudgetExhausted, Rejected
 from netops_admin.request import fabric_engine_restore_request, parse_request
-from netops_core import fabric_engine as fe, fabric_engine_ssh, hostkey, session
+from netops_core import hostkey, session
+from netops_core.plugins.xt.identity import fabric_engine as fe, fabric_engine_ssh
+
+backup_fabric_engine = plugin_host.xt_layer("adapter.backup_fabric_engine")
+exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
+fabric_engine_restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
+fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/fabric_engine_exec"
 PROFILE_FIXTURES = FIXTURES.with_name("fabric_engine_profiles")
@@ -200,7 +207,7 @@ def save_body(**updates):
 def test_pair_profile_evidence_change_requires_reenrollment(admin, tmp_path, monkeypatch, profile):
     runtime, wire, _ = admin
     device = runtime.config.devices["example"]
-    package = enrollment.resources.files("netops_admin")
+    package = enrollment.resources.files(enrollment.plugin_host.xt_layer("plan"))
     profiles = tmp_path / "profiles"
     shutil.copytree(package / "profiles", profiles)
     profile_file = profiles / f"fabric-engine-{profile}.json"
@@ -260,7 +267,7 @@ def test_save_via_mcp_has_standalone_hash_and_durable_audit(admin, capsys):
 def test_fabric_engine_policy_is_loaded_and_requires_protected_port_evidence(admin, tmp_path, protected_port_visible):
     runtime, wire, source = admin
     policy_path = tmp_path / "policy.json"
-    policy_path.write_text(json.dumps({"version": 1, "platform": "fabric-engine", "protected_ports": ["1/2"]}))
+    policy_path.write_text(json.dumps({"version": 1, "platform": "fabric_engine", "protected_ports": ["1/2"]}))
     inventory = json.loads(source.read_text())
     inventory["devices"]["example"]["audit_policy"] = str(policy_path)
     source.write_text(json.dumps(inventory))
@@ -1054,9 +1061,10 @@ def _interactive_shell(start, responses):
 
 @pytest.mark.parametrize("refused", [False, True])
 def test_vist_recovery_exits_and_reenters_global_config_through_acli(refused):
-    from netops_admin import fabric_engine_execution, fabric_engine_l2
-    from netops_core.fabric_engine_config import parse_config
+    fabric_engine_execution = plugin_host.xt_layer("adapter.fabric_engine_execution")
+    from netops_core.plugins.xt.identity.fabric_engine_config import parse_config
 
+    fabric_engine_l2 = plugin_host.xt_layer("plan.fabric_engine_l2")
     fabric = fabric_engine_fabric
     rows = json.loads((PROFILE_FIXTURES / "rows.json").read_text(encoding="utf-8"))
     running = parse_config("\n".join(("config terminal", *rows["vlan"], *rows["vlan-binding"], *rows["ip-interface"],
@@ -1102,7 +1110,8 @@ def test_vist_recovery_exits_and_reenters_global_config_through_acli(refused):
 
 @pytest.mark.parametrize("unexpected", (False, True))
 def test_sysname_transport_accepts_only_the_approved_prompt(unexpected):
-    from netops_admin.fabric_engine_l2 import Observation, Plan
+    l2 = plugin_host.xt_layer("plan.fabric_engine_l2")
+    Observation, Plan = l2.Observation, l2.Plan
 
     before = Observation((("name", "example"),), "before")
     after = Observation((("name", "target"),), "before")
@@ -1122,7 +1131,7 @@ def test_sysname_transport_accepts_only_the_approved_prompt(unexpected):
 
 @pytest.mark.parametrize("echo", ("absent", "masked", "framed", "visible"))
 def test_snmp_transport_uses_hidden_prompts_and_rejects_visible_echo(echo):
-    from netops_admin.fabric_engine_accounts import SnmpUserPlan
+    from netops_core.plugins.xt.plan.fabric_engine_accounts import SnmpUserPlan
 
     command = "snmp-server user sample sha aes"
     plan = SnmpUserPlan("sample", None, "authPriv", "other", (command,), ("no snmp-server user sample",))
@@ -1144,8 +1153,8 @@ def test_snmp_transport_uses_hidden_prompts_and_rejects_visible_echo(echo):
 
 @pytest.mark.parametrize("hidden", (False, True))
 def test_no_profile_response_after_unexpected_output(hidden):
-    from netops_admin.fabric_engine_accounts import DELETE_QUESTION, SnmpUserPlan
-    from netops_admin.fabric_engine_l2 import Confirmation
+    from netops_core.plugins.xt.plan.fabric_engine_accounts import DELETE_QUESTION, SnmpUserPlan
+    Confirmation = plugin_host.xt_layer("plan.fabric_engine_l2").Confirmation
 
     command = "snmp-server user sample sha aes" if hidden else "no username sample"
     plan = SnmpUserPlan("sample", None, "authPriv", "other", (command,), ())
@@ -1180,7 +1189,7 @@ def test_isis_confirmation_accepts_only_the_measured_warning(extra):
 
 
 def test_hidden_responses_do_not_persist_in_the_real_pty(tmp_path, monkeypatch, capsys, caplog):
-    from netops_admin.fabric_engine_accounts import SnmpUserPlan
+    from netops_core.plugins.xt.plan.fabric_engine_accounts import SnmpUserPlan
     from netops_core.vault import Credential
 
     command = "snmp-server user sample sha aes"

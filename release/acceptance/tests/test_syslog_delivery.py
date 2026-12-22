@@ -94,3 +94,7 @@ class Delivery(unittest.TestCase):
             with self.subTest(fault=fault):
                 self.assertEqual(self.exercise(fault), (0, {"syslog-untrusted-receiver": "PASS", "syslog-delivery": "PASS"}))
         self.assertEqual(self.exercise("initially absent")[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,6 @@
 """Local Admin CLI, with only the HTTPS wire replayed."""
 import hashlib
+from http.client import HTTPMessage
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,9 @@ class Reply:
         self.body = body
         self.headers = dict(headers)
         self.headers.setdefault('Content-Length', str(len(body)))
+        self.msg = HTTPMessage()
+        for name, value in self.headers.items():
+            self.msg[name] = value
 
     def __enter__(self):
         return self

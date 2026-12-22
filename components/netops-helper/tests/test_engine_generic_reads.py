@@ -18,6 +18,7 @@ from test_config_cisco_ios_public import _engine_auth, _read, env  # noqa: F401
 def clear_rules_after_registry_change():
     yield
     engine._diff_platforms.cache_clear()
+    engine._audit_rules.cache_clear()
     sanitize._forti_rule.cache_clear()
 
 
@@ -28,7 +29,18 @@ def without_fortinet(monkeypatch):
     assert "fortios" not in view.systems and "cisco_ios" in view.systems
     monkeypatch.setattr(plugin_host, "registry", lambda: view)
     engine._diff_platforms.cache_clear()
+    # The audit rules are built on the first audited read; a rule set cached by an earlier test with the Fortinet
+    # plugin must not hide a failure of this host.
+    engine._audit_rules.cache_clear()
     sanitize._forti_rule.cache_clear()
+
+
+def test_audit_fields_of_other_family_without_fortinet(monkeypatch):
+    without_fortinet(monkeypatch)
+    arguments = dict(platform="cisco_ios", query="version", recipe="ping", address="2001:db8::1")
+    fields = engine._audit_fields(arguments, {}, "cisco_ios")
+    assert fields["platform"] == "cisco_ios" and fields["query"] == "version"
+    assert "destination_address" not in fields
 
 
 def test_ios_stat(env, monkeypatch):
@@ -110,7 +122,7 @@ def junos_spec(monkeypatch):
 
 
 @pytest.mark.parametrize("registered", (False, True))
-@pytest.mark.parametrize("family_env", ("cisco_ios", "extreme_exos", "juniper_junos"), indirect=True)
+@pytest.mark.parametrize("family_env", ("cisco_ios", "exos", "juniper_junos"), indirect=True)
 def test_retained_backup_and_drift_do_not_query_fortinet(junos_spec, family_env, monkeypatch, tmp_path, registered):
     from netops_helper import configuration
     from netops_helper.backup import backup, drift

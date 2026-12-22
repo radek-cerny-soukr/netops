@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-from netops_admin import fortios_write_scope
-
 import os
 import re
 import ipaddress
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
-from netops_admin import junos_maintenance
-from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORMS as ADMIN_PLATFORMS
-from netops_auditor.management import load_policy
+from netops_admin import junos_maintenance, plugin_host
+from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORM_NAMES as PROFILE_NAMES, PLATFORMS as ADMIN_PLATFORMS
+from netops_core.config import audit_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
 from netops_core.inputs import InputError, read_regular
+from netops_core.platforms import AUDITOR_CATALOGS
 from netops_core.validation import unprintable_character
+
+fortios_write_scope = plugin_host.exports("fortios_write_scope")
 
 CONFIG_VERSION = 1
 CONFIG_MAX_BYTES = 1024 * 1024
@@ -57,8 +59,10 @@ ACCOUNT_LIST_PLATFORMS = ("exos", "eos", "ios", "iosxe", "nxos", "junos")
 # platforms whose snapshot does not name the full firmware: the device entry states it and the prechecks compare it
 # with the live show version (Junos names it in the "set version" line of its snapshot)
 FIRMWARE_PLATFORMS = ("exos", "ios", "iosxe", "fabric_engine")
-PLATFORM_NAMES = {"exos": "Switch Engine", "eos": "EOS", "ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "nxos": "NX-OS",
-                  "junos": "Junos", "ruckus": "Ruckus Unleashed", "fabric_engine": "Fabric Engine",
+# the Extreme names come from the Core name table through the Admin profile names
+PLATFORM_NAMES = {"exos": PROFILE_NAMES["exos"], "eos": "EOS", "ios": "Cisco IOS", "iosxe": "Cisco IOS XE",
+                  "nxos": "NX-OS", "junos": "Junos", "ruckus": "Ruckus Unleashed",
+                  "fabric_engine": PROFILE_NAMES["fabric_engine"],
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 # Junos commits the change with "commit confirmed 10" (the timer of the safeguard restarts with every commit
 # confirmed, so the change commit carries the same minutes); a commit took up to 150 s on the measured vJunos, so the
@@ -143,6 +147,24 @@ class Config:
     lab_measurement: dict = field(default_factory=dict)
 
 
+@cache
+def policy_facts() -> audit_policy.PolicyFacts:
+    """The rule-engine facts of the audit policy check, from the Admin registry (the Fortinet plugin's FortiOS
+    management rules and FortiADC certificate warning field); the Admin reads no FortiSwitch."""
+    prefix = "fortios.management."
+    engine = plugin_host.native("audit.engine", "fortios")
+    fortios = tuple(dict.fromkeys(rule.id.removeprefix(prefix) for rule in engine.load_catalog("fortios")
+                                  if rule.id.startswith(prefix)))
+    adc = plugin_host.exports("checks_fortiadc", "fortiadc")
+    return audit_policy.PolicyFacts(frozenset(AUDITOR_CATALOGS), {"fortios": fortios, "exos": audit_policy.EXOS_RULES},
+                                    adc.CERTIFICATE_WARNING_FIELD, adc.MAX_CERTIFICATE_WARNING_DAYS, None)
+
+
+def load_policy(path, platform):
+    """The audit policy of a device (Auditor platform names), checked like the Auditor checks it."""
+    return audit_policy.load_policy(path, platform, policy_facts())
+
+
 def summary(config) -> dict:
     return {"export_status_require_audit_file": config.export_status_require_audit_file}
 
@@ -182,7 +204,9 @@ def _integer(value, label, low, high, *, field=None):
 
 
 def _trusthost_fields(data, accounts, check_address, opt_in):
-    from netops_admin.fortios_tab_admin import ACCOUNT, TABLE, canonical_network
+    ACCOUNT = plugin_host.exports("fortios_tab_admin").ACCOUNT
+    TABLE = plugin_host.exports("fortios_tab_admin").TABLE
+    canonical_network = plugin_host.exports("fortios_tab_admin").canonical_network
 
     sources = data.get("management_sources")
     rescue = data.get("rescue_admin")
@@ -261,9 +285,10 @@ def _device(name, data) -> Device:
     _require(isinstance(data["host_key_fingerprint"], str) and PIN.fullmatch(data["host_key_fingerprint"]) is not None,
              "device %s host_key_fingerprint must be an OpenSSH SHA256 pin" % name, field='config.devices[].host_key_fingerprint', code='ssh-pin')
     public_key = data.get("host_key")
+    is_fabric_engine = data["platform"] == "fabric_engine"
     _require(data["platform"] not in ("fabric_engine", "ruckus_zoneflex") or public_key is not None,
              "device %s: %s requires the enrolled SSH host public key"
-             % (name, "Fabric Engine" if data["platform"] == "fabric_engine" else "ZoneFlex"),
+             % (name, "Fabric Engine" if is_fabric_engine else "ZoneFlex"),
              field="config.devices[].host_key", code="required")
     if "host_key" in data:
         try:
@@ -279,7 +304,7 @@ def _device(name, data) -> Device:
         for table, names in protected.items()
     ), "device %s protected must map a table to names" % name, field='config.devices[].protected', code='protected')
     isolated = data.get("fabric_engine_isolated", {})
-    _require(("fabric_engine_isolated" not in data or data["platform"] == "fabric_engine")
+    _require(("fabric_engine_isolated" not in data or is_fabric_engine)
              and isinstance(isolated, dict) and all(
                  isinstance(table, str) and table and isinstance(names, list)
                  and all(isinstance(item, str) and item and item.isprintable() for item in names)
@@ -358,7 +383,7 @@ def _device(name, data) -> Device:
     _require(data["platform"] in SINGLE_ACCOUNT_PLATFORMS or data["check_credential"] != data["credential"],
              "device %s: the check credential must be another account than the write credential" % name, field='config.devices[].check_credential', code='different-credential')
     safeguard = _integer(data.get("safeguard_seconds", 180), "safeguard_seconds", 60, SAFEGUARD_MAX_SECONDS, field="config.devices[].safeguard_seconds")
-    _require(data["platform"] != "fabric_engine" or safeguard % 60 == 0,
+    _require(not is_fabric_engine or safeguard % 60 == 0,
              "device %s: Fabric Engine safeguard_seconds must be a whole number of minutes" % name,
              field="config.devices[].safeguard_seconds", code="integer")
     margin = _integer(data.get("confirm_margin_seconds", 45), "confirm_margin_seconds", 15, safeguard - 15, field="config.devices[].confirm_margin_seconds")
@@ -371,8 +396,8 @@ def _device(name, data) -> Device:
     policy = None
     if "audit_policy" in data:
         try:
-            platform = "fabric-engine" if data["platform"] == "fabric_engine" else data["platform"]
-            policy = load_policy(_absolute(data["audit_policy"], "audit_policy", field="config.devices[].audit_policy"), platform)
+            policy = load_policy(_absolute(data["audit_policy"], "audit_policy", field="config.devices[].audit_policy"),
+                                 data["platform"])
         except (OSError, ValueError, UnicodeError):
             error = Rejected(["configuration: audit policy cannot be loaded or is invalid"])
             error.diagnostic = ("config.devices[].audit_policy", "policy")

@@ -12,7 +12,7 @@ import pytest
 from netops_core.plugins.ft.read import fortigate_tables as ftk
 from netops_core.read import tables as k
 from netops_helper import tables as registries      # the registries and the helpers that stay in the role
-from support.k_parity import digest, load, outcome
+from support.k_parity import as_recorded, current_profile, digest, load, outcome
 
 REQUEST = load("tables_request")
 PARSE = load("tables_parse")
@@ -78,7 +78,7 @@ def check_requests(request):
             left -= 1
             expected = outcomes[run]
             kwargs = {**filters, 'device_types': types, 'enabled_queries': enabled}
-            assert outcome(request, profile, table, **kwargs) == expected, (profile, table, kwargs)
+            assert outcome(request, current_profile(profile), table, **kwargs) == expected, (profile, table, kwargs)
             checked += 1
             refused += expected[0] == 'error'
     assert left == 0 and next(runs, None) is None           # every recorded result was compared
@@ -189,7 +189,8 @@ def check_parse(parse):
     checked = different = 0
     for number, (profile, table, query, text_digest, reference) in enumerate(PARSE['cases']):
         text = texts[text_digest]
-        results = [outcome(parse, profile, table, query, text, rc=rc, **extra) for rc, extra in variants()]
+        results = as_recorded([outcome(parse, current_profile(profile), table, query, text, rc=rc, **extra)
+                               for rc, extra in variants()], current_profile(profile), profile)
         assert digest(results)[:16] == reference, (number, profile, table, query)
         if str(number) in PARSE['samples']:
             assert results == PARSE['samples'][str(number)], (profile, table, query)

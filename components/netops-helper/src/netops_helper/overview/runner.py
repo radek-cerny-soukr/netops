@@ -17,7 +17,7 @@ from netops_core.read import overview as core
 from netops_core.read.overview import Budget, read_status as _read_status, skipped as _skipped  # noqa: F401
 from netops_core.read.overview import transport_result as _transport_result  # noqa: F401
 
-from .. import derived_visibility, disclosure, engine, fortios_vdom, normalization, progress, wifi_rest
+from .. import derived_visibility, disclosure, engine, normalization, plugin_host, progress
 from ..auth import TargetAuth, PolicyScopeError
 from . import adapter
 from . import model
@@ -74,9 +74,10 @@ def _read(auth, spec, budget, scope, *, identity=False):
             elif auth.ssh_platform == "fortinet":
                 scope["identity"] = verified
                 try:
-                    found = fortios_vdom.scope(text)
-                    scope["scope"] = fortios_vdom.require(found, auth.read_inventory, text)
-                except fortios_vdom.VdomRefused:
+                    found = plugin_host.plugin_call("vdom.scope", "fortinet", dict(status=text))
+                    scope["scope"] = plugin_host.plugin_call(
+                        "vdom.require", "fortinet", dict(found=found, inventory=auth.read_inventory, status=text))
+                except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()):
                     scope["refused"] = True
             if text is not None:
                 text = engine._overview_redact(text, auth)
@@ -98,7 +99,7 @@ def _read(auth, spec, budget, scope, *, identity=False):
                     reason, reachability = _transport_result(answer.get("error_code"))
                 elif reason in {"device_cli_error", "empty", "unsupported", "ok"}:
                     reason = "unparsed" if answer.get("error_code") != "ssh_unavailable" else "internal_error"
-                elif reason in {"vdom_unverified", fortios_vdom.VDOM_ADMIN_GLOBAL}:
+                elif reason in {"vdom_unverified", plugin_host.capability("fortios_vdom.VDOM_ADMIN_GLOBAL", "fortinet", services=())}:
                     reason = "policy_scope"
         budget.remaining()
     except engine._ProductIdentityError as exc:
@@ -106,7 +107,7 @@ def _read(auth, spec, budget, scope, *, identity=False):
         reason = "permission_denied" if identity and exc.reason == "identity_refused" else "identity_unverified"
     except PolicyScopeError:
         reason = "policy_scope"
-    except wifi_rest.RestError as exc:
+    except plugin_host.capability("wifi_rest.RestError", "fortios", services=()) as exc:
         reason = {
             "authentication_failed": "auth_failed", "authorization_failed": "permission_denied",
             "rate_limited": "rate_limited", "timeout": "timeout", "tls_pin_mismatch": "host_key_failed",
@@ -140,11 +141,10 @@ def _run_reads(auth, overview_scope, steps, budget):
         identity = None
         lost = None
         for index, (spec, reason, retry) in enumerate(steps):
-            if overview_scope.platform == "extreme_exos" and spec.query == "interface_transceiver":
-                from .exos import optical_ports_after_identity
-
+            if overview_scope.platform == "exos" and spec.query == "interface_transceiver":
                 if optical_ports is None:
-                    optical_ports = iter(optical_ports_after_identity(overview_scope, answers))
+                    optical_ports = iter(plugin_host.xt_layer("read.overview.overview_exos").optical_ports_after_identity(
+                        overview_scope, answers, normalization=normalization))
                 # Each authorized slot still costs one command. The catalogue validates each selected
                 # interface against the same enrollment again before the engine sends it.
                 spec = replace(spec, parameters={"interface": next(optical_ports)})

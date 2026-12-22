@@ -48,7 +48,7 @@ class SwitchReadAuditG2a(unittest.TestCase):
         return TargetAuth(
             alias='g2a-exos', host='127.0.0.1', port=2222, login='reader', secret=PRIVATE,
             host_key_fingerprint=hostkey.fingerprint_of('ZzJhLXN5bnRoZXRpYy1ob3N0LWtleQ=='),
-            ssh_platform='extreme_exos', enabled_queries=('mac_table',), device_types=('switch',),
+            ssh_platform='exos', enabled_queries=('mac_table',), device_types=('switch',),
             egress=EgressPolicy(addresses=('127.0.0.1',), tcp_ports=(2222,)),
         )
 

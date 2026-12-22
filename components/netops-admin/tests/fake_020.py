@@ -2,7 +2,7 @@ import copy
 
 from fake_fortios import FakeFortiOS, DeviceRefused, quoted
 from fake_exos import FakeExos
-from netops_auditor.l1_fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 
 
 def table(name, objects):

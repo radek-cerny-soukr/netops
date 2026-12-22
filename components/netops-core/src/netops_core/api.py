@@ -22,8 +22,15 @@ class Family(StrEnum):
 
     @property
     def adapted(self) -> bool:
-        """For these families each role supplies its own bindings at startup."""
-        return self is not Family.FORTINET
+        """For these families each role supplies its own bindings at startup.
+
+        A family is native when a plugin of the fixed list declares it, so the
+        registry data decides, not this enum. Imported lazily: the registry
+        imports this module.
+        """
+        from .registry import native_families
+
+        return self not in native_families()
 
 
 class CapabilityKind(StrEnum):
@@ -138,6 +145,24 @@ class OperatingSystem:
 
 
 @dataclass(frozen=True, slots=True)
+class TestedIdentity:
+    """Exact build evidence. A missing function denotes connection evidence."""
+
+    os: str
+    build: str
+    model: str | None = None
+    function: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_text("os", self.os)
+        _require_text("build", self.build)
+        if self.model is not None:
+            _require_text("model", self.model)
+        if self.function is not None:
+            _require_text("function", self.function)
+
+
+@dataclass(frozen=True, slots=True)
 class PluginV1:
     """One family with a separate declaration for each canonical OS."""
 
@@ -146,6 +171,7 @@ class PluginV1:
     vendor: str
     systems: tuple[OperatingSystem, ...]
     api: Literal[1] = 1
+    identities: tuple[TestedIdentity, ...] = ()
 
     def __post_init__(self) -> None:
         if type(self.api) is not int or self.api != 1:
@@ -161,6 +187,13 @@ class PluginV1:
                 raise TypeError("expected an OperatingSystem")
             if not self.id.adapted and any(cap.handler is None for cap in system.capabilities):
                 raise ValueError("native capabilities require a handler")
+        if not isinstance(self.identities, tuple):
+            raise TypeError("identities must be a tuple")
+        for identity in self.identities:
+            if not isinstance(identity, TestedIdentity):
+                raise TypeError("expected a TestedIdentity")
+            if not any(system.name == identity.os for system in self.systems):
+                raise ValueError("identity requires a declared OS")
 
 
 class OperationError(LookupError):

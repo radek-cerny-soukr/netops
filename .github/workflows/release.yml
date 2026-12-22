@@ -63,10 +63,10 @@ jobs:
             echo "tag=v$version"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python 3.15.2
+      - name: Set up Python 3.15.3
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: 3.15.2
+          python-version: 3.15.3
 
       - name: Install locked SBOM validation tooling
         run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
@@ -91,6 +91,8 @@ jobs:
           python3 -B release/release_signing.py manifest --assets "$RUNNER_TEMP/signing/assets" --version "$VERSION" \
             --commit "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/signing/manifest.out"
           grep -Eqx 'run_id=[1-9][0-9]*' "$RUNNER_TEMP/signing/manifest.out"
+          # brany-min: the release type recorded by the candidate run selects the acceptance set; no default
+          test "$(grep -Ec '^release_type=(minor|major)$' "$RUNNER_TEMP/signing/manifest.out")" -eq 1
           cat "$RUNNER_TEMP/signing/manifest.out" >> "$GITHUB_OUTPUT"
 
       - name: Check the candidate run and CI of the commit
@@ -153,12 +155,16 @@ jobs:
           "$RUNNER_TEMP/tools/cosign" version
 
       - name: Run the signing gates on the draft assets
+        env:
+          RELEASE_TYPE: ${{ steps.manifest.outputs.release_type }}
         run: |
           set -euo pipefail
-          # the report gate and the signing tool of the release process, the tool only as the gate (-CheckOnly)
-          python3 -B release/report_gate.py --acceptance "$RUNNER_TEMP/signing/assets"
+          [[ "$RELEASE_TYPE" =~ ^(minor|major)$ ]]
+          # the report gate and the signing tool of the release process, the tool only as the gate (-CheckOnly);
+          # both switch the required acceptance set by the release type, neither skips the gate
+          python3 -B release/report_gate.py --acceptance --release-type "$RELEASE_TYPE" "$RUNNER_TEMP/signing/assets"
           pwsh -NoProfile -NonInteractive -File release/sign/netops-release-sign.ps1 -CandidateDir "$RUNNER_TEMP/signing/assets" \
-            -SourceDir "$GITHUB_WORKSPACE" -Cosign "$RUNNER_TEMP/tools/cosign" -CheckOnly
+            -SourceDir "$GITHUB_WORKSPACE" -Cosign "$RUNNER_TEMP/tools/cosign" -ReleaseType "$RELEASE_TYPE" -CheckOnly
 
       - name: Sign the checksum list with the identity of this workflow
         env:

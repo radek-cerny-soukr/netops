@@ -36,16 +36,10 @@ def receipt(commit, image, run, targets, completed, *, rehearsal=True, pair=None
         return dict(check=name, status="PASS", rc=0, log=log, log_sha256=digest(log))
 
     checks = [record("step", name, body) for name, body in completed]
-    logs = {item["check"]: item["log"] for item in checks}
-    details = {
-        "source-instance": "\n".join(logs[k] for k in ("source", "export")),
-        "target-instance": "\n".join(logs[k] for k in ("import", "enroll", "roles", "restore", "artifacts")),
-        "start1": logs["start1"], "start2": logs["start2"],
-        "steps": "\n".join(f"{c['check']} rc={c['rc']} {c['status']}" for c in checks),
-        "results": "\n".join(c["log_sha256"] for c in checks),
-    }
-    protocols = [record("protocol", name, details[name]) for name in gate.TRANSFER_PROTOCOLS]
     pair = pair or gate.transfer_pair()
+    gate.validate_transfer_measurements(completed, pair, run)
+    details = gate.transfer_details(checks)
+    protocols = [record("protocol", name, details[name]) for name in gate.TRANSFER_PROTOCOLS]
     version, revision, source = pair.source
     fields = [version, revision, source, pair.target, commit, image, run, targets]
     protocol = digest("\n".join(fields + [c["log_sha256"] for c in checks + protocols]))
@@ -152,6 +146,162 @@ def run_fixture(args):
     return receipt(args.commit, identity, run, targets, completed, rehearsal=not args.acceptance, pair=pair)
 
 
+# --xt-source: a non-empty 1.0.24 state with Extreme targets (plan 6.3), exported by the 1.0.24 image with the tests
+# of its own tree (a git worktree of the release commit), imported by the candidate into an empty volume and
+# checked. A rehearsal only: it closes no acceptance report.
+XT_STEPS = ("xt-source", "xt-export", "xt-import", "xt-start", "xt-admin")
+XT_UNKNOWN_STEPS = ("xt-source", "xt-export-unknown", "xt-import-unknown")
+
+
+def xt_image(image, revision):
+    info, = json.loads(docker("image", "inspect", "--", image))
+    labels = info["Config"]["Labels"] or {}
+    if (info["Architecture"] != "amd64" or info["Os"] != "linux"
+            or labels.get("org.opencontainers.image.revision") != revision):
+        raise ValueError("image identity mismatch")
+    return info["Id"]
+
+
+def xt_values(raw):
+    """Measured values of one step: names, numbers, flags, platform IDs and the masked import summary."""
+    values, _ = redact(json.loads(raw))
+    if not isinstance(values, dict) or not all(re.fullmatch("[a-z_]+", name) for name in values):
+        raise ValueError("unexpected xt measurement")
+    return values
+
+
+def declared_profiles(source):
+    """The profiles of the fingerprint record in the declaration from the source release to the next one."""
+    sys.path.insert(0, str(HERE.parent))
+    import api_changes
+    import enrollment_diff
+
+    major, minor, patch = source.split(".")
+    return sorted(enrollment_diff.declared(ROOT / api_changes.declaration_path(source, f"{major}.{minor}.{int(patch) + 1}")))
+
+
+def tree_version(tree):
+    match = re.search(r'(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', (tree / "pyproject.toml").read_text(encoding="utf-8"))
+    if not match:
+        raise ValueError("no release version in the preceding tree")
+    return match[1]
+
+
+def xt_verdict(results, unknown, declared):
+    """The checks of plan 6.3 on the measured values; an empty list is PASS."""
+    if unknown:
+        step = results["xt-import-unknown"]
+        return [] if step["import_rc"] == 2 and step["written_files"] == 0 else ["unknown platform ID not refused"]
+    found = []
+    imported, admin = results["xt-import"], results["xt-admin"]
+    if imported["changed_profiles"] != declared:
+        found.append("changed fingerprints differ from the declaration")
+    helper, auditor = imported["helper_platforms"], imported["auditor_platforms"]
+    if (helper.get("switch-engine") != "exos" or auditor.get("fabric-engine") != "fabric_engine"
+            or imported["auditor_catalog"] != "fabric_engine"):
+        found.append("platform aliases not mapped to canonical IDs")
+    if (admin["write_refused"] != ["enrollment_required"] or admin["writes_before_enrollment"] != 0
+            or admin["enrollment"] != "valid" or admin["write_after_enrollment"] != "confirmed"):
+        found.append("Admin write not refused until the manual enrollment")
+    if (admin["identity_platform"] != "exos" or admin["identity_firmware"] is not True
+            or admin["support_platforms"] != ["Switch Engine"]):
+        found.append("identity or support status")
+    if results["xt-start"]["instance_starts"] != 1 or results["xt-start"]["helper_events"] < 2:
+        found.append("start or Helper read")
+    return found
+
+
+def run_xt(args):
+    tree = Path(args.xt_tree).resolve()
+    revision = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True, timeout=15).stdout.strip()
+    source, candidate = xt_image(args.xt_source, revision), xt_image(args.image, args.commit)
+    declared = declared_profiles(tree_version(tree))
+    steps = XT_UNKNOWN_STEPS if args.xt_unknown else XT_STEPS
+    run = secrets.token_hex(16)
+    volume = f"{args.prefix}-{run}"
+    results = {}
+    active = None
+    try:
+        docker("volume", "create", volume)
+        for step in steps:
+            old = step == "xt-source" or step.startswith("xt-export")
+            root, side = (tree, "source") if old else (ROOT, "target")
+            started = time.monotonic()
+            active = volume + "-" + step
+            result = docker(
+                "run", "--rm", "--pull=never", "--platform=linux/amd64", "--network=none",
+                "--name", active, "--read-only", "--security-opt=no-new-privileges",
+                "--cap-drop=ALL", "--cap-add=CHOWN", "--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER",
+                "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=SETPCAP", "--user=0:0",
+                "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777",
+                "--tmpfs", "/pytmp:rw,nosuid,nodev,size=2g,mode=1777", "-e", "TMPDIR=/pytmp", "-e", "HOME=/tmp",
+                "-v", volume + ":/scratch", "-v", f"{root}/tests:/tests:ro",
+                "-v", f"{root}/components/netops-admin/tests:/admin-tests:ro",
+                "-v", f"{HERE}/transfer_fixture.py:/fixture.py:ro", "-e", "PYTHONPATH=/tests:/admin-tests",
+                "-e", f"NETOPS_STATE_DIR=/scratch/{side}", "-e", f"NETOPS_STATE_KEY_DIR=/scratch/{side}-keys",
+                "-e", "NETOPS_RUNTIME_DIR=/pytmp/runtime", "-e", "NETOPS_SERVER_NAME=test.example.invalid",
+                "-e", "NETOPS_BIND_IP=127.0.0.1", "-e", "NETOPS_PORT=8443",
+                "--entrypoint", "python", source if old else candidate, "-B", "/fixture.py", step, run)
+            active = None
+            match = re.fullmatch(f"{step} {run} (.+)", result)
+            if not match:
+                raise ValueError("fixture identity mismatch")
+            results[step] = xt_values(match[1])
+            print(f"PASS {step} rc=0 elapsed_ms={round((time.monotonic() - started) * 1000)} "
+                  + json.dumps({k: v for k, v in results[step].items() if k != "summary"}, sort_keys=True), flush=True)
+    finally:
+        if active:
+            with suppress(subprocess.SubprocessError, OSError):
+                docker("rm", "-f", active)
+        removed = docker("volume", "rm", volume)
+    if removed != volume:
+        raise ValueError("unexpected volume removal")
+    for step, key, label in (("xt-import", "summary", "import summary"), ("xt-import-unknown", "refusal", "refusal")):
+        for line in results.get(step, {}).pop(key, []):
+            print(f"{label}: {line}")
+    found = xt_verdict(results, args.xt_unknown, declared)
+    # The closed report keeps measured values only; file names lose their suffix (the public text rules of the
+    # report gate read a dotted word as a host name). The masked summary is in the transcript above.
+    if "xt-import" in results:
+        results["xt-import"]["changed_profiles"] = [name.removesuffix(".json")
+                                                    for name in results["xt-import"]["changed_profiles"]]
+    return dict(schema="netops-xt-transfer-rehearsal/1", rehearsal=True, unknown_platform_id=args.xt_unknown,
+                from_commit=revision, from_image=source, candidate_commit=args.commit, candidate_image=candidate,
+                run_id=run, declared_fingerprints=len(declared), steps=results,
+                overall="FAIL" if found else "PASS", findings=found)
+
+
+def main_xt(args):
+    if args.acceptance:
+        sys.exit("--xt-source is a rehearsal; it cannot close an acceptance report")
+    try:
+        args.output.mkdir(mode=0o700)
+    except FileExistsError:
+        sys.exit("use a new output directory for each run")
+    name = "xt-unknown-transfer-rehearsal.json" if args.xt_unknown else "xt-transfer-rehearsal.json"
+    temporary = args.output / "pending.json"
+    try:
+        report = run_xt(args)
+        temporary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        private = gate.check_file(str(temporary), gate.privacy_rules(), set())
+        if private:
+            raise ValueError("private data: " + ", ".join(sorted(private)))
+        temporary.rename(args.output / name)
+    except ValueError as error:
+        # Only the fixed texts of this script and the report gate categories; never a value of the instance.
+        sys.exit(f"XT transfer rehearsal failed (ValueError: {error}).")
+    except (OSError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"XT transfer rehearsal failed ({type(error).__name__}).")
+    finally:
+        temporary.unlink(missing_ok=True)
+    print(f"{report['overall']} xt rehearsal unknown_platform_id={str(args.xt_unknown).lower()} run={report['run_id']} "
+          f"declared_fingerprints={report['declared_fingerprints']}"
+          + "".join("; " + item for item in report["findings"]))
+    if report["overall"] != "PASS":
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
@@ -159,9 +309,20 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--prefix", default="netops-transfer")
     parser.add_argument("--acceptance", action="store_true", help="require --image pinned by candidate index digest")
+    parser.add_argument("--xt-source", metavar="IMAGE",
+                        help="rehearse the Extreme state: the image of the preceding release (its revision label is "
+                             "the commit checked out in --xt-tree) exports, --image imports")
+    parser.add_argument("--xt-tree", type=Path, metavar="DIR",
+                        help="git worktree of the preceding release; its tests run in the --xt-source image")
+    parser.add_argument("--xt-unknown", action="store_true",
+                        help="with --xt-source: one platform ID outside the table; the import must refuse it")
     args = parser.parse_args()
     if not re.fullmatch("[0-9a-f]{40}", args.commit) or not re.fullmatch("[a-z0-9][a-z0-9-]*", args.prefix):
         parser.error("invalid revision or prefix")
+    if (args.xt_source is None) != (args.xt_tree is None) or (args.xt_unknown and args.xt_source is None):
+        parser.error("--xt-source and --xt-tree go together; --xt-unknown needs them")
+    if args.xt_source is not None:
+        return main_xt(args)
     try:
         args.output.mkdir(mode=0o700)
     except FileExistsError:
@@ -173,6 +334,8 @@ def main():
         if gate.check_file(str(temporary), gate.privacy_rules(), set()):
             raise ValueError("private data")
         temporary.rename(args.output / "acceptance-transfer-amd64.json")
+    except gate.TransferMeasurementError as error:
+        sys.exit(f"Transfer failed (ValueError): {error}. No closed report.")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         # Docker diagnostics and the private instance data never enter a transcript.
         sys.exit(f"Transfer failed ({type(error).__name__}). No closed report.")

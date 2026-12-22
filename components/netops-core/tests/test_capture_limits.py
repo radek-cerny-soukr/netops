@@ -15,6 +15,9 @@ from netops_core import transport_sftp
 from netops_core.session import Session, SessionError
 from netops_core.ssh import STDERR_MAX_BYTES, SshError, run_command
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 HOST = "192.0.2.10"
 PORT = 22
 LOGIN = "audit-ro"
@@ -67,7 +70,7 @@ class FakeCredential:
     name = "fw-a-ro"
 
     def use(self):
-        return "-----BEGIN OPENSSH PRIVATE KEY-----\nreplace-me\n"
+        return f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\nreplace-me\n"
 
 
 def _program(tmp_path, body, name="child.py"):

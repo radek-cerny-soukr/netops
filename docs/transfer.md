@@ -2,10 +2,9 @@
 
 During the transition to a modular monolith, each release requires a **clean installation**. In-place upgrades and backward compatibility for MCP, the API, configuration and stored state are not guaranteed. To [transfer data](#prepare-and-stop-the-source), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
 
-**NetOps 1.0.23** writes the schema 1 export that
-NetOps 1.0.24 imports. NetOps 1.0.24 accepts existing state only through this
-transfer and refuses earlier state volumes. Keep your verified release files
-for both versions and use a target at least as new as the exporter.
+Export from **NetOps 1.0.24** and import the schema 1 file into an empty
+**NetOps 1.0.25** installation. NetOps 1.0.25 refuses earlier state volumes.
+Keep the verified release files for both versions.
 
 The export carries the server name and port, audit settings, instance CA
 (including any retired CAs), access tokens, delegation grants and the role
@@ -14,7 +13,7 @@ The new instance issues a fresh server certificate under the same CA. Clients
 can keep their CA, endpoint and tokens. Helper generates a new pseudonym root.
 
 Security modes, exceptions, accepted firmware versions and the Admin approval
-mode stay on the source. After transferring to NetOps 1.0.24, generate a new
+mode stay on the source. After transferring to NetOps 1.0.25, generate a new
 preview for each pending FortiOS change and review it before approval.
 
 **Anyone with both the export and the source `netops-key/state.key` can read
@@ -23,20 +22,74 @@ derived from the source state key by HKDF-SHA256 with a fresh salt and the
 purpose `netops-export-v1`. The export does not contain `state.key`. Keep the
 two files separate and use different transfer channels or media.
 
+## Transfer from 1.0.24 to 1.0.25
+
+NetOps 1.0.25 is a clean installation as well: an in-place upgrade of a 1.0.24
+state volume is not supported and not tested. Transfer the data instead:
+
+1. Stop NetOps 1.0.24 with its state intact and export it as described in
+   [Prepare and stop the source](#prepare-and-stop-the-source) and
+   [Export and copy the files](#export-and-copy-the-files).
+2. Prepare an empty 1.0.25 installation and run the import with `--check`, then
+   without it, before the first start as described in
+   [Import before the first start](#import-before-the-first-start).
+3. Read the import summary. It lists the Admin devices that wait for enrollment
+   and the Admin profiles whose fingerprint changed since 1.0.24, each with its
+   OS and the number of imported devices whose enrollment binds it.
+4. Start the target and [verify it](#start-and-verify-the-target): reads,
+   identity and support status of each device, then enroll each listed Admin
+   device again by hand.
+
+### Platform IDs
+
+The import maps every platform ID through the single platform table of the
+release: an accepted alias becomes its canonical ID, for example `extreme_exos`
+becomes `exos` and `voss` becomes `fabric_engine`. A value that is neither a
+platform ID nor an alias of one, including an empty value, refuses the whole
+import before anything is written; the refusal names the role, the record and
+the field. The 1.0.24 schema allows no missing or empty platform value. These
+fields are mapped:
+
+| Role | Field | Canonical ID |
+|---|---|---|
+| Helper | `inventory.devices[].platform` | inventory platform, for example `exos` |
+| Auditor | `inventory.devices[].platform`, also in each delegated profile | inventory platform, for example `fabric_engine` |
+| Auditor | `catalog` | public Auditor ID: `fabric-engine` becomes `fabric_engine` |
+| Admin | `config.devices[].platform` | Admin platform; it also selects the enrollment option |
+
+Nothing else is a platform ID and nothing else is mapped: Auditor rule IDs
+(`fabric-engine.*`) in suppressions and accepted findings, Admin profile names
+(`exos-*`, `fabric-engine-*`), device names and every other value travel
+unchanged. A 1.0.25 export writes the canonical IDs.
+
+### Enroll Admin devices again by hand
+
+No enrollment travels with the export, so Admin refuses changes on every
+imported device until it is enrolled on the new instance. In 1.0.25 the
+fingerprints of the 29 `exos-*` Admin profiles changed. Every enrollment except
+Fabric Engine, Ruckus ZoneFlex and Linux binds them, so the import summary
+counts those devices for each listed profile. Nothing approves an enrollment
+automatically: review each device, then run `netops admin enroll` with the
+option printed by the import. Admin refuses its changes with
+`enrollment_required` until the enrollment succeeds.
+
+After importing from 1.0.24 into 1.0.25, re-enroll every listed Admin device with `admin enroll`, including Fabric Engine, ZoneFlex and Linux devices.
+
 ## Prepare and stop the source
 
 1. Back up the state volume and keep a separate backup of its key directory
-   if present. Export from NetOps 1.0.23 only.
+   if present. For this transfer, export from NetOps 1.0.24 only.
 
    - **1.0.20 or earlier** — First configure a clean 1.0.22 instance from your
      original inputs, then [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade).
    - **1.0.21** — Start a restored copy with 1.0.22 using its release
      instructions, then [transfer that copy to 1.0.23](../release/notes-1.0.23.md#upgrade). Keep the original volume.
    - **1.0.22** — [Transfer to 1.0.23](../release/notes-1.0.23.md#upgrade) first.
-   - **1.0.23** — Once you reach this version, stop it and export as described below.
+   - **1.0.23** — [Transfer to 1.0.24](../release/notes-1.0.24.md#upgrade) first.
+   - **1.0.24** — Once you reach this version, stop it and export as described below.
 
-2. The export commands below run on the 1.0.23 source and the import commands on
-   the 1.0.24 target. Start the source
+2. The export commands below run on the 1.0.24 source and the import commands on
+   the 1.0.25 target. Start the source
    with `docker compose up -d --wait` if needed. Back up `netops-key/` separately.
    Record the output of `docker compose exec netops netops mode show` and, if
    Admin is configured, `docker compose exec netops netops admin approval-mode`.
@@ -101,7 +154,7 @@ transfer. The new instance's `state.key` cannot open these backups.
 
 ## Import before the first start
 
-Prepare a new directory with the verified 1.0.24 `compose.yaml`, pinned image
+Prepare a new directory with the verified 1.0.25 `compose.yaml`, pinned image
 and private `.env` as in the [quickstart](quickstart-1.0.md). Match the source
 server name and external port. Import preserves both. Make any supported
 configuration changes separately after the transfer.

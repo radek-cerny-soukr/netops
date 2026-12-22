@@ -9,7 +9,7 @@ model never decides whether a device may be read, so there are no model-family
 tables. A model that cannot be read stays null with a warning.
 
 The OS profiles (`cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`,
-`juniper_junos`, `juniper_junos_els`, `extreme_exos`, `linux`) apply equally to a
+`juniper_junos`, `juniper_junos_els`, `exos`, `linux`) apply equally to a
 switch, router or firewall; Junos has common and ELS catalogues. EOS is EOS and Junos is Junos on any box. The device
 type is a per-target inventory attribute instead: `helper.device_types`, a unique list
 drawn from `switch`, `router`, `firewall` (default empty). A catalogue template may

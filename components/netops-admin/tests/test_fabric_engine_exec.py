@@ -5,11 +5,15 @@ from pathlib import Path
 import pytest
 
 from golden_meta import FABRIC_ENGINE_GOLDEN_META
-from netops_admin import exec_fabric_engine as execute
-from netops_admin import fabric_engine_enrollment as enrollment
-from netops_admin import fabric_engine_save as save
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
-from netops_core import fabric_engine, fabric_engine_ssh, session
+from netops_core import api, registry, session
+from netops_core.host import role_callback
+from netops_core.plugins.xt.identity import fabric_engine, fabric_engine_ssh
+
+enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
+execute = plugin_host.xt_layer("adapter.exec_fabric_engine")
+save = plugin_host.xt_layer("adapter.fabric_engine_save")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fabric_engine_exec"
 RESET = "reset -in 1"
@@ -100,15 +104,18 @@ def prepared():
     shell = Shell()
     enrolled = example_enrollment(shell)
     journal = Journal()
-    executor = execute.Executor(shell, enrolled, load=journal.load, journal=journal.append,
-                                exclusive=lambda: journal.lease, clock=lambda: journal.now)
+    with plugin_host.converting():
+        executor = execute.Executor(shell, enrolled, load=role_callback(journal.load),
+                                    journal=role_callback(journal.append),
+                                    exclusive=role_callback(lambda: journal.lease), clock=role_callback(lambda: journal.now))
     plan = execute.plan_change(enrolled, save.snapshot(shell), fixture("running-changed-derived"),
                                [CREATE], timer_minutes=1)
     return shell, journal, executor, plan
 
 
 def arm(executor, plan):
-    return executor.arm(plan, expected_plan_sha256=plan.plan_sha256)
+    with plugin_host.converting():
+        return executor.arm(plan, expected_plan_sha256=plan.plan_sha256)
 
 
 def approve_save(shell, executor):
@@ -220,24 +227,27 @@ def test_apply_validates_commands_at_write_boundary(prepared):
     executor._armed_plan = invalid.plan_sha256
     previous_commands = shell.commands.copy()
     with pytest.raises(Rejected, match="invalid configuration commands"):
-        executor.apply(armed, invalid)
+        with plugin_host.converting():
+            executor.apply(armed, invalid)
     assert shell.commands == previous_commands
 
 
-def test_refused_pre_command_arm_allows_next_arm(prepared, monkeypatch):
+def test_refused_pre_command_arm_allows_next_arm(prepared):
     shell, journal, executor, plan = prepared
 
     def interrupt(record):
         journal.append(record)
-        if record.phase == "arming":
+        if record.phase == "arming" and len(journal) == 1:
             journal.lease = False
 
-    monkeypatch.setattr(executor, "journal", interrupt)
+    with plugin_host.converting():
+        executor = execute.Executor(shell, executor.enrolled, load=role_callback(journal.load),
+                                    journal=role_callback(interrupt), exclusive=role_callback(lambda: journal.lease),
+                                    clock=role_callback(lambda: journal.now))
     with pytest.raises(Rejected, match="exclusive"):
         arm(executor, plan)
     assert journal.load().phase == "refused" and RESET not in shell.commands
     journal.lease = True
-    monkeypatch.setattr(executor, "journal", journal.append)
     assert arm(executor, plan).phase == "armed" and shell.commands.count(RESET) == 1
 
 
@@ -256,39 +266,47 @@ def test_countdown_rejects_incomplete_or_ambiguous_status(value):
 
 def test_confirm_preserves_plan_changed_for_snapshot_drift_only(prepared):
     shell, _, executor, plan = prepared
-    verified = executor.apply(arm(executor, plan), plan)
+    with plugin_host.converting():
+        verified = executor.apply(arm(executor, plan), plan)
     assert verified.phase == "verified"
     shell.reads[save.RUNNING] = fixture("running-derived")
-    refused = executor.confirm(verified)
+    with plugin_host.converting():
+        refused = executor.confirm(verified)
     assert (refused.phase, refused.reason) == ("recovery_pending", "plan_changed")
     assert execute.CANCEL not in shell.commands
 
 
 def test_confirm_records_timer_failure_without_reason_codes(prepared, monkeypatch):
     shell, _, executor, plan = prepared
-    verified = executor.apply(arm(executor, plan), plan)
+    with plugin_host.converting():
+        verified = executor.apply(arm(executor, plan), plan)
     assert verified.phase == "verified"
 
-    def unreadable(_):
+    def unreadable(self, record):
         raise Rejected(["status unavailable"], reason_codes=[])
 
-    monkeypatch.setattr(executor, "_owned", unreadable)
-    refused = executor.confirm(verified)
+    cls = registry.layer(api.Family.EXTREME, "adapter.exec_fabric_engine").Executor
+    monkeypatch.setattr(cls, "_owned", role_callback(unreadable))
+    with plugin_host.converting():
+        refused = executor.confirm(verified)
     assert (refused.phase, refused.reason) == ("unknown", "fabric_engine_timer_unreadable")
     assert execute.CANCEL not in shell.commands
 
 
 def test_confirm_preserves_plan_changed_with_tuple_reason_codes(prepared, monkeypatch):
     shell, _, executor, plan = prepared
-    verified = executor.apply(arm(executor, plan), plan)
+    with plugin_host.converting():
+        verified = executor.apply(arm(executor, plan), plan)
     refused = Rejected(["state changed"], reason_codes=["plan_changed"])
     refused.reason_codes = ("plan_changed",)
 
-    def changed(_):
+    def changed(self, record):
         raise refused
 
-    monkeypatch.setattr(executor, "confirmable", changed)
-    result = executor.confirm(verified)
+    cls = registry.layer(api.Family.EXTREME, "adapter.exec_fabric_engine").Executor
+    monkeypatch.setattr(cls, "confirmable", role_callback(changed))
+    with plugin_host.converting():
+        result = executor.confirm(verified)
     assert (result.phase, result.reason) == ("recovery_pending", "plan_changed")
     assert execute.CANCEL not in shell.commands
 
@@ -306,15 +324,19 @@ def test_full_order_and_optional_save(prepared, boot_output, uptime_output):
     assert armed.phase == "armed"
     journal.now += 3
     shell.reads[fabric_engine.SOFTWARE] = fixture("software-remaining")
-    verified = executor.apply(armed, plan)
-    confirmed = executor.confirm(verified)
+    with plugin_host.converting():
+        verified = executor.apply(armed, plan)
+    with plugin_host.converting():
+        confirmed = executor.confirm(verified)
     assert confirmed.phase == "confirmed"
     assert shell.commands.index(RESET) < shell.commands.index(CREATE) < shell.commands.index(execute.CANCEL)
     assert shell.commands[shell.commands.index(execute.CANCEL) + 1] == fabric_engine.SOFTWARE
     assert save.COMMAND not in shell.commands
     with pytest.raises(Rejected, match="missing or stale"):
-        executor.save(expected_plan_sha256=None)
-    executor.save(expected_plan_sha256=approve_save(shell, executor))
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=None)
+    with plugin_host.converting():
+        executor.save(expected_plan_sha256=approve_save(shell, executor))
     assert journal.load().phase == "saved"
     assert shell.commands.index(execute.CANCEL) < shell.commands.index(save.COMMAND)
     assert save.snapshot(shell).running_sha256 == save.snapshot(shell).startup_sha256
@@ -343,7 +365,8 @@ def test_uptime_rejects_unexpected_text_after_banner(prepared):
 def test_approval_and_lease_required(prepared):
     shell, journal, executor, plan = prepared
     with pytest.raises(Rejected, match="missing or stale"):
-        executor.arm(plan, expected_plan_sha256=None)
+        with plugin_host.converting():
+            executor.arm(plan, expected_plan_sha256=None)
     journal.lease = False
     with pytest.raises(Rejected, match="exclusive"):
         arm(executor, plan)
@@ -357,7 +380,8 @@ def test_foreign_timer_is_untouched(prepared):
         arm(executor, plan)
     assert error.value.reason_codes == ["fabric_engine_foreign_timer"]
     with pytest.raises(Rejected, match="already has"):
-        executor.save(expected_plan_sha256=approve_save(shell, executor))
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approve_save(shell, executor))
     assert RESET not in shell.commands and execute.CANCEL not in shell.commands and save.COMMAND not in shell.commands
     assert not journal
 
@@ -372,9 +396,11 @@ def test_ambiguous_arming_blocks_all_mutation(prepared, overrides):
     record = arm(executor, plan)
     assert record.phase == "unknown"
     with pytest.raises(Rejected, match="phase"):
-        executor.apply(record, plan)
+        with plugin_host.converting():
+            executor.apply(record, plan)
     with pytest.raises(Rejected, match="unresolved"):
-        executor.save(expected_plan_sha256=approve_save(shell, executor))
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approve_save(shell, executor))
     with pytest.raises(Rejected, match="unresolved"):
         arm(executor, plan)
     assert shell.commands.count(RESET) == 1 and CREATE not in shell.commands
@@ -397,7 +423,8 @@ def test_failed_arm_waits_until_latest_possible_deadline(prepared, monkeypatch):
     assert record.deadline_latest == started + 68
     journal.now = record.deadline_earliest
     shell.commands.clear()
-    assert executor.observe_recovery(record) == record
+    with plugin_host.converting():
+        assert executor.observe_recovery(record) == record
     assert not shell.commands
 
 
@@ -407,12 +434,15 @@ def test_replacement_blocks_next_step(prepared, when):
     armed = arm(executor, plan)
     if when == "before apply":
         shell.reads[fabric_engine.SOFTWARE] = fixture("software-replaced")
-        assert executor.apply(armed, plan).phase == "unknown"
+        with plugin_host.converting():
+            assert executor.apply(armed, plan).phase == "unknown"
         assert CREATE not in shell.commands
     else:
-        verified = executor.apply(armed, plan)
+        with plugin_host.converting():
+            verified = executor.apply(armed, plan)
         shell.reads[fabric_engine.SOFTWARE] = fixture("software-replaced")
-        assert executor.confirm(verified).phase == "unknown"
+        with plugin_host.converting():
+            assert executor.confirm(verified).phase == "unknown"
     assert execute.CANCEL not in shell.commands
 
 
@@ -421,14 +451,18 @@ def test_replacement_blocks_next_step(prepared, when):
                                        {"cancel_answer": session.SessionError("transport lost", code="disconnected")}])
 def test_ambiguous_cancel_blocks_save_and_retry(prepared, overrides):
     shell, journal, executor, plan = prepared
-    verified = executor.apply(arm(executor, plan), plan)
+    with plugin_host.converting():
+        verified = executor.apply(arm(executor, plan), plan)
     shell.after.update(overrides)
-    record = executor.confirm(verified)
+    with plugin_host.converting():
+        record = executor.confirm(verified)
     assert record.phase == "unknown"
     with pytest.raises(Rejected, match="phase"):
-        executor.confirm(verified)
+        with plugin_host.converting():
+            executor.confirm(verified)
     with pytest.raises(Rejected, match="unresolved"):
-        executor.save(expected_plan_sha256=approve_save(shell, executor))
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approve_save(shell, executor))
     assert shell.commands.count(execute.CANCEL) == 1 and save.COMMAND not in shell.commands
 
 
@@ -440,30 +474,38 @@ def test_partial_apply_leaves_timer_and_requires_recovery(prepared, change):
         shell.after["apply_answer"] = session.SessionError("transport lost", code="disconnected")
     else:
         shell.after["running"] = fixture("running-derived")
-    record = executor.apply(armed, plan)
+    with plugin_host.converting():
+        record = executor.apply(armed, plan)
     assert record.phase == "recovery_pending"
     assert execute.CANCEL not in shell.commands
     assert execute.countdown(shell.reads[fabric_engine.SOFTWARE]) == 60
-    assert executor.observe_recovery(record) == record
+    with plugin_host.converting():
+        assert executor.observe_recovery(record) == record
 
 
 def test_expiry_needs_availability_reboot_and_startup_match(prepared):
     shell, journal, executor, plan = prepared
-    applied = executor.apply(arm(executor, plan), plan)
+    with plugin_host.converting():
+        applied = executor.apply(arm(executor, plan), plan)
     lost = session.SessionError("connection timed out", code="timeout")
     shell.reads[fabric_engine.SOFTWARE] = lost
-    assert executor.observe_recovery(applied) == applied
+    with plugin_host.converting():
+        assert executor.observe_recovery(applied) == applied
     journal.now += 300
-    waiting = executor.observe_recovery(applied)
+    with plugin_host.converting():
+        waiting = executor.observe_recovery(applied)
     assert waiting.phase == "recovery_pending" and waiting.reason == "fabric_engine_read_timeout"
     shell.reads[fabric_engine.SOFTWARE] = fixture("software-idle")
-    waiting = executor.observe_recovery(waiting)
+    with plugin_host.converting():
+        waiting = executor.observe_recovery(waiting)
     assert waiting.reason == "fabric_engine_restart_unverified"
     shell.reads[execute.UPTIME] = fixture("uptime-after")
-    waiting = executor.observe_recovery(waiting)
+    with plugin_host.converting():
+        waiting = executor.observe_recovery(waiting)
     assert waiting.reason == "fabric_engine_recovery_mismatch"
     shell.reads[save.RUNNING] = fixture("running-derived")
-    assert executor.observe_recovery(waiting).phase == "recovered"
+    with plugin_host.converting():
+        assert executor.observe_recovery(waiting).phase == "recovered"
     assert execute.CANCEL not in shell.commands and save.COMMAND not in shell.commands
 
 
@@ -472,7 +514,8 @@ def test_crash_checkpoint_prevents_replaying_mutations(prepared):
     armed = arm(executor, plan)
     journal.append(replace(armed, phase="applying"))
     with pytest.raises(Rejected, match="phase"):
-        executor.apply(armed, plan)
+        with plugin_host.converting():
+            executor.apply(armed, plan)
     with pytest.raises(Rejected, match="unresolved"):
         arm(executor, plan)
     assert shell.commands.count(RESET) == 1 and CREATE not in shell.commands
@@ -501,7 +544,8 @@ def test_unsaved_baseline_and_stale_save_rejected(prepared):
     with pytest.raises(Rejected, match="must agree"):
         execute.plan_change(executor.enrolled, save.snapshot(shell), fixture("running-derived"), [CREATE])
     with pytest.raises(Rejected, match="stale"):
-        executor.save(expected_plan_sha256=approved)
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approved)
     assert RESET not in shell.commands and save.COMMAND not in shell.commands
 
 
@@ -597,10 +641,12 @@ def test_save_failure_never_retries(prepared, overrides):
     shell.after.update(overrides)
     approved = approve_save(shell, executor)
     with pytest.raises(Rejected, match="persistence"):
-        executor.save(expected_plan_sha256=approved)
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approved)
     assert journal.load().phase == "save_unknown"
     with pytest.raises(Rejected, match="unresolved"):
-        executor.save(expected_plan_sha256=approved)
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approved)
     assert shell.commands.count(save.COMMAND) == 1
 
 
@@ -608,7 +654,8 @@ def test_save_failure_never_retries(prepared, overrides):
 def test_save_preflight_refusal_leaves_valid_journal(prepared, monkeypatch, previous):
     shell, journal, executor, plan = prepared
     if previous is not None:
-        prior = executor.confirm(executor.apply(arm(executor, plan), plan))
+        with plugin_host.converting():
+            prior = executor.confirm(executor.apply(arm(executor, plan), plan))
         assert prior.phase == previous
     else:
         prior = None
@@ -623,7 +670,8 @@ def test_save_preflight_refusal_leaves_valid_journal(prepared, monkeypatch, prev
 
     monkeypatch.setattr(shell, "run", timer_appears_after_journal)
     with pytest.raises(Rejected) as error:
-        executor.save(expected_plan_sha256=approved)
+        with plugin_host.converting():
+            executor.save(expected_plan_sha256=approved)
     assert error.value.reason_codes == ["fabric_engine_foreign_timer"]
     assert save.COMMAND not in shell.commands
     assert journal[-2].phase == "saving"
@@ -635,7 +683,8 @@ def test_expiry_blocks_apply_before_opening_configuration(prepared):
     shell, journal, executor, plan = prepared
     armed = arm(executor, plan)
     journal.now = armed.deadline_latest
-    record = executor.apply(armed, plan)
+    with plugin_host.converting():
+        record = executor.apply(armed, plan)
     assert record.phase == "recovery_pending"
     assert record.reason == "fabric_engine_timer_elapsed"
     assert "configure terminal" not in shell.commands and execute.CANCEL not in shell.commands
@@ -643,11 +692,15 @@ def test_expiry_blocks_apply_before_opening_configuration(prepared):
 
 def test_new_writer_cannot_resume_a_pending_write(prepared):
     shell, journal, executor, plan = prepared
-    verified = executor.apply(arm(executor, plan), plan)
+    with plugin_host.converting():
+        verified = executor.apply(arm(executor, plan), plan)
     new_session = Shell()
-    resumed = execute.Executor(new_session, executor.enrolled, load=journal.load, journal=journal.append,
-                               exclusive=lambda: True, clock=lambda: journal.now)
-    record = resumed.confirm(verified)
+    with plugin_host.converting():
+        resumed = execute.Executor(new_session, executor.enrolled, load=role_callback(journal.load),
+                                   journal=role_callback(journal.append),
+                                   exclusive=role_callback(lambda: True), clock=role_callback(lambda: journal.now))
+    with plugin_host.converting():
+        record = resumed.confirm(verified)
     assert record.phase == "recovery_pending"
     assert record.reason == "fabric_engine_writer_session_lost"
     assert execute.CANCEL not in shell.commands + new_session.commands

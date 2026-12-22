@@ -5,15 +5,21 @@ import json
 import sys
 from pathlib import Path
 
-from netops_admin import __version__, changeset, fortios_maintenance, gate, ios, public_output
+from netops_admin import plugin_host
+from netops_core.host import role_callback
+from netops_admin import __version__, changeset, gate, ios, public_output
+from netops_admin.execute import run_maintenance
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
-from netops_admin.membership import ports as port_list
 from netops_admin.profiles import PLATFORMS
 from netops_core.firmware_warnings import firmware_result
 from netops_core.inputs import InputError, read_regular
 from netops_admin.request import parse_request
+
+fortios_maintenance = plugin_host.exports("fortios_maintenance")
+# The Switch Engine (EXOS) port lists of the Extreme plugin's audit layer, through the registry.
+_management_exos = plugin_host.xt_layer("audit.management_exos")
 
 MAX_FILE_BYTES = 16 * 1024 * 1024 + 1
 POLICY_FIELDS = frozenset(("protected",))
@@ -62,7 +68,7 @@ def _ports(value):
     if value is None:
         return None
     try:
-        return port_list(value)
+        return _management_exos.ports(value)
     except ValueError:
         raise Rejected(["--ports is not a port list"]) from None
 
@@ -202,7 +208,7 @@ def _operate(args, finish, *, require_export=True) -> int:
         # confirmed, but the link or the powered device did not come back within the wait
         return EXIT_NOT_CONFIRMED if record.get("reason") else 0
     if args.command in execute.CYCLE_KINDS:
-        from netops_admin import exos_poe
+        exos_poe = plugin_host.xt_layer("plan.exos_poe")
         cycle = exos_poe.request(args.device, args.port, args.reason, args.user_request, args.request_id,
                                  action=args.command, endpoint_impact=args.endpoint_impact)
         if args.preview:
@@ -336,10 +342,12 @@ def _changeset(args, *, require_export=True) -> int:
 
 
 def _fabric_engine_files(args, *, require_export):
-    from . import backup_fabric_engine, execute, fabric_engine_restore
+    from . import execute
     from .config import load_config
     from .request import fabric_engine_restore_request
 
+    backup_fabric_engine = plugin_host.xt_layer("adapter.backup_fabric_engine")
+    fabric_engine_restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
     if args.command == "backup-fabric-engine-inspect":
         _emit(backup_fabric_engine.inspect(args.input))
         return 0
@@ -367,7 +375,8 @@ def _fabric_engine_files(args, *, require_export):
         with runtime.store.lock(device.name), execute._target_lock(device):
             access = runtime.access_factory(device)
             if args.preview:
-                result = {"result": "ready", **backup_fabric_engine.capture(device, access.credential).metadata()}
+                with plugin_host.converting():
+                    result = {"result": "ready", **backup_fabric_engine.capture(device, access.credential).metadata()}
             else:
                 result = backup_fabric_engine.run(device, access.credential, args.directory, args.keep)
     _emit(result)
@@ -725,8 +734,9 @@ def _main(argv=None, *, require_export=True) -> int:
                 raise Rejected(["--request-id is required to activate a Fabric Engine restore"])
             return _fabric_engine_files(args, require_export=require_export)
         if args.command in ("exos-restore", "exos-maintenance"):
-            from netops_admin import exos_maintenance, exos_restore
             from netops_admin.config import load_config
+            exos_maintenance = plugin_host.xt_layer("adapter.exos_maintenance")
+            exos_restore = plugin_host.xt_layer("adapter.exos_restore")
             config = load_config(args.config)
             device = config.devices.get(args.device)
             if device is None:
@@ -746,12 +756,12 @@ def _main(argv=None, *, require_export=True) -> int:
             if args.command == "exos-restore":
                 result = exos_restore.run(runtime, device, args.file, backup=args.backup, restart=args.restart,
                                           console_verified_at=args.console_verified_at, confirm=args.confirm,
-                                          progress=progress)
+                                          progress=role_callback(progress))
             else:
                 result = exos_maintenance.run(runtime, device, args.action, server=args.server, image=args.image,
                                               vr=args.vr, version=args.version, partition=args.partition,
                                               console_verified_at=args.console_verified_at, confirm=args.confirm,
-                                              progress=progress)
+                                              progress=role_callback(progress))
             _emit(result)
             # restarting (not yet verified) and incomplete (a restore whose requested restart was refused) are no
             # success: only a preview, a read and a confirmed write exit 0
@@ -778,7 +788,7 @@ def _main(argv=None, *, require_export=True) -> int:
                 raise Rejected(["--config and --device name the inventory FortiGate together"],
                                reason_codes=["backup_request_invalid"])
             if args.device is not None:
-                from netops_admin import fortios_restore
+                fortios_restore = plugin_host.exports("fortios_restore")
                 from netops_admin.config import load_config
 
                 config = load_config(args.config)
@@ -791,7 +801,7 @@ def _main(argv=None, *, require_export=True) -> int:
                     runtime = build_runtime(config, require_export=require_export)
 
                     def ssh_identity():
-                        return fortios_restore.source_identity(runtime, args.device)
+                        return fortios_restore.source_identity(plugin_host.resources("fortios-restore", "fortios", args.device), runtime)
             _emit(backup.run(args.host, args.port, args.login, args.tls_sha256, args.directory, args.keep, args.confirm,
                              device=args.device, device_address=device_address, ssh_identity=ssh_identity))
             return 0
@@ -841,7 +851,7 @@ def _main(argv=None, *, require_export=True) -> int:
             _emit(result)
             return EXIT_NOT_CONFIRMED if result["result"] == "missing" else 0
         if args.command == "backup-exos":
-            from netops_admin import backup_exos
+            backup_exos = plugin_host.xt_layer("adapter.backup_exos")
             _emit(backup_exos.run(args.host, args.port, args.login, args.ssh_sha256, args.file, args.directory,
                                   args.keep, args.confirm, identity=args.identity, legacy=args.legacy_ssh,
                                   host_key=args.host_key))
@@ -871,19 +881,19 @@ def _main(argv=None, *, require_export=True) -> int:
                 raise Rejected(["Supply --confirm with --execute or verify, and --change-id for verify"],
                                reason_codes=["fortios_maint_request_invalid"])
             request = _json(args.request, "maintenance request") if args.request else None
-            result = fortios_maintenance.run(build_runtime(load_config(args.config)), args.device, args.action,
+            result = run_maintenance(build_runtime(load_config(args.config)), args.device, args.action,
                                              request, expected_plan_sha256=args.confirm, change_id=args.change_id)
             _emit(result)
             return 0 if result["result"] in ("ready", "confirmed", "restarting", "switching") else EXIT_UNKNOWN
         if args.command == "fortios-restore":
-            from netops_admin import fortios_restore
+            fortios_restore = plugin_host.exports("fortios_restore")
             from netops_admin.config import load_config
 
             config = load_config(args.config)
             runtime = build_runtime(config, require_export=require_export)
             if args.verify is not None:
-                result = fortios_restore.run(runtime, args.device, expected_plan_sha256=args.confirm,
-                                             verify=args.verify)
+                result = plugin_host.plugin_call("fortios-restore", "fortios",
+                    fortios_restore.RestoreRequest(runtime, expected_plan_sha256=args.confirm, verify=args.verify), target=args.device)
             else:
                 device = config.devices.get(args.device)
                 request = {
@@ -896,7 +906,8 @@ def _main(argv=None, *, require_export=True) -> int:
                     "request_id": args.request_id, "reason": args.reason, "user_request": args.user_request}
                 if args.confirm:
                     runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
-                result = fortios_restore.run(runtime, args.device, request, expected_plan_sha256=args.confirm)
+                result = plugin_host.plugin_call("fortios-restore", "fortios",
+                    fortios_restore.RestoreRequest(runtime, request, expected_plan_sha256=args.confirm), target=args.device)
             _emit(result)
             # restarting is a sent restore that verify has not confirmed yet; only ready and confirmed exit 0
             return {"ready": 0, "confirmed": 0, "restarting": EXIT_NOT_CONFIRMED, "unknown": EXIT_UNKNOWN,
@@ -924,7 +935,7 @@ def _main(argv=None, *, require_export=True) -> int:
             return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED, "refused": EXIT_REJECTED}.get(
                 result["result"], EXIT_UNKNOWN)
         if args.command == "backup-exos-unseal":
-            from netops_admin import backup_exos
+            backup_exos = plugin_host.xt_layer("adapter.backup_exos")
             _emit(backup_exos.unseal(args.input, args.output))
             return 0
         if args.command in ("apply", "status", "recover", "unblock", "notify-retry", "undo", "enroll",
@@ -935,19 +946,21 @@ def _main(argv=None, *, require_export=True) -> int:
             return _changeset(args, require_export=require_export)
         if args.command in ("schema-plan", "schema-verify"):
             from netops_core import schema
-            from netops_admin import schema_plan, schema_policy
+            schema_plan = plugin_host.exports("schema_plan")
+            schema_policy = plugin_host.exports("schema_policy")
             try:
                 library = schema.load(args.library, args.schema_sha256)
                 text = _read(args.snapshot).decode("utf-8")
             except (ValueError, UnicodeError):
                 raise Rejected(["the pinned schema or UTF-8 snapshot cannot be read"]) from None
             if args.command == "schema-plan":
-                calibration = schema_policy.load(library, args.calibration, args.calibration_sha256)
+                calibration = plugin_host.ConvertingObject(schema_policy.load(library, args.calibration, args.calibration_sha256), plugin_host.to_role)
                 document = schema_plan.build(library, calibration, text, _json(args.operations, "schema operations"),
-                                             _policy(args.policy))
+                                             _policy(args.policy), host=plugin_host.host())
                 _emit(document)
                 return 0
-            result = schema_plan.verify(library, _read_plan(args.plan, "schema plan"), text, args.expect)
+            result = schema_plan.verify(library, _read_plan(args.plan, "schema plan"), text, args.expect,
+                         host=plugin_host.host())
             _emit(result)
             return 0 if result["result"] == "match" else EXIT_MISMATCH
         if args.command == "plan":

@@ -10,7 +10,10 @@ import pytest
 
 from approved_apply import approved_apply
 from conftest import request_bytes
-from netops_admin import cli, config, engine, fortios, fortios_redact
+from netops_admin import plugin_host
+from netops_admin import cli, config, engine
+from netops_core.plugins.ft.plan import fortios
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.fortinet_execution import exec_fortios, exec_schema_fortios
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
@@ -29,7 +32,7 @@ def test_url_with_userinfo_in_authority(attribute, authority):
     url = f"https://{authority}@example.test/"
     snapshot = f'config system external-resource\nedit item\nset {attribute} "{url}"\nnext\nend\n'
     assert_hidden(snapshot, attribute)
-    assert fortios_redact.plan_refusal(None, None, {attribute: url}) == [attribute]
+    assert fortios_redact.plan_refusal(None, None, {attribute: url}, configuration=plugin_host.host().configuration) == [attribute]
 
 
 @pytest.mark.parametrize(("attribute", "delimiter"), [
@@ -41,7 +44,7 @@ def test_url_userinfo_with_unescaped_delimiter(attribute, delimiter):
     url = f"https://feeduser:Pa{delimiter}{CANARY}@example.test/feed"
     snapshot = f'config system external-resource\nedit item\nset {attribute} "{url}"\nnext\nend\n'
     assert_hidden(snapshot, attribute)
-    assert fortios_redact.plan_refusal(None, None, {attribute: url}) == [attribute]
+    assert fortios_redact.plan_refusal(None, None, {attribute: url}, configuration=plugin_host.host().configuration) == [attribute]
 
 
 @pytest.mark.parametrize("url", [
@@ -56,8 +59,9 @@ def test_url_with_at_sign_outside_the_userinfo_stays_public(url):
     """A structured URL field follows the RFC 3986 rule of uri: an "@" in the path, query or
     fragment, or an empty userinfo, hides nothing; before, any "@" after the scheme hid the whole value."""
     snapshot = f'config system external-resource\nedit item\nset resource "{url}"\nnext\nend\n'
-    assert fortios_redact.public_text(snapshot) == snapshot
-    assert fortios_redact.plan_refusal(None, None, {"resource": url}) == []
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
+    assert fortios_redact.plan_refusal(None, None, {"resource": url},
+               configuration=plugin_host.host().configuration) == []
 
 
 @pytest.mark.parametrize("url", [
@@ -67,8 +71,9 @@ def test_url_with_at_sign_outside_the_userinfo_stays_public(url):
 ])
 def test_url_without_at_sign_before_whitespace_stays_public(url):
     snapshot = f'config system external-resource\nedit item\nset resource "{url}"\nnext\nend\n'
-    assert fortios_redact.public_text(snapshot) == snapshot
-    assert fortios_redact.plan_refusal(None, None, {"resource": url}) == []
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
+    assert fortios_redact.plan_refusal(None, None, {"resource": url},
+               configuration=plugin_host.host().configuration) == []
 
 
 @pytest.mark.parametrize("url", [
@@ -93,7 +98,8 @@ def test_url_without_at_sign_before_whitespace_stays_public(url):
 def test_credential_parameter_names_in_query_or_path(url):
     snapshot = f'config system external-resource\nedit item\nset resource "{url}"\nnext\nend\n'
     assert_hidden(snapshot, "resource")
-    assert fortios_redact.plan_refusal(None, None, {"resource": url}) == ["resource"]
+    assert fortios_redact.plan_refusal(None, None, {"resource": url},
+               configuration=plugin_host.host().configuration) == ["resource"]
 
 
 @pytest.mark.parametrize("url", [
@@ -103,8 +109,9 @@ def test_credential_parameter_names_in_query_or_path(url):
 ])
 def test_noncredential_url_parameters_stay_public(url):
     snapshot = f'config system external-resource\nedit item\nset resource "{url}"\nnext\nend\n'
-    assert fortios_redact.public_text(snapshot) == snapshot
-    assert fortios_redact.plan_refusal(None, None, {"resource": url}) == []
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
+    assert fortios_redact.plan_refusal(None, None, {"resource": url},
+               configuration=plugin_host.host().configuration) == []
 
 
 @pytest.mark.parametrize("line", [
@@ -117,7 +124,7 @@ def test_noncredential_url_parameters_stay_public(url):
 def test_unknown_table_does_not_log_unverified_words(line, caplog):
     with caplog.at_level(logging.DEBUG, logger="netops_core.plugins.ft.disclosure.fortios_redact"):
         with pytest.raises(fortios_redact.UnknownTable):
-            fortios_redact.public_text(line + "\nend\n")
+            fortios_redact.public_text(line + "\nend\n", configuration=plugin_host.host().configuration)
     assert not [record for record in caplog.records if record.name == "netops_core.plugins.ft.disclosure.fortios_redact"]
 
 
@@ -126,7 +133,8 @@ def test_unknown_table_diagnostic_logs_only_namespace(prefix, caplog):
     table = "system 8c1f0e9a7b2d" if not prefix else "8c1f0e9a7b2d"
     with caplog.at_level(logging.DEBUG, logger="netops_core.plugins.ft.disclosure.fortios_redact"):
         with pytest.raises(fortios_redact.UnknownTable) as caught:
-            fortios_redact.public_text(f"{prefix}config {table}\nend\n")
+            fortios_redact.public_text(f"{prefix}config {table}\nend\n",
+                configuration=plugin_host.host().configuration)
     assert caught.value.reason_codes == ["fortios_unknown_table"]
     assert [record.getMessage() for record in caplog.records if record.name == "netops_core.plugins.ft.disclosure.fortios_redact"] == ["system"]
 
@@ -187,7 +195,7 @@ def test_unknown_table_debug_reaches_stderr_only(surface, tmp_path, monkeypatch,
 ])
 def test_malformed_config_line_keeps_secret_unredacted_code(line):
     with pytest.raises(fortios_redact.SecretUnredacted) as caught:
-        fortios_redact.public_text(line + "\nend\n")
+        fortios_redact.public_text(line + "\nend\n", configuration=plugin_host.host().configuration)
     assert caught.value.reason_codes == ["snapshot_secret_unredacted"]
     assert CANARY not in str(caught.value)
 
@@ -204,19 +212,19 @@ def test_unknown_table_never_falls_back_to_raw(readers):
         (scoped.query, ("show",)),
         (scoped._body, (snapshot, False)),
     ]:
-        with pytest.raises(fortios_redact.UnknownTable) as caught:
+        with pytest.raises(type(plugin_host.to_role(fortios_redact.UnknownTable()))) as caught:
             collect(*args)
         assert caught.value.reason_codes == ["fortios_unknown_table"]
         assert CANARY not in str(caught.value)
     guard_access = SimpleNamespace(query=lambda command: scoped.query("show"))
     assert not exec_schema_fortios.safeguard_absent(guard_access, {"change_id": "a" * 32})
-    assert fortios_redact.scrub(f"failed near {CANARY}", snapshot) == "a FortiOS check failed (details withheld)"
+    assert fortios_redact.scrub(f"failed near {CANARY}", snapshot, configuration=plugin_host.host().configuration) == "a FortiOS check failed (details withheld)"
 
 
 def test_unknown_table_in_keyed_account_read_is_refused():
     snapshot = f"config system example-table\nset password {CANARY}\nend\n"
     access = _access({"show system admin": snapshot})
-    with pytest.raises(fortios_redact.UnknownTable) as caught:
+    with pytest.raises(type(plugin_host.to_role(fortios_redact.UnknownTable()))) as caught:
         exec_fortios.account_table(access, KEY)
     assert CANARY not in str(caught.value)
 
@@ -233,10 +241,11 @@ def test_measured_keyword_and_keyboard_fields_stay_public_unless_enc(section, le
         inventory = json.loads((helper / f"config-fortios-{version}.json").read_text())
         assert [[section, level], attribute] in inventory["fields"]
     snapshot = f"config {section}\nedit sample\nconfig {level}\nset {attribute} visible\nend\nnext\nend\n"
-    assert fortios_redact.public_text(snapshot) == snapshot
-    assert fortios_redact.plan_refusal(None, None, {attribute: "visible"}, section, levels=(level,)) == []
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
+    assert fortios_redact.plan_refusal(None, None, {attribute: "visible"}, section, levels=(level,),
+               configuration=plugin_host.host().configuration) == []
     encrypted = snapshot.replace("visible", "ENC " + CANARY)
-    public = fortios_redact.public_text(encrypted)
+    public = fortios_redact.public_text(encrypted, configuration=plugin_host.host().configuration)
     assert f"set {attribute} {fortios_redact.PLACEHOLDER}" in public and CANARY not in public
 
 

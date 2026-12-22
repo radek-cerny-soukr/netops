@@ -3,12 +3,15 @@
 The host holds the initialization lock, checks the empty volume and runs
 each stage under its role UID. Only the host handles keys and certificates.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 import json
 import re
 
 from . import __version__, transfer_export
+
+# A device or delegated profile name that may appear in a refusal. Fall back to its position.
+_RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 
 
 @dataclass
@@ -26,6 +29,55 @@ class RoleRefused(ValueError):
 
 def _invalid(role, message):
     return ImportRefused(f"Import refused: {role}: {message}. Nothing was written.")
+
+
+def _record_name(name, index):
+    return name if isinstance(name, str) and _RECORD.fullmatch(name) else f"#{index + 1}"
+
+
+def _record(name, index):
+    return "device " + _record_name(name, index)
+
+
+def platform_fields(payload):
+    """(role, record, field, holder, key) of every platform ID value of a schema-checked payload.
+
+    Helper and Auditor inventory targets (the Auditor delegated profiles too), the Auditor catalogue and the Admin
+    devices (their platform also selects the enrollment command). Profile names, rule IDs and every other value are
+    not platform IDs and are never mapped."""
+    inventory = payload["helper"]["inventory"]
+    if inventory is None:
+        raise _invalid("helper", "settings: inventory is required")
+    for index, device in enumerate(inventory["devices"]):
+        yield "helper", _record(device.get("name"), index), "inventory.devices[].platform", device, "platform"
+    auditor = payload["auditor"]
+    yield "auditor", "settings", "catalog", auditor, "catalog"
+    profiles = [("", auditor)]
+    for index, (name, profile) in enumerate(auditor["delegated"].items()):
+        profiles.append((f"delegated.{_record_name(name, index)}.", profile))
+    for prefix, profile in profiles:
+        for index, device in enumerate((profile["inventory"] or {}).get("devices", [])):
+            yield ("auditor", _record(device.get("name"), index), prefix + "inventory.devices[].platform",
+                   device, "platform")
+    if "admin" in payload:
+        for index, (name, device) in enumerate(payload["admin"]["config"]["devices"].items()):
+            yield "admin", _record(name, index), "config.devices[].platform", device, "platform"
+
+
+def map_platforms(payload, platform_ids):
+    """Map every platform ID of a schema-checked payload to its canonical ID, in place.
+
+    platform_ids maps "helper", "auditor", "auditor.catalog" and "admin" to the role function that returns the
+    canonical ID of a value from the one platforms table, or None outside it. One value outside the table refuses
+    the whole import before anything is written; the refusal names the role, the record and the field only."""
+    mapped = []
+    for role, record, field, holder, key in platform_fields(payload):
+        canonical = platform_ids["auditor.catalog" if field == "catalog" else role](holder.get(key))
+        if canonical is None:
+            raise _invalid(role, f"{record}: {field} is not a platform ID or an alias of one")
+        mapped.append((holder, key, canonical))
+    for holder, key, canonical in mapped:
+        holder[key] = canonical
 
 
 def check_gateway(payload, *, validate_name, audit_limits, validate_limits, validate_syslog_host,
@@ -160,9 +212,10 @@ def restore_profile(directory, profile, tenant, *, restore, write_private, suppr
             raise ValueError("Invalid Auditor suppressions") from None
 
 
-def apply_payload(payload, *, check_payload, validate_gateway, target, check=False):
+def apply_payload(payload, *, check_payload, validate_gateway, target, platform_ids, check=False):
     """Run under the host lock on an empty target.
 
+    Every platform ID is mapped to its canonical ID (map_platforms) before the first write.
     Host operations register cleanup on the supplied ExitStack before each
     write. stage returns (staging directory, role result). commit syncs the
     volume and writes gateway/config.json last, without replacing it.
@@ -170,11 +223,18 @@ def apply_payload(payload, *, check_payload, validate_gateway, target, check=Fal
     try:
         check_payload(payload)
     except transfer_export.ExportFormatError as error:
+        # Schema 1 requires platform keys. Recover the record for a missing key
+        # without mapping unvalidated data. Other malformed shapes keep the schema error.
+        with suppress(KeyError, TypeError, AttributeError):
+            for role, record, field, holder, key in platform_fields(payload):
+                if key == "platform" and key not in holder:
+                    raise _invalid(role, f"{record}: {field} is required") from None
         raise ImportRefused(f"Import refused: {error} Nothing was written.") from None
     try:
         validate_gateway(payload)
     except (KeyError, TypeError, AttributeError):
         raise _invalid("gateway", "Invalid export settings") from None
+    map_platforms(payload, platform_ids)
     if check:
         return ImportReport([])
 
@@ -204,7 +264,21 @@ def apply_payload(payload, *, check_payload, validate_gateway, target, check=Fal
         return report
 
 
-def summary(header, payload, report, digest, *, check, enrollment_option, key_path):
+def _changed_profiles(header, payload, changed_profiles):
+    """The Admin profiles whose fingerprint changed since the source release (name, OS, bound devices)."""
+    if "admin" not in payload:
+        return
+    devices = [device["platform"] for device in payload["admin"]["config"]["devices"].values()]
+    changed = changed_profiles(header["product_version"], devices)
+    if changed:
+        print(f"Admin: {len(changed)} profiles changed their fingerprint since NetOps {header['product_version']}. "
+              "An enrollment that binds one of them is not valid; Admin refuses changes on such a device until it "
+              "is enrolled again by hand:")
+        for name, system, count in changed:
+            print(f"  {name} ({system}): {count} {'device' if count == 1 else 'devices'}")
+
+
+def summary(header, payload, report, digest, *, check, enrollment_option, key_path, changed_profiles):
 
     gateway, helper, auditor = (payload[role] for role in ("gateway", "helper", "auditor"))
     settings = gateway["settings"]
@@ -226,6 +300,7 @@ def summary(header, payload, report, digest, *, check, enrollment_option, key_pa
     if check:
         if "admin" in payload:
             print(f"Admin: {len(payload['admin']['config']['devices'])} devices will need enrollment.")
+        _changed_profiles(header, payload, changed_profiles)
         print("Preflight only. Role configuration will be validated during import. Nothing was written.")
         return
     if report.pending:
@@ -234,6 +309,7 @@ def summary(header, payload, report, digest, *, check, enrollment_option, key_pa
             print(f"  {name} ({platform}): netops admin enroll --device {name} {enrollment_option(platform)}")
     elif "admin" in payload:
         print("Admin: no devices configured.")
+    _changed_profiles(header, payload, changed_profiles)
     print(f"State key: {key_path()} (netops-key/state.key beside compose.yaml). "
           "Back up the key directory separately.")
     print("Not imported: gateway audit, Admin journal (operations.jsonl, changes), configuration snapshots, "

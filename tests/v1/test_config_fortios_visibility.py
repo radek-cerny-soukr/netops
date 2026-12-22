@@ -1,5 +1,7 @@
+from netops_helper import configuration as config_host
 from unittest import TestCase, mock
-from netops_helper import configuration as c, config_fortios as f, engine
+from netops_helper import configuration as c, engine
+from netops_core.plugins.ft.disclosure import config_fortios as f
 from test_config_block import enrolled
 
 GROUPS=('authgrp','ftviewgrp','fwgrp','loggrp','netgrp','secfabgrp','sysgrp','utmgrp','vpngrp','wanoptgrp','wifi')
@@ -11,7 +13,7 @@ def fixture(account='observer'):
             ''.join(' set '+group+' read\n' for group in GROUPS)+' next\nend\n')
 
 def assessed(raw,firmware=FW,vdomenabled=False):
-    stream=c.StreamRedactor((),'all',policy=f.policy_for(firmware));stream.feed(raw.encode())
+    stream=c.StreamRedactor((),'all',policy=f.policy_for(firmware, configuration=config_host));stream.feed(raw.encode())
     content,hidden,count=stream.finish()
     status='Version: '+firmware[0]+' v'+firmware[1]+',build'+firmware[2]+'\nVirtual domain configuration: '+('enable' if vdomenabled else 'disable')+'\n'
     return f.assess(content,'observer',f.verify_identity(status)[1])

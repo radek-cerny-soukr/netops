@@ -2,7 +2,6 @@ import argparse
 import asyncio
 from heapq import merge
 from itertools import chain
-import importlib
 import json
 import os
 import sys
@@ -12,9 +11,11 @@ from .state import StateCompatibilityError, OperatorAccessError, read_state_sett
 from .diagnostics import RoleConfigurationError, SyslogConfigurationError, operation_message, OPERATION_FAILURE, OPERATION_PERMISSION, OPERATION_SUFFIX, GENERAL_OPERATION_FAILURE, GENERAL_OPERATION_PERMISSION
 
 async def selftest():
+    from .worker import ROLE_SERVERS
+
     roles = {}
-    for role, module in (("helper", "netops_helper.server"), ("auditor", "netops_auditor.mcp_server"), ("admin", "netops_admin.mcp_server")):
-        server = importlib.import_module(module).mcp
+    for role, load in ROLE_SERVERS.items():
+        server = load().mcp
         names = [tool.name for tool in await server.list_tools()]
         if role == "helper":
             from netops_helper.proxy import Proxy
@@ -85,6 +86,25 @@ def pending_entries(chains):
             outcome = "no response recorded; the operation may have completed; do not retry writes automatically"
         yield {**chain["request"], "outcome": outcome}
 
+DEFAULT_TAIL_LINES = 100
+MAX_TAIL_LINES = 10000
+
+def _kind_list(value):
+    """--kinds: trimmed names; an empty value or an empty item is refused instead of widening or shortening the scope."""
+    items = [item.strip() for item in value.split(",")]
+    if not all(items):
+        raise argparse.ArgumentTypeError("empty kind in the list; omit --kinds for every allowed kind")
+    return items
+
+def _tail_lines(value):
+    try:
+        lines = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a whole number from 1 to %d" % MAX_TAIL_LINES) from None
+    if not 1 <= lines <= MAX_TAIL_LINES:
+        raise argparse.ArgumentTypeError("expected a whole number from 1 to %d" % MAX_TAIL_LINES)
+    return lines
+
 def main(*, container=False):
     parser = argparse.ArgumentParser(prog="netops")
     commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,export,import,configure,admin,auditor,ca,token,audit,mode,check-intent,capture}")
@@ -123,9 +143,11 @@ def main(*, container=False):
     token.add_argument("action", choices=("show", "rotate", "revoke"))
     token.add_argument("--scope", choices=("owner", "read"), default="owner",
                        help="owner token (default) or the optional read token for Helper and Auditor reads")
-    audit = commands.add_parser("audit")
+    audit = commands.add_parser("audit", help="read the local audit log",
+                                description="show and export print every audit record; tail prints the last --lines records.")
     audit.add_argument("action", choices=("show", "tail", "export", "pending", "stats", "recover", "reassemble"), default="show", nargs="?")
-    audit.add_argument("--lines", type=int, default=100)
+    audit.add_argument("--lines", type=_tail_lines, metavar="N",
+                       help="audit tail only: number of last records, 1-%d (default %d)" % (MAX_TAIL_LINES, DEFAULT_TAIL_LINES))
     audit.add_argument("--record-id")
     from .modes import add_parser as add_mode_parser, check_arguments as check_mode_arguments
     add_mode_parser(commands)
@@ -143,14 +165,14 @@ def main(*, container=False):
     capture.add_argument("--kind", required=True, choices=("state", "config"), help="state snapshots or configuration backups")
     capture.add_argument("--target", action="append", help="enrolled target alias (repeatable)")
     capture.add_argument("--inventory-group", action="append", help="Helper inventory group (repeatable)")
-    capture.add_argument("--kinds", type=lambda value: [item for item in value.split(",") if item],
-                         help="comma-separated snapshot kinds (state only)")
+    capture.add_argument("--kinds", type=_kind_list,
+                         help="--kind state only: comma-separated snapshot kinds; omit for every allowed kind")
     capture.add_argument("--lock-file", help="lock that keeps two runs of the same kind from overlapping "
                                              "(default: $XDG_RUNTIME_DIR or the temporary directory)")
     args = parser.parse_args()
     if args.command == "token" and args.action == "revoke" and args.scope != "read":
         parser.error("token revoke applies to --scope read only")
-    if args.command == "capture" and args.kind == "config" and args.kinds:
+    if args.command == "capture" and args.kind == "config" and args.kinds is not None:
         parser.error("--kinds applies to --kind state only")
     if args.command == "mode":
         check_mode_arguments(parser, args)
@@ -159,6 +181,10 @@ def main(*, container=False):
             parser.error("audit reassemble requires --record-id")
         if args.action != "reassemble" and args.record_id is not None:
             parser.error("--record-id is only valid for audit reassemble")
+        if args.action != "tail" and args.lines is not None:
+            parser.error("--lines is only valid for audit tail; show and export print every record")
+        if args.lines is None:
+            args.lines = DEFAULT_TAIL_LINES
     try:
         if container and (
             args.command in {"connection", "check-intent", "capture"}
@@ -305,7 +331,7 @@ def main(*, container=False):
             from .audit import READ_SEGMENT, RECOVER_HINT, eviction_snapshot, file_order, split_records
             from .redaction import terminal_safe
             from collections import Counter, deque
-            entries = deque(maxlen=max(0, min(args.lines, 10000)))
+            entries = deque(maxlen=args.lines)
             chains = {}
             counts = Counter()
             total_bytes = 0

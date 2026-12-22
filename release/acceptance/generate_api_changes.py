@@ -3,8 +3,7 @@
 The reasons are not part of this tool: --reasons names a reviewed file, either an earlier declaration (its
 item reasons are reused per tool and kind) or a JSON object {"<tool> <kind>": "<reason>"}. A change without a
 reviewed reason is an error; --draft writes a TODO(api-review) placeholder instead, which verify_state refuses.
-The reviewed sections of a declaration (DECLARATION_SECTIONS of verify_state: the declared `netops connection` lines,
-source_registrations, successful_responses, admin_profiles) are not generated. The declaration records the fingerprints
+Reviewed sections such as behavior are preserved from the declaration, never generated. The declaration records the fingerprints
 of the two compared API views (`inputs`: definitions and responses without dynamic values). An existing --out keeps its
 reviewed sections only when it is for the same pair of versions and its recorded inputs equal the inputs of this run; a
 changed input (or sections that were never bound to inputs) needs a new review: remove the sections from the file and

@@ -19,7 +19,11 @@ required port-role rules remained unproven (exit code 3). Both 224E-POE units (F
 build0107) were collected separately through the primary of the FortiGate 80F pair with a read-only
 diagnose account and a complete uplink list in `audit_intent`: 17 of 27 rules evaluated (12 pass,
 5 fail), 9 not evaluated with `policy-not-configured` and one not applicable without a firmware
-minimum. [Roles by platform](../../../docs/verified-support.md#roles-by-platform)
+minimum. On 2026-12-21 the 108E was collected with a complete uplink list in `audit_intent`, and all
+six port-role rules were evaluated on 1.0.24 and 1.0.25: `dhcp.trusted-access-port` and
+`stp.access-port-stp-off` passed, while `l2.access-default-vlan`, `l2.storm-control-off`,
+`lldp.auto-isl-on-access` and `stp.edge-without-bpdu-guard` reported findings.
+[Roles by platform](../../../docs/verified-support.md#roles-by-platform)
 
 ## Collection
 

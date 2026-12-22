@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target, FORTIOS_STATUS, FORTIADC_STATUS
+from conftest import FIXTURE_NAMES, IDENTITY_FIXTURES, _target, FORTIOS_STATUS, FORTIADC_STATUS
 from netops_helper import engine, normalization as n, tables
 from netops_helper.query_catalog import READ_QUERIES
 
@@ -27,8 +27,8 @@ REFUSALS = [
     ('juniper_junos', 'error: permission denied: system', 'permission_denied'),
     ('juniper_junos_els', 'error: unknown command: x', 'unsupported'),
     ('juniper_junos_els', 'BGP is not running', 'not_applicable'),
-    ('extreme_exos', 'This user does not have permissions for this command.', 'permission_denied'),
-    ('extreme_exos', '%% Unrecognized command', 'unsupported'),
+    ('exos', 'This user does not have permissions for this command.', 'permission_denied'),
+    ('exos', '%% Unrecognized command', 'unsupported'),
     ('linux', '% Permission denied', 'permission_denied'),
     ('ruckus_unleashed', '% Permission denied', 'permission_denied'),
 ]
@@ -117,7 +117,7 @@ def test_real_refusal_shapes_return_no_rows(monkeypatch, profile, notice, state,
         identity = FORTIOS_STATUS if profile == 'fortinet' else FORTIADC_STATUS
         identity_command = 'get system status'
     else:
-        identity = (ROOT / ('identity/' + profile + '.txt')).read_text()
+        identity = (ROOT / ('identity/' + IDENTITY_FIXTURES.get(profile, profile + '.txt'))).read_text()
         identity_command = READ_QUERIES[profile]['version'].command
     # No slots for this test: only fixed catalogue authorization/rendering is stubbed.
     monkeypatch.setattr(engine, '_ssh_read_state', lambda *a: (profile, 'read table', {}))
@@ -143,9 +143,9 @@ def test_no_guard_without_a_refusal_line_or_with_incomplete_transport(state):
 @pytest.mark.parametrize('profile,notice', [('cisco_ios', '% Permission denied'),
                                           ('arista_eos', '% Invalid input at line 1'),
                                           ('juniper_junos', 'error: unknown command: x'),
-                                          ('extreme_exos', '%% Invalid input detected')])
+                                          ('exos', '%% Invalid input detected')])
 def test_identity_read_rejects_refusal_after_valid_identity(profile, notice):
-    identity = (ROOT / ('identity/' + profile + '.txt')).read_text()
+    identity = (ROOT / ('identity/' + IDENTITY_FIXTURES.get(profile, profile + '.txt'))).read_text()
     with pytest.raises(engine._ProductIdentityError):
         engine._check_identity(_target(profile, 'version'), profile, lambda *a: (0, identity + '\n' + notice + '\n'))
 
@@ -153,7 +153,7 @@ def test_identity_read_rejects_refusal_after_valid_identity(profile, notice):
 @pytest.mark.parametrize('profile', sorted(tables.PARSERS))
 @pytest.mark.parametrize('notice', ['% Permission denied', '% Invalid command', 'BGP is not running'])
 def test_all_table_parsers_guard_only_after_producing_rows(profile, notice):
-    path = ROOT / ('tables/' + profile + '.json')
+    path = ROOT / ('tables/' + FIXTURE_NAMES.get(profile, profile) + '.json')
     for table, text in json.loads(path.read_text()).items():
         query = tables.BINDINGS[profile].get(table)
         before = tables.parse(profile, table, query, text)
@@ -192,11 +192,11 @@ def test_junos_vlan_join_keeps_refusal_coverage_incomplete(monkeypatch, injected
 
 @pytest.mark.parametrize('profile,notice,rc', [
     ('cisco_ios', '% Invalid input detected', 1),
-    ('extreme_exos', '%% Invalid input', 1),
-    ('extreme_exos', 'Error: Permission denied', 250),
+    ('exos', '%% Invalid input', 1),
+    ('exos', 'Error: Permission denied', 250),
 ])
 def test_refusal_row_does_not_hide_failed_command(monkeypatch, profile, notice, rc):
-    fixture = json.loads((ROOT / ('tables/' + profile + '.json')).read_text())['mac_entry']
+    fixture = json.loads((ROOT / ('tables/' + FIXTURE_NAMES.get(profile, profile) + '.json')).read_text())['mac_entry']
     target = _target(profile, 'mac_table')
     monkeypatch.setattr(engine, '_verified_read', lambda *a: (rc, fixture + '\n' + notice + '\n'))
     result = engine.normalized_query(target, profile, 'mac_table', 'mac_entry')

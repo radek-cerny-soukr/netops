@@ -12,7 +12,7 @@ from netops_core.platforms import MANIFEST
 from netops_core.registry import Handler, Registry
 from netops_core.ruckus_zoneflex import Identity
 
-from . import fabric_engine_reads, read_policy, read_visibility, tables, wifi_parse, zoneflex_reads
+from . import read_policy, read_visibility, tables, wifi_parse, zoneflex_reads
 from .inventory import HelperSection
 from .query_catalog import READ_QUERIES, slot_contract
 
@@ -54,14 +54,6 @@ class ParseTable:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class ParseFabric:
-    text: str
-    state: str
-    parameters: dict[str, str]
-    projected: dict
-
-
-@dataclass(frozen=True, slots=True, repr=False)
 class ParseUnleashed:
     text: str
 
@@ -82,8 +74,6 @@ class Disclosure:
 
 
 def _parser(profile: str, name: str) -> Callable | None:
-    if profile == "fabric_engine":
-        return fabric_engine_reads.analyze
     if profile == "ruckus_zoneflex":
         return zoneflex_reads.system_info if name == "system_info" else zoneflex_reads.PARSERS.get(name)
     if profile == "ruckus_unleashed":
@@ -119,8 +109,6 @@ def _query(profile: str, name: str) -> Handler:
                 # The proxy itself obtains its family from this registry.
                 from .proxy import Proxy
                 return Proxy._rate_cost("ssh_read", request.rest_token, request.section, args)
-            case ParseFabric() if profile == "fabric_engine":
-                return parse(name, request.text, request.state, request.parameters, request.projected)
             case ParseUnleashed() if profile == "ruckus_unleashed":
                 return parse(request.text) if name == "system_info" else parse(name, request.text)
             case ParseZoneFlex() if profile == "ruckus_zoneflex":

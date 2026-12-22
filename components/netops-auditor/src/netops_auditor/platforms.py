@@ -8,11 +8,23 @@ from netops_core.domain_schema import (
     HIDDEN, INCOMPLETE, NOT_SUPPORTED, REASONS, UNPROVEN, VISIBLE, SectionVisibility, SSHStep,
 )
 from netops_core.domain import Operation, Role
-from netops_core.platforms import AUDITOR_CATALOGS
+from netops_core.platforms import AUDITOR_CATALOGS, AUDITOR_IDS, AUDITOR_RULES
 from netops_core.rules import AuditContext, SnapshotMetadata, TAXONOMY
 
-from .plugin_host import plugin_call, registry
-from . import l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos, l1_linux, l1_ruckus
+from .plugin_host import plugin_call, registry, xt_layer
+from . import l1_cli, l1_junos, l1_linux, l1_ruckus
+
+# The Switch Engine (EXOS) and Fabric Engine (VOSS) parsers of the Extreme plugin, through the registry.
+l1_exos = xt_layer("audit.l1_exos")
+l1_fabric_engine = xt_layer("audit.l1_fabric_engine")
+
+
+class FortiosParser:
+    """The FortiOS configuration syntax of the Fortinet plugin, also read for FortiADC, through the registry."""
+
+    @staticmethod
+    def parse(text):
+        return plugin_call("fortios.parse", "fortios", text, static=True)
 
 
 class SwitchParser:
@@ -32,16 +44,22 @@ class Platform:
     aliases: tuple
 
 
+def _aliases(key):
+    """The public Auditor ID (when it differs from the catalogue key) and the inventory aliases."""
+    return tuple(dict.fromkeys(name for name in (AUDITOR_IDS[key], *AUDITOR_CATALOGS[key]) if name != key))
+
+
+# Keyed by the catalogue key (also the rule ID prefix); outputs carry the public Auditor ID (public_id).
 PLATFORMS = MappingProxyType({
-    name: Platform(parser, channels, AUDITOR_CATALOGS[name])
+    name: Platform(parser, channels, _aliases(name))
     for name, parser, channels in (
         ("arista-eos", l1_cli, ("file", "ssh")),
         ("cisco-ios", l1_cli, ("file", "ssh")),
         ("cisco-nxos", l1_cli, ("file", "ssh")),
         ("exos", l1_exos, ("file", "ssh")),
         ("fabric-engine", l1_fabric_engine, ("file", "ssh")),
-        ("fortiadc", l1_fortios, ("ssh",)),
-        ("fortios", l1_fortios, ("file", "ssh", "fortios-rest")),
+        ("fortiadc", FortiosParser, ("ssh",)),
+        ("fortios", FortiosParser, ("file", "ssh", "fortios-rest")),
         # Through the FortiLink controller. The offline input is the controller configuration.
         ("fortiswitch", SwitchParser, ("ssh",)),
         ("juniper-junos", l1_junos, ("file", "ssh")),
@@ -57,6 +75,18 @@ INVENTORY_ALIASES = MappingProxyType({
 
 def catalog_key(inventory_platform):
     return INVENTORY_ALIASES.get(inventory_platform)
+
+
+def public_id(key):
+    """The public Auditor ID of a catalogue key, for outputs (other values unchanged)."""
+    return AUDITOR_IDS.get(key, key) if isinstance(key, str) else key
+
+
+def rules_key(platform):
+    """The catalogue key of a public Auditor ID, a catalogue key or an inventory alias (input); None if unknown."""
+    if not isinstance(platform, str):
+        return None
+    return AUDITOR_RULES.get(platform) or INVENTORY_ALIASES.get(platform)
 
 
 def has_collector(platform):

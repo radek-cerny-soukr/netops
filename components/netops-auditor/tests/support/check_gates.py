@@ -193,7 +193,9 @@ def _catalog_paths(root: Path):
     if not directory.is_dir():
         return None
     audit = root.parent / "netops-core/src/netops_core/plugins/ft/audit"
-    return sorted([*directory.glob("*.json"), audit / "fortios.json", *(audit / "catalog").glob("*.json")])
+    xt = root.parent / "netops-core/src/netops_core/plugins/xt/audit/catalog"
+    return sorted([*directory.glob("*.json"), audit / "fortios.json", *(audit / "catalog").glob("*.json"),
+                   *xt.glob("*.json")])
 
 
 def _catalog_documents(root: Path):

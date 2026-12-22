@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 
-from netops_core import fortios
+from netops_core.plugins.ft.identity import fortios
 from netops_core.schema import Library
 from netops_auditor import cli
 from netops_core.plugins.ft.audit import schema_checks

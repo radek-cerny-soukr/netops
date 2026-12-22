@@ -8,10 +8,12 @@ from test_execute import make_runtime
 from test_fortios_switch_vlans import KEY, SERIAL, FortiSwitchLab, ask
 from test_mcp_server import arguments, call, mcp_server
 
-from netops_admin import engine, execute, fortios
+from netops_admin import plugin_host
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_switch_ports"
@@ -106,7 +108,7 @@ def test_port_update_apply_and_exact_undo(tmp_path, changes, expected, commands,
     assert refused.value.reason_codes == ["plan_changed"]
     result = execute.apply(runtime, "lab", req, expected_plan_sha256=preview["plan_sha256"])
     assert result["result"] == "confirmed", result
-    readback = fortios.shown_switch_port(lab.port_config(), KEY)
+    readback = fortios.shown_switch_port(lab.port_config(), KEY, requests=plugin_host.host().request)
     assert engine.observed_state(result["plan"], readback) == result["plan"]["predicted"]["after"]
     assert all(readback.get(name) == expected.get(name) for name in changes)
     undo = execute.preview_undo(runtime, result["change_id"], "Restore lab port", issue=True)
@@ -217,7 +219,7 @@ def test_verify_legacy_plan_with_existing_vlans():
     for state in plan["predicted"].values():
         for field in fortios.SWITCH_VLAN_FIELDS:
             state.pop(field, None)
-    snapshot = fortios.load(lab.snapshot(), None)
+    snapshot = fortios.load(lab.snapshot(), None, requests=plugin_host.host().request)
     plan["rest_sha256"] = snapshot.rest_digest(fortios.SWITCH_PORT, KEY)
     plan["plan_sha256"] = engine.plan_digest(plan)
     assert engine.verify(plan, lab.snapshot().encode(), expect="before")["result"] == "match"

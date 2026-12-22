@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import engine, triage_wifi as t, wifi_rest as r
+from netops_helper import engine, triage_wifi as t
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.auth import EgressPolicy
 from test_triage_wifi import AP2, CLIENT, outputs
@@ -65,6 +66,7 @@ def rest(monkeypatch, client=None, rogue=None, log=None, sample=None):
         return document
 
     patch_get(monkeypatch, get)
+    return get
 
 
 def test_direct_engine_calls_check_the_rest_port_without_the_proxy(monkeypatch):
@@ -161,8 +163,7 @@ def test_failed_last_sample_keeps_earlier_samples_and_does_not_revive_the_old_er
 
 
 def test_absent_last_sample_reports_not_associated_and_keeps_the_old_error_historical(monkeypatch):
-    rest(monkeypatch, log=_stale_error)
-    inner = r.get
+    inner = rest(monkeypatch, log=_stale_error)
 
     def get(target, path, **kwargs):
         document = inner(target, path, **kwargs)

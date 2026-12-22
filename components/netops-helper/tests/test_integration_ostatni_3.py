@@ -159,4 +159,4 @@ def test_exos_lease_selectors_without_fortinet(monkeypatch):
     from netops_helper.clients import capture
     capture.lease_scopes.cache_clear()
     monkeypatch.setattr(plugin_host, "capability", lambda name, *a, **k: pytest.fail(name))
-    assert capture.lease_selectors("extreme_exos", {"vlans": ["v1", "v2"]}, "v2") == ({"vlan": "v2"},)
+    assert capture.lease_selectors("exos", {"vlans": ["v1", "v2"]}, "v2") == ({"vlan": "v2"},)

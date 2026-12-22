@@ -22,7 +22,7 @@ OUTPUT = ROOT / "docs/query-catalog.md"
 PROFILE_ORDER = (
     "linux",
     "fortinet",
-    "extreme_exos",
+    "exos",
     "fabric_engine",
     "cisco_ios",
     "cisco_xe",
@@ -34,6 +34,14 @@ PROFILE_ORDER = (
     "ruckus_zoneflex",
     "fortiadc",
 )
+# Recorded query declarations of the native plugins (profile -> directory under tests/fixtures/real). The Extreme
+# recordings are kept outside the capture directories, whose entries the capture tests enumerate.
+RECORDED_CATALOGUES = {
+    "fortinet": "fortinet",
+    "fortiadc": "fortiadc",
+    "exos": "extreme_exos_catalogue",
+    "fabric_engine": "fabric_engine_catalogue",
+}
 COMMUNITY_HOST = "community.fortinet.com"
 LOGIN_PROFILES = ("ruckus_unleashed",)
 OFFICIAL_HOSTS = {
@@ -105,11 +113,11 @@ def load_catalog() -> Mapping[str, Mapping[str, Any]]:
     from netops_core.domain import Operation, Role
     from netops_core.platforms import MANIFEST
     from netops_helper import legacy, plugin_host
-    from netops_helper.query_catalog import READ_QUERIES, fortiadc, fortinet, slot_contract
+    from netops_helper.query_catalog import READ_QUERIES, slot_contract
 
-    # Native catalogues come from the plugin. Keep the original Helper declarations
-    # independent of both the registered operation and the object used for rendering.
-    originals = {"fortinet": fortinet.QUERIES, "fortiadc": fortiadc.QUERIES}
+    # The recorded declarations are independent of the registered plugin.
+    originals = {profile: json.loads((ROOT / "tests/fixtures/real" / directory / "catalogue.json").read_text())
+                 for profile, directory in RECORDED_CATALOGUES.items()}
     registry = plugin_host.registry()
     for spec in MANIFEST.values():
         profile = spec.helper
@@ -127,11 +135,12 @@ def load_catalog() -> Mapping[str, Mapping[str, Any]]:
                 _fail(slots == slot_contract(query), f"registered slots differ: {profile}/{name}")
             else:
                 capability = registry.select(Operation(Role.HELPER, spec.os, name))
-                expected = original[name]
-                _fail(capability.slots == tuple(expected.slots)
-                      and query.slots == expected.slots
-                      and query.optional_slots == expected.optional_slots
-                      and query.filter_slots == expected.filter_slots,
+                expected = original[name]["values"]
+                slots = [[k, v.inventory, v.kind, v.lookup_only] for k, v in query.slots.items()]
+                _fail(capability.slots == tuple(slot[0] for slot in expected["slots"])
+                      and slots == expected["slots"]
+                      and query.optional_slots == set(expected["optional_slots"])
+                      and query.filter_slots == set(expected["filter_slots"]),
                       f"registered slots differ: {profile}/{name}")
     return READ_QUERIES
 

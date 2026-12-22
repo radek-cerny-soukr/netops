@@ -18,10 +18,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_admin import plugin_host
 from netops_core.secret_classes import CLASSES
 from test_privacy_canaries import forms
 
-ADMIN_PLATFORMS = ("fortios", "exos", "eos", "nxos", "junos", "ruckus", "ios", "iosxe", "voss", "fortiadc")
+ADMIN_PLATFORMS = ("fortios", "exos", "eos", "nxos", "junos", "ruckus", "ios", "iosxe", "fabric_engine", "fortiadc")
 
 
 def marker(class_id: str, platform: str, index: int) -> str:
@@ -39,9 +40,10 @@ def fortios_block(text: str) -> str:
 
 
 def _fortios_snapshot(block: str) -> str:
-    from netops_admin import fortios_redact
+    from netops_core.plugins.ft.disclosure import fortios_redact
     public, marks, tags = fortios_redact.redact("#config-version=FGT60F-7.6.8-FW-build3744-250101:opmode=0\n"
-                                                + block, key=b"k" * 32)
+                                                + block, key=b"k" * 32,
+                              configuration=plugin_host.host().configuration)
     return "\n".join((str(public), repr(marks), repr(tags)))
 
 
@@ -50,12 +52,12 @@ def _fortios(text: str) -> str:
 
 
 def _exos_kept(text: str) -> str:
-    from netops_admin import exos_secrets
+    exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
     return exos_secrets.redact(text)
 
 
 def _exos_answer(text: str) -> str:
-    from netops_admin import exos_aaa
+    exos_aaa = plugin_host.xt_layer("plan.exos_aaa")
 
     access = SimpleNamespace(check_query_status=lambda _: (0, text))
     return exos_aaa._read(access, "radius-server", "show radius")
@@ -146,8 +148,9 @@ def _ruckus_management(text: str) -> str:
 
 def _voss(text: str) -> str:
     """The Fabric Engine save diff (public text of the plan) and the backup preview of ``text``."""
-    from netops_admin import backup_fabric_engine, fabric_engine_save
-    from netops_core.fabric_engine_config import parse_config
+    backup_fabric_engine = plugin_host.xt_layer("adapter.backup_fabric_engine")
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+    from netops_core.plugins.xt.identity.fabric_engine_config import parse_config
     data = "config terminal\n" + text + "end\n"
     before = parse_config("config terminal\nend\n", origin="running")
     after = parse_config(data, origin="running")
@@ -192,7 +195,7 @@ def admin_path(class_id: str, platform: str, form: str):
         if re.search(r"(?i)community|pass phrase|privacy phrase|admin|token|shared secret|radius", stripped):
             return _ruckus_management
         return _ruckus_wlan
-    if platform == "voss":
+    if platform == "fabric_engine":
         return _voss
     return None
 
@@ -204,7 +207,7 @@ CASES = [(item.id, platform, index, syntax.form)
          if platform in ADMIN_PLATFORMS and "{secret}" in syntax.form
          and admin_path(item.id, platform, syntax.form) is not None]
 # Forms that leak today (measured), with the package that closes them. W3 closed the ExtremeXOS ones:
-# exos_secrets.redact masks the value by the dialect rules (netops_helper.secret_syntax.exos), also without
+# exos_secrets.redact masks the value by the dialect rules (secret_syntax_exos of the Extreme plugin), also without
 # the word `encrypted`. W2 closed the Cisco URL credentials (the save diffs use the Cisco dialect rules) and the
 # integration round r2 the MACsec CAK of NX-OS and EOS (key-octet-string, mac security profile key).
 KNOWN_GAPS: dict[tuple[str, str], str] = {}
@@ -291,7 +294,9 @@ def test_nxos_access_list_stays_in_the_save_diff():
 
 
 def test_exos_radius_plan_input_keeps_the_server_and_omits_the_secret_from_state(monkeypatch):
-    from netops_admin import access, exos, exos_aaa
+    from netops_admin import access
+    exos_aaa = plugin_host.xt_layer("plan.exos_aaa")
+    exos = plugin_host.xt_layer("plan.exos")
 
     value = "Kaexosradius01Zw"
     running = (
@@ -316,7 +321,7 @@ def test_exos_radius_plan_input_keeps_the_server_and_omits_the_secret_from_state
 
 
 def test_exos_radius_server_stays_in_the_kept_text():
-    from netops_admin import exos_secrets
+    exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
     line = ('configure radius mgmt-access primary server 192.0.2.50 1812 client-ip 192.0.2.2 vr VR-Mgmt '
             'shared-secret encrypted "Kaexosradius01Zw"')
     public = exos_secrets.redact(line)

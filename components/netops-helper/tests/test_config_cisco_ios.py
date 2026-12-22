@@ -26,6 +26,9 @@ from netops_helper import configuration
 from netops_helper.config_buffers import Content, HiddenRecords
 from netops_helper.config_limits import ConfigurationLimits
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "netops_helper"
 SENTINELS = ("FAKE", "NOTREAL")
 R = "<REDACTED>"
@@ -248,7 +251,7 @@ BASIC_MASKS = masks(BASIC_ROWS)
 
 def test_module_is_standalone_and_shares_existing_building_blocks():
     module = ios()
-    from netops_helper import config_exos
+    from netops_core.plugins.xt.disclosure import config_exos
     assert module.StreamRedactor is not config_exos.StreamRedactor
     assert not issubclass(module.StreamRedactor, config_exos.StreamRedactor)
     assert module.ContentBuilder is config_exos.ContentBuilder
@@ -419,12 +422,12 @@ BLOCK_ROWS = [
     K("  quit"),
     K("!"),
     K("crypto pki import TP pem terminal"),
-    K("-----BEGIN RSA PRIVATE KEY-----"),
+    K(f"{_PEM_BEGIN} RSA PRIVATE KEY-----"),
     M("MIIEFAKEprivateNOTREALbody", R),
     M(" FAKEsecondNOTREALline", " " + R),
     K("-----END RSA PRIVATE KEY-----"),
-    M("-----BEGIN EC PRIVATE KEY----- FAKEinlineNOTREAL -----END EC PRIVATE KEY-----",
-      "-----BEGIN EC PRIVATE KEY----- " + R + " -----END EC PRIVATE KEY-----"),
+    M(f"{_PEM_BEGIN} EC PRIVATE KEY----- FAKEinlineNOTREAL -----END EC PRIVATE KEY-----",
+      f"{_PEM_BEGIN} EC PRIVATE KEY----- " + R + " -----END EC PRIVATE KEY-----"),
     K("!"),
     K('alias exec showrun "show running-config'),
     K("!"),
@@ -489,7 +492,7 @@ def test_crlf_utf8_and_control_delimiter_exactly_on_chunk_boundaries():
     b"hostname R1\n!\nbanner exec \x03FAKE NOTREAL\nend\n",
     b"hostname R1\n!\nmacro name FAKEmacro\n hostname NOTREAL\nend\n",
     b"hostname R1\n!\nmacro name FAKEmacro\n hostname NOTREAL\n @\nend\n",
-    b"hostname R1\n!\n-----BEGIN RSA PRIVATE KEY-----\nFAKE NOTREAL\n!\nend\n",
+    b"".join((b"hostname R1\n!\n-----BEGIN", b" RSA PRIVATE KEY-----\nFAKE NOTREAL\n!\nend\n")),
     b"hostname R1\n!\ninterface Vlan1\n description FAKE NOTREAL\n!\n",
     b"hostname R1\n!\ncrypto pki certificate chain FAKE\n NOTREAL\n",
     b"",

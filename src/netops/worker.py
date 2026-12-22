@@ -70,7 +70,11 @@ async def _slot(lock, reader, wait):
 
 def progress_line(done, total, text):
     return json.dumps({"progress": {"progress": done, "total": total, "message": text}}, separators=(",", ":")).encode() + b"\n"
-MODULES = {"helper": "netops_helper.server", "auditor": "netops_auditor.mcp_server", "admin": "netops_admin.mcp_server"}
+ROLE_SERVERS = {
+    "helper": lambda: importlib.import_module("netops_helper.server"),
+    "auditor": lambda: importlib.import_module("netops_auditor.mcp_server"),
+    "admin": lambda: importlib.import_module("netops_admin.mcp_server"),
+}
 
 async def _owned_thread(function, *args):
     context = contextvars.copy_context()
@@ -136,6 +140,9 @@ def _pagination_refusal(error):
     return None if exact is None else _pagination_refused(exact)
 
 _CONFIGURATION_FAILURES = {
+    'configuration object not found; output withheld': (
+        'object-not-found', 'The requested configuration object was not found',
+        'Check the object name and configuration section.'),
     'configuration object not visible in show; retry with include_defaults=true': (
         'object-not-visible', 'The requested object was not visible in the configuration view',
         'Retry with include_defaults=true to include built-in objects.'),
@@ -532,7 +539,7 @@ async def run(role):
     auditor = auditor_settings(directory, read_private) if role == "auditor" else AUDITOR_DEFAULTS
     os.environ["NETOPS_AUDITOR_TENANT"] = auditor["tenant"]
     os.environ["NETOPS_AUDITOR_CATALOG"] = auditor["catalog"]
-    module = importlib.import_module(MODULES[role])
+    module = ROLE_SERVERS[role]()
     if role == "auditor":
         module.configure()
     elif role == "admin":

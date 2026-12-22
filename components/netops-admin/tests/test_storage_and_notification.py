@@ -69,8 +69,11 @@ state.os.replace = killed
 state.write_atomic(Path(%r), {'fixture': True})
 """ % str(destination)
     environment = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
-    answer = subprocess.run([sys.executable, "-B", "-c", script], env=environment, timeout=5)
-    assert answer.returncode == -signal.SIGKILL
+    # Wait for the writer's actual end, not for a wall-clock limit: its lifetime is interpreter start
+    # plus the netops_admin import, which on a loaded runner can exceed any fixed bound. The writer
+    # cannot hang: it either kills itself at os.replace or finishes and fails the returncode check.
+    writer = subprocess.Popen([sys.executable, "-B", "-c", script], env=environment)
+    assert writer.wait() == -signal.SIGKILL
     assert list(store.operations.glob(".*.tmp"))
     preserved = store.operations / "unrelated.tmp"
     preserved.write_text("keep")

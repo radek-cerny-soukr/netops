@@ -23,6 +23,7 @@ from netops_core.api import Capability, CapabilityKind, PluginResources, Rejecte
 from netops_core.domain import Role
 from netops_core.files import read_private, sync_directory, write_private
 from netops_core.host import AdminHost
+from netops_core.transport_rest import checked_framing
 
 MAX_BYTES = 64 * 1024 * 1024
 MAGIC = b"NETOPS-FORTIOS-BACKUP\x00\x01"
@@ -275,7 +276,8 @@ def upload_restore(host, port, pin, credentials, data, sent):
     """Send one global restore of data over a pinned connection (FortiOS REST monitor system/config/restore:
     source upload, scope global, base64 file_content). ``sent`` runs after the certificate check and before the
     request. Returns the outcome and the answer (``_restore_answer``, None without an answer). The outcome:
-    'accepted', 'dropped' (no answer after the request) or 'refused-<HTTP status>'. Never retried."""
+    'accepted', 'dropped' (no answer after the request or an answer with conflicting framing) or
+    'refused-<HTTP status>'. Never retried."""
     body = json.dumps({"source": "upload", "scope": "global",
                        "file_content": base64.b64encode(data).decode("ascii")}).encode("ascii")
     context = SSLContext(PROTOCOL_TLS_CLIENT)
@@ -294,6 +296,7 @@ def upload_restore(host, port, pin, credentials, data, sent):
         try:
             connection.request("POST", RESTORE, body=body, headers={**credentials, "Content-Type": "application/json"})
             with connection.getresponse() as response:
+                checked_framing(response)
                 status, reply = response.status, response.read(65537)
         except (OSError, HTTPException, ValueError):
             return "dropped", None

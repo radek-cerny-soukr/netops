@@ -19,7 +19,7 @@ from netops_core.read.ip_interfaces import address as _address
 
 # The catalogue output each profile reads for the table.
 QUERIES = {'cisco_ios': 'ip_interfaces', 'cisco_xe': 'ip_interfaces', 'cisco_nxos': 'ip_interfaces',
-           'arista_eos': 'ip_interfaces', 'extreme_exos': 'ipconfig', 'juniper_junos': 'interfaces',
+           'arista_eos': 'ip_interfaces', 'exos': 'ipconfig', 'juniper_junos': 'interfaces',
            'juniper_junos_els': 'interfaces', 'fortinet': 'system_interfaces'}
 # Profiles whose `interface` table comes from `ip_interfaces` on a target declared as router (not switch).
 ROUTER_INTERFACES = ('cisco_ios', 'cisco_xe')
@@ -171,7 +171,7 @@ def fortinet(table, text):
     return plugin_host.plugin_call('fortios_routes.fortinet', 'fortinet', dict(table=table, text=text))
 
 
-PARSERS = {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, 'arista_eos': eos, 'extreme_exos': exos,
+PARSERS = {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, 'arista_eos': eos, 'exos': exos,
            'juniper_junos': junos, 'juniper_junos_els': junos, 'fortinet': fortinet}
 
 
@@ -185,7 +185,7 @@ def tags(rows, vlans):
 
 # The second read that supplies what the main output lacks: (query, table, fill).
 JOINS = {'linux': ('routes', 'route', gateways), 'cisco_ios': ('route_table', 'route', masks), 'cisco_xe': ('route_table', 'route', masks),
-         'cisco_nxos': ('route_table', 'route', masks), 'extreme_exos': ('vlan_summary', 'vlan', tags)}
+         'cisco_nxos': ('route_table', 'route', masks), 'exos': ('vlan_summary', 'vlan', tags)}
 
 
 def join_query(profile, enabled_queries):

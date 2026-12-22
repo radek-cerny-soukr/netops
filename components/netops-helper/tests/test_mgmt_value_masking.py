@@ -29,7 +29,7 @@ def replay(monkeypatch, platform, query, command, body, *, parameters=None, inte
         "cisco_xe": f"{XE_SECURITY}/l2-version.out",
         "cisco_nxos": "identity/cisco_nxos.txt",
         "arista_eos": f"{EOS}/eos_ports_ceos_4.36.1F/version_ro.out",
-        "extreme_exos": f"{EXOS}/version.out",
+        "exos": f"{EXOS}/version.out",
     }
 
     def exec_read(_auth, actual_platform, actual_command, **_kwargs):
@@ -108,7 +108,7 @@ def test_eos_keeps_dhcp_options_without_url_password(monkeypatch):
 
 def test_exos_keeps_all_lines_from_the_live_receiver_capture(monkeypatch):
     body = capture("real/switch_services_exos_20261117/exos-vm-33.6.1.14/management.out")
-    result = replay(monkeypatch, "extreme_exos", "management", "show management", body)
+    result = replay(monkeypatch, "exos", "management", "show management", body)
     assert result["complete"]
     assert result["untrusted_device_output"] == body
 
@@ -118,7 +118,7 @@ def test_exos_keeps_the_compact_receiver_table_without_a_community_column(monkey
             "        Destination           Source IP Address   Flags\n"
             "        192.0.2.80     /162                       2E\n"
             "        192.0.2.81     /162    198.51.100.54        2E\n")
-    result = replay(monkeypatch, "extreme_exos", "management", "show management", body)
+    result = replay(monkeypatch, "exos", "management", "show management", body)
     assert result["complete"]
     assert result["untrusted_device_output"] == body
 
@@ -126,7 +126,7 @@ def test_exos_keeps_the_compact_receiver_table_without_a_community_column(monkey
 def test_exos_marks_unrecognized_receiver_rows_incomplete(monkeypatch):
     heading = "SNMP Notification Receivers  :\n"
     body = heading + "    192.0.2.80  162  qZ  v2c\n"
-    result = replay(monkeypatch, "extreme_exos", "management", "show management", body)
+    result = replay(monkeypatch, "exos", "management", "show management", body)
     assert not result["complete"] and result["status"] == "unparsed"
     assert result["untrusted_device_output"] == heading
 
@@ -138,7 +138,7 @@ def test_exos_keeps_snmp_receiver_columns_and_community_counts(monkeypatch):
         "SNMP Notification Receivers  :\n    IP Address   Port  Community  Version\n"
         "    192.0.2.80   162   qZ         v2c",
     ).replace("Total Read Only Communities\t : [REDACTED]", "Total Read Only Communities\t : 1\n    aZ")
-    result = replay(monkeypatch, "extreme_exos", "management", "show management", body)
+    result = replay(monkeypatch, "exos", "management", "show management", body)
     output = result["untrusted_device_output"]
     assert result["complete"]
     assert output == body.replace("qZ", "<REDACTED>").replace("aZ", "<REDACTED>")

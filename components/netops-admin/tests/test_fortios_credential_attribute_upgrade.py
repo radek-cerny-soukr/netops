@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 
 import pytest
-from netops_admin import engine, execute, fortios_redact
+from netops_admin import plugin_host
+from netops_admin import engine, execute
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import Rejected
 from test_af2_fortios_redaction import RedactingFortiOS, _keyed_runtime, _request, leaks
 
@@ -93,7 +95,8 @@ def install(name, tmp_path):
 
 
 def test_only_the_current_public_form_is_created():
-    current = fortios_redact.public_text(Device().raw_snapshot(), KEY)
+    current = fortios_redact.public_text(Device().raw_snapshot(), KEY,
+                  configuration=plugin_host.host().configuration)
     assert all(value not in current for value in (PUBLISHED, *SAE))
     assert not hasattr(current, "released") and not hasattr(current.encode(), "released")
 

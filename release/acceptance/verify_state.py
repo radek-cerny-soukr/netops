@@ -71,8 +71,6 @@ SUCCESSFUL_RESPONSES = "successful_responses"
 # Admin write profiles a release adds behind the existing Admin tools (documentation for the review: platform/profile
 # -> object); they change no served tool definition and excuse no difference of tools/list or of a response.
 ADMIN_PROFILES = "admin_profiles"
-# Every optional section of a declaration besides from, to and changes; the generator keeps all of them.
-DECLARATION_SECTIONS = (CONNECTION, "source_registrations", SUCCESSFUL_RESPONSES, ADMIN_PROFILES)
 # Optional key written by the generator: the fingerprints of the two compared API views (definitions and responses
 # without dynamic values) that the reviewed sections were carried for; the generator carries the sections only on a match.
 INPUTS = "inputs"
@@ -81,6 +79,26 @@ INPUTS = "inputs"
 CA_ROTATE_HINT = "stop the instance, run `docker compose run --rm netops ca rotate`, export the new CA and update every client"
 CA_LIFETIME = re.compile(r"Instance CA (?:valid until \d{4}-\d{2}-\d{2} \(\d+ days\)\.(?: Rotate it now: %s\.)?"
                          r"|expired on \d{4}-\d{2}-\d{2}; %s\.)" % (re.escape(CA_ROTATE_HINT), re.escape(CA_ROTATE_HINT)))
+
+
+def _api_changes():
+    # The shared reader itself imports verify_state, so resolve it only after module initialization.
+    if __package__ and "." in __package__:
+        from .. import api_changes
+    else:
+        # Standalone acceptance scripts run with only the acceptance directory on the import path.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        try:
+            import api_changes
+        finally:
+            sys.path.pop(0)
+    return api_changes
+
+
+def __getattr__(name):
+    if name == "DECLARATION_SECTIONS":
+        return tuple(sorted(_api_changes().SECTIONS - {"from", "to", "changes", INPUTS}))
+    raise AttributeError(name)
 
 
 def post(url, body, token=None, session=None, context=None):
@@ -381,12 +399,20 @@ def load_api_changes(path, env):
         doc = json.loads(raw, object_pairs_hook=unique)
     except ValueError as error:
         return [], ["declaration is not JSON: %s" % error], info
-    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {"from", "to", "changes", INPUTS, *DECLARATION_SECTIONS} \
+    reader = _api_changes()
+    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= doc.keys() <= reader.SECTIONS \
             or not isinstance(doc["changes"], list):
-        return [], ["declaration requires from, to, changes (list) and permits %s (list), "
-                    "source_registrations (object), %s (object) and %s (object)" % (
-                        CONNECTION, SUCCESSFUL_RESPONSES, ADMIN_PROFILES)], info
+        return [], ["declaration requires from, to, changes (list) and permits optional keys: " +
+                    ", ".join(sorted(reader.SECTIONS - {"from", "to", "changes"}))], info
     problems = connection_declaration_problems(doc.get(CONNECTION, []))
+    behavior = doc.get("behavior", [])
+    if not isinstance(behavior, list):
+        problems.append("behavior must be a list")
+    else:
+        try:
+            reader._behavior(behavior)
+        except ValueError as error:
+            problems.append("invalid behavior: %s" % error)
     inputs = doc.get(INPUTS, {"before": "0" * 64, "after": "0" * 64})
     if not isinstance(inputs, dict) or set(inputs) != {"before", "after"} or not all(
             isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in inputs.values()):

@@ -8,12 +8,17 @@ working tree or another revision), without importing the product:
 - the enrollment protocol constant ``PROTOCOL``;
 - the code of ``binding()`` and ``require()``;
 - the declared fields of the ``Device`` and ``Notify`` dataclasses (``asdict`` puts every field into the binding);
-- the SHA-256 of every Admin profile file (``profiles/*.json``).
+- the SHA-256 of every Admin profile file, keyed by the file name like ``profile_manifest()`` of Admin: the profile
+  directory of Admin and those of the Extreme and Fortinet plugins (``profiles.profile_sources()``), so a profile
+  moved to another directory keeps its fingerprint.
 
-Any difference means every Admin device needs ``admin enroll`` after the upgrade.
+Any difference means every Admin device needs ``admin enroll`` after the upgrade. With ``--declared FROM TO`` the
+changed profile fingerprints must equal the ``fingerprint`` record of the API change declaration of that release pair,
+read by the shared reader ``api_changes`` (PASS, else FAIL with the profiles that are extra or missing).
 Values that come from the operator configuration, account rights or
 detected firmware are outside the comparison.
-rc 0 = compared (the verdict is in the output), 2 = unreadable input.
+rc 0 = compared (the verdict is in the output), 1 = the changed fingerprints differ from --declared,
+2 = unreadable input.
 """
 import argparse
 import ast
@@ -23,12 +28,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import api_changes  # noqa: E402
 from git_tree import Tree  # noqa: E402
 
 ADMIN = "components/netops-admin/src/netops_admin"
 ENROLLMENT = ADMIN + "/enrollment.py"
 CONFIG = ADMIN + "/config.py"
 PROFILES = ADMIN + "/profiles"
+# Admin profiles.profile_sources(): the role directory, the Extreme plugin plan and the Fortinet plugin plan.
+PLUGINS = "components/netops-core/src/netops_core/plugins"
+PROFILE_DIRECTORIES = (PROFILES, PLUGINS + "/xt/plan/profiles", PLUGINS + "/ft/plan/profiles")
 SNAPSHOT_SCHEMA = "netops-enrollment-binding/1"
 RESULT_SCHEMA = "netops-enrollment-diff/1"
 BINDING_CODE = ("binding", "require")
@@ -129,10 +138,15 @@ def snapshot(tree):
                                  if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)]
     if set(fields) != set(DATACLASSES):
         raise ValueError("%s: %s lacks the Device or Notify dataclass" % (tree.label, CONFIG))
-    profiles = {name: hashlib.sha256(data).hexdigest()
-                for name, data in tree.files(PROFILES).items() if name.endswith(".json")}
+    profiles = {}
+    for directory in PROFILE_DIRECTORIES:
+        for name, data in tree.files(directory).items():
+            if name.endswith(".json"):
+                if name in profiles:
+                    raise ValueError("%s: Admin profile %s exists in more than one profile directory" % (tree.label, name))
+                profiles[name] = hashlib.sha256(data).hexdigest()
     if not profiles:
-        raise ValueError("%s: no Admin profile files in %s" % (tree.label, PROFILES))
+        raise ValueError("%s: no Admin profile files in %s" % (tree.label, ", ".join(PROFILE_DIRECTORIES)))
     return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
             "protocol": protocol, "code": code, "fields": fields, "profiles": dict(sorted(profiles.items()))}
 
@@ -183,6 +197,31 @@ def compare(old, new):
             "profiles": profiles, "transfer": None, "not_compared": NOT_COMPARED}
 
 
+def declared(path):
+    """{profile file: [SHA-256 before, after]} of the fingerprint record of an API change declaration file, read by
+    the shared reader (the declaration is the only source of the expected fingerprint changes)."""
+    document = api_changes.read(None, str(Path(path).resolve()))
+    records = [item for item in document.get("behavior", [])
+               if item.get("operation") == "admin_enroll" and item.get("point") == "fingerprint"]
+    if len(records) != 1:
+        raise ValueError("%s: expected one admin_enroll fingerprint record, found %d" % (path, len(records)))
+    before, after = records[0].get("before"), records[0].get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict) or set(before) != set(after):
+        raise ValueError("%s: the fingerprint record needs before and after maps of the same profiles" % path)
+    return {name: [before[name], after[name]] for name in sorted(before)}
+
+
+def check_declared(old, new, declaration):
+    """PASS when the profiles whose fingerprint changed (added and removed ones too) and their before/after values
+    equal the declaration; else FAIL with the extra and missing profiles."""
+    a, b = old["profiles"], new["profiles"]
+    actual = {name: [a.get(name), b.get(name)] for name in set(a) | set(b) if a.get(name) != b.get(name)}
+    extra = sorted(name for name in actual if declaration.get(name) != actual[name])
+    missing = sorted(name for name in declaration if name not in actual)
+    return {"verdict": "FAIL" if extra or missing else "PASS", "changed": len(actual), "declared": len(declaration),
+            "extra": extra, "missing": missing}
+
+
 def summary(result):
     pair = "%s -> %s" % (result["from"].get("version") or result["from"].get("ref"),
                          result["to"].get("version") or result["to"].get("ref"))
@@ -190,6 +229,15 @@ def summary(result):
     lines += ["enrollment_diff: reason: " + reason for reason in result["reasons"]]
     if not result["re_enroll"]:
         lines.append("enrollment_diff: the binding inputs are identical")
+    profiles = result["profiles"]
+    lines.append("enrollment_diff: profiles: from=%d to=%d added=%d removed=%d changed=%d" % (
+        profiles["from"], profiles["to"], len(profiles["added"]), len(profiles["removed"]), len(profiles["changed"])))
+    check = result.get("declared")
+    if check is not None:
+        lines.append("enrollment_diff: declared fingerprints %s: changed=%d declared=%d" % (
+            check["verdict"], check["changed"], check["declared"]))
+        lines += ["enrollment_diff: %s: %s" % (kind, ", ".join(check[kind])) for kind in ("extra", "missing")
+                  if check[kind]]
     return "\n".join(lines)
 
 
@@ -204,11 +252,17 @@ def main(argv=None):
     target.add_argument("--to-snapshot")
     parser.add_argument("--output", help="write the JSON result, for example release/upgrade-1.0.14.json")
     parser.add_argument("--write-snapshot", help="also write the binding snapshot of the target tree")
+    parser.add_argument("--declared", nargs=2, metavar=("FROM", "TO"),
+                        help="compare the changed profile fingerprints with the API change declaration of this "
+                             "release pair (api_changes.declaration_path below --root)")
     args = parser.parse_args(argv)
     try:
         old = load_snapshot(args.from_snapshot) if args.from_snapshot else snapshot(Tree(args.root, args.from_ref))
         new = load_snapshot(args.to_snapshot) if args.to_snapshot else snapshot(Tree(args.root, args.to_ref))
         result = compare(old, new)
+        if args.declared is not None:
+            path = Path(args.root) / api_changes.declaration_path(*args.declared)
+            result["declared"] = check_declared(old, new, declared(path))
         if args.write_snapshot:
             Path(args.write_snapshot).write_text(json.dumps(new, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         if args.output:
@@ -217,7 +271,7 @@ def main(argv=None):
         print("enrollment_diff=ERROR %s: %s" % (type(error).__name__, error))
         return 2
     print(summary(result))
-    return 0
+    return 1 if (result.get("declared") or {}).get("verdict") == "FAIL" else 0
 
 
 if __name__ == "__main__":

@@ -241,7 +241,7 @@ object of the alias, set `"config_access": ["read"]` for `config_read`, or
 `["read", "compare"]` to add `config_diff`; `compare` without `read` is refused at
 load time. Leave the field out to disable both tools. The same opt-in applies to the
 Switch Engine, Cisco IOS, IOS XE, NX-OS and Arista EOS full captures (`platform` exactly
-`extreme_exos`, `cisco_ios`, `cisco_xe`, `cisco_nxos` or `arista_eos`, matching the
+`exos`, `cisco_ios`, `cisco_xe`, `cisco_nxos` or `arista_eos`, matching the
 target's enrolled platform): `config_diff` needs both `read` and `compare`. The `helper` section itself,
 next to `read_inventory` and not inside it, must set
 `"fortios_output_standard_verified": true` (a FortiOS read is refused while it is
@@ -413,7 +413,7 @@ or scope metadata are refused. `identical=true` means only that the visible reda
 text is equal; it says nothing about hidden credentials or parts the account could
 not see.
 
-`config_diff` also compares two `extreme_exos`, `cisco_ios`, `cisco_xe`, `cisco_nxos` or
+`config_diff` also compares two `exos`, `cisco_ios`, `cisco_xe`, `cisco_nxos` or
 `arista_eos` captures of the same target. For these platforms, FortiOS and FortiADC,
 Helper uses a shortest line edit script (Myers) on the stored redacted text in
 `standard` mode and on the projected text in `strict` mode. One insertion produces
@@ -754,7 +754,7 @@ Enroll these query names for the target before calling `ssh_read`.
 | `configuration_revisions` | On-device revision IDs and device-local timestamps. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. |
 | `log_pipeline_stats`, `fortianalyzer_delivery_stats`, `syslog_delivery_stats` | Aggregate daemon counters and any recognized send, failure, cache, drop or queue counters. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. Use a receiver-side check to establish end-to-end delivery. |
 | `fortiguard_service_expiries`, `forticare_contract_expiries` | FortiGuard service expiries in device-local time and the FortiCare Firmware & General Updates (`FMWR`) expiry date when reported. Both commands were accepted by the tested FortiOS 7.6.8 read-only profile. |
-| `extender_list` | Enable this query explicitly in the FortiGate's `enabled_queries`. It takes no parameters. In both `standard` and `strict`, `fortiextender_serials` lists only validated `set id` values from `show extension-controller extender`. Pass each value as `serial` to a separately enabled `extender_firmware` query. The configuration stays private. A successful empty listing returns `[]` and `complete: true`. A malformed or truncated listing returns `complete: false`. |
+| `extender_list` | Enable this query explicitly in the FortiGate's `enabled_queries`. It takes no parameters. In both `standard` and `strict`, `fortiextender_serials` lists only validated `set id` values from `show extension-controller extender`. Pass each value as `serial` to a separately enabled `extender_firmware` query. The configuration stays private. A successful empty listing returns `[]` and `complete: true`. A malformed or truncated listing returns `complete: false`. An unterminated quoted value makes the listing incomplete even if all serial numbers are valid. |
 | `extender_modem_status` | Modem fields for one FortiExtender selected by its serial number through an enrolled FortiGate, including subscriber identifiers and the USB WAN MAC. The compatibility field `fortiextender_modem.identifiers_redacted` is always `false`. A modem's `index` comes from its heading (0 when absent). Device fields named `index` or `device_fields` appear under `device_fields`. Pass `modem` (`1` or `2`): the measured FortiOS 8.0.3 build0253 refused the serial number alone (`-333`) and a modem ID the unit does not have (`-89`); the error names the cause without relaying the device text. `connection_status` is `connected` or `disconnected` also for the FortiOS 8.0 form `CONN_STATE_CONNECTED`; `rsrp (dbm)`, `rsrq (db)` and `sinr (db)` carry a value and unit, and a field printed without a value is `null`. If `modem` is given, a `Modem N:` heading with a different number returns `complete: false`. FortiOS 8.0 output is complete only with both SIM sections (from `simN status` to `simN next billing date`). Earlier output without the heading and SIM fields cannot be compared and stays complete. Measured with modem 1 on two FortiExtender 101F 8.0.1 build058 through a FortiGate-80F with FortiOS 8.0.3 build0253. The result has no device text, so `strict` returns only its metadata; read it with the `standard` disclosure. |
 | `extender_firmware` | Firmware of one FortiExtender selected by its serial number through an enrolled FortiGate, from `get extender sys-info`: `fortiextender_firmware.image` (for example `FXTE11F-v8.0.1-build058`), `version`, `build`, `model_code`, `hardware_version`, `modem_firmware`, `mac`, `ip_address` and all printed `fields`. The output does not print the serial number, so it does not prove which unit answered: the FortiGate selects the unit by the requested serial number. `identity_check` checks only the model: `model-matched` when the model code of the image equals the model code of the requested serial number (another unit of the same model also gives `model-matched`), `model-mismatch` with `error_code: identity_mismatch` for another model, and a missing field or an unrecognized image name returns `complete: false`. An empty `sw_version` or `hw_version` returns `complete: false`. A serial number without a FortiGate session is refused (`-56`). Measured on two FortiExtender 101F 8.0.1 build058 through a FortiGate-80F with FortiOS 8.0.3 build0253; `strict` returns the result as in `standard`. |
 | `switch_module_dom` | Temperature and lane-level transmit and receive power for an enrolled `managed_switch` and `port`. The tested FortiOS 7.6.8 read-only profile accepted the command. Populated optical measurements are covered by vendor-derived fixtures. |
@@ -1264,7 +1264,12 @@ On Junos it is required and must be enrolled in `read_inventory.interfaces`.
 Each source requires its own existing `enabled_queries` authorization; slotted
 reads retain inventory checks. Missing Switch Engine TX authorization makes coverage
 incomplete. Optional EOS discards without authorization stay `null`, with
-`discards_query_not_enabled`. Partial/failed reads retain their source statuses.
+`discards_query_not_enabled`. When two rows of the same port state one counter
+with different values, including a dash against a number, the counter is `null`,
+coverage is incomplete, `warnings` contains
+`conflicting_counter_values: port <port> counter <counter>` and no
+`counter_baseline` is issued; tables with different columns still complement
+each other. Partial/failed reads retain their source statuses.
 IOS syntax/view refusals cannot distinguish an unsupported image from a command
 hidden by the view. The authorized `show interfaces` fallback retains the failed
 counter source and `counters_unavailable_used_interfaces_details` warning. It

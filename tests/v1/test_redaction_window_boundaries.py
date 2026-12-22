@@ -47,7 +47,10 @@ def partitioned(cases):
 
 class WindowBoundaries(unittest.TestCase):
     def same(self, text, secrets=()):
-        self.assertEqual(redaction.redact(text, secrets), baseline.redact(text, secrets), repr(text[:40]) + "..." + repr(text[-60:]))
+        """Assert that the windowed redaction equals the full scan; return the windowed result."""
+        result = redaction.redact(text, secrets)
+        self.assertEqual(result, baseline.redact(text, secrets), repr(text[:40]) + "..." + repr(text[-60:]))
+        return result
 
     def test_every_label_on_every_side_of_a_window_edge_redacts_like_the_full_scan(self):
         for label in partitioned(LABELS):
@@ -76,8 +79,8 @@ class WindowBoundaries(unittest.TestCase):
         for edge, shift in partitioned([(edge, shift) for edge in EDGES for shift in range(-len(secret), 2)]):
             with self.subTest(edge=edge, shift=shift):
                 text = "." * (edge + shift) + secret + "." * 50
-                self.same(text, (secret,))
-                self.assertNotIn(secret, str(redaction.redact(text, (secret,))))
+                # one redaction of the 0.5 MB text serves both assertions (it was computed twice)
+                self.assertNotIn(secret, str(self.same(text, (secret,))))
 
     def test_known_secret_inside_list_items_is_redacted_like_the_full_scan(self):
         secret = "synthetic-known-value"

@@ -152,13 +152,14 @@ def _full_config_read(configuration: FortinetConfiguration, auth, platform, sect
                       if platform == 'fortios' else adapter.policy_for(firmware, configuration=configuration))
             profile = policy.identifier
             version = policy.redaction_version
-            capture_section = (adapter.object_section(section)[0]
-                               if platform == 'fortiadc' and section != 'all' else section)
+            capture_section, object_name = (adapter.object_section(section)
+                                            if platform == 'fortiadc' and section != 'all' else (section, None))
             with _redaction_stream(configuration, forbidden, capture_section, policy,
                                    auth.configuration_limits) as (capture, errors):
                 tls_fields = (config_fortiadc.TLSGetFields(capture, section, command)
                               if platform == 'fortiadc' and capture_section == config_fortiadc.TLS_GET_FAMILY else None)
-                normalizer = (config_fortiadc.Normalizer(tls_fields.feed if tls_fields else capture.feed, capture.maximum)
+                normalizer = (config_fortiadc.Normalizer(tls_fields.feed if tls_fields else capture.feed, capture.maximum,
+                                                         object_name=object_name, line_limit=capture.limits.physical_line_bytes)
                               if platform == 'fortiadc' else None)
                 try:
                     consumer = configuration.bounded_consumer(normalizer.feed if normalizer else capture.feed)
@@ -180,6 +181,8 @@ def _full_config_read(configuration: FortinetConfiguration, auth, platform, sect
                     raise_transport(exc, configuration.transport_cause)
                     raise ConfigurationRedactionError('redaction-unverifiable') from None
                 except core_session.SessionError as exc:
+                    if normalizer and b'\n' in normalizer.candidate:
+                        raise ConfigurationRedactionError('redaction-unverifiable', line=1) from None
                     if (exc.code in {"timeout", "idle_timeout", "disconnected", "page_limit"}
                             and (normalizer.raw_bytes if normalizer else capture.raw_bytes)):
                         raise ConfigurationRedactionError('stream-incomplete') from None
@@ -194,11 +197,15 @@ def _full_config_read(configuration: FortinetConfiguration, auth, platform, sect
                     raise ValueError('configuration transport-contract-failed; output withheld')
                 if normalizer:
                     try:
-                        normalizer.finish()
-                        if tls_fields:
+                        missing = normalizer.finish()
+                        if tls_fields and not missing:
                             tls_fields.finish()
+                    except ConfigurationRedactionError:
+                        raise
                     except ValueError:
                         raise ConfigurationRedactionError('stream-incomplete') from None
+                    if missing:
+                        raise ValueError('configuration object not found; output withheld')
                 framed = capture.frame_prompt is not None
                 text, hidden, count = capture.finish()
                 if platform == 'fortiadc':

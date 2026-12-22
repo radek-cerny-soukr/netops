@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from netops_core.fortiadc_https import Management, RequestError
+from netops_core.plugins.ft.identity.fortiadc_https import Management, RequestError
 from netops_core.inventory import InventoryError, load
 from netops_core.validation import unprintable_character
 

@@ -18,7 +18,7 @@ from support.rule_engine import substitute
 TENANT = "tenant"
 DEVICE = "device"
 CANARY = "private-finding-value"
-SYSTEMS = {spec.os: spec.auditor for spec in MANIFEST.values() if Family[spec.vendor.upper()].adapted}
+SYSTEMS = {spec.os: spec.auditor for spec in MANIFEST.values() if spec.vendor == "extreme" or Family[spec.vendor.upper()].adapted}
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 RESOURCES = PluginResources(DEVICE)
 
@@ -41,6 +41,8 @@ def test_exact_bindings_and_separate_roles(registry):
     expected = {Operation(Role.AUDITOR, os, name) for os, key in SYSTEMS.items()
                 for name in ("disclosure", *(r.id for r in engine.load_catalog(key)))}
     actual = {op for op in registry.operations if op.os in SYSTEMS}
+    adapted = catalog_map.auditor({key: engine.load_catalog(key) for key in SYSTEMS.values()})
+    assert not {"exos", "fabric-engine"} & adapted.keys()
     assert len(expected) == 238 + 11
     assert actual == expected
     assert all(callable(registry.select(op).handler) for op in expected)
@@ -129,7 +131,8 @@ def test_disclosure_preserves_projection_and_refuses_missing_binding(registry, o
     assert projected == disclosure.project_value(SYSTEMS[os], finding, request.field, CANARY)
     assert CANARY not in projected.text and CANARY not in repr(request)
     view = legacy.start()
-    object.__setattr__(view.select(Operation(Role.AUDITOR, os, "disclosure")), "handler", None)
+    op = Operation(Role.AUDITOR, os, "disclosure")
+    object.__setattr__(view, "operations", {**view.operations, op: (replace(view.select(op), handler=None),)})
     with pytest.raises(MissingOperation) as error:
         invoke(view, os, "disclosure", request)
     assert CANARY not in str(error.value)

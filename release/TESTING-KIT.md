@@ -18,6 +18,8 @@ The kit tests a release candidate prior to the release signature. It is separate
 | `netops-<VERSION>-SHA256SUMS.test-sigstore.json` | TEST signature bundle of the checksum list. Its name differs from the release bundle `netops-<VERSION>-SHA256SUMS.sigstore.json`, which is created only when the release is signed. |
 | `netops-test-signing.pub` | Public key of the TEST signature. It is not the release signing identity. |
 
+A minor release requires the 12 GitHub Actions reports, `code-review`, `transfer-amd64` and `blind-install-debian-amd64`, while a major release also requires the four local engine regressions and both client reports. Both release types require all extensions declared in the candidate scope.
+
 ## Confirm the TEST public key
 
 Use the copy of `netops-test-signing.pub` that you obtained directly from the release maintainer through a trusted channel. If you received the key with the kit, ask the maintainer for the SHA-256 of that file through a separate trusted channel. Run this command in the kit directory before checking the TEST signature:

@@ -151,13 +151,14 @@ class OneshotProof(core.OneshotProof):
 
 def verify_oneshot(runtime, device, access, text, accounts, firmware):
     """Verify the scoped enrollment evidence live; returns the OneshotProof and the management paths."""
-    from netops_admin import fortios, privileges
+    from netops_admin import privileges
+    fortios = plugin_host.exports("fortios")
     from netops_admin.access import AccessError
 
     def identity(status):
         return _ft.identity(status, firmware, access=plugin_host.host().access)
 
-    snapshot = fortios.Snapshot(text)
+    snapshot = fortios.load(text, None, requests=plugin_host.host().request)
     addresses = dict.fromkeys((device.address, device.check_address or device.address))
     try:
         live_addresses = fortios.read_management_addresses(snapshot, access.query, *addresses)
@@ -201,9 +202,11 @@ def _run_oneshot(runtime, device):
 
 
 def fabric_engine_evidence(runtime, device, writer, checker, *, enrolled=True):
-    from . import fabric_engine_enrollment, fabric_engine_save
+    fabric_engine_enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
 
-    directory = resources.files("netops_admin") / "profiles"
+    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
+
+    directory = resources.files(plugin_host.xt_layer("plan")) / "profiles"
     profiles = {entry.name: hashlib.sha256(entry.read_bytes()).hexdigest()
                 for entry in directory.iterdir()
                 if entry.name.startswith("fabric-engine-") and entry.name.endswith(".json")}
@@ -221,7 +224,9 @@ def fabric_engine_evidence(runtime, device, writer, checker, *, enrolled=True):
 
 
 def _fabric_engine(runtime, device):
-    from . import execute, fabric_engine_enrollment
+    from . import execute
+
+    fabric_engine_enrollment = plugin_host.xt_layer("plan.fabric_engine_enrollment")
 
     with runtime.store.lock(device.name), execute._target_lock(device):
         execute._write_preflight(runtime, device)
@@ -231,8 +236,10 @@ def _fabric_engine(runtime, device):
                             reason_characters=0)
         runtime.store.save_enrollment(device.name, {"protocol": fabric_engine_enrollment.PROTOCOL,
                                                    "binding": proof.binding})
+    with plugin_host.converting():
+        support = proof.firmware_support()
     return {"result": "confirmed", "enrollment": "valid", "device": device.name,
-            "firmware_support": proof.firmware_support()}
+            "firmware_support": support}
 
 
 def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
@@ -260,7 +267,7 @@ def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
             raise Rejected(["choose --oneshot or --probe"])
         return _run_oneshot(runtime, device)
     if device.schema is not None:
-        from netops_admin import schema_runtime
+        schema_runtime = plugin_host.exports("schema_runtime")
         _lib, calibration = schema_runtime.policy(device)
         request = _ft.schema_probe(device, calibration, probe, secrets.token_hex(6), secrets.token_hex(12))
         return execute._apply(runtime, device_name, request, execute.ANY_STATE, enrolling=True)
@@ -291,7 +298,7 @@ def complete(runtime, device, access, record):
     if record.get("notification") != ("sent" if runtime.notifier is not None else "not-required"):
         return record
     plan = record["plan"]
-    from netops_admin import schema_runtime
+    schema_runtime = plugin_host.exports("schema_runtime")
     adapter = execute._adapter(device.platform, schema_runtime.is_plan(plan))
     try:
         text = execute._snapshot(access, adapter, plan["table"])

@@ -1,0 +1,2192 @@
+{
+  "version": {
+    "kind": "Query",
+    "values": {
+      "command": "show sys-info | include SysDescr",
+      "slots": [],
+      "description": "Fabric Engine system identity and running version.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "software": {
+    "kind": "Query",
+    "values": {
+      "command": "show software",
+      "slots": [],
+      "description": "Installed software images and commit state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "system_software": {
+    "kind": "Query",
+    "values": {
+      "command": "show sys software",
+      "slots": [],
+      "description": "System software inventory.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "software_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show software detail",
+      "slots": [],
+      "description": "Detailed software release inventory.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "boot_choice": {
+    "kind": "Query",
+    "values": {
+      "command": "show boot config choice",
+      "slots": [],
+      "description": "Boot configuration file choices.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "boot_flags": {
+    "kind": "Query",
+    "values": {
+      "command": "show boot config flags | include enhancedsecure",
+      "slots": [],
+      "description": "Enhanced-security boot flag.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snapshot": {
+    "kind": "Query",
+    "values": {
+      "command": "show running-config | no-more",
+      "slots": [],
+      "description": "Running configuration as typed JSON Lines with secret values masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snapshot_vlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show running-config module vlan | no-more",
+      "slots": [],
+      "description": "Running VLAN configuration as typed JSON Lines with secret values masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "ports": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet",
+      "slots": [],
+      "description": "Gigabit Ethernet inventory.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "port_l1": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet l1-config {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port negotiation and link settings.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "port_state": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet state",
+      "slots": [],
+      "description": "Physical port administrative and operational state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "port_name": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet name {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port name and operating parameters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "port_errors": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet error {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port Ethernet error counters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "port_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet statistics verbose {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port detailed traffic counters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "port_autosense": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet auto-sense {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port Auto-sense state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "port_vlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet vlan {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port tagging, PVID and VLAN membership.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "vlan_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan basic {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "VLAN identity and type, including SPBM backbone VLANs. For this query, empty output means a recognized table has no rows, or the switch reports that the selected VLAN is absent.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "vlan_id"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan",
+        "optional": true
+      }
+    }
+  },
+  "vlan_advanced": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan advance {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "Advanced VLAN status. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan"
+      }
+    }
+  },
+  "vlan_members": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan members {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "VLAN membership. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "vlan_id"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan",
+        "optional": true
+      }
+    }
+  },
+  "vlan_members_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan members port {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "VLAN membership for a physical port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "mac_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan mac-address-entry {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "VLAN forwarding database, with remote tunnel names. For this query, empty output means the single display-count footer confirms zero displayed entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "vlan_id"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan",
+        "optional": true
+      }
+    }
+  },
+  "mac_table_backbone": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan mac-address-entry spbm-tunnel-as-mac",
+      "slots": [],
+      "description": "VLAN forwarding database with remote backbone MACs. For this query, empty output means the single display-count footer confirms zero displayed entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "mac_table_backbone_vlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan mac-address-entry {vlan_id} spbm-tunnel-as-mac",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "Backbone MAC forwarding entries in one VLAN. For this query, empty output means the single display-count footer confirms zero displayed entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan"
+      }
+    }
+  },
+  "mac_table_remote": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan remote-mac-table {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "Remote C-VLAN forwarding entries. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan"
+      }
+    }
+  },
+  "isid_mac_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show i-sid mac-address-entry",
+      "slots": [],
+      "description": "I-SID forwarding entries for Flex UNI and ELAN. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "arp": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip arp",
+      "slots": [],
+      "description": "IPv4 ARP entries. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "arp_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip arp vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "IPv4 ARP entries in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "lldp_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show lldp neighbor",
+      "slots": [],
+      "description": "Learned LLDP neighbors. For this query, empty output means the neighbor count confirms zero entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lldp_neighbors_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show lldp neighbor port {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Learned LLDP neighbors on a physical port. For this query, empty output means the neighbor count confirms zero entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "lag": {
+    "kind": "Query",
+    "values": {
+      "command": "show mlt {mlt_id}",
+      "slots": [
+        [
+          "mlt_id",
+          null,
+          "fabric_engine_mlt",
+          false
+        ]
+      ],
+      "description": "MLT and SMLT groups. For this query, empty output means a recognized table has no rows, or the switch reports that the selected MLT is absent.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [
+        "mlt_id"
+      ],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "mlt_id": {
+        "inventory": null,
+        "kind": "fabric_engine_mlt",
+        "optional": true
+      }
+    }
+  },
+  "lacp_actor_admin": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp actor-admin interface gigabitethernet {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "LACP actor administrative configuration.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "lacp_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet statistics lacp {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Physical port LACP counters. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "lacp_actor": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp actor-oper interface",
+      "slots": [],
+      "description": "Local LACP operational state. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lacp_actor_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp actor-oper interface gigabitethernet {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Local LACP operational state on a physical port. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "lacp_partner": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp partner-oper interface",
+      "slots": [],
+      "description": "Partner LACP operational state. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "lacp_partner_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show lacp partner-oper interface gigabitethernet {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Partner LACP operational state on a physical port. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "vist": {
+    "kind": "Query",
+    "values": {
+      "command": "show virtual-ist",
+      "slots": [],
+      "description": "Virtual IST state. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "vist_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "show virtual-ist stat",
+      "slots": [],
+      "description": "Virtual IST counters. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "spbm": {
+    "kind": "Query",
+    "values": {
+      "command": "show spbm",
+      "slots": [],
+      "description": "Global SPBM parameters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis",
+      "slots": [],
+      "description": "IS-IS global status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis interface",
+      "slots": [],
+      "description": "IS-IS interface status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis_spbm": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis spbm",
+      "slots": [],
+      "description": "IS-IS SPBM configuration.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis adjacencies",
+      "slots": [],
+      "description": "IS-IS adjacencies. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis_lsdb": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis lsdb",
+      "slots": [],
+      "description": "IS-IS link state database.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis_spbm_fib": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis spbm unicast-fib",
+      "slots": [],
+      "description": "SPBM unicast forwarding entries. For this query, empty output means the home total and any remote total confirm zero entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isis_spbm_multicast_fib": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis spbm multicast-fib",
+      "slots": [],
+      "description": "SPBM multicast forwarding entries. For this query, empty output means the home total and any remote total confirm zero entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isid": {
+    "kind": "Query",
+    "values": {
+      "command": "show i-sid",
+      "slots": [],
+      "description": "Configured service identifiers. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isid_elan": {
+    "kind": "Query",
+    "values": {
+      "command": "show i-sid elan",
+      "slots": [],
+      "description": "Configured switched UNI ELAN services. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isid_vlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show vlan i-sid {vlan_id}",
+      "slots": [
+        [
+          "vlan_id",
+          null,
+          "fabric_engine_vlan",
+          false
+        ]
+      ],
+      "description": "I-SID assignment for a VLAN. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vlan_id": {
+        "inventory": null,
+        "kind": "fabric_engine_vlan"
+      }
+    }
+  },
+  "isid_mlt": {
+    "kind": "Query",
+    "values": {
+      "command": "show mlt i-sid",
+      "slots": [],
+      "description": "I-SID assignments on MLTs.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "isid_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet i-sid {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "I-SID assignments on a physical port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "isid_config": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis spbm i-sid config",
+      "slots": [],
+      "description": "Configured IS-IS SPBM I-SIDs. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "isid_discovery": {
+    "kind": "Query",
+    "values": {
+      "command": "show isis spbm i-sid discover",
+      "slots": [],
+      "description": "Discovered IS-IS SPBM I-SIDs. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipvpn": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip ipvpn",
+      "slots": [],
+      "description": "IP VPN status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "vrfs": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip vrf",
+      "slots": [],
+      "description": "Routing instances.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ip_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip interface",
+      "slots": [],
+      "description": "IPv4 interface addresses and state. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ip_interfaces_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip interface vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "IPv4 interface addresses and state in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "ipv6_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipv6 interface",
+      "slots": [],
+      "description": "IPv6 interface addresses and state. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "route_table": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip route",
+      "slots": [],
+      "description": "IPv4 routing table. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "route_table_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip route vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "IPv4 routing table in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "ipv6_routes": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipv6 route",
+      "slots": [],
+      "description": "IPv6 routing table. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ipv6_routes_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipv6 route vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "IPv6 routing table in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "bgp_summary": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip bgp summary",
+      "slots": [],
+      "description": "IPv4 BGP peers and summary. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bgp_summary_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip bgp summary vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "IPv4 BGP peers and summary in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "bgp_networks": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip bgp networks",
+      "slots": [],
+      "description": "BGP network statements. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bgp_networks_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip bgp networks vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "BGP network statements in one VRF. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "ospf_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip ospf neighbor",
+      "slots": [],
+      "description": "OSPFv2 neighbors. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospf_neighbors_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip ospf neighbor vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "OSPFv2 neighbors in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "ospf_interfaces": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip ospf interface",
+      "slots": [],
+      "description": "OSPFv2 interface status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospf_interfaces_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ip ospf interface vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "OSPFv2 interface status in one VRF.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "ospfv3_neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipv6 ospf neighbor",
+      "slots": [],
+      "description": "OSPFv3 neighbors. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ospfv3_neighbors_vrf": {
+    "kind": "Query",
+    "values": {
+      "command": "show ipv6 ospf neighbor vrf {vrf}",
+      "slots": [
+        [
+          "vrf",
+          "vrfs",
+          "fabric_engine_vrf",
+          false
+        ]
+      ],
+      "description": "OSPFv3 neighbors in one VRF. For this query, empty output means a verified routing-instance section reports zero matching entries.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "vrf": {
+        "inventory": "vrfs",
+        "kind": "fabric_engine_vrf"
+      }
+    }
+  },
+  "snmp": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server",
+      "slots": [],
+      "description": "Global SNMP settings.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_hosts": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server host",
+      "slots": [],
+      "description": "SNMP notification target table; v1/v2c communities are masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_users": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server user",
+      "slots": [],
+      "description": "SNMPv3 user table with key values masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_groups": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server group",
+      "slots": [],
+      "description": "SNMP group table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_communities": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server community",
+      "slots": [],
+      "description": "SNMP communities table; their values are masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_contexts": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server context",
+      "slots": [],
+      "description": "SNMP context table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_notify_filters": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server notify-filter",
+      "slots": [],
+      "description": "SNMP notification filter table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "snmp_views": {
+    "kind": "Query",
+    "values": {
+      "command": "show snmp-server view",
+      "slots": [],
+      "description": "SNMP view table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "syslog": {
+    "kind": "Query",
+    "values": {
+      "command": "show syslog",
+      "slots": [],
+      "description": "Remote syslog settings.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "syslog_host": {
+    "kind": "Query",
+    "values": {
+      "command": "show syslog host {host_id}",
+      "slots": [
+        [
+          "host_id",
+          null,
+          "fabric_engine_syslog_host",
+          false
+        ]
+      ],
+      "description": "Settings of one remote syslog host. For this query, empty output means the switch reports that the selected syslog host has never been created.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {
+      "host_id": {
+        "inventory": null,
+        "kind": "fabric_engine_syslog_host"
+      }
+    }
+  },
+  "log_messages": {
+    "kind": "Query",
+    "values": {
+      "command": "show logging file tail",
+      "slots": [],
+      "description": "Local log tail with complete messages; secret values of logged commands are masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "ntp": {
+    "kind": "Query",
+    "values": {
+      "command": "show ntp",
+      "slots": [],
+      "description": "Global NTP state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "ntp_servers": {
+    "kind": "Query",
+    "values": {
+      "command": "show ntp server",
+      "slots": [],
+      "description": "NTP server state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "ntp_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "show ntp statistics",
+      "slots": [],
+      "description": "NTP counters.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "cli_info": {
+    "kind": "Query",
+    "values": {
+      "command": "show cli info",
+      "slots": [],
+      "description": "CLI session metadata.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "accounts": {
+    "kind": "Query",
+    "values": {
+      "command": "show cli username",
+      "slots": [],
+      "description": "Local accounts with access level and type; password values are masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "account": {
+    "kind": "Query",
+    "values": {
+      "command": "show cli username {account}",
+      "slots": [
+        [
+          "account",
+          null,
+          "fabric_engine_account",
+          false
+        ]
+      ],
+      "description": "Role of one local account.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {
+      "account": {
+        "inventory": null,
+        "kind": "fabric_engine_account"
+      }
+    }
+  },
+  "ssh_global": {
+    "kind": "Query",
+    "values": {
+      "command": "show ssh global",
+      "slots": [],
+      "description": "Global SSH settings.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  },
+  "ssh_sessions": {
+    "kind": "Query",
+    "values": {
+      "command": "show ssh session",
+      "slots": [],
+      "description": "SSH session table.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "poe_port": {
+    "kind": "Query",
+    "values": {
+      "command": "show poe-port-status",
+      "slots": [],
+      "description": "Physical port PoE status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "temperature": {
+    "kind": "Query",
+    "values": {
+      "command": "show sys-info temperature",
+      "slots": [],
+      "description": "Temperature sensors.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "optics_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show pluggable-optical-modules detail {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Detailed transceiver diagnostics. For this query, empty output means a complete reply with no payload, possibly with an execution timestamp, indicates no module details for the port.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "optics_basic": {
+    "kind": "Query",
+    "values": {
+      "command": "show pluggable-optical-modules basic {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Basic transceiver inventory. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "optics_temperature": {
+    "kind": "Query",
+    "values": {
+      "command": "show pluggable-optical-modules temperature {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Transceiver temperature readings. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  },
+  "optics_voltage": {
+    "kind": "Query",
+    "values": {
+      "command": "show pluggable-optical-modules voltage {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "fabric_engine_port",
+          false
+        ]
+      ],
+      "description": "Transceiver voltage readings. For this query, empty output means a recognized table has no rows and any reported count agrees.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "fabric_engine_port"
+      }
+    }
+  }
+}

@@ -299,10 +299,11 @@ def _mask_logged_command(command: str, platform: str) -> str:
     body = command[start:]
     if platform in {"juniper_junos", "juniper_junos_els"}:
         body = _mask_log_values(body, _LOG_JUNOS_CREDENTIAL)
-    if platform == "extreme_exos":
-        body = _mask_log_values(body, _exos._LOG_EXOS_CREDENTIAL)
-        if user := _exos._LOG_EXOS_SNMP_USER_START.match(body):
-            body = body[:user.end()] + _mask_log_values(body[user.end():], _exos._LOG_EXOS_SNMP_USER)
+    if platform == "exos":
+        exos = _exos()
+        body = _mask_log_values(body, exos._LOG_EXOS_CREDENTIAL)
+        if user := exos._LOG_EXOS_SNMP_USER_START.match(body):
+            body = body[:user.end()] + _mask_log_values(body[user.end():], exos._LOG_EXOS_SNMP_USER)
     if user := _cisco._LOG_CISCO_SNMP_USER_START.match(body):
         body = body[:user.end()] + _mask_log_values(body[user.end():], _cisco._LOG_CISCO_SNMP_USER)
     return command[:start] + _mask_log_values(body, _cisco._LOG_COMMAND_TRAILING_CREDENTIAL,
@@ -344,11 +345,12 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
                                                         _cisco._LOG_NXOS_CREDENTIAL)
 
         output = _cisco._LOG_NXOS_AUDIT.sub(nxos_audit, output)
-    if platform == "extreme_exos":
-        output = _exos._LOG_EXOS_COMMAND.sub(logged_command, output)
-        output = _exos._LOG_EXOS_CONTINUATIONS.sub(
+    if platform == "exos":
+        exos = _exos()
+        output = exos._LOG_EXOS_COMMAND.sub(logged_command, output)
+        output = exos._LOG_EXOS_CONTINUATIONS.sub(
             lambda m: m[0][:m.start("body") - m.start()] + _mask_log_values(m["body"],
-                                                                            _exos._LOG_EXOS_CONTINUATION_VALUE),
+                                                                            exos._LOG_EXOS_CONTINUATION_VALUE),
             output,
         )
     if platform in {"fortinet", "fortiadc"}:
@@ -731,11 +733,18 @@ def _proxy_1_0_8(value, secrets):
 
 # Platform parts of this module, each in its own file. They import the shared
 # primitives above, so they are bound here as modules (an import in either order works); the chain above
-# reads their rules as attributes when it runs. Every moved name stays importable from this module.
+# reads their rules as attributes when it runs. The moved names of these parts stay importable from this module.
 from . import (  # noqa: E402
-    sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt, sanitize_eos as _eos,
-    sanitize_exos as _exos, sanitize_forti as _forti, sanitize_ruckus as _ruckus,
+    plugin_host, sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt, sanitize_eos as _eos,
+    sanitize_ruckus as _ruckus,
 )
+
+# The Switch Engine (EXOS) part is a layer of the Extreme plugin (through the registry); the chain above reads its
+# rules from the layer on the first Switch Engine log, not at import (importing this module activates no plugin).
+# None of its names is bound in this module: a caller asks the layer
+# (`plugin_host.xt_layer("disclosure.sanitize_exos")`).
+def _exos():
+    return plugin_host.xt_layer("disclosure.sanitize_exos")
 
 
 # The response chain is the Core's (`netops_core.disclosure.response_chain`): it takes the layers of this role. The
@@ -863,16 +872,6 @@ _MOVED_PARTS = {
         'redact_nxos_snmp_communities', 'redact_short_nxos_community_values'
     ),
     _eos: ('eos_management_status',),
-    _exos: (
-        'EXOS_LOG_EMPTY', 'EXOS_LOG_ENTRY', 'EXOS_LOG_TOTAL', '_LOG_EXOS_COMMAND', '_LOG_EXOS_CONTINUATIONS',
-        '_LOG_EXOS_CONTINUATION_VALUE', '_LOG_EXOS_CREDENTIAL', '_LOG_EXOS_PRIVACY_ALGORITHM',
-        '_LOG_EXOS_SNMP_USER', '_LOG_EXOS_SNMP_USER_START', 'redact_exos_log_commands'
-    ),
-    _forti: (
-        'FORTIOS_IPSEC_KEY_QUERIES', '_FORTIOS_LABELED_KEY', '_FORTIOS_SA_ALG_KEY', '_FORTIOS_SA_KEY',
-        '_FORTIOS_SK_KEY', '_LOG_ADC_HTTP_FIELD', '_LOG_ADC_HTTP_HEADER', '_LOG_FORTINET_QUOTED_SET',
-        '_LOG_FORTINET_SET', '_LOG_FORTINET_SET_FIELDS', '_LONG_HEX', 'redact_fortios_ipsec_keys'
-    ),
     _ruckus: (
         'RUCKUS_CONFIG_SECTIONS', 'RUCKUS_CONFIG_WITHHELD', 'RUCKUS_SECRET_LINE', '_RUCKUS_C1_CONTROL',
         '_RUCKUS_SECRET_STATE', 'redact_ruckus_secrets', 'ruckus_config_allowlist'

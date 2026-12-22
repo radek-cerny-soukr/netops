@@ -26,7 +26,7 @@ from netops_core import failed_login, pseudonym
 
 # Helper SSH profile -> configuration platform of the saved snapshots (configuration.require).
 _CONFIG_PLATFORMS = {
-    "fortinet": "fortios", "extreme_exos": "extreme_exos", "cisco_ios": "cisco_ios", "cisco_xe": "cisco_xe",
+    "fortinet": "fortios", "exos": "exos", "cisco_ios": "cisco_ios", "cisco_xe": "cisco_xe",
     "cisco_nxos": "cisco_nxos", "arista_eos": "arista_eos", "juniper_junos": "juniper_junos",
     "juniper_junos_els": "juniper_junos_els",
 }

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 
+from netops_core.api import Family
 from netops_core.cisco_identity import is_ios_xe
+from netops_core.identity import image_banners
 from netops_core.read.normalization import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     IDENTITY_FIELDS, IdentityError, RESULT_STATES, _one, _optional, counter_delta, source_record,
     response_envelope as _response_envelope,
@@ -12,7 +14,7 @@ from netops_core.read.normalization import (  # noqa: F401  (the same code of th
 # One profile per OS; the device type (switch/router/firewall) is an inventory
 # attribute that only enables template groups, never an identity check.
 IDENTITY_PROFILES = frozenset({
-    "extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
+    "exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
     "juniper_junos", "juniper_junos_els", "linux", "fabric_engine",
 })
 
@@ -85,9 +87,13 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
             record["os_version"] = _one(output, r"^JUNOS (?:Software Release|Base OS boot)[ \t]+\[([^\]]+)\]")
         if not record["os_version"]:
             raise IdentityError("identity_os_mismatch")
-    elif profile == "extreme_exos":
+    elif profile == "exos":
+        # The image banner through the Core identity interface: the one word after "version" of every banner line.
+        versions = {banner.version for banner in image_banners(Family.EXTREME, output)}
+        if len(versions) > 1:
+            raise IdentityError("identity_ambiguous")
         record.update(
-            os_version=_one(output, r"^[ \t]*Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version[ \t]+(\S+)"),
+            os_version=next(iter(versions), None),
             serial_number=_optional(output, r"^Switch[ \t]*:[ \t]*\S+[ \t]+(\S+)[ \t]+Rev\b", "serial_number", warnings),
             model=_optional(output, r"^[ \t]*(?:System Type|Platform|Switch Model)[ \t]*:[ \t]*(\S+)", "model", warnings),
         )
@@ -104,7 +110,7 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
 def identity_supplements(profile: str) -> tuple[str, ...]:
     """Catalogue query names, never a second collection of commands."""
     return {
-        "extreme_exos": ("switch",),
+        "exos": ("switch",),
         "arista_eos": ("hostname",),
         "juniper_junos": ("hardware", "uptime"),
         "juniper_junos_els": ("hardware", "uptime"),
@@ -240,7 +246,7 @@ def _terminal_pager(output: str) -> bool:
 
 def exos_exit_250(profile: str | None, rc: int | None, output: str, command: str | None = None) -> bool:
     """ExtremeXOS ends some complete, successful show commands with exit status 250."""
-    return (profile == 'extreme_exos' and rc == 250 and bool(output.strip())
+    return (profile == 'exos' and rc == 250 and bool(output.strip())
             and _EXOS_ERROR_MARKS.search(output) is None)
 
 

@@ -5,7 +5,7 @@ from conftest import request_bytes
 
 from netops_admin.errors import Rejected
 from netops_admin.request import MAX_CHANGES, MAX_REQUEST_BYTES, REQUEST_ID, Request, parse_request
-from netops_admin.schema_request import Transaction
+from netops_core.plugins.ft.plan.schema_request import Transaction
 
 SCHEMA_LIMIT = 131072
 

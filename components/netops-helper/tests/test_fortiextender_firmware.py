@@ -422,7 +422,50 @@ def test_extender_list_never_claims_malformed_or_partial_data_is_complete(fex, t
     assert set(result["fortiextender_serials"]) <= {UNIT1, UNIT2}
 
 
+@pytest.mark.parametrize("mode", [STANDARD, STRICT])
+def test_extender_list_unclosed_value(fex, tmp_path, mode):
+    text = capture("extender-list.out")
+    field = 'set modem1-extension "wan-ext-01"'
+    assert field in text
+    result = _list_read(fex, tmp_path, text.replace(field, field[:-1]), mode)
+    assert result["status"] == "incomplete"
+    assert result["complete"] is False
+    assert result["fortiextender_serials"] == [UNIT1, UNIT2]
+
+
+@pytest.mark.parametrize("mode", [STANDARD, STRICT])
+def test_extender_list_output_cut_after_an_opening_quote(fex, tmp_path, mode):
+    """The read output ends right after the opening quote of the second id: only the closed first entry counts."""
+    text = capture("extender-list.out")
+    cut = text[:text.index(f'set id "{UNIT2}"') + len('set id "')]
+    result = _list_read(fex, tmp_path, cut, mode)
+    assert result["status"] == "incomplete"
+    assert result["complete"] is False
+    assert result["fortiextender_serials"] == [UNIT1]
+
+
 def test_extender_list_through_fortios_session(wire):
     result = _pty_read(wire, "extender_list", {}, LIST_COMMAND, capture("extender-list.out"))
     assert result["complete"] and result["fortiextender_serials"] == [UNIT1, UNIT2]
     assert wire["transcript"].read_text().splitlines() == ["get system status", LIST_COMMAND]
+
+
+@pytest.mark.parametrize("field", ["set password ", "set psksecret ", "private-key: ",
+                                   "set login-password ENC ", "api-token = "])
+def test_operational_credentials(fex, tmp_path, field):
+    from secrets import token_hex
+    from netops_helper import plugin_host
+
+    marker = token_hex(12)
+    line = field + marker
+    for platform in ("fortios", "fortiadc"):
+        masked = plugin_host.plugin_call("redact_operational_credentials", platform, {"text": line})
+        if marker in masked:
+            pytest.fail("unmasked operational value", pytrace=False)
+    run, _, emitted = fex
+    command = f"get extender modem-status {UNIT1} 1"
+    for text in (capture("modem-status-unit1-modem1.out"), "Command fail. Return code -1", "Modem 1:"):
+        answer = run("extender_modem_status", {"serial": UNIT1, "modem": "1"},
+                     {command: text + "\n" + line + "\n"}, mode=STANDARD)
+        if marker in repr((answer, emitted)) or marker in (tmp_path / "audit.jsonl").read_text():
+            pytest.fail("operational value in response or audit", pytrace=False)

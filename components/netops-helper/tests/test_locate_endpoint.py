@@ -85,7 +85,7 @@ def test_partial_table_never_establishes_an_edge(state):
 def test_budget_counts_every_read_and_stops_at_40():
     b = locate.Budget()
     # Eight EXOS edge candidates with every read enabled: ARP, MAC, LLDP, ports, port VLAN and LACP each.
-    exos = replace(auth(profile='extreme_exos'), enabled_queries=auth().enabled_queries + ('lacp', 'vlan_detail'))
+    exos = replace(auth(profile='exos'), enabled_queries=auth().enabled_queries + ('lacp', 'vlan_detail'))
     r = locate.run([replace(exos, alias='sw'+str(n)) for n in range(8)], '192.0.2.10', reader(b), b)
     assert b.reads == 40 and r['reads'] == 40
     assert any(m['reason'] == 'read_limit' for m in r['missing'])
@@ -492,7 +492,7 @@ def test_a_transport_failure_of_a_locate_read_is_a_status_of_that_vantage_not_a_
 @pytest.mark.parametrize('warning_source', ['coverage', 'envelope'])
 def test_refusal_warning_makes_locate_incomplete_even_when_parser_is_ok(table, state, warning_source):
     budget = locate.Budget()
-    target = replace(auth(profile='extreme_exos'), enabled_queries=auth().enabled_queries + ('lacp',))
+    target = replace(auth(profile='exos'), enabled_queries=auth().enabled_queries + ('lacp',))
     base = reader(budget)
     def read(*args):
         found = base(*args)
@@ -638,7 +638,7 @@ def test_worker_refuses_invalid_injected_read_reservation(tmp_path, limit):
         endpoint_worker.decode(['device-a'], json.dumps(contexts))
 
 
-@pytest.mark.parametrize("platform, field", [("fortinet", "8.0.2"), ("extreme_exos", "33.6.1.14")])
+@pytest.mark.parametrize("platform, field", [("fortinet", "8.0.2"), ("exos", "33.6.1.14")])
 def test_locate_does_not_report_firmware_that_overlaps_a_credential(monkeypatch, platform, field):
     from pathlib import Path
     from conftest import _target

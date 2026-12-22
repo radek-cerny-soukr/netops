@@ -41,8 +41,8 @@ def records(profile, table, name):
 @pytest.mark.parametrize('directory', EXOS_DIRS, ids=lambda p: p.name)
 @pytest.mark.parametrize('table', sorted(TABLES))
 def test_every_exos_output_is_fully_recognized(directory, table):
-    query = t.BINDINGS['extreme_exos'][table]
-    result = t.parse('extreme_exos', table, query, (directory / (query + '.txt')).read_text())
+    query = t.BINDINGS['exos'][table]
+    result = t.parse('exos', table, query, (directory / (query + '.txt')).read_text())
     assert result['status'] == 'ok', result['unparsed']
     assert result['unparsed'] == [] and result['records']
     first = result['records'][0]
@@ -52,8 +52,8 @@ def test_every_exos_output_is_fully_recognized(directory, table):
 
 
 def exos_records(directory, table):
-    query = t.BINDINGS['extreme_exos'][table]
-    return t.parse('extreme_exos', table, query, (ROOT / 'real/exos' / directory / (query + '.txt')).read_text())['records']
+    query = t.BINDINGS['exos'][table]
+    return t.parse('exos', table, query, (ROOT / 'real/exos' / directory / (query + '.txt')).read_text())['records']
 
 
 def test_exos_record_counts_and_values_match_the_printed_tables():
@@ -74,7 +74,7 @@ def test_exos_record_counts_and_values_match_the_printed_tables():
 def test_exos_vlans_include_the_management_vlan_with_tag_4095():
     rows = {row['name']: row['vlan_id'] for row in exos_records('x440g2-12p-10g4_33.7.1.6', 'vlan')}
     assert rows == {'Default': 1, 'VL-30': 30, 'V20': 20, 'VLAN40': 40, 'V50': 50, 'Mgmt': 4095, 'VLAN100': 100}
-    assert t.parse('extreme_exos', 'vlan', 'vlan_summary', (EXOS_DIRS[0] / 'vlan_summary.txt').read_text())['coverage']['missing_fields'] == ['ports']
+    assert t.parse('exos', 'vlan', 'vlan_summary', (EXOS_DIRS[0] / 'vlan_summary.txt').read_text())['coverage']['missing_fields'] == ['ports']
 
 
 def test_exos_fdb_rows_carry_vlan_name_tag_and_the_lag_master_port():
@@ -123,28 +123,28 @@ def test_exos_direct_gateway_is_local_vlan_address_not_next_hop(directory):
 
 def test_exos_unsupported_command_is_not_parsed_as_data():
     text = (ROOT / 'real/exos/x435-8p-4s_33.7.1.6/stacking.txt').read_text()
-    assert t.parse('extreme_exos', 'interface', 'ports', text)['status'] == 'unsupported'
+    assert t.parse('exos', 'interface', 'ports', text)['status'] == 'unsupported'
 
 
 def test_exos_index_lists_the_command_and_exit_status_of_each_output():
     for directory in EXOS_DIRS:
         index = json.loads((directory / 'index.json').read_text())
         files = {p.stem for p in directory.glob('*.txt')}
-        assert set(index) == files and files <= set(READ_QUERIES['extreme_exos'])
+        assert set(index) == files and files <= set(READ_QUERIES['exos'])
         for name, item in index.items():
-            if '{' not in READ_QUERIES['extreme_exos'][name].command:
-                assert item['command'] == READ_QUERIES['extreme_exos'][name].command
+            if '{' not in READ_QUERIES['exos'][name].command:
+                assert item['command'] == READ_QUERIES['exos'][name].command
     codes = json.loads((EXOS_DIRS[1] / 'index.json').read_text())
     assert codes['vlan_details']['rc'] == 250 and codes['mac_table']['rc'] == 0
 
 
 @pytest.mark.parametrize('directory', EXOS_DIRS, ids=lambda p: p.name)
 def test_every_exos_lacp_output_is_recognized_and_names_the_lag_master_port(directory):
-    result = t.parse('extreme_exos', 'aggregate', 'lacp', (directory / 'lacp.txt').read_text())
+    result = t.parse('exos', 'aggregate', 'lacp', (directory / 'lacp.txt').read_text())
     assert result['unparsed'] == [] and result['status'] in ('ok', 'empty')
     expected = {'13': 2} if directory.name.endswith(('_2', '_3')) else {}
     assert {row['name']: row['member_count'] for row in result['records']} == expected
-    unknown = t.parse('extreme_exos', 'aggregate', 'lacp', (directory / 'lacp.txt').read_text() + 'NEW UNRECOGNIZED OUTPUT\n')
+    unknown = t.parse('exos', 'aggregate', 'lacp', (directory / 'lacp.txt').read_text() + 'NEW UNRECOGNIZED OUTPUT\n')
     assert unknown['status'] == 'unparsed'
 
 
@@ -260,7 +260,7 @@ def test_eos_bgp_summary_counts_received_prefixes():
 
 def test_exos_static_sharing_without_current_master_does_not_add_a_member():
     malformed = '20          STATIC 1 L2 - 21 Y A 0'
-    result = parse('extreme_exos', 'lag',
+    result = parse('exos', 'lag',
                    '10 10 STATIC 1 L2 - 10 Y A 0\n'
                    f'{malformed}\nNumber of load sharing trunks: 2\n')
     group, = result['records']
@@ -735,7 +735,7 @@ def test_junos_live_lldp_accepts_both_heading_spellings(heading):
 
 @pytest.mark.parametrize('profile,directory', [
     (profile, directory) for profile, directories in LAB.items() for directory in directories
-] + [('extreme_exos', directory) for directory in EXOS_DIRS])
+] + [('exos', directory) for directory in EXOS_DIRS])
 def test_live_connected_routes_share_one_protocol_name(profile, directory):
     query = t.BINDINGS[profile]['route_all' if 'route_all' in t.BINDINGS[profile] else 'route']
     rows = lab_records(profile, directory, 'route', query)
@@ -875,7 +875,7 @@ def test_unknown_ospf_state_preserves_text_with_lowercase(profile, directory):
 def test_populated_ipv6_neighbour_layouts_are_docs_only():
     # Keep the public scope statement tied to all dated captures, including lookup variants.
     seen = 0
-    for profile, directories in {**LAB, 'extreme_exos': EXOS_DIRS + [ROOT / 'real/exos/exosvm_33.6.1.14']}.items():
+    for profile, directories in {**LAB, 'exos': EXOS_DIRS + [ROOT / 'real/exos/exosvm_33.6.1.14']}.items():
         query = t.BINDINGS[profile]['neighbor_l3_v6']
         for directory in directories:
             for path in directory.glob(query + '*.txt'):

@@ -73974,7 +73974,7 @@
   ],
   [
    [
-    "extreme_exos",
+    "exos",
     "dhcp_server"
    ],
    [
@@ -74031,12 +74031,12 @@
   ],
   [
    "edp",
-   "extreme_exos",
+   "exos",
    "edp_ports",
    {
     "arguments": {
      "parameters": {},
-     "platform": "extreme_exos",
+     "platform": "exos",
      "query": "edp_ports"
     },
     "id": "edp",

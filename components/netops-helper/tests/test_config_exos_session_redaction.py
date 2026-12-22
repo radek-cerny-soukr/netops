@@ -30,7 +30,8 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_exos, configuration, engine, sanitize, server
+from netops_helper import audit as helper_audit, configuration, engine, sanitize, server
+from netops_core.plugins.xt.disclosure import config_exos
 from netops_helper import proxy as proxy_module
 from test_proxy import DEVICE_PIN, _section
 
@@ -188,13 +189,13 @@ def _call(env, name, arguments):
 
 
 def _b(**options):
-    return {'target': 'switch-b', 'platform': 'extreme_exos', 'section': 'all', 'include_all': True,
+    return {'target': 'switch-b', 'platform': 'exos', 'section': 'all', 'include_all': True,
             'redaction': 'full', **options}
 
 
 def _register_a(env):
     """An allowed ordinary read on A: the Proxy registers A's credential as a session secret."""
-    result = _call(env, 'ssh_read', {'target': 'switch-a', 'platform': 'extreme_exos', 'query': 'version'})
+    result = _call(env, 'ssh_read', {'target': 'switch-a', 'platform': 'exos', 'query': 'version'})
     assert result['isError'] is False and result['structuredContent']['ok'] is True, result
     assert 'show version' in env['wire'].commands('switch-a')
     return result
@@ -357,7 +358,7 @@ def test_config_reads_and_diffs_receive_the_private_session_handoff(env):
     forti = forwarded(2, 'config_read', {'target': 'fw-c', 'platform': 'fortios', 'section': 'all',
                                               'include_all': True})
     assert {'fw-c-password-only', B_SECRET, forti['auth_context']} <= set(forti['redaction_context'])
-    assert 'redaction_context' in forwarded(3, 'ssh_read', {'target': 'switch-a', 'platform': 'extreme_exos',
+    assert 'redaction_context' in forwarded(3, 'ssh_read', {'target': 'switch-a', 'platform': 'exos',
                                                              'query': 'version'})
     # Comparisons must check the same secrets before returning stored configuration.
     inventory = env['helper'] / 'inventory.json'
@@ -366,7 +367,7 @@ def test_config_reads_and_diffs_receive_the_private_session_handoff(env):
         if device['name'] in ('switch-b', 'fw-c'):
             device['helper']['read_inventory']['config_access'] = ['read', 'compare']
     write_private(inventory, json.dumps(document).encode(), replace=True)
-    diff = forwarded(4, 'config_diff', {'target': 'switch-b', 'platform': 'extreme_exos',
+    diff = forwarded(4, 'config_diff', {'target': 'switch-b', 'platform': 'exos',
                                         'base_snapshot': 'cfg_' + '0' * 32, 'other_snapshot': 'cfg_' + '1' * 32})
     assert B_SECRET in diff['redaction_context'] and diff['auth_context'] in diff['redaction_context']
     forti_diff = forwarded(5, 'config_diff', {

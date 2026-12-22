@@ -13,7 +13,7 @@ REAL = ROOT / 'real'
 DIRECTORIES = {'cisco_ios': ['cisco_ios/iosv_15.9.3M12', 'cisco_ios/iosvl2_15.2.20200924'],
                'cisco_xe': ['cisco_xe/iolxe_17.18.2'], 'cisco_nxos': ['cisco_nxos/nexus9300v_9.3.12'],
                'arista_eos': ['arista_eos/ceos_4.36.1F'], 'juniper_junos_els': ['juniper_junos_els/vjunosswitch_26.2R1.7'],
-               'extreme_exos': ['exos/' + path.name for path in complete_sets(REAL / 'exos')],
+               'exos': ['exos/' + path.name for path in complete_sets(REAL / 'exos')],
                'fortinet': ['fortinet/fortigate80f_8.0.2']}
 CASES = [(profile, directory) for profile, directories in DIRECTORIES.items() for directory in directories]
 
@@ -76,7 +76,7 @@ def test_svi_nxos_vrf_eos_mask_junos_inet_and_exos_tag():
     assert ('em1.0', '198.51.100.241', 2, None, 'up', 'up', None) in junos          # continuation line of the inet family
     assert ('lo0.0', '203.0.113.6', None, None, 'up', 'up', None) in junos           # no mask printed: not guessed
     assert not any(row[1].startswith('fe80') for row in junos)                        # inet6 is not this table
-    assert summary(read('extreme_exos', 'exos/x440g2-12p-10g4_33.7.1.6_2')) == [
+    assert summary(read('exos', 'exos/x440g2-12p-10g4_33.7.1.6_2')) == [
         ('V10', '192.0.2.2', 24, 10, 'up', 'up', None), ('VLAN100', '198.51.100.2', 24, 100, 'up', 'up', None)]
 
 
@@ -104,7 +104,7 @@ def test_ios_router_interface_table_comes_from_ip_interface_brief():
 def test_interface_filter_is_validated_canonical_for_interface_tables():
     assert t.request('cisco_ios', 'ip_interface', interface='Gi0/1.10') == (
         'ip_interfaces', {}, {'interface': 'GigabitEthernet0/1.10'})
-    assert t.request('extreme_exos', 'ip_interface', interface='V10')[2] == {'interface': 'V10'}
+    assert t.request('exos', 'ip_interface', interface='V10')[2] == {'interface': 'V10'}
     for value in ('Gi0/1;reload', '', 'a b'):
         with pytest.raises(ValueError):
             t.request('cisco_ios', 'ip_interface', interface=value)
@@ -123,10 +123,10 @@ def test_a_failed_second_read_is_reported_in_the_same_envelope():
 
 def _engine(monkeypatch, profile, directory, queries, device_types=()):
     from netops_helper import engine
-    from conftest import _target
+    from conftest import IDENTITY_FIXTURES, _target
     monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
     auth = replace(_target(profile, queries[0]), enabled_queries=tuple(queries), device_types=device_types)
-    version = (ROOT / 'identity' / (profile + '.txt')).read_text()
+    version = (ROOT / 'identity' / IDENTITY_FIXTURES.get(profile, profile + '.txt')).read_text()
     from netops_helper.query_catalog import READ_QUERIES
     commands = {READ_QUERIES[profile][query].command: output(directory, query) for query in queries}
     calls = []
@@ -151,7 +151,7 @@ def test_switch_read_router_interface_and_exos_vlan_tag(monkeypatch):
     engine, auth, calls = _engine(monkeypatch, 'cisco_ios', 'cisco_ios/iosv_15.9.3M12', ['ip_interfaces'], ('router',))
     result = engine.switch_read(auth, 'interface')
     assert result['ok'] and len(result['records']) == 7 and calls[-1] == 'show ip interface brief'
-    engine, auth, calls = _engine(monkeypatch, 'extreme_exos', 'exos/x440g2-12p-10g4_33.7.1.6_3', ['ipconfig', 'vlan_summary'])
+    engine, auth, calls = _engine(monkeypatch, 'exos', 'exos/x440g2-12p-10g4_33.7.1.6_3', ['ipconfig', 'vlan_summary'])
     result = engine.switch_read(auth, 'ip_interface')
     assert [(row['interface'], row['vlan_id']) for row in result['records']] == [('V10', 10), ('VLAN100', 100)]
     assert result['coverage']['complete']

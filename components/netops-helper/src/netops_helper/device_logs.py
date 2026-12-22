@@ -18,7 +18,7 @@ from .sanitize import redact_log_secrets
 _LOG_MESSAGES = frozenset({"log_messages", "log_history"})
 # The log queries of the other families; the rows of the Fortinet products are added from the plugin.
 _OTHER_LOG_QUERIES = {
-    "extreme_exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
+    "exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
     "fabric_engine": {"log_messages"},
     "cisco_ios": _LOG_MESSAGES | {"log_warnings"},
     "cisco_xe": _LOG_MESSAGES | {"log_warnings"},
@@ -50,7 +50,7 @@ def is_log_recipe(recipe):
 # text. The log parsers build the list from the capture after `redact_device_log`, like the text itself.
 _UNPARSED_LINES_COVERAGE = {
     **{(platform, "log_history"): "log_history"
-       for platform in ("extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos")},
+       for platform in ("exos", "cisco_ios", "cisco_xe", "cisco_nxos")},
     **{("arista_eos", query): "log_summary" for query in EOS_LOG_WINDOW_QUERIES},
 }
 

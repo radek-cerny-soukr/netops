@@ -7,7 +7,8 @@ import re
 import pytest
 from conftest import request_bytes
 
-from netops_admin import cisco_routing, fortios_tables, profiles
+from netops_admin import cisco_routing, profiles
+from netops_core.plugins.ft.plan import fortios_tables
 from netops_admin.errors import Rejected
 from netops_admin.request import MAX_REQUEST_BYTES, parse_request
 from netops_admin.state import Store
@@ -357,7 +358,7 @@ def test_every_shipped_profile_states_measured_explicitly():
     vlan = loaded[("exos", "vlan")].measured_evidence
     assert [(record.platform, record.version, record.date, record.operations) for record in vlan] == [
         ("X440-G2", "33.7.1.6-patch1-11", "2026-11-17", ("apply", "undo")),
-        ("ExtremeXOS VM", "33.6.1.14", "2026-11-18", ("apply", "undo")),
+        ("EXOS-VM", "33.6.1.14", "2026-11-18", ("apply", "undo")),
     ]
     poe_cycle = loaded[("exos", "poe-cycle")].measured_evidence
     assert [(record.platform, record.version, record.date, record.operations) for record in poe_cycle] == [
@@ -387,6 +388,18 @@ def test_shipped_evidence_lists_only_the_measured_kind_of_operation():
         assert all("rollback" not in record.operations for record in loaded[key].measured_evidence), key
     interface = loaded[("iosxe", "interface")].measured_evidence
     assert [record.platform for record in interface] == ["IOL XE", "IOL-L2 XE"]
+
+
+def test_switch_engine_profile_evidence_names_switch_engine_or_exos_vm():
+    # xt-nazvy: ExtremeXOS is the former name of Switch Engine; the virtual switch is EXOS-VM
+    loaded = profiles.load_profiles()
+    names = {record.platform for (platform, _), profile in loaded.items() if platform == "exos"
+             for record in profile.measured_evidence}
+    assert not {"ExtremeXOS", "ExtremeXOS VM"} & names
+    assert {"Switch Engine", "EXOS-VM"} <= names
+    evidence = [record.platform for (platform, _), profile in loaded.items() if platform == "exos"
+                for record in profile.measured_evidence if record.platform in ("Switch Engine", "EXOS-VM")]
+    assert (evidence.count("Switch Engine"), evidence.count("EXOS-VM")) == (19, 19)
 
 
 def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
@@ -495,7 +508,7 @@ def test_disabled_profile_without_evidence_loads():
 
 def test_evidence_keeps_the_full_patch_build_and_maps_it_to_the_profile_version():
     from importlib import resources
-    path = resources.files("netops_admin") / "profiles" / "exos-ntp-server.json"
+    path = resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles" / "exos-ntp-server.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     assert "33.7.1.6" in data["versions"]
     record = next(item for item in data["measured_evidence"] if item["version"].startswith("33.7.1.6"))
@@ -510,7 +523,7 @@ def test_evidence_keeps_the_full_patch_build_and_maps_it_to_the_profile_version(
 
 def test_evidence_refuses_stacked_exos_patch_suffixes():
     from importlib import resources
-    path = resources.files("netops_admin") / "profiles" / "exos-ntp-server.json"
+    path = resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles" / "exos-ntp-server.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["versions"].append("33.7.1.6-patch1")
     record = next(item for item in data["measured_evidence"] if item["version"].startswith("33.7.1.6"))
@@ -552,7 +565,7 @@ def test_key_only_tables_are_named_and_hold_no_attributes():
     named = {(platform, table) for platform, tables in profiles.KEY_ONLY_TABLES.items() for table in tables}
     assert named <= set(loaded)
     assert all(loaded[key].attributes == {} for key in named)
-    data = json.loads((profiles.resources.files("netops_admin") / "profiles" / "exos-dns-suffix.json").read_text())
+    data = json.loads((profiles.resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles" / "exos-dns-suffix.json").read_text())
     assert profiles.parse_profile(data).attributes == {}
     other = dict(data, table="syslog-host")
     with pytest.raises(profiles.ProfileError, match="attributes must be a non-empty object"):

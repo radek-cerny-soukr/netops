@@ -2,7 +2,7 @@
 
 The save diff is published as the device printed it: banners, macros, crypto stanzas, ACLs, routes, servers
 and descriptions stay; only the values of the secret classes are masked by the shared Cisco dialect rules
-(netops_helper.secret_syntax.cisco), together with the login secrets of the session.  The public form is
+(netops_core.disclosure.secret_syntax_cisco), together with the login secrets of the session.  The public form is
 named ``redacted-v2`` in the plan state and bound by plan_sha256; a plan previewed with the earlier form is
 refused with the advice to preview again (docs/security/redaction-versions.md).  The diffs below are SYNTHETIC
 in the measured formats of the existing save tests; the IOS configuration is the measured fixture of

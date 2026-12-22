@@ -5,7 +5,9 @@ import json
 
 import pytest
 
-from netops_admin import fortios_redact, slots
+from netops_admin import plugin_host
+from netops_admin import slots
+from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.errors import Rejected
 from test_af2_fortios_redaction import KEY, RedactingFortiOS, _access, _keyed_runtime
 
@@ -13,10 +15,11 @@ CANARY = "synthetic-boundary-marker"
 
 
 def assert_hidden(snapshot, expected):
-    public, marks, tags = fortios_redact.redact(snapshot, KEY)
+    public, marks, tags = fortios_redact.redact(snapshot, KEY, configuration=plugin_host.host().configuration)
     assert CANARY not in public
     assert "set " + expected + " " + fortios_redact.PLACEHOLDER in public
-    changed = fortios_redact.public_text(snapshot.replace(CANARY, "synthetic-replacement"), KEY)
+    changed = fortios_redact.public_text(snapshot.replace(CANARY, "synthetic-replacement"), KEY,
+                  configuration=plugin_host.host().configuration)
     assert public == changed and public.secret_digest != changed.secret_digest
     assert len(marks) == len(tags) == 1 and next(iter(marks.values())) == "plain"
 
@@ -33,7 +36,8 @@ def test_snmp_context(section, levels, attribute):
     snapshot += "".join(f'config {table}\nedit "object"\n' for table in tables)
     snapshot += f'set {attribute} "{CANARY}"\n' + "next\nend\n" * (len(tables) + 1)
     assert_hidden(snapshot, attribute)
-    assert fortios_redact.plan_refusal(None, None, {attribute: CANARY}, section, levels=levels) == [attribute]
+    assert fortios_redact.plan_refusal(None, None, {attribute: CANARY}, section, levels=levels,
+               configuration=plugin_host.host().configuration) == [attribute]
 
 
 def test_snmp_context_keeps_unrelated_names_and_edit_names():
@@ -42,7 +46,7 @@ def test_snmp_context_keeps_unrelated_names_and_edit_names():
                 'config wireless-controller snmp\n set name "radio label"\nend\n'
                 'config firewall address\n edit "office"\n  config community\n'
                 '   set name "office label"\n  end\n next\nend\n')
-    assert fortios_redact.public_text(snapshot) == snapshot
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
 
 
 @pytest.mark.parametrize(("opening", "closing", "attribute", "value"), [
@@ -57,10 +61,11 @@ def test_command_context_masks_only_the_secret(opening, closing, attribute, valu
     body = "config vdom\nedit root\nconfig user tacacs+\nedit server\nset key " + CANARY
     body += "\nset server 192.0.2.50\nnext\nend\nnext\nend\n" + value
     snapshot = opening + f'set {attribute} "{body}"\n' + closing
-    public = fortios_redact.public_text(snapshot, KEY)
+    public = fortios_redact.public_text(snapshot, KEY, configuration=plugin_host.host().configuration)
     assert CANARY not in public and "synthetic-opaque" not in public
     assert "set key <redacted-secret>" in public and "set server 192.0.2.50" in public
-    changed = fortios_redact.public_text(snapshot.replace(CANARY, "replacement-value"), KEY)
+    changed = fortios_redact.public_text(snapshot.replace(CANARY, "replacement-value"), KEY,
+                  configuration=plugin_host.host().configuration)
     assert changed == public and changed.secret_digest != public.secret_digest
 
 
@@ -68,7 +73,7 @@ def test_command_context_keeps_unrelated_values():
     snapshot = ("config wireless-controller apcfg-profile\nedit profile\n"
                 "set value keep-visible\nnext\nend\n"
                 "config system global\nset command keep-visible\nend\n")
-    assert fortios_redact.public_text(snapshot) == snapshot
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
 
 
 @pytest.mark.parametrize(("opening", "closing", "attribute"), [
@@ -89,8 +94,9 @@ def test_key_names_without_enc(opening, closing, attribute):
 ])
 def test_key_name_exceptions_still_hide_enc(attribute):
     snapshot = f"config system global\nset {attribute} visible\nend\n"
-    assert fortios_redact.public_text(snapshot) == snapshot
-    encrypted = fortios_redact.public_text(snapshot.replace("visible", "ENC " + CANARY))
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
+    encrypted = fortios_redact.public_text(snapshot.replace("visible", "ENC " + CANARY),
+                    configuration=plugin_host.host().configuration)
     assert f"set {attribute} {fortios_redact.PLACEHOLDER}" in encrypted and CANARY not in encrypted
 
 
@@ -104,13 +110,14 @@ def test_key_name_exceptions_still_hide_enc(attribute):
 def test_credential_urls(table, attribute, url):
     snapshot = f'config {table}\nedit item\nset {attribute} "{url}"\nnext\nend\n'
     assert_hidden(snapshot, attribute)
-    assert fortios_redact.plan_refusal(None, None, {attribute: url}, table) == [attribute]
+    assert fortios_redact.plan_refusal(None, None, {attribute: url}, table,
+               configuration=plugin_host.host().configuration) == [attribute]
 
 
 def test_public_url_is_preserved():
     snapshot = ('config system external-resource\nedit item\n'
                 'set resource "https://example.test/path/feed?mode=1#sig=metadata"\nnext\nend\n')
-    assert fortios_redact.public_text(snapshot) == snapshot
+    assert fortios_redact.public_text(snapshot, configuration=plugin_host.host().configuration) == snapshot
 
 
 @pytest.mark.parametrize(("line", "diagnostic", "reason"), [
@@ -132,7 +139,7 @@ def test_unknown_table_code_and_local_diagnostic(line, diagnostic, reason, caplo
     assert "example-table" not in str(error) and CANARY not in str(error)
     records = [record.getMessage() for record in caplog.records if record.name == "netops_core.plugins.ft.disclosure.fortios_redact"]
     assert records == ([diagnostic] if diagnostic else [])
-    assert fortios_redact.scrub(f"failed near {CANARY}", snapshot) == "a FortiOS check failed (details withheld)"
+    assert fortios_redact.scrub(f"failed near {CANARY}", snapshot, configuration=plugin_host.host().configuration) == "a FortiOS check failed (details withheld)"
 
 
 def test_unknown_table_name_stays_out_of_mcp_preview(tmp_path, monkeypatch):
@@ -159,7 +166,8 @@ def test_unknown_table_name_stays_out_of_mcp_preview(tmp_path, monkeypatch):
 ])
 def test_sae_volatile_scope(firmware, volatile):
     template = "config wireless-controller vap\nedit sample\nset sae-password ENC {}\nnext\nend\n"
-    first, second = (fortios_redact.public_text(template.format(value), KEY, firmware=firmware)
+    first, second = (fortios_redact.public_text(template.format(value), KEY, firmware=firmware,
+                         configuration=plugin_host.host().configuration)
                      for value in ("synthetic-first", "synthetic-second"))
     assert first == second and "synthetic-" not in first
     assert (first.secret_digest == second.secret_digest) is volatile

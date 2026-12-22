@@ -133,7 +133,7 @@ def _egress(**flags):
 
 
 def switch_auth():
-    return replace(_target("extreme_exos", "mac_table"), device_types=("switch",), egress=_egress())
+    return replace(_target("exos", "mac_table"), device_types=("switch",), egress=_egress())
 
 
 def adc_auth():
@@ -198,7 +198,7 @@ def test_locate_endpoint_missing_names_the_cause(fake_openssh, code):
 
 
 @pytest.mark.parametrize("platform,query,auth,code", [
-    pytest.param("extreme_exos", "version", lambda: replace(switch_auth(), enabled_queries=("version",)),
+    pytest.param("exos", "version", lambda: replace(switch_auth(), enabled_queries=("version",)),
                  code, id=f"switch-{code}") for code in CLASSES
 ] + [pytest.param("fortiadc", "system_status", adc_auth, code, id=f"fortiadc-{code}") for code in PINNED_CLASSES])
 def test_ssh_read_failure_has_class_advice_and_audit_detail(fake_openssh, code, platform, query, auth):
@@ -375,7 +375,7 @@ def test_a_banner_naming_no_matching_keeps_the_refused_login(fake_openssh):
     use("banner_naming_no_matching")
     advice = engine._TRANSPORT_ADVICE["auth"]
     reads = [(engine.ssh_read(adc_auth(), "fortiadc", "system_status", None, 0, 16000), "ssh_read"),
-             (engine.ssh_read(replace(switch_auth(), enabled_queries=("version",)), "extreme_exos", "version",
+             (engine.ssh_read(replace(switch_auth(), enabled_queries=("version",)), "exos", "version",
                               None, 0, 16000), "ssh_read"),
              (engine.switch_read(switch_auth(), "mac_entry"), "switch_read")]
     for result, _ in reads:

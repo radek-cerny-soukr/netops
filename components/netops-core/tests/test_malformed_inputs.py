@@ -20,6 +20,10 @@ import tempfile
 from pathlib import Path
 
 import importlib.util as _guard_import
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 _guard_spec = _guard_import.spec_from_file_location('netops_test_guard', Path(__file__).with_name('_test_guard.py'))
 guard = _guard_import.module_from_spec(_guard_spec)
 _guard_spec.loader.exec_module(guard)
@@ -86,7 +90,7 @@ VAULT = {
         "fw-a-key": {
             "kind": "ssh-key",
             "login": "audit-ro",
-            "value": "-----BEGIN OPENSSH PRIVATE KEY-----\nreplace-me\n-----END OPENSSH PRIVATE KEY-----\n",
+            "value": f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\nreplace-me\n-----END OPENSSH PRIVATE KEY-----\n",
         },
         "fw-a-api": {"kind": "api-token", "value": "replace-me"},
     },

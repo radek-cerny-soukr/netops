@@ -31,7 +31,9 @@ from __future__ import annotations
 import functools
 import inspect
 import re
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from types import ModuleType, SimpleNamespace
@@ -240,6 +242,13 @@ class HelperOverview(Protocol):
 
 
 @runtime_checkable
+class HelperReadVisibility(Protocol):
+    """H/read_visibility: the strict view of the standard reply of one query (the read layer's disclosure entry)."""
+
+    def project(self, profile, query, text): ...
+
+
+@runtime_checkable
 class HelperHost(Protocol):
     """Helper services for the plugin's read and disclosure layers."""
 
@@ -250,6 +259,7 @@ class HelperHost(Protocol):
     port_errors: HelperPortErrors
     port_vlan: HelperPortVlan
     read_policy: HelperReadPolicy
+    read_visibility: HelperReadVisibility
     sanitize: HelperSanitize
     tables: HelperTables
     triage_health: HelperTriageHealth
@@ -266,6 +276,7 @@ class AuditorCollect(Protocol):
 
     ANSI: re.Pattern[str]
     CHANNEL_SSH: str
+    DENIED: re.Pattern[str]
     EMPTY_SHA256: str
     OUTCOME_FAILED: str
     OUTCOME_OK: str
@@ -276,6 +287,7 @@ class AuditorCollect(Protocol):
 
     def finished(self, device, request, started_at, clock, digest, size, outcome, channel=...): ...
     def moment(self, clock) -> str: ...
+    def read_exec(self, execute, command, *, configuration=..., clean_stderr=...): ...
     def ssh_failure(self, error): ...
     def ssh_source(self, login, address, port) -> str: ...
 
@@ -288,14 +300,34 @@ class AuditorPlatforms(Protocol):
 
 
 @runtime_checkable
+class AuditorDisclosure(Protocol):
+    """U/disclosure: the strict view of one evidence value of a finding (the audit layer's disclosure entry)."""
+
+    def project_value(self, platform, finding, field, value): ...
+
+
+@runtime_checkable
 class AuditorHost(Protocol):
     """Auditor services for the plugin's audit layer."""
 
     collect: AuditorCollect
+    disclosure: AuditorDisclosure
     platforms: AuditorPlatforms
 
 
 # Admin (A) ----------------------------------------------------------------------------
+
+@runtime_checkable
+class AdminBackup(Protocol):
+    """Private storage and validation of configuration archives."""
+
+    def backup_destination(self, directory): ...
+    def key(self): ...
+    def metrics(self, data): ...
+    def read_backup(self, source, key, *, magic, maximum): ...
+    def reject(self, code, text): ...
+    def save(self, directory, prefix, data, keep, key, *, magic, verify_readback): ...
+
 
 @runtime_checkable
 class AdminErrors(Protocol):
@@ -311,28 +343,49 @@ class AdminExecution(Protocol):
 
     ANY_STATE: object
     EXPIRY_WAIT_LIMIT_SECONDS: float
+    FABRIC_ENGINE_PAIR_KIND: str
     PLAN_CHANGED: str
     Deadline: type[Any]
 
+    def preview(self, runtime, device_name, request, *, allow_lab=False) -> dict: ...
+    def apply(self, runtime, device_name, request, expected_before=..., expected_plan_sha256=None, *,
+              changeset_owner=None, allow_lab=False) -> dict: ...
+    def undo(self, runtime, change_id, reason, expected_plan_sha256=None, *, changeset_owner=None, allow_lab=False,
+             endpoint_impact=None) -> dict: ...
+    def preview_undo(self, runtime, change_id, reason, issue=False, *, allow_lab=False, endpoint_impact=None) -> dict: ...
     def apply_counted(self, runtime, device_name, request, expected_before=..., undo=False, expected_plan=None,
                       action=None, undo_plan=None, ticket=None, changeset_owner=None, *,
                       allow_lab=False) -> dict: ...
+    def as_api(self, access): ...
     def audit_start(self, runtime, record, **fields): ...
     def budgets(self, runtime, device, changes=1, *, records=None, own_changes=None) -> None: ...
     def check_accounts(self, runtime, adapter, access, device, text, *, preview=False, enrolling=False): ...
+    def check_known_plan(self, known, expected_plan): ...
     def check_submission_owner(self, runtime, request_id): ...
     def count_rejection(self, runtime) -> None: ...
+    def counts_as_rejection(self, exc: Exception) -> bool: ...
+    def deliver_notification(self, runtime, record) -> None: ...
+    def exos_prompt_spec(self, **fields): ...
     def expected_plan(self, request, expected_plan_sha256): ...
+    def fabric_engine_audit(self, device, identity, baseline, predicted): ...
+    def fabric_engine_audit_after(self, device, identity, before, text): ...
+    def fabric_engine_pair_start(self, runtime, devices, request, fingerprint, plan, paired, *, undo_of): ...
+    def fabric_engine_session(self, runtime, device): ...
+    def fabric_engine_status(self, shell): ...
+    def fabric_engine_write_preflight(self, runtime, device): ...
     def finish(self, runtime, record, result, reason=None, differences=None, reason_code=None, *,
                verified_clear_config=False, reason_codes=None, reason_details=None, block=False,
                verified_measurement=False): ...
     def fire_at(self, record): ...
+    def generation(self, runtime, device_name: str) -> str: ...
     def issue_preview(self, runtime, device_name, kind, subject, sha256) -> None: ...
+    def note_notification(self, runtime, record, value) -> None: ...
     def persist(self, runtime, adapter, access, record) -> bool: ...
     # execute._preview, renamed because the public execute.preview is another function
     def preview_plan(self, runtime, device_name, request, expected_before=..., undo=False, action=None,
                      undo_plan=None, ticket=None, plan_out=None, *, changeset=False, allow_lab=False): ...
     def redeem_preview(self, runtime, device_name, kind, subject, sha256, code, *, minimum_age=0) -> float: ...
+    def require_fabric_engine_approval(self, expected_plan): ...
     def settle_after_expiry(self, runtime, access, record, plan, reason, due, *, persist_failure="not persisted",
                             failure=None): ...
     def spec(self, record, *, compensation=False): ...
@@ -367,14 +420,38 @@ class AdminAccounts(Protocol):
 class AdminEnrollment(Protocol):
     """A/enrollment."""
 
+    def fabric_engine_evidence(self, runtime, device, writer, checker, *, enrolled=True): ...
     def require(self, runtime, device, accounts, firmware, *, migrate=False, oneshot_proof=None): ...
     def verify_oneshot(self, runtime, device, access, text, accounts, firmware): ...
+
+
+@runtime_checkable
+class AdminEndpointNeighbors(Protocol):
+    """The Admin engine's endpoint checks used by Switch Engine planning."""
+
+    LLDP_CAPABILITIES: Mapping[str, str]
+    PAGED: re.Pattern[str]
+
+    def bind(self, plan, neighbors): ...
+    def guard_switch(self, plan, count, neighbors, code, *, tagged=None): ...
+    def read_confirmed(self, read, command, parse, port, code): ...
+    def field(self, block, label): ...
+    def link_flag(self, value, up, down): ...
+    def lldp_identity(self, block): ...
+    def mac_address(self, value): ...
 
 
 @runtime_checkable
 class AdminEngine(Protocol):
     """A/engine: plan checks and verification of an observed state."""
 
+    def build_plan_with_operation(self, platform: str, snapshot_raw: bytes, request, firmware: str | None = None,
+                                  protected: dict | None = None, enrollment_probe=False, ports=None, undo=False,
+                                  device: str | None = None, undo_plan=None, batch_step=False, manual_policy_uuid=False,
+                                  batch_volatile=(), trusthost_key=None, live_fortiadc_snmp=False, vdom=None,
+                                  snmp_notify=None, exos_sysname=None, exos_model=None,
+                                  defer_fortios_tagged_check=False) -> tuple: ...
+    def plan_digest(self, plan, *, legacy_adc_tls=False) -> str: ...
     def check_view(self, plan, state): ...
     def observed_state(self, plan, attributes): ...
     def verify(self, plan, snapshot_raw, expect="after", *, offline=False, trusthost_key=None) -> dict: ...
@@ -398,10 +475,40 @@ class AdminGate(Protocol):
 
 
 @runtime_checkable
+class AdminLiveBuilds(Protocol):
+    """A/live_admin_builds: firmware builds with live evidence for Admin operations."""
+
+    L3: tuple[str, ...]
+
+    def versions(self, platform: str, table: str | None, listed) -> tuple: ...
+    def support(self, platform_name: str, firmware, listed, *, model=None, function: str = "this function") -> dict: ...
+
+
+@runtime_checkable
+class AdminOneshot(Protocol):
+    """The Admin one-shot journal's command plan and guarded send."""
+
+    def off_on_plan(self, action, off, on, *, pause, on_seconds): ...
+    def send(self, access, commands, spec, mutation_line, *, answered=None): ...
+
+
+@runtime_checkable
+class AdminPrediction(Protocol):
+    """Select the configuration to audit after a change."""
+
+    def audited(self, text, plan): ...
+
+
+@runtime_checkable
 class AdminPortGuard(Protocol):
     """A/port_guard: protection of the management path and of connected ports."""
 
+    Decision: type[Any]
     ELSEWHERE: str
+    MANAGEMENT_PATH: str
+    MANAGEMENT_PATH_UNREADABLE: str
+    NEIGHBOR_UNREADABLE: str
+    SPANNING_TREE_ROOT: str
     LLDP: str
     THIS_PORT: str
     Facts: type[Any]
@@ -425,6 +532,7 @@ class AdminPortGuard(Protocol):
 class AdminProfiles(Protocol):
     """A/profiles: the Admin profile catalogue, with Core functions bound to Admin's inputs."""
 
+    def fabric_engine_domain(self, table: str): ...
     def find_profile(self, platform: str, table: str, firmware: str) -> Profile: ...
     def firmware_support(self, profile: Profile, firmware, *, unmeasured_operation=False, model=None,
                          operation=None) -> dict: ...
@@ -433,9 +541,17 @@ class AdminProfiles(Protocol):
 
 
 @runtime_checkable
+class AdminPublicOutput(Protocol):
+    """Public projection of an Admin response."""
+
+    def response(self, document): ...
+
+
+@runtime_checkable
 class AdminRequests(Protocol):
     """A/request: profile_request.parse_request bound to Admin's decoder, operations and refusal."""
 
+    def canonical_value(self, attribute: Attribute, value, platform: str) -> str: ...
     def group_members_text(self, values: Iterable[str]) -> str: ...
     def list_items(self, attribute: Attribute, value: str, platform: str) -> list: ...
     def parse_request(self, raw: bytes) -> Request | ProfileBatch: ...
@@ -456,6 +572,7 @@ class AdminAuditGate(Protocol):
     AUDIT_UNREADABLE: str
     Incomplete: type[Exception]
 
+    def check_policy(self, plan, policy, text, prior=None): ...
     def plan_tables(self, plan): ...
     def evaluate(self, platform, text, policy, table, before=None, context=None): ...
     def new_blocking(self, platform: str, before, after_text: str, device: str, policy=None, own=None,
@@ -472,14 +589,20 @@ class AdminHost(Protocol):
     access: AdminAccess
     admin_accounts: AdminAccounts
     audit_gate: AdminAuditGate
+    backup: AdminBackup
     configuration: HelperConfiguration
+    endpoint_neighbors: AdminEndpointNeighbors
     engine: AdminEngine
     enrollment: AdminEnrollment
     errors: AdminErrors
     execute: AdminExecution
     gate: AdminGate
+    live_builds: AdminLiveBuilds
+    oneshot: AdminOneshot
     port_guard: AdminPortGuard
+    prediction: AdminPrediction
     profiles: AdminProfiles
+    public_output: AdminPublicOutput
     request: AdminRequests
     state: AdminState
 
@@ -543,43 +666,189 @@ def missing_members(interface: type, host: object) -> list[str]:
     return missing
 
 
+@dataclass(frozen=True)
+class _Call:
+    role: Role | None
+    host: Callable | None
+    to_api: Callable | None
+    side: str = "plugin"
+
+
+_call: ContextVar[_Call | None] = ContextVar("plugin_call", default=None)
+
+
+class HostUnavailable(RuntimeError):
+    """No call from the requested role is active."""
+
+
+def current_host(role: Role):
+    call = _call.get()
+    if call is None or call.role != role or call.host is None:
+        raise HostUnavailable(f"no active {role.value} host for this plugin call")
+    return call.host()
+
+
+def on_role_side() -> bool:
+    """An active plugin call has crossed back into its calling role."""
+    call = _call.get()
+    return call is not None and call.side == "role"
+
+
 @contextmanager
-def converting_errors(convert: Callable[[PluginError], BaseException | None]):
-    """Plugin errors leaving the block become the role's errors: convert gives the role error for a plugin error, or
-    None to let it pass unchanged. The role error keeps the plugin error as its cause."""
+def entering_role():
+    """Role services can call other role functions without crossing the boundary again."""
+    call = _call.get()
+    if call is None or call.side == "role":
+        yield
+        return
+    token = _call.set(replace(call, side="role"))
+    try:
+        yield
+    finally:
+        _call.reset(token)
+
+
+@contextmanager
+def converting_errors(to_role: Callable[[PluginError], BaseException | None], *, to_api=None, host=None, role=None):
+    """Keep the caller's host and error conversions local to the plugin invocation."""
+    token = _call.set(_Call(role, host, to_api))
     try:
         yield
     except PluginError as error:
-        converted = convert(error)
+        converted = to_role(error)
         if converted is None or converted is error:
             raise
         raise converted from error
+    finally:
+        _call.reset(token)
 
 
-class ConvertingObject:
-    """An object returned by a plugin capability (an adapter, a rule engine), seen by the role.
+@dataclass(frozen=True)
+class _RoleContext:
+    manager: AbstractContextManager
+    to_api: Callable
 
-    Every function reached through it (its methods, bound functions) converts the plugin errors of its calls with
-    converting_errors; any other attribute is the plugin's own. The conversion is one level: what a call returns
-    is not wrapped again."""
+    def _invoke(self, method, *args):
+        try:
+            with entering_role():
+                return method(*args)
+        except Exception as error:
+            converted = self.to_api(error)
+            if converted is error or converted is None:
+                raise
+            raise converted from error
 
-    __slots__ = ("_target", "_convert")
+    def __enter__(self):
+        return self._invoke(self.manager.__enter__)
 
-    def __init__(self, target: object, convert: Callable[[PluginError], BaseException | None]) -> None:
-        object.__setattr__(self, "_target", target)
-        object.__setattr__(self, "_convert", convert)
+    def __exit__(self, exc_type, exc_value, traceback):
+        return self._invoke(self.manager.__exit__, exc_type, exc_value, traceback)
 
-    def __getattr__(self, name: str) -> Any:
+
+def service_result(value, to_api):
+    """Translate a returned refusal and keep deferred context entry and exit on the role side."""
+    if isinstance(value, AbstractContextManager):
+        return _RoleContext(value, to_api)
+    return to_api(value) if isinstance(value, Exception) else value
+
+
+def role_service(function, to_api, *, role_argument, access_member=False):
+    """Expose a role service to plugins. Access members also support direct calls within the role."""
+    @functools.wraps(function)
+    def call(*args, **kwargs):
+        # A role can pass a bound member to a plugin or call it itself.
+        # Only the caller determines whether arguments and errors cross the boundary.
+        if access_member and on_role_side():
+            return function(*args, **kwargs)
+        try:
+            args = tuple(role_argument(value) for value in args)
+            kwargs = {name: role_argument(value) for name, value in kwargs.items()}
+            with entering_role():
+                result = function(*args, **kwargs)
+        except Exception as error:
+            converted = to_api(error)
+            if converted is error or converted is None:
+                raise
+            raise converted from error
+        return service_result(result, to_api)
+    return call
+
+
+def role_callback(value):
+    """Run a callback on the role side and translate errors only when called by a plugin."""
+    @functools.wraps(value)
+    def call(*args, **kwargs):
+        context = _call.get()
+        if context is None or context.side != "plugin" or context.to_api is None:
+            return value(*args, **kwargs)
+        with entering_role():
+            try:
+                result = value(*args, **kwargs)
+            except Exception as error:
+                converted = context.to_api(error)
+                if converted is error or converted is None:
+                    raise
+                raise converted from error
+            return context.to_api(result) if isinstance(result, Exception) else result
+    return call
+
+
+class _Members:
+    """Resolve the current member on every lookup, keeping wrappers stable across replacements."""
+
+    def __init__(self, target):
+        self._target = target
+        self._members = {}
+
+    def __getattr__(self, name):
         value = getattr(self._target, name)
         if isinstance(value, type) or not callable(value):
             return value
-        convert = self._convert
+        # A fresh bound method object may be created on every getattr.
+        source = value.__func__ if inspect.ismethod(value) else value
+        key = (name, id(source), id(value.__self__) if inspect.ismethod(value) else None)
+        if key not in self._members:
+            self._members.setdefault(key, self._wrap(value))
+        return self._members[key]
 
+    def __repr__(self):
+        return "<%s of %r>" % (type(self).__name__, self._target)
+
+
+class ConvertingObject(_Members):
+    """A plugin adapter as seen by a role. Only immediate callable members cross the boundary."""
+
+    def __init__(self, target: object, to_role: Callable[[PluginError], BaseException | None], *,
+                 to_api=None, host=None, role=None):
+        super().__init__(target)
+        self._to_role = to_role
+        self._context = dict(to_api=to_api, host=host, role=role)
+
+    def _wrap(self, value):
         @functools.wraps(value)
         def call(*args, **kwargs):
-            with converting_errors(convert):
-                return value(*args, **kwargs)
+            with converting_errors(self._to_role, **self._context):
+                result = value(*args, **kwargs)
+                if isinstance(result, Exception):
+                    converted = self._to_role(result)
+                    if converted is not None:
+                        return converted
+                return result
         return call
 
-    def __repr__(self) -> str:
-        return "<%s of %r>" % (type(self).__name__, self._target)
+
+class _Interim(_Members):
+    """An imported role module. A call originating in the role uses the original errors."""
+
+    def _wrap(self, value):
+        return role_callback(value)
+
+
+@functools.cache
+def _interim(module: ModuleType):
+    return _Interim(module)
+
+
+def interim(*modules: ModuleType):
+    """Bind the provisional module imports once, including shared table entries."""
+    return tuple(_interim(module) for module in modules)

@@ -1,7 +1,8 @@
 import hashlib
 import json
 import pytest
-from netops_core import fortios,schema
+from netops_core import schema
+from netops_core.plugins.ft.identity import fortios
 from netops_auditor import management
 from netops_core.plugins.ft.audit import scoped_fortios
 from netops_core.api import CheckError

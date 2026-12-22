@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -158,12 +159,18 @@ def starts(count):
 
 
 def restore():
-    os.environ["NETOPS_BACKUP_KEY"] = (WORK / "backup-key").read_bytes().hex()
+    source = WORK / "archive/old"
     directory = WORK / "restored"
     directory.mkdir(mode=0o700)
     output = directory / "restored"
-    assert backup.unseal(WORK / "archive/old", output)["result"] == "confirmed"
+    # The operator command starts the Admin host and drops privileges before opening the archive.
+    for path in (source, source.parent, directory):
+        os.chown(path, files.UIDS["admin"], -1)
+    env = {"NETOPS_BACKUP_KEY": (WORK / "backup-key").read_bytes().hex()}
+    result = harness.command(env, "admin", "backup-unseal", "--input", str(source), "--output", str(output))
+    assert json.loads(result)["result"] == "confirmed"
     assert output.read_bytes() == BACKUP and output.stat().st_mode & 0o777 == 0o600
+    assert output.stat().st_uid == files.UIDS["admin"]
     return output.stat().st_size
 
 
@@ -230,8 +237,255 @@ def exercise(step, run):
     return targets(payload), json.dumps(cleaned, sort_keys=True)
 
 
+# --- Extreme state (transfer_rehearsal --xt-source): 1.0.24 export with Extreme targets -> import -> checks -------
+# Synthetic, without a secret or a secret-like value: credentials are random per run and never leave the container.
+XT_SERIAL = "S000SSSS00000009"
+XT_SUMMARY = re.compile(r"[0-9a-f]{64}")
+
+
+def public_key():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from netops_core.hostkey import fingerprint_of
+
+    key = ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+    return key, fingerprint_of(key.split()[1])
+
+
+def helper_target(name, platform, address):
+    template = harness.HELPER
+    return dict(copy.deepcopy(template), name=name, platform=platform, address=address,
+                helper=dict(template["helper"], ssh_platform=None, enabled_queries=[],
+                            egress=dict(template["helper"]["egress"], addresses=[address])))
+
+
+def xt_documents():
+    """FortiGate (it reports its FortiExtender, FEX, which has no inventory platform), FortiADC, FortiSwitch through
+    its FortiLink controller, Switch Engine as the Helper alias extreme_exos, Fabric Engine as the Auditor catalogue
+    fabric-engine and the target alias voss, Cisco, and Admin Switch Engine and Fabric Engine devices."""
+    documents = copy.deepcopy(harness.CONFIGURE)
+    documents["helper"]["inventory"]["devices"] += [
+        helper_target("fortigate-fex", "fortios", "192.0.2.11"), helper_target("fortiadc", "fortiadc", "192.0.2.12"),
+        helper_target("switch-engine", "extreme_exos", "192.0.2.13"), helper_target("cisco", "cisco_ios", "192.0.2.14")]
+    auditor = documents["auditor"]
+    auditor["catalog"] = "fabric-engine"
+    edge = auditor["inventory"]["devices"][0]
+    key, pin = public_key()
+    edge.update(host_key=key, host_key_fingerprint=pin)
+    fabric, fabric_pin = public_key()
+    auditor["inventory"]["devices"] += [
+        {"name": "fortiswitch", "platform": "fortiswitch", "address": None, "port": None, "role": "perimeter",
+         "credential": "ro", "host_key_fingerprint": None, "legacy_ssh": None, "helper": None,
+         "auditor": {"channel": "ssh", "source": None, "required_sections": ["switch-controller managed-switch"],
+                     "tls_fingerprint": None, "fortilink": {"controller": "edge", "serial": XT_SERIAL}}},
+        dict(copy.deepcopy(edge), name="fabric-engine", platform="voss", address="192.0.2.21", host_key=fabric,
+             host_key_fingerprint=fabric_pin, auditor=dict(edge["auditor"], required_sections=["ports"]))]
+    admin = documents["admin"]["config"]["devices"]
+    admin["switch-engine"] = {"platform": "exos", "address": "192.0.2.13", "port": 22, "credential": "rw",
+                              "check_credential": "ro", "host_key_fingerprint": "SHA256:" + "A" * 43,
+                              "firmware": "33.7.1.6", "legacy_ssh": "rsa-sha1", "accounts": ["admin", "netops-rw"]}
+    # A pending enrollment can start with the same prefix as a changed profile.
+    admin["exos-pending"] = {"platform": "fabric_engine", "address": "192.0.2.21", "credential": "rw",
+                              "check_credential": "ro", "host_key_fingerprint": fabric_pin, "host_key": fabric,
+                              "firmware": "9.3.3.0"}
+    return documents
+
+
+def xt_runtime(config):
+    from fake_exos import FakeExos
+    from netops_admin import execute
+
+    device = FakeExos()
+    runtime = execute.Runtime(config, lambda _: device, notifier=lambda _: "sent", sleep=device.advance,
+                              require_export=False)
+    runtime.monotonic = lambda: device.uptime
+    return device, runtime
+
+
+def xt_enroll(config):
+    from netops_admin import enrollment
+
+    _, runtime = xt_runtime(config)
+    assert enrollment.run(runtime, "switch-engine", "3998")["enrollment"] == "valid"
+
+
+def xt_prepare(case, run):
+    from netops_admin import enrollment
+
+    STATE.mkdir()
+    state_key.KEY_DIRECTORY.mkdir()
+    harness.command({}, "init", "--audit", "local", "--accept-local-audit")
+    harness.command({}, "token", "rotate", "--scope", "read")
+    for role, document in xt_documents().items():
+        document["vault"] = {"version": 2, "credentials": {
+            name: {"kind": "password", "login": login, "value": secrets.token_urlsafe(24)}
+            for name, login in (("ro", "netops-check"), ("rw", "netops-rw"))}}
+        if role == "admin":
+            document["notification_topic"] = secrets.token_urlsafe(16)
+        harness.command({}, "configure", role, data=json.dumps(document).encode())
+    waiver = dict(example()["auditor"]["suppressions"][0], device="edge", rule_id="example", object_key="item",
+                  fingerprint=harness.ACCEPTANCE["fingerprint"], expires="2099-01-01T00:00:00Z")
+    files.write_private(Path(os.environ["NETOPS_AUDITOR_SUPPRESSIONS"]),
+                        json.dumps(dict(version=2, tenant="default", suppressions=[waiver])).encode(),
+                        files.UIDS["auditor"])
+    # History and journal: an Auditor run with an accepted finding, two Admin enrollments (FortiOS and Switch
+    # Engine; both bind the exos-* profiles of 1.0.24) with their journal records.
+    case.as_role("auditor", control, STATE, run, True)
+    config = load_config(STATE / "admin/config.json")
+    case.as_role("admin", case.enroll, config)
+    case.as_role("admin", xt_enroll, config)
+    files.write_private(WORK / "run", run.encode())
+    files.write_private(WORK / "source-profiles.json", json.dumps(enrollment.profile_manifest()).encode())
+    return {"admin_devices": len(config.devices), "enrolled": 2}
+
+
+def xt_changed_profiles(lines):
+    """Measure all installed profiles in both images, including those absent from the import table."""
+    from netops_admin import enrollment
+    from netops_admin.import_state import PREDECESSOR_PROFILES
+
+    before = json.loads((WORK / "source-profiles.json").read_bytes())
+    after = enrollment.profile_manifest()
+    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    # Keep the operator summary as a separate check. Only rows in the fingerprint section count.
+    reported = []
+    for index, line in enumerate(lines):
+        if re.match(r"Admin: \d+ profiles changed their fingerprint since NetOps ", line):
+            for row in lines[index + 1:]:
+                if not row.startswith("  "):
+                    break
+                reported.append(row.split()[0])
+            break
+    # The import table mirrors the declaration (test_admin_import_table_equals_the_declaration).
+    # Use it only to label differences. The host independently checks against the release declaration.
+    expected = PREDECESSOR_PROFILES["1.0.24"].keys()
+    result = {"changed_profiles": changed}
+    for field, names in (("extra_profiles", set(changed) - expected),
+                         ("missing_profiles", expected - set(changed)),
+                         ("unreported_profiles", set(changed) - set(reported)),
+                         ("unexpected_profiles", set(reported) - set(changed))):
+        if names:
+            result[field] = sorted(name.removesuffix(".json") for name in names)
+    if reported != changed:
+        # Only a verified list can satisfy the non-empty XT declaration. Preserve the full
+        # measurement for diagnosis even when the summary is missing, duplicated or reordered.
+        result.update(changed_profiles=[], measured_profiles=[name.removesuffix(".json") for name in changed],
+                      summary_matches=False)
+    return result
+
+
+def xt_receive(unknown):
+    STATE.mkdir()
+    state_key.KEY_DIRECTORY.mkdir()
+    args = ("import", "--source-key", str(KEY))
+    result = subprocess.run([sys.executable, "-B", "-m", "netops", *args], input=DATA.read_bytes(), capture_output=True)
+    written = sorted(str(path.relative_to(WORK)) for root in (STATE, state_key.KEY_DIRECTORY)
+                     for path in root.rglob("*"))
+    if unknown:
+        refusal = [line for line in result.stderr.decode().splitlines() if "Import refused:" in line]
+        if result.returncode != 2 or result.stdout or len(refusal) != 1 or written:
+            raise ValueError("unexpected import refusal")
+        return {"import_rc": result.returncode, "written_files": len(written),
+                "refusal": [line.split("netops: ", 1)[-1] for line in refusal]}
+    if result.returncode != 0:
+        raise ValueError("import failed")
+    lines = result.stdout.decode().splitlines()
+    profiles = xt_changed_profiles(lines)
+    helper = json.loads((STATE / "helper/inventory.json").read_bytes())["devices"]
+    auditor = json.loads((STATE / "auditor/inventory.json").read_bytes())["devices"]
+    return {"import_rc": 0, **profiles,
+            "pending_enrollments": sum("netops admin enroll --device" in line for line in lines),
+            "helper_platforms": {d["name"]: d["platform"] for d in helper},
+            "auditor_platforms": {d["name"]: d["platform"] for d in auditor},
+            "auditor_catalog": json.loads((STATE / "auditor/config.json").read_bytes())["catalog"],
+            # Masked: the export digest is the only value that depends on the private run.
+            "summary": [XT_SUMMARY.sub("<sha256>", line) for line in lines]}
+
+
+def xt_admin(result):
+    from approved_apply import approved_apply
+    from netops_admin import enrollment, readiness
+    from netops_admin.errors import Rejected
+    from netops_admin.request import parse_request
+
+    device, runtime = xt_runtime(load_config(STATE / "admin/config.json"))
+    report = readiness.doctor(runtime, "switch-engine")
+    supports = [item for item in report["firmware_support"].values() if isinstance(item, dict)]
+    request = parse_request(json.dumps({"table": "vlan", "op": "create", "key": "guest",
+                                        "changes": {"tag": 3999, "description": "guest wifi"},
+                                        "reason": "add the guest VLAN", "user_request": "create a guest VLAN",
+                                        "request_id": "request-xt-rehearsal"}).encode())
+    try:
+        approved_apply(runtime, "switch-engine", request)
+        refused = []
+    except Rejected as error:
+        refused = list(error.reason_codes)
+    writes_refused = len(device.applied_blocks)
+    enrolled = enrollment.run(runtime, "switch-engine", "3998")["enrollment"]
+    record = approved_apply(runtime, "switch-engine", request)
+    # The firmware read back equals the configured one (a dotted version would read as an address in a report).
+    result.update(identity_platform=report["platform"], identity_firmware=report["firmware"] == "33.7.1.6",
+                  support_platforms=sorted({item.get("platform") for item in supports} - {None}),
+                  supported_tables=len(supports),
+                  enrollment_check=[c["status"] for c in report["checks"] if c["check"] == "enrollment"],
+                  write_refused=refused, writes_before_enrollment=writes_refused, enrollment=enrolled,
+                  write_after_enrollment=record["result"], vlan=device.vlans.get("guest", {}).get("tag"))
+    # The Admin role writes only below its own state directory; the host reads the result and removes it.
+    files.write_private(STATE / "admin/xt-admin.json", json.dumps(result).encode())
+
+
+def xt_exercise(step, run):
+    started = time.monotonic()
+    log = {"version": __version__}
+    files.RUNTIME.mkdir(mode=0o711)
+    case = EnvelopeTests()
+    case.state = STATE
+    if STATE == SOURCE:
+        os.environ["NETOPS_AUDITOR_SUPPRESSIONS"] = str(STATE / "auditor/source-waivers.json")
+    if step == "xt-source":
+        log.update(xt_prepare(case, run))
+    elif step in ("xt-export", "xt-export-unknown"):
+        data = harness.command({}, "export")
+        if step == "xt-export-unknown":
+            # One platform ID outside the table, sealed by the 1.0.24 export format with the source key.
+            key = base64.b64decode(KEY.read_bytes())
+            _, payload = export_format.open_export(data, key)
+            payload["helper"]["inventory"]["devices"][-1]["platform"] = "unknown_os"
+            data = export_format.seal(payload, key)
+        files.write_private(DATA, data)
+        log["export_bytes"] = len(data)
+    elif step in ("xt-import", "xt-import-unknown"):
+        log.update(xt_receive(step == "xt-import-unknown"))
+    elif step == "xt-start":
+        case.original = base64.b64decode(KEY.read_bytes())
+        _, case.payload = export_format.open_export(DATA.read_bytes(), case.original)
+        case.as_role("auditor", control, STATE, run, True)
+        case.check_server()
+        log["instance_starts"] = starts(1)
+        case.as_role("helper", case.helper_read)
+        log["helper_events"] = len((STATE / "helper/operations.jsonl").read_bytes().splitlines())
+    elif step == "xt-admin":
+        case.as_role("admin", xt_admin, {})
+        log.update(json.loads((STATE / "admin/xt-admin.json").read_bytes()))
+        (STATE / "admin/xt-admin.json").unlink()
+    else:
+        raise ValueError("unexpected step")
+    log["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+    cleaned, _ = redact(log, (KEY.read_text().strip(),))
+    return json.dumps(cleaned, sort_keys=True)
+
+
 if __name__ == "__main__":
     step, run = sys.argv[1:]
+    if step.startswith("xt-"):
+        try:
+            print(step, run, xt_exercise(step, run))
+        except Exception as error:
+            lines = [str(f.lineno) for f in traceback.extract_tb(error.__traceback__) if f.filename == __file__]
+            print("FAILED", type(error).__name__, *lines)
+            sys.exit(1)
+        sys.exit(0)
     try:
         print(step, run, *exercise(step, run))
     except Exception as error:

@@ -7,6 +7,7 @@ SecretBundle.load.
 """
 from __future__ import annotations
 
+from netops_admin import plugin_host
 import itertools
 import secrets
 import traceback
@@ -17,7 +18,9 @@ from test_af34_secrets import (GATEWAY, PHASE1_CHANGES, PSK, VAULT, WRAPPED, Cra
                                lab, no_canary, steps)
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import access, execute, fortios_redact, fortios_secrets, profiles
+from netops_admin import access, execute, profiles
+from netops_core.plugins.ft.disclosure import fortios_redact
+from netops_core.plugins.ft.plan import fortios_secrets
 
 VAP_CHANGES = {"ssid": "AF3-TEST", "security": "wpa2-only-personal", "passphrase-ref": "WIFI_PSK_AF34"}
 LOCAL_CHANGES = {"type": "password", "passwd-ref": "USER_PW_AF34"}
@@ -42,7 +45,7 @@ def _bundle_spec(runtime, held, table, changes):
     values read from the vault of the test (SecretBundle.load, access.secret_value)."""
     refs = {attribute.writes: (changes[name], attribute) for name, attribute in _profile(table).attributes.items()
             if attribute.type == "secret-ref" and name in changes}
-    bundle = fortios_secrets.SecretBundle.load(held, refs)
+    bundle = fortios_secrets.SecretBundle.load(held, refs, profiles=plugin_host.host().profiles)
     spec = fortios_secrets.SecretSpec(execute._adapter("fortios").prompt_spec(runtime.lab.device.hostname), bundle)
     return bundle, spec
 
@@ -227,7 +230,8 @@ def test_b2_a_session_cut_while_the_line_with_the_value_is_echoed_shows_no_value
 
 def _bundle(value=PSK):
     attribute = _profile(PHASE1).attributes["psksecret-ref"]
-    return fortios_secrets.SecretBundle({"psksecret": ("VPN_PSK_AF34", attribute)}, {"VPN_PSK_AF34": value})
+    return fortios_secrets.SecretBundle({"psksecret": ("VPN_PSK_AF34", attribute)}, {"VPN_PSK_AF34": value},
+               profiles=plugin_host.host().profiles)
 
 
 @pytest.mark.parametrize("form", [

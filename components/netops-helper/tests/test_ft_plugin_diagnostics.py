@@ -1,13 +1,18 @@
-"""Compare the plugin against the original Helper using the family's recorded fixtures and transports."""
+"""Compare explicit and production plugin bindings using the family's recorded fixtures and transports."""
 
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_helper import plugin_host
 from inspect import signature
 
 import pytest
 
-from netops_core import fortios, platforms, tested
+from netops_core import platforms, tested
+from netops_core.plugins.ft.identity import fortios
 from netops_core.plugins.ft.read import fortios_diagnostics as plugin
-from netops_helper import (config_fortiadc, fortiadc_diagnostics, fortios_diagnostics as original,
-                           fortios_vdom, read_policy, schema_read, triage_routing)
+from netops_core.plugins.ft.disclosure import config_fortiadc
+from netops_core.plugins.ft.read import fortiadc_diagnostics, schema_read
+from netops_helper import read_policy, triage_routing
+from netops_core.plugins.ft.read import fortios_vdom
 from test_fortios_diagnostics import ADC_NAME, INTERFACE, IP, AdcAuth, AdcShell, Auth, Shell
 
 
@@ -29,11 +34,12 @@ def diagnostics():
 
 
 def test_recipe_slots(diagnostics):
-    assert plugin.RECIPES == original.RECIPES
-    assert plugin.ADC_RECIPES == original.ADC_RECIPES
-    for name in ("validate", "authorize", "run", "adc_validate", "adc_authorize", "adc_run"):
-        owner = plugin if name == "adc_authorize" else diagnostics
-        assert signature(getattr(owner, name)) == signature(getattr(original, name))
+    assert "ping" in plugin.RECIPES
+    assert "ping" in plugin.ADC_RECIPES
+    bound = _diagnostics(plugin_host.host())
+    for name in ("validate", "authorize", "run", "adc_validate", "adc_run"):
+        assert signature(getattr(diagnostics, name)) == signature(getattr(bound, name))
+    assert tuple(signature(plugin.adc_authorize).parameters)[:3] == ("auth", "recipe", "address")
 
 
 @pytest.mark.parametrize("recipe", ["ping", "traceroute", "sessions", "sniffer", "flow"])
@@ -47,7 +53,7 @@ def test_fortios_round_trip(diagnostics, recipe):
         result = api.run(shell, recipe, address, INTERFACE, 2, 1, support=support)
         return result, support, shell.commands, shell.options, shell.filter, shell.enabled
 
-    assert execute(diagnostics) == execute(original)
+    assert execute(diagnostics) == execute(_diagnostics(plugin_host.host()))
 
 
 @pytest.mark.parametrize("recipe,address", [("ping", IP), ("nslookup", ADC_NAME)])
@@ -58,7 +64,7 @@ def test_adc_round_trip(diagnostics, recipe, address):
         authorize(auth, recipe, address)
         return api.adc_run(shell, recipe, address, 1), shell.commands, auth.checked
 
-    assert execute(diagnostics, plugin.adc_authorize) == execute(original, original.adc_authorize)
+    assert execute(diagnostics, plugin.adc_authorize) == execute(_diagnostics(plugin_host.host()), plugin.adc_authorize)
 
 
 @pytest.mark.parametrize("operation,args", [
@@ -74,7 +80,7 @@ def test_refusal(diagnostics, operation, args):
             getattr(api, operation)(*args)
         return error.type.__name__, str(error.value)
 
-    assert reject(diagnostics) == reject(original)
+    assert reject(diagnostics) == reject(_diagnostics(plugin_host.host()))
 
 
 def test_wrong_owner_stops_before_probe(diagnostics):
@@ -86,4 +92,16 @@ def test_wrong_owner_stops_before_probe(diagnostics):
         assert "execute ping " + IP not in shell.commands
         return error.type.__name__, str(error.value), shell.commands
 
-    assert reject(diagnostics) == reject(original)
+    assert reject(diagnostics) == reject(_diagnostics(plugin_host.host()))
+
+
+def test_identity_and_probe_parity(diagnostics):
+    from test_fortiextender_firmware import STATUS
+
+    identity = platforms.version_record(STATUS)
+    assert plugin.well_formed(identity) is True
+    for tested_set in ({identity}, {("FortiGate-60F", "7.6.8", "3744")}):
+        assert diagnostics.fortios_support(identity, tested_set, "test") == _diagnostics(plugin_host.host()).fortios_support(
+            identity, tested_set, "test")
+    for value in (IP, "2001:db8::1", ADC_NAME):
+        assert diagnostics.probe_target(value) == _diagnostics(plugin_host.host()).probe_target(value)

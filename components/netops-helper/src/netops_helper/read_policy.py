@@ -14,17 +14,11 @@ from netops_core.read.policy import (LOG_SEVERITIES, LOOKUP_KINDS, MAX_SHOWN_PLA
                                      canonical_address as _canonical_address, check_log_range, normalize_platform)
 
 from . import plugin_host
-from .fortiadc_diagnostics import RECIPES as FORTIADC_LOG_RECIPES
 from .query_catalog import READ_QUERIES
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 from .query_catalog.arista import LOGGING_STATUS_COMMAND as EOS_LOGGING_STATUS_COMMAND
 from .query_catalog.cisco import (IOS_XE_PROBE_QUERIES, NXOS_OPERATIONAL_QUERIES, NXOS_LOG_HISTORY, XE_LOG_COMMAND,
                                  XE_LOG_HISTORY, nxos_log_window, xe_log_window)
-from .query_catalog.extreme import (
-    LOG_HISTORY as EXOS_LOG_HISTORY, LOG_HISTORY_COMMAND as EXOS_LOG_HISTORY_COMMAND,
-    LOG_SEVERITIES as EXOS_LOG_SEVERITIES, LOG_SOURCES as EXOS_LOG_SOURCES,
-)
-from .query_catalog.fabric_engine import QUERIES as FABRIC_ENGINE_QUERIES
 from .query_catalog.junos import CONFIG_COMMANDS, FILTER_BINDING_COMMAND, LOG_HISTORY_COMMAND, LOG_HISTORY_QUERY, log_time, log_window
 from .query_catalog.model import DEVICE_TYPES, LITERAL, Query, SequenceQuery, Slot
 from .query_catalog.table_sources import CANDIDATES
@@ -523,7 +517,7 @@ _EXOS_LOG_COMMANDS = frozenset({
     "show log messages memory-buffer",
     "show log messages memory-buffer severity warning",
     "show log configuration",
-    EXOS_LOG_HISTORY_COMMAND,
+    plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY_COMMAND,
 })
 # IOS and IOS XE display the device buffer. NX-OS accepts a bounded count.
 # Client-side NX-OS filters do not change the CLI template.
@@ -663,7 +657,7 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}", value):
             return value
         raise ValueError(f"invalid typed {kind} value")
-    validated = _ft.validate_slot(value, kind, fortiadc_log_recipes=FORTIADC_LOG_RECIPES)
+    validated = _ft.validate_slot(value, kind, fortiadc_log_recipes=_ft.adc_log_recipes)
     if validated is not None:
         return validated
     if kind in LOG_WINDOW_KINDS:
@@ -741,8 +735,8 @@ def validate_query_inventory(
     if platform is None:
         return
     normalized = normalize_platform(platform)
-    _ft.validate_recipes(normalized, inventory, FORTIADC_LOG_RECIPES)
-    dns_platforms = _JUNOS_PLATFORMS | {"fortiadc", "fortinet", "arista_eos", "extreme_exos"}
+    _ft.validate_recipes(normalized, inventory, _ft.adc_log_recipes)
+    dns_platforms = _JUNOS_PLATFORMS | {"fortiadc", "fortinet", "arista_eos", "exos"}
     if inventory.get("diagnostic_names") and normalized not in dns_platforms:
         raise ValueError("enrolled diagnostic DNS names exist only on FortiADC, FortiOS, EOS, Extreme Switch Engine (EXOS) and Junos")
     _ft.validate_fortiadc_only(normalized, inventory)
@@ -777,7 +771,7 @@ def validate_query_inventory(
 
 
 _FABRIC_ENGINE_COMMANDS = frozenset(
-    command for query in FABRIC_ENGINE_QUERIES.values()
+    command for query in plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").QUERIES.values()
     for command in (query.command, *(query.command.removesuffix(" {" + slot + "}")
                                       for slot in query.optional_slots))
 )
@@ -833,9 +827,9 @@ def _validate_query_command(platform: str, command: object) -> None:
             or platform in {"cisco_ios", "cisco_xe"} and inspected == "show file systems"):
         return
 
-    if platform == "extreme_exos" and inspected == "nslookup {name}":
+    if platform == "exos" and inspected == "nslookup {name}":
         return
-    if platform == "extreme_exos" and inspected in {
+    if platform == "exos" and inspected in {
         "ping count 5 vr {vr} {address}",
         "ping count 5 vr {vr} {address} from {source}",
         "traceroute vr {vr} {address}",
@@ -901,7 +895,7 @@ def _validate_query_command(platform: str, command: object) -> None:
     words = inspected.split(" ")
     if len(words) < 2 or words[0] != "show":
         raise RuntimeError("network query must use the exact show prefix")
-    if platform == "extreme_exos" and inspected in _EXOS_LOG_COMMANDS:
+    if platform == "exos" and inspected in _EXOS_LOG_COMMANDS:
         return
     if inspected in _NETWORK_LOG_COMMANDS.get(platform, ()):
         return
@@ -969,7 +963,8 @@ def _validate_query_catalogs(
                 platform == "arista_eos" and name in EOS_LOG_WINDOW_QUERIES and filter_only == {"interface"}
                 and query.slots["interface"] == Slot("interfaces", "eos_interface")
             ) and not (
-                platform == "extreme_exos" and name == EXOS_LOG_HISTORY and filter_only == {"interface"}
+                platform == "exos" and name == plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY
+                and filter_only == {"interface"}
                 and query.slots["interface"] == Slot("interfaces", "extreme_physical_port")
             ) and not (junos_history or xe_history or nxos_history):
                 raise RuntimeError("single-command output filters are reserved for reviewed log queries")
@@ -1037,9 +1032,9 @@ def _valid_log_window_value(value: str, kind: str) -> bool:
     if kind == "log_severity":
         return value in LOG_SEVERITIES
     if kind == "exos_log_severity":
-        return value in EXOS_LOG_SEVERITIES
+        return value in plugin_host.xt_layer("read.query_catalog.extreme").LOG_SEVERITIES
     if kind == "exos_log_source":
-        return value in EXOS_LOG_SOURCES
+        return value in plugin_host.xt_layer("read.query_catalog.extreme").LOG_SOURCES
     pattern = r"20[0-9]{2}-[01][0-9]-[0-3][0-9]" if kind == "log_date" else r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9]"
     if not re.fullmatch(pattern, value):
         return False
@@ -1082,11 +1077,12 @@ def render_read_query(
         # Catalyst IOS and IOS XE use the H.H.H form for MAC lookups.
         compact = rendered["mac"].replace(":", "")
         rendered["mac"] = ".".join(compact[start:start + 4] for start in (0, 4, 8))
-    if (normalized, query_name) in {("arista_eos", "log_messages_range"), ("extreme_exos", EXOS_LOG_HISTORY)}:
+    if (normalized, query_name) in {("arista_eos", "log_messages_range"),
+                                    ("exos", plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY)}:
         check_log_range(rendered)
     if normalized == "cisco_nxos" and query_name == NXOS_LOG_HISTORY:
         nxos_log_window(rendered)
-    if normalized == "extreme_exos" and query_name == EXOS_LOG_HISTORY:
+    if normalized == "exos" and query_name == plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY:
         for name in ("begin_date", "end_date"):
             year, month, day = rendered[name].split("-")
             rendered[name] = f"{month}/{day}/{year}"

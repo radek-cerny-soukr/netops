@@ -4,12 +4,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_core import fabric_engine as fe
-from netops_core.fabric_engine_ssh import Result
+from netops_core.plugins.xt.identity import fabric_engine as fe
+from netops_core.plugins.xt.identity.fabric_engine_ssh import Result
 from netops_core.firmware_warnings import firmware_result
 from netops_core.session import SessionError
 from netops_core.vault import Credential
-from netops_auditor import cli, collect, engine, fabric_engine_collect as capture, l1_fabric_engine as l1, platforms
+from netops_auditor import cli, collect, engine, platforms
+from netops_auditor.plugin_host import xt_layer
+
+capture = xt_layer("audit.fabric_engine_collect")
+l1 = xt_layer("audit.l1_fabric_engine")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LIVE = FIXTURES / "fabric-engine"
@@ -101,7 +105,7 @@ def _fake_transport(monkeypatch, replies, *, login="example-user", key="pinned-f
 def _collect(**options):
     credential = Credential("example", "password", "synthetic-only", "example-user")
     return collect.collect_ssh(DEVICE, "fabric-engine", "host.example.com", 22, credential, "pin",
-                               inventory_platform="voss", host_key="pinned-fixture", **options)
+                               inventory_platform="fabric_engine", host_key="pinned-fixture", **options)
 
 
 @pytest.mark.parametrize("required", [False, True])
@@ -325,7 +329,7 @@ def test_pinned_collection_runs_acl_plan_and_uses_measured_defaults(monkeypatch)
     assert calls[-5:] == [capture.RUNNING, capture.VERBOSE, capture.NTP, capture.VIST, capture.ACCESS_POLICY]
     assert len(events) == len(calls) - 2
     assert snapshot.metadata.complete
-    assert snapshot.metadata.inventory_platform == "voss"
+    assert snapshot.metadata.inventory_platform == "fabric_engine"
     assert snapshot.metadata.auxiliary["identity"]["role"] == "ro"
     assert snapshot.metadata.auxiliary["identity"]["security_mode"] == "classic"
     assert snapshot.metadata.tree.management_vlans[0][0] == 10
@@ -413,7 +417,7 @@ def test_file_format_does_not_infer_defaults_and_cli_sarif_redacts(tmp_path, cap
     snapshot = tmp_path / "example.conf"
     snapshot.write_text("config terminal\n# BOOT CONFIGURATION\n"
                         "boot config flags telnetd\nsnmp-server community SYNTHETIC-CANARY\nend\n")
-    args = ["run", "--platform", "fabric-engine", "--config", str(snapshot),
+    args = ["run", "--platform", "fabric_engine", "--config", str(snapshot),
             "--tenant", TENANT, "--device", DEVICE]
     assert cli.main(args + ["--json"]) == cli.EXIT_INCOMPLETE
     output = capsys.readouterr().out

@@ -2,6 +2,8 @@
 from hashlib import sha256
 from pathlib import Path
 import json
+import os
+import re
 import runpy
 import shutil
 import sys
@@ -33,6 +35,35 @@ def sample(kind="read", **changes):
 
 
 class SupportRecordsTest(unittest.TestCase):
+    def test_switch_engine_fixture_directories_exist(self):
+        for parent in ("components/netops-core/tests/fixtures", "components/netops-helper/tests/fixtures/real/exos"):
+            directory = ROOT / parent / "switch-engine_33.7.1.6-patch1-32"
+            self.assertTrue(directory.is_dir(), directory)
+
+    def test_support_source_paths_exist(self):
+        pattern = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+(?:\.(?:py|json|md)\b|/(?![\w/.-]))")
+        parents = {
+            "test_port_errors.py": "components/netops-helper/tests",
+            "switch-engine_33.7.1.6-patch1-32/": "components/netops-core/tests/fixtures",
+        }
+        for name in ("support-records.json", "support-evidence.json", "support-details.md"):
+            document = ROOT / "release" / name
+            paths = set(pattern.findall(document.read_text(encoding="utf-8")))
+            self.assertTrue(paths, name)
+            for path in sorted(paths):
+                with self.subTest(document=name, path=path):
+                    if "/" not in path.rstrip("/") and (path.startswith("test_") or path.endswith("/")):
+                        self.assertIn(path, parents)
+                        target = ROOT / parents[path] / path
+                    elif path.startswith(("../", "evidence/")) or "/" not in path:
+                        target = document.parent / path
+                    else:
+                        target = ROOT / path
+                    if path.endswith("/"):
+                        self.assertTrue(target.is_dir(), path)
+                    else:
+                        self.assertTrue(target.is_file(), path)
+
     def test_auditor_catalogs_include_native_and_adapted_rules(self):
         for name in ("fortios", "fortiadc", "fortiswitch", "exos"):
             with self.subTest(catalog=name):
@@ -61,7 +92,7 @@ class SupportRecordsTest(unittest.TestCase):
         history = dict(source, measurements=[], admin_decisions=[])
         self.assertEqual(self.s.import_history(public), history)
         self.assertEqual(len(source["platforms"]), 31)
-        self.assertEqual(len(source["evidence"]), 504)
+        self.assertEqual(len(source["evidence"]), 507)
         row = source["evidence"][1]
         self.assertEqual(row["id"], "fabric_engine.admin.preflight")
         self.assertEqual(row["release"], "1.0.16")
@@ -72,6 +103,78 @@ class SupportRecordsTest(unittest.TestCase):
         self.s.generate(history, self.root)
         self.assertEqual(matrix.load_evidence(output), public)
         self.assertEqual(output.read_bytes(), matrix.DEFAULT_EVIDENCE.read_bytes())
+
+    def test_default_generation_twice_leaves_input_untouched(self):
+        for name in ("components", "src", "scripts", "README.md"):
+            (self.root / name).symlink_to(ROOT / name)
+        (self.root / "docs").mkdir()
+        shutil.copyfile(ROOT / matrix.VERIFIED, self.root / matrix.VERIFIED)
+        release = self.root / "release"
+        release.mkdir()
+        # Generation verifies the public receipt of every measurement next to the records.
+        shutil.copytree(ROOT / "release/evidence", release / "evidence")
+        script = release / "support_records.py"
+        shutil.copyfile(self.s.__file__, script)
+        records = release / "support-records.json"
+        original = (ROOT / "release" / records.name).read_bytes()
+        records.write_bytes(original)
+        os.utime(records, (1, 1))
+        before = records.stat().st_mtime_ns
+        for run in (1, 2):
+            with self.subTest(run=run), patch.object(sys, "argv", [str(script)]):
+                runpy.run_path(str(script), run_name="__main__")
+                self.assertEqual(records.stat().st_mtime_ns, before)
+                self.assertEqual(records.read_bytes(), original)
+                for name in ("release/support-details.md", "release/support-evidence.json", matrix.VERIFIED):
+                    self.assertEqual((self.root / name).read_bytes(), (ROOT / name).read_bytes(), name)
+
+    def test_new_live_verification_stays_current(self):
+        source = self.s.load()
+        version = "33.7.1.6-patch1-32"
+        models = ("4220-12P-4X", "5320-48T-8XE")
+        # A new verification updates the roll-up explicitly. A scoped receipt alone
+        # cannot promote a build in the role matrix.
+        for row in source["devices"]["rows"]:
+            for item in row.get("firmware") or ():
+                if item["label"] in models and item["version"] == version:
+                    del item["previously_verified"]
+        source["measurements"] = [
+            self.publish(sample(id=f"live-{model[:4]}", operation="switch",
+                                device=dict(os="exos", model=model, version=version, build=None),
+                                scope=dict(SCOPE, vdom="none", ha="none")))
+            for model in models
+        ]
+        self.s.generate(source, self.root)
+        roles = matrix.render_role_section(matrix.load_evidence(self.root / "support-evidence.json"))
+        details = (self.root / "support-details.md").read_text(encoding="utf-8")
+        for model in models:
+            with self.subTest(model=model):
+                build = f"{model} {version}"
+                rows = [line for line in roles.splitlines() if f"| {build} |" in line]
+                self.assertEqual(len(rows), 3)
+                for line in rows:
+                    self.assertTrue(line.endswith("| current |"), line)
+                self.assertNotIn(build + " was previously verified", details)
+                receipt, = [line for line in details.splitlines() if line.startswith(f"| [live-{model[:4]}]")]
+                self.assertIn(self.s.SUPPORTED, receipt)
+                self.assertIn(f"| {matrix.current_release(ROOT)} |", receipt)
+
+    def test_import_history_writes_the_same_matrix_as_generation(self):
+        # Reconstruct the five schema 2 identifiers before their migration.
+        legacy = matrix.DEFAULT_EVIDENCE.read_text(encoding="utf-8")
+        for model in ("4220", "5320", "vm"):
+            legacy = legacy.replace(f'"fabric_engine.{model}"', f'"fabric-engine-{model}"')
+            if model != "vm":
+                legacy = legacy.replace(f'"exos.{model}"', f'"{model}"')
+        # Import translates keys and preserves the supplied verification status.
+        path = self.root / "legacy.json"
+        path.write_text(legacy, encoding="utf-8")
+        with patch.object(sys, "argv", ["support_records", "--import-history", str(path), "--output", str(self.root)]):
+            self.s.main()
+        imported = self.s.load(self.root / "support-records.json")
+        public = matrix.load_evidence(self.root / "support-evidence.json")
+        self.assertEqual(self.s.schema_two(imported), public)
+        self.assertEqual(public, matrix.load_evidence())
 
     def test_core_firmware_matches_the_full_handwritten_scope(self):
         source = self.s.load()
@@ -98,22 +201,28 @@ class SupportRecordsTest(unittest.TestCase):
             shutil.copyfile(ROOT / "release" / name, release / name)
         package = self.root / "src/netops"
         package.mkdir(parents=True)
-        (package / "__init__.py").write_text('__version__ = "1.0.24"\n', encoding="utf-8")
+        version = matrix.current_release(ROOT)
+        (package / "__init__.py").write_text(f'__version__ = "{version}"\n', encoding="utf-8")
         path = Path("components/netops-core/src/netops_core/tested.py")
         (self.root / path).parent.mkdir(parents=True)
         (self.root / path).write_text((ROOT / path).read_text(encoding="utf-8")
                                       + '\nVERIFIED_FIRMWARE["fortios"] += ("new build",)\n', encoding="utf-8")
+        # Core reads the connection evidence of the native plugins from their declarations (podpora-api).
+        for declared in (ROOT / path.parent).glob("plugins/*/identity/tested_builds.py"):
+            copy = self.root / declared.relative_to(ROOT)
+            copy.parent.mkdir(parents=True)
+            shutil.copyfile(declared, copy)
         records = runpy.run_path(str(release / "support_records.py"))
         frozen = self.s.load()["core_firmware"]
         self.assertEqual(frozen["release"], "1.0.23")
         source = records["import_history"](matrix.load_evidence())
         self.assertEqual(source["core_firmware"], frozen)
         current = source["current_core_firmware"]
-        self.assertEqual(current["release"], "1.0.24")
+        self.assertEqual(current["release"], version)
         self.assertIn("new build", current["systems"]["fortios"])
         records["generate"](source, release)
         detail = (release / "support-details.md").read_text(encoding="utf-8")
-        historical, current_text = detail.split("NetOps 1.0.24 compares")
+        historical, current_text = detail.split(f"NetOps {version} compares")
         self.assertIn("NetOps 1.0.23 compared", historical)
         self.assertNotIn("new build", historical)
         self.assertIn("new build", current_text)
@@ -135,7 +244,7 @@ class SupportRecordsTest(unittest.TestCase):
         self.assertEqual(detail.encode(), (ROOT / "release/support-details.md").read_bytes())
         self.assertIn(f"Only new live evidence can verify NetOps {matrix.current_release(ROOT)}.", detail)
         rows = [line for line in detail.splitlines() if line.endswith("| Not yet verified |")]
-        self.assertEqual(len(rows), 504)
+        self.assertEqual(len(rows), 507)
         for line, row in zip(rows, matrix.load_evidence()["evidence"], strict=True):
             self.assertIn(row["id"], line)
             self.assertIn(row["release"], line)
@@ -260,7 +369,7 @@ class SupportRecordsTest(unittest.TestCase):
     def test_historical_provenance_preserves_public_schema(self):
         source = self.s.load()
         source["evidence"][0]["record"].update(origin="archived report", sha256="a" * 64)
-        self.s.generate(source, self.root)
+        self.s.generate(source, self.root, receipts=self.s.HERE)
         self.assertEqual((self.root / "support-evidence.json").read_bytes(), matrix.DEFAULT_EVIDENCE.read_bytes())
         source["evidence"][0]["record"]["sha256"] = "invalid"
         with self.assertRaises(ValueError):

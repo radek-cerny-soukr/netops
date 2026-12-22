@@ -2,8 +2,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import exec_exos, exos
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 CHANGE = "ab12cd" + "0" * 26
 NAMES = exos.safeguard_names(CHANGE)

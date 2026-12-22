@@ -13,7 +13,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blackbox
 
-RECEIVER_IMAGE = "python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd"
+RECEIVER_IMAGE = "python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZES = {"small": 100, "large": 1000000}
 

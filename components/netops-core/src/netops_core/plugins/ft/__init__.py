@@ -10,9 +10,40 @@ from importlib.resources import files
 import json
 
 from netops_core import __version__, domain_schema, platforms
-from netops_core.api import Capability, CapabilityKind as Kind, Family, OperatingSystem, PluginV1
+from netops_core.api import Capability, CapabilityKind as Kind, Family, OperatingSystem, PluginV1, TestedIdentity
 from netops_core.domain import Role, RoleKeys
 from netops_core.rules import Catalog, RuleEngine
+
+# Declaration field: this package is the native plugin of its family (read by the registry).
+FAMILY = Family.FORTINET
+
+
+def snapshot_parsers():
+    from .identity import fortios
+
+    return {("fortios", "identity"): fortios.fortios_config_identity,
+            ("fortios", "without_utf8_bom"): fortios.without_utf8_bom}
+
+
+def identities():
+    """The tested identities of the family (identity/tested_builds.py), read by the registry for podpora-api."""
+    from .identity import tested_builds
+
+    def rows(os, entries, function):
+        for entry in entries:
+            model, build = (None, entry) if isinstance(entry, str) else entry
+            yield TestedIdentity(os, build, model, function)
+
+    connection = (row for os, entries in tested_builds.CONNECTION.items() for row in rows(os, entries, None))
+    functions = (row for (os, function), entries in tested_builds.FUNCTIONS.items()
+                 for row in rows(os, entries, function))
+    return (*connection, *functions)
+
+
+def strict_grammars():
+    from .disclosure import forti, log_fortios
+
+    return (*forti.GRAMMARS, log_fortios.GRAMMAR)
 
 
 def _constant(value, resources, request):
@@ -67,10 +98,7 @@ def _identity(role, os):
 def _disclosure(role, os):
     from netops_core.disclosure_strict.markers import REGISTRY
     from netops_core.disclosure_strict.projection import default_layer
-    from .disclosure import (config_fortiadc, config_fortios, config_profile, config_store, credential_steps, identifiers,
-                             forti, fortios_redact, log_fortios, logs, sanitize, sanitize_forti)
-    from .read import config_compare as compare_read
-    from .read.config_compare import capture_metadata
+    from .disclosure import forti, log_fortios
 
     yield _value(role, Kind.DISCLOSURE, "disclosure", default_layer())
     yield _value(role, Kind.DISCLOSURE, "markers", REGISTRY)
@@ -82,6 +110,12 @@ def _disclosure(role, os):
         yield _value(role, Kind.DISCLOSURE, "log_grammar", log_fortios.GRAMMAR)
     if role == Role.AUDITOR:
         return
+    # Helper and Admin only: the Auditor process never imports these modules.
+    from .disclosure import (config_fortiadc, config_fortios, config_profile, config_store, credential_steps, identifiers,
+                             fortios_redact, logs, sanitize, sanitize_forti)
+    from .read import config_compare as compare_read
+    from .read.config_compare import capture_metadata
+
     call = partial(_call, role, Kind.DISCLOSURE)
     config = config_fortios if os == "fortios" else config_fortiadc
     yield call("config.policy_for", config.policy_for, _configuration)
@@ -218,14 +252,31 @@ def _profiles():
     return found
 
 
-def declaration():
-    """Build the declaration when netops_core.plugins initializes its fixed plugin list."""
-    from .adapter.bindings import admin
-    from .read.bindings import helper
+# Canonical OS order of the declaration (the order of _engines).
+_SYSTEMS = ("fortios", "fortiadc", "fortiswitch")
 
-    profiles = _profiles()
+
+def declaration(*roles):
+    """Build the declaration of the given roles; the registry asks for its process's role only.
+
+    Only the requested roles get their disclosure, catalogue and binding entries, so a role
+    process never imports the bindings of another role. Every declared role of an OS keeps
+    its identity entries, so each OS stays declared for all its role keys. All roles
+    together give the union of the full fixed list.
+    """
+    roles = frozenset(roles)
+    if not roles or not all(isinstance(role, Role) for role in roles):
+        raise ValueError("declaration requires at least one Role")
+    helper = admin = profiles = None
+    if Role.HELPER in roles:
+        from .read.bindings import helper
+    if Role.ADMIN in roles:
+        from .adapter.bindings import admin
+
+        profiles = _profiles()
+    engines = _engines() if roles & {Role.AUDITOR, Role.ADMIN} else dict.fromkeys(_SYSTEMS)
     systems = []
-    for os, engine in _engines().items():
+    for os, engine in engines.items():
         spec = platforms.MANIFEST[os]
         keys = RoleKeys(spec.helper, spec.auditor, spec.admin)
         caps = []
@@ -233,6 +284,8 @@ def declaration():
             if getattr(keys, role.value) is None:
                 continue
             caps.extend(_identity(role, os))
+            if role not in roles:
+                continue
             caps.extend(_disclosure(role, os))
             if role == Role.HELPER:
                 caps.extend(helper(os))
@@ -247,4 +300,4 @@ def declaration():
                 caps.extend(admin(os, engine))
         systems.append(OperatingSystem(os, keys, tuple(caps), spec.aliases,
                                        controller_os="fortios" if os == "fortiswitch" else None))
-    return PluginV1(Family.FORTINET, __version__, "fortinet", tuple(systems))
+    return PluginV1(Family.FORTINET, __version__, "fortinet", tuple(systems), identities=identities())

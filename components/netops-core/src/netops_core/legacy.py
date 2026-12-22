@@ -9,7 +9,7 @@ from typing import Protocol
 from . import __version__
 from .api import Capability, CapabilityKind, Family, OperatingSystem, PluginV1
 from .domain import Operation, Role, RoleKeys
-from .formats import CommandGrammar, LineGrammar, TextGrammar
+from .formats import CommandGrammar
 from .platforms import MANIFEST, Platform
 
 
@@ -21,8 +21,6 @@ LINUX_VERSION = Operation(Role.HELPER, "linux", "kernel")
 # Admin binds the corresponding Helper grammar to secret_syntax at startup.
 GRAMMARS = MappingProxyType({
     "cisco_nxos": CommandGrammar,
-    "exos": LineGrammar,
-    "fabric_engine": TextGrammar,
 })
 
 
@@ -70,33 +68,26 @@ def auditor(catalogs: Mapping[str, Iterable[_Rule]]) -> Catalogs:
     }
 
 
-def admin(profiles: Iterable[_Profile], *, pair_tables: Collection[str], zoneflex_tables: Collection[str]) -> Catalogs:
-    """Keep paired changes and undo-only verbs out of ordinary profile dispatch."""
+def admin(profiles: Iterable[_Profile], *, zoneflex_tables: Collection[str]) -> Catalogs:
+    """Keep step-adapter families and undo-only verbs out of ordinary profile dispatch."""
     native = _native_keys(Role.ADMIN)
     catalogs: dict[str, list[Capability]] = {}
     zoneflex = set()
-    paired = set()
     for profile in profiles:
         key, table = profile.platform, profile.table
         if key in native:
             continue
-        pair = key == "fabric_engine" and table in pair_tables
-        if pair:
-            paired.add(table)
         if key == "ruckus_zoneflex":
             zoneflex.add(table)
-        special = pair or key in ("ruckus_zoneflex", "linux")
+        special = key in ("ruckus_zoneflex", "linux")
         kind = CapabilityKind.STEP_ADAPTER if special else CapabilityKind.PROFILE
         caps = catalogs.setdefault(key, [])
-        prefix = "pair:" if pair else ""
         for op in profile.ops:
-            caps.append(Capability(Role.ADMIN, kind, f"{prefix}{table}:{op}"))
+            caps.append(Capability(Role.ADMIN, kind, f"{table}:{op}"))
         for op in profile.undo_ops:
-            caps.append(Capability(Role.ADMIN, kind, f"undo:{prefix}{table}:{op}"))
+            caps.append(Capability(Role.ADMIN, kind, f"undo:{table}:{op}"))
     if zoneflex != set(zoneflex_tables):
         raise ValueError("ZoneFlex families disagree with profiles")
-    if paired != set(pair_tables):
-        raise ValueError("missing Fabric Engine pair profile")
     return {key: tuple(caps) for key, caps in catalogs.items()}
 
 

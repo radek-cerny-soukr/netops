@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target
+from conftest import IDENTITY_FIXTURES, _target
 from netops_helper import engine, tables
 
 
@@ -21,7 +21,7 @@ def setup_read(monkeypatch, profile, query, command, output, *, extras=None, vrf
     calls = []
     auth = replace(_target(profile, query), enabled_queries=(query, *(extras or {})), device_types=SWITCH,
                    read_inventory={'vrfs': vrfs})
-    version = (FIXTURES / 'identity' / (profile + '.txt')).read_text()
+    version = (FIXTURES / 'identity' / IDENTITY_FIXTURES.get(profile, profile + '.txt')).read_text()
     replies = {'show version': (0, version), command: (rc, output)}
     replies.update(value for value in (extras or {}).values())
 

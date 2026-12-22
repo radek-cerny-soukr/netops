@@ -11,7 +11,7 @@ from fake_fortios import FakeFortiOS
 from netops_admin import access, admin_accounts, engine, enrollment, execute
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
-from netops_admin.fortinet_cli import Reply
+from netops_core.plugins.ft.identity.fortinet_cli import Reply
 from netops_core.firmware_warnings import firmware_result
 from netops_core.session import SessionError
 from test_execute import make_runtime, request

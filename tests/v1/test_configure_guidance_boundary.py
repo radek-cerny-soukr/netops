@@ -135,7 +135,7 @@ class ConfigureGuidanceBoundary(unittest.TestCase):
             ({"rate_limit": {"requests": 120, "window_seconds": 60}}, "helper.rate_limit is invalid"),
             ({"rate_limit": {"requests": CANARY, "window_seconds": 60}}, "helper.rate_limit is invalid"),
             ({"account_role": CANARY}, "helper.account_role is invalid"),
-            ({"ssh_platform": CANARY}, "helper.ssh_platform is invalid (accepted: fortios, extreme_exos, fabric_engine, linux, "
+            ({"ssh_platform": CANARY}, "helper.ssh_platform is invalid (accepted: fortios, exos, fabric_engine, linux, "
                                         "cisco_ios, cisco_xe, cisco_nxos, arista_eos, juniper_junos, juniper_junos_els, "
                                         "ruckus_unleashed, ruckus_zoneflex, fortiadc)"),
             ({"enabled_queries": [CANARY.lower()]}, "helper.enabled_queries is invalid"),

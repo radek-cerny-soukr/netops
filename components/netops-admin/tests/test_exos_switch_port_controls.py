@@ -9,10 +9,16 @@ from pathlib import Path
 import pytest
 
 from fake_exos import FakeExos
-from netops_admin import exos, exos_access_profiles as access_profiles, exos_port_controls as controls
-from netops_admin import exos_vlan_vr as vlan_vr, execute, profiles
-from netops_admin.errors import Rejected
+from netops_admin import plugin_host
+from netops_admin import execute, profiles
+from netops_admin.errors import NotInlinePower, Rejected
 from test_execute_exos import make_runtime, request, steps
+
+controls = plugin_host.xt_layer("plan.exos_port_controls")
+
+access_profiles = plugin_host.xt_layer("plan.exos_access_profiles")
+exos = plugin_host.xt_layer("plan.exos")
+vlan_vr = plugin_host.xt_layer("plan.exos_vlan_vr")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_port_controls"
 
@@ -93,6 +99,16 @@ def test_measured_local_only_vr_and_vlan_listing():
     assert vlan_vr.observe(reader, vlan_vr.VR_VLAN, "local") == {"vr": "local-vr", "tag": "3992"}
     assert vlan_vr.observe(reader, vlan_vr.TAG, "snoop") == {"tag": "3994"}
     assert vlan_vr.observe(reader, vlan_vr.VR_VLAN, "absent") is None
+
+
+@pytest.mark.parametrize("status", [0, 250])
+def test_power_configuration_refusal_is_translated_from_plugin_to_admin(status):
+    reader = Reader({"show inline-power configuration ports 2": (status, "Port 2 is not inline-power capable\n")})
+    with pytest.raises(NotInlinePower, match="port 2 is not inline-power capable") as caught:
+        controls.observe(reader, controls.POWER, "2")
+    assert caught.value.reason_codes == ["poe_not_capable"]
+    assert type(caught.value.__cause__) is exos.NotInlinePower
+    assert caught.value.__cause__.__cause__ is None
 
 
 def test_check_account_exit_status_250_is_accepted_only_where_measured():
@@ -473,6 +489,46 @@ def run(tmp_path, transport, table, key, op, changes, impact, request_id="ctl-te
     return runtime, change
 
 
+@pytest.mark.parametrize("name, expected", [
+    ("snooping", {"ports": "4"}),
+    ("trusted", {}),
+    ("power", {"priority": "high"}),
+])
+def test_scoped_readback(name, expected):
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+    switch = ControlExos()
+    switch.snooping["snoop"] = {"4"}
+    switch.trusted.add("6")
+    switch.power["2"] = {"priority": "high"}
+    table, key = SCENARIOS[name][:2]
+    assert exec_exos.observe(switch, {"table": table, "key": key}) == expected
+
+
+@pytest.mark.parametrize("name, code", [
+    ("snooping", access_profiles.UNREADABLE),
+    ("trusted", access_profiles.UNREADABLE),
+    ("power", controls.UNREADABLE),
+])
+def test_scoped_read_error_crosses_the_plugin_boundary(name, code):
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+    from netops_admin.access import AccessError
+    from netops_core import api
+
+    class Unavailable(ControlExos):
+        def check_query_status(self, command):
+            raise AccessError("check account unavailable")
+
+    table, key = SCENARIOS[name][:2]
+    with pytest.raises(Rejected) as caught:
+        exec_exos.observe(Unavailable(), {"table": table, "key": key})
+    assert caught.value.reason_codes == [code]
+    cause = caught.value.__cause__
+    assert isinstance(cause, api.Rejected)
+    assert cause.reason_codes == [code]
+    assert cause.reasons == caught.value.reasons
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_confirmed_change_and_exact_undo(tmp_path, name):
     table, key, op, changes, impact, commands, inverse = SCENARIOS[name]
@@ -494,6 +550,21 @@ def test_confirmed_change_and_exact_undo(tmp_path, name):
                             expected_plan_sha256=undo["plan_sha256"])
     assert returned["result"] == "confirmed", returned
     assert transport.snapshot() == baseline and transport.saves == 0 and not transport.timers
+
+
+def test_virtual_router_prediction_refusal(tmp_path, monkeypatch):
+    switch = ControlExos()
+    runtime, change = run(tmp_path, switch, *SCENARIOS["vr"][:5])
+
+    # Valid plans always render. Trigger the planner's own refusal inside prediction.
+    def refuse_saved(table, key, state, kind):
+        exos.exos_vlan_vr.unreadable(table)
+
+    monkeypatch.setattr(f"{exos.exos_vlan_vr.__name__}._saved", refuse_saved)
+    preview = execute.preview(runtime, "sw", change)
+    assert preview["result"] == "rejected"
+    assert preview["reason_codes"] == ["exos_vlan_vr_readback_unreadable"]
+    assert not switch.applied_blocks
 
 
 def test_vlan_in_local_only_vr_and_its_vr_return_in_reverse_order(tmp_path):
@@ -616,7 +687,7 @@ def membership_plan(text, changes, key="2"):
 
 
 def test_measured_tagged_only_port_is_read_without_a_native_vlan():
-    from netops_admin import membership
+    membership = plugin_host.xt_layer("plan.membership")
     assert membership.shown(fixture("ports-2-vlan-tagged-only"), "2") == {"tagged": "trunk"}
     with pytest.raises(Rejected):
         membership.shown(fixture("ports-2-vlan-tagged-only").replace("         Tagged    trunk\n", ""), "2")
@@ -693,7 +764,7 @@ def test_plan_without_a_lag_has_no_member_list():
 
 
 def test_lag_readback_requires_every_member_to_report_the_master_vlans():
-    from netops_admin import exec_exos
+    exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     member = fixture("ports-2-vlan-tagged-only")
     answers = {"show ports 8 vlan": member.replace("2        Untagged", "8        Untagged"),
                "show ports 9 vlan": member.replace("2        Untagged", "9        Untagged")}
@@ -824,7 +895,7 @@ def test_delete_of_an_existing_mirror_and_its_exact_undo(tmp_path):
 
 def test_public_dhcp_trust_profile_describes_the_readback_through_the_vlan_of_the_port():
     import json
-    text = json.loads((Path(profiles.__file__).parent / "profiles" / "exos-dhcp-trusted-port.json").read_text())[
+    text = json.loads((profiles.resources.files(profiles.plugin_host.xt_layer("plan")) / "profiles" / "exos-dhcp-trusted-port.json").read_text())[
         "rollback_evidence"]
     assert "show ports N information detail" in text and "dhcp-snooping vlan Default" not in text
     # the implementation the text describes: the VLAN of the port first, then that VLAN's view

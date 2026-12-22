@@ -1,4 +1,5 @@
 """FG-18: captured 80F / 8.0.2 REST output through fake HTTP transport and real parser/engine."""
+from netops_helper.engine import _wifi_services
 import dataclasses
 import hashlib
 import json
@@ -8,7 +9,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from conftest import _target
-from netops_helper import engine, fortigate_tables, wifi_rest as r
+from netops_helper import engine
+from netops_core.plugins.ft.read import fortigate_tables, wifi_rest
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import clear_rates
 from netops_helper.auth import EgressPolicy
 
@@ -151,7 +154,7 @@ def test_unknown_version_still_runs_without_a_warning(http):
 
 
 def test_implicit_policy_is_never_candidate_even_when_zero():
-    rows = fortigate_tables.policy_hits([{'policyid': 0, 'hit_count': 0, 'bytes': 0, 'packets': 0}])
+    rows = fortigate_tables.policy_hits([{'policyid': 0, 'hit_count': 0, 'bytes': 0, 'packets': 0}], RestError=wifi_rest.RestError)
     assert rows[0]['unused_candidate'] is False
 
 
@@ -173,7 +176,7 @@ def test_path_is_fixed_get_and_has_no_server_side_filter():
     assert r.POLICY_HITS in r.PATHS
     assert not r._allowed_path(r.POLICY_HITS + '?policyid=1')
     with pytest.raises(ValueError, match='policy_scope'):
-        r.get(auth(), r.POLICY_HITS, method='POST')
+        r.get(_wifi_services(auth()), r.POLICY_HITS, method='POST')
 
 
 def test_proxy_validates_bool_and_charges_exactly_one_get():

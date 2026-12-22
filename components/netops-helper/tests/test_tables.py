@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from netops_core.platforms import HELPER_CATALOGS
 from netops_helper import tables as t
 
 FIXTURES = Path(__file__).parent / 'fixtures/tables'
@@ -61,16 +62,18 @@ C        192.0.2.1/32 is directly connected, Vlan20
 
 @pytest.mark.parametrize('fixture', sorted(FIXTURES.glob('*.json')), ids=lambda p: p.stem)
 def test_documented_tables_and_unknown_line(fixture):
+    # The fixture file keeps the former profile name (extreme_exos.json); the table names the profile (xt-id).
+    profile = HELPER_CATALOGS.get(fixture.stem, fixture.stem)
     for table, output in json.loads(fixture.read_text()).items():
-        result = t.parse(fixture.stem, table, 'fixture', output)
+        result = t.parse(profile, table, 'fixture', output)
         assert result['status'] == 'ok', result
         assert result['records'], result
         fields = set(t.FIELDS[table])
-        if table == 'lldp_neighbor' and fixture.stem != 'extreme_exos':
+        if table == 'lldp_neighbor' and profile != 'exos':
             fields.remove('neighbor_port_subtype')
         assert set(result['records'][0]) == fields
         assert len(result['sources'][0]['content_sha256']) == 64
-        unknown = t.parse(fixture.stem, table, 'fixture', output.rstrip('\n') + '\nNEW UNRECOGNIZED OUTPUT\n')   # live captures end without a newline
+        unknown = t.parse(profile, table, 'fixture', output.rstrip('\n') + '\nNEW UNRECOGNIZED OUTPUT\n')   # live captures end without a newline
         assert unknown['status'] == 'unparsed'
         assert unknown['unparsed'][-1]['text'] == 'NEW UNRECOGNIZED OUTPUT'
         assert not unknown['coverage']['complete']
@@ -86,10 +89,10 @@ def test_canonical_endpoint_and_filters():
     assert t.literal('0000.5e00.5381') == ('mac', '00:00:5e:00:53:81')
     assert t.literal('2001:db8::1') == ('ip', '2001:db8::1')
     with pytest.raises(ValueError):
-        t.request('extreme_exos', 'vlan', vlan_id='101;show')
+        t.request('exos', 'vlan', vlan_id='101;show')
     # EXOS has no lookup template: the whole table is read and narrowed locally
-    assert t.request('extreme_exos', 'route', ip='192.0.2.1') == ('route_table', {}, {})
-    assert t.request('extreme_exos', 'route', ip='2001:db8::1')[0] == 'ipv6_route_table'
+    assert t.request('exos', 'route', ip='192.0.2.1') == ('route_table', {}, {})
+    assert t.request('exos', 'route', ip='2001:db8::1')[0] == 'ipv6_route_table'
 
 
 def test_each_binding_is_catalogue_backed():
@@ -160,7 +163,7 @@ def test_filters_preserve_unparsed_evidence():
     ('cisco_nxos', '2001:db8::10 0000.5e00.5381 REACH Eth1/5', 'Ethernet1/5'),
     ('arista_eos', '2001:db8::10 0 0000.5e00.5381 REACH Et5', 'Ethernet5'),
     ('juniper_junos', '2001:db8::10 00:00:5e:00:53:81 stale 10 no ge-0/0/5.0', 'ge-0/0/5.0'),
-    ('extreme_exos', 'VR Destination\nMac Age Static VLAN VID Port\nVR-Default 2001:db8::10\n00:00:5e:00:53:81 0 NO lab-data 101 1:5', '1:5'),
+    ('exos', 'VR Destination\nMac Age Static VLAN VID Port\nVR-Default 2001:db8::10\n00:00:5e:00:53:81 0 NO lab-data 101 1:5', '1:5'),
 ])
 def test_ipv6_neighbor_variants(profile, text, interface):
     r = t.parse(profile, 'neighbor_l3', 'ipv6_neighbors', text)
@@ -171,7 +174,7 @@ def test_ipv6_neighbor_variants(profile, text, interface):
 
 
 def test_missing_neighbor_continuation_is_unparsed():
-    r = t.parse('extreme_exos', 'neighbor_l3', 'ipv6_neighbors', 'VR-Default 2001:db8::10')
+    r = t.parse('exos', 'neighbor_l3', 'ipv6_neighbors', 'VR-Default 2001:db8::10')
     assert r['status'] == 'unparsed' and not r['records']
 
 
@@ -226,7 +229,7 @@ def test_lldp_nxos_chassis_before_local_port_preserves_neighbor_blocks():
 
 def test_exos_missing_continuation_cannot_mix_two_neighbors():
     text = 'VR-Default 2001:db8::10\nVR-Default 2001:db8::20\n00:00:5e:00:53:81 0 NO lab-data 101 1:5'
-    r = t.parse('extreme_exos', 'neighbor_l3', 'ipv6_neighbors', text)
+    r = t.parse('exos', 'neighbor_l3', 'ipv6_neighbors', text)
     assert r['status'] == 'unparsed'
     assert len(r['records']) == 1 and r['records'][0]['ip'] == '2001:db8::20'
     assert r['unparsed'][0] == {'line': 1, 'text': 'VR-Default 2001:db8::10'}
@@ -264,7 +267,7 @@ def test_route_without_ip_reads_the_whole_table_where_the_catalogue_has_one():
     assert t.request('cisco_ios', 'route') == ('route_table', {}, {})
     assert t.request('cisco_xe', 'route') == ('route_table', {}, {})
     assert t.request('arista_eos', 'route') == ('route_table', {}, {})
-    assert t.request('extreme_exos', 'route') == ('route_table', {}, {})
+    assert t.request('exos', 'route') == ('route_table', {}, {})
     assert t.request('cisco_nxos', 'route') == ('route_table', {}, {})
     assert t.request('juniper_junos', 'route') == ('route_table', {}, {})
     assert t.request('juniper_junos_els', 'route') == ('route_table', {}, {})
@@ -280,7 +283,7 @@ def test_routing_peer_and_layer_two_tables_are_bound_where_the_catalogue_prints_
     assert (t.request('juniper_junos', table)[0] is not None) == (table != 'stp_port')
     expected_exos = {'lag': 'lag_summary', 'stp_port': 'stp_ports',
                      'ospf_neighbor': 'ospf_neighbors', 'bgp_peer': 'bgp_summary'}
-    assert t.request('extreme_exos', table)[0] == expected_exos[table]
+    assert t.request('exos', table)[0] == expected_exos[table]
     # FIREWALL-ROUTING: the FortiGate itself reads its routing peers and one enrolled aggregate.
     if table == 'lag':
         with pytest.raises(ValueError):

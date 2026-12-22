@@ -6,6 +6,7 @@ engine, parser and REST envelope code.
 """
 from __future__ import annotations
 
+from netops_helper.engine import _wifi_services
 import dataclasses
 import hashlib
 import json
@@ -15,10 +16,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
-from netops_helper import engine, fortigate_tables, wifi_rest as r
+from netops_helper import engine
+from netops_core.plugins.ft.read import fortigate_tables
+from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import clear_rates
 from netops_helper.auth import EgressPolicy
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.read_policy import _validate_query_command
 
 REAL = Path(__file__).parent / "fixtures/real/fortinet/fortigate80f_8.0.2_build0251/firewall_inventory_20261117"
@@ -269,7 +272,7 @@ def test_incomplete_or_foreign_envelope_is_not_a_switch_list(http):
     result = engine.fortiswitch_overview(_auth())
     assert result["ok"] is False and result["error_code"] == "unparsed_envelope" and result["records"] == []
     with pytest.raises(r.RestError, match="unparsed"):
-        r.parse(r.SWITCH_STATUS, {**document("managed_switch_status"), "vdom": "other"})
+        r.parse(r.SWITCH_STATUS, {**document("managed_switch_status"), "vdom": "other"}, services=_wifi_services(None))
 
 
 @pytest.mark.parametrize("missing", ["serial", "status"])
@@ -306,4 +309,4 @@ def test_switch_paths_are_fixed_get_endpoints_only():
     for path in (r.SWITCH_STATUS + "?mkey=x", "/api/v2/monitor/switch-controller/managed-switch/port-stats"):
         assert not r._allowed_path(path)
     with pytest.raises(ValueError, match="policy_scope"):
-        r.get(_auth(), r.SWITCH_STATUS, method="POST")
+        r.get(_wifi_services(_auth()), r.SWITCH_STATUS, method="POST")

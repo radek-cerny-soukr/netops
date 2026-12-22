@@ -10,6 +10,17 @@ from netops_core import __version__
 
 _counts = Counter()
 _PINS = json.loads(Path(__file__).with_name("pins.json").read_text())
+# The pytest base temporary directory of this session (conftest.py sets it from tmp_path_factory); the pins replace
+# a test's directory below it with <tmp>, whatever --basetemp the runner chose.
+basetemp: Path | None = None
+# The base temporary directory under which the 1.0.23 outputs were recorded.
+RECORDED_BASETEMP = "/pytmp/pytest"
+
+
+def recorded(path):
+    """The path below the base temporary directory of the recording, for values hashed before they are pinned."""
+    assert basetemp is not None, "ft_admin conftest.py sets the base temporary directory"
+    return re.sub("^" + re.escape(str(basetemp)) + "/", RECORDED_BASETEMP + "/", path)
 
 
 def pin(value):
@@ -32,5 +43,7 @@ def pin(value):
         if "schema_binding" in data or "archive" in data or "console_verified_at" in data:
             data.pop("plan_sha256", None)
             data.pop("console_verified_at", None)
-    normalized = re.sub(r"/pytmp/pytest(?:-\d+)?/[^/\"]+", "<tmp>", json.dumps(data, sort_keys=True))
+    assert basetemp is not None, "ft_admin conftest.py sets the base temporary directory"
+    below = "(?:" + re.escape(str(basetemp)) + "|" + re.escape(RECORDED_BASETEMP) + ")"
+    normalized = re.sub(below + r"/[^/\"]+", "<tmp>", json.dumps(data, sort_keys=True))
     assert digest(normalized) == _PINS[name.split("[")[0]][key]

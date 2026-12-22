@@ -13,13 +13,40 @@ Run the disclosure test on the current tree.
 
 ## Offline transfer check
 
-The offline transfer check uses the installed candidate and a fixed export from 1.0.22. To run it against the local candidate image, set `TO_IMAGE` and `DOCKER` in a copy of `release.env` and run `bash upgrade-check.sh` with that file. The check uses isolated temporary state. It produces no acceptance report and no signed acceptance evidence. A rehearsal cannot serve as release acceptance.
+The offline transfer check uses the installed candidate and a fixed export from 1.0.22. To run it against the local 1.0.25 candidate, set `TO_IMAGE=netops-candidate:1.0.25` and `DOCKER` in a copy of `release.env` and run `bash upgrade-check.sh` with that file. The check uses isolated temporary state. It produces no acceptance report and no signed acceptance evidence. A rehearsal cannot serve as release acceptance.
 
 ## Transfer runs
 
 Transfer runs default to rehearsal mode. For release acceptance, pass `--acceptance` and pin `--image` to the candidate repository and index digest. Each container has a 90-second limit. The report includes redacted measurements and is finalized after cleanup and privacy checks.
 
 ## API change declarations
+
+### Expected changes from 1.0.24 to 1.0.25
+
+Use `release/acceptance/api-changes-1.0.24-1.0.25.json` as the sole declaration for API comparison, fixture replay and live checks. Append each intentional change in the same commit as the implementation and update the release changelog. Keep existing entries intact. Other readers and separate lists of exceptions fail the source check.
+
+Use `release.api_changes.read(tree, declaration_path(old, new))` with a Git tree, or `read(None, absolute_path)` for a file. The reader validates the complete document. Check the `from` and `to` versions before comparing. Unknown fields, duplicate keys or changes, and incomplete records are errors.
+
+- The required `changes` array retains the MCP format. Each record names a `tool`, a `kind` (`added`, `removed`, `definition` or `response`) and a `reason`. A `definition` or `response` needs at least one JSON pointer in `added_keys` or `changed_keys` (maps to SHA-256 expectations with optional `value`) or `removed_keys` (a list). Use separate pointers for separate entries. The optional `breaking` flag is boolean. Source-only registrations remain in `source_registrations`.
+- Replay and live checks read `document.get("behavior", [])`. Match the exact operation, aspect and pair of JSON values, including their types. Each entry requires `operation`, `aspect`, `before`, `after` and `reason`. Values must differ. A wildcard cannot authorize an aspect. These records never approve an MCP change.
+- Optional `families` lists distinct public inventory OS IDs, such as `["exos", "fabric_engine"]`. Omit it for an OS-independent change. Optional `point` names a public feature, such as `link-state`. Keep private task identifiers out of the declaration. MCP entries may also carry these fields, `operation` and `aspect`.
+- Use one of `command`, `parser`, `state`, `completeness`, `rejection`, `masking`, `audit` or `firmware_support` for `aspect`. Use lowercase identifiers for operations and feature names.
+
+For example, a replay entry for a revised CLI validation result could look like this.
+
+```json
+{
+  "operation": "validate_port",
+  "aspect": "rejection",
+  "before": "invalid_input",
+  "after": "invalid_port",
+  "reason": "Identify the invalid field in the refusal."
+}
+```
+
+The legacy capture generator and `verify_state.load_api_changes` accept the original MCP format. Keep extended declarations under manual review and use the shared reader for them.
+
+### Checking MCP changes
 
 The compared API is the tools (`tools/list`), the prompts (`prompts/list`, objects `prompt:<name>`) and the server capabilities of the `initialize` result (object `mcp:capabilities`), plus the role responses. The generator holds no release-specific text: `--reasons` names the reviewed reasons, either an earlier declaration (its reason is reused per object and kind) or a JSON object `{"<object> <kind>": "<reason>"}`. A change without a reviewed reason is an error; `--draft` writes a placeholder reason instead, and `verify_state.py` refuses a declaration that still contains one. The generator is a review aid. It does not run during verification or automatically accept changes.
 

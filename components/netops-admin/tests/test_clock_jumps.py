@@ -7,8 +7,12 @@ from fake_exos import FakeExos
 from test_enrollment import ready
 from test_execute_exos import make_runtime, request, steps
 
-from netops_admin import enrollment, exec_exos, execute, exos
+from netops_admin import enrollment, execute, plugin_host
 from approved_apply import approved_apply
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
 
 JUMP_AT = 32
 SAFEGUARD = 180

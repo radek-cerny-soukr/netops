@@ -29,4 +29,19 @@ Příčiny z #9 podle dostupného souhrnu oponentury (původní plné číslová
 - Auditor visibility versus exit: `test_cli_process_coverage`, JSON/SARIF, inherent/user versus networking/build; vyžaduje exit0 proti exit3 a přesné inherent/actionable gapy, nikoli jen evaluation_complete=false.
 - Pravdivé limity a docs/API: `release/tests/test_locate_contract_docs.py`, H `test_locate_endpoint.py` schema/default/deadline/target limit, release klasifikační docs a API testy. Kontrolují konkrétní publikované hodnoty proti kontraktu; nejde o novou redakci sdílených docs mimo rozsah G0b.
 
-Výslovně oddělené maintainer coverage QA (`tests/test_release_gate.py`, viz docs/testing-1.0.md) není součást root `unittest discover` používaného CI. Nezaměňujeme je za proběhlé coverage měření a nesnižujeme coverage floor. V tomto úkolu se měří předepsaná kumulativní regrese, nikoli kvalifikace vydání, ARM ani živá síťová matice.
+## Except-branch coverage
+
+The root CI `unittest discover` run excludes the separate maintainer coverage checks in `tests/test_release_gate.py`. We do not treat these checks as a completed coverage measurement and do not lower the coverage floor. This task measures the prescribed cumulative regression, not release qualification, ARM or the live network matrix.
+
+The canonical candidate check measures all four suites directly with `NETOPS_REQUIRE_RUNTIME_TESTS=1 NETOPS_EXCEPT_COVERAGE=1 python3 -B tests/test_release_gate.py` without `--quick`. See [the testing guide](../docs/testing-1.0.md#retained-source-and-branch-coverage-checks) for environment requirements.
+
+For saved runs, keep the `.coverage.*` shards from successful full suites in `RAW/netops-core/`, `RAW/netops-helper/`, `RAW/netops-admin/` and `RAW/netops-auditor/`. Preserve the measured source paths. Helper and Admin must each measure their own package and limit Core measurement to `netops_core/plugins/`.
+
+Assemble the shards before checking the recorded floors. The parent of `DIR` must exist, and `DIR` itself must not exist, even as an empty directory.
+
+```sh
+python3 -B scripts/assemble_except_coverage.py RAW DIR
+NETOPS_EXCEPT_COVERAGE=1 python3 -B scripts/except_branch_coverage.py --check-coverage-dir DIR --json branches.json
+```
+
+Assembly requires shards from all four suites. It combines Core, Helper and Admin shards in `DIR/netops-core/` and preserves separate directories for the other three suites. Core plugin coverage includes both Helper and Admin. Omitting the Admin contribution from Core lowers Core plugin coverage and can fail the plugin floor.

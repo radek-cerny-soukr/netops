@@ -1,5 +1,5 @@
 import pytest
-from netops_core import fortios
+from netops_core.plugins.ft.identity import fortios
 
 EMPTY=chr(39)*2
 @pytest.mark.parametrize("text,expected",[

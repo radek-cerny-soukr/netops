@@ -13,7 +13,8 @@ from test_execute import SECRET, make_runtime  # noqa: E402
 from test_webhook_safeguard import BASE, runtime as webhook_runtime  # noqa: E402
 
 import netops_admin  # noqa: E402
-from netops_admin import execute, fortios, mcp_server  # noqa: E402
+from netops_admin import execute, mcp_server
+from netops_core.plugins.ft.plan import fortios  # noqa: E402
 
 
 def call(name, arguments):

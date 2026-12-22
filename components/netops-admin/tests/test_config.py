@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from base64 import b64encode
 
 import pytest
 
 from netops_admin.config import load_config
 from netops_admin.errors import Rejected
+from netops_core import hostkey
 
 
 def write(tmp_path, **device):
@@ -62,3 +64,28 @@ def test_cisco_ipsec_tunnel_can_be_enabled_with_protected_interfaces(tmp_path, p
     path = write(tmp_path, protected={"system interface": ["GigabitEthernet0/0"]}, **settings)
     with pytest.raises(Rejected, match="ipsec-tunnel changes need protected interface"):
         load_config(path)
+
+
+@pytest.mark.parametrize("platform, label", [("fabric_engine", "Fabric Engine"), ("ruckus_zoneflex", "ZoneFlex")])
+def test_enrolled_host_key_required(tmp_path, platform, label):
+    with pytest.raises(Rejected) as caught:
+        load_config(write(tmp_path, platform=platform))
+    assert caught.value.diagnostic == ("config.devices[].host_key", "required")
+    assert caught.value.reasons == [f"configuration: device fw-lab: {label} requires the enrolled SSH host public key"]
+
+
+def test_fabric_engine_isolation_rejected_on_fortios(tmp_path):
+    with pytest.raises(Rejected) as caught:
+        load_config(write(tmp_path, fabric_engine_isolated={"vlan": ["42"]}))
+    assert caught.value.diagnostic == ("config.devices[].fabric_engine_isolated", "protected")
+
+
+def test_only_fabric_engine_requires_whole_minutes(tmp_path):
+    key = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + b"a" * 32).decode()
+    settings = dict(platform="fabric_engine", firmware="9.3.1.0", host_key="ssh-ed25519 " + key,
+                    host_key_fingerprint=hostkey.fingerprint_of(key), confirm_margin_seconds=20)
+    assert load_config(write(tmp_path, **settings, safeguard_seconds=120)).devices["fw-lab"].safeguard_seconds == 120
+    with pytest.raises(Rejected, match="whole number of minutes") as caught:
+        load_config(write(tmp_path, **settings, safeguard_seconds=121))
+    assert caught.value.diagnostic == ("config.devices[].safeguard_seconds", "integer")
+    assert load_config(write(tmp_path, safeguard_seconds=121)).devices["fw-lab"].safeguard_seconds == 121

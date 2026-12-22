@@ -89,7 +89,8 @@ def test_absent_client_keeps_fault_in_summary_secondary_severity():
 
 
 def test_engine_reads_enrichment_once_and_samples_only_station_endpoint(monkeypatch):
-    from netops_helper import engine, wifi_rest as r
+    from netops_helper import engine
+    from netops_core.plugins.ft.read import wifi_rest as r
     from test_wifi_rest import auth, fixture
     from test_triage_wifi import outputs, CLIENT
     import hashlib

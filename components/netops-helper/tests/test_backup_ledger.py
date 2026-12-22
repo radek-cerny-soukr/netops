@@ -39,6 +39,7 @@ def audit(tmp_path, monkeypatch):
     path.touch(mode=0o640)
     monkeypatch.setenv("NETOPS_HISTORY_DIR", str(tmp_path / "history"))
     monkeypatch.setenv("NETOPS_CONFIG_HISTORY_DIR", str(tmp_path / "config-history"))
+    edits = iter(range(1, 1000))
 
     def config(identity=IDENTITY):
         address, port, pin = identity
@@ -47,6 +48,10 @@ def audit(tmp_path, monkeypatch):
         config_file.write_text(json.dumps({"version": 1, "audit_file": str(path), "devices": {
             "switch": {"address": address, "port": port, "host_key_fingerprint": pin},
         }}))
+        # An administrator's later edit has a later modification time. Two rewrites of equal size within one tick
+        # of the kernel's file clock (4 ms at HZ=250) would keep the configuration revision unchanged.
+        stamp = config_file.stat().st_mtime_ns + next(edits) * 1_000_000_000
+        os.utime(config_file, ns=(stamp, stamp))
 
     config()
     return SimpleNamespace(directory=directory, path=path, config=config, identities={"switch": IDENTITY},
@@ -202,7 +207,9 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
     import ast
     from pathlib import Path
 
-    from netops_admin import exos_maintenance, exos_restore
+    from netops_admin import plugin_host
+    exos_maintenance = plugin_host.xt_layer("adapter.exos_maintenance")
+    exos_restore = plugin_host.xt_layer("adapter.exos_restore")
     from netops_admin.audit import EVENT_FIELDS
 
     exos_events = {exos_maintenance.KIND, exos_restore.KIND}
@@ -255,7 +262,8 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
 
 
 def test_exos_maintenance_audit_preserves_the_operation_window(audit, monkeypatch):
-    from netops_admin import exos_maintenance
+    from netops_admin import plugin_host
+    exos_maintenance = plugin_host.xt_layer("adapter.exos_maintenance")
 
     runtime = SimpleNamespace(audit=AuditLog(audit.path))
     device = SimpleNamespace(name="switch")

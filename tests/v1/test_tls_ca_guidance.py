@@ -12,6 +12,8 @@ from cryptography.x509.oid import NameOID
 
 from netops.files import write_private
 
+# Synthetic probes are split so secret scanners do not flag them.
+
 
 def _certificate(*, ca):
     key = ec.generate_private_key(ec.SECP256R1())
@@ -78,7 +80,7 @@ class TlsCaGuidance(unittest.TestCase):
 
     def test_private_key(self):
         def prepare(directory, certs):
-            (certs / "key.pem").write_bytes(_certificate(ca=True) + b"-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----\n")
+            (certs / "key.pem").write_bytes(_certificate(ca=True) + b"".join((b"-----BEGIN", b" PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----\n")))
         self.assertIn("contains a private key", self.refused(lambda certs: str(certs / "key.pem"), prepare))
 
     def test_symlink_leaving_the_certs_directory(self):

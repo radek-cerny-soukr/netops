@@ -8,10 +8,11 @@ import pytest
 import fortiadc_audit_fixture
 from fake_fortiadc import STANDALONE_HA
 from fake_fortiadc_admin import measured
-from netops_admin import engine, execute, fortiadc
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.fortinet_execution import exec_fortiadc
-from netops_admin import plugin_host
 
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import make_runtime, request
 

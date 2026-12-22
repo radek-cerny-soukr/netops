@@ -116,7 +116,7 @@ def capabilities(value, style="words"):
     recognised (an unreadable value is never an empty set).
 
     style: "words" (Switch Engine, EOS, Junos, Fabric Engine detail), "codes" (IOS, IOS XE, NX-OS, FortiOS),
-    "fabric-engine" (the short SysCap of Fabric Engine, case-sensitive: R = Repeater, r = Router)."""
+    "fabric_engine" (the short SysCap of Fabric Engine, case-sensitive: R = Repeater, r = Router)."""
     if not isinstance(value, str):
         return None
     text = " ".join(value.strip().strip('"').split())
@@ -126,7 +126,7 @@ def capabilities(value, style="words"):
         if not _CODE_LIST.fullmatch(text):
             return None
         return frozenset(_CODES[code] for code in re.findall(r"[A-Z]", text))
-    if style == "fabric-engine":
+    if style == "fabric_engine":
         if not _FABRIC_ENGINE_LIST.fullmatch(text):
             return None
         return frozenset(_FABRIC_ENGINE[code] for code in text)

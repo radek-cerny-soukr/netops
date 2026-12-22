@@ -2,9 +2,12 @@ from pathlib import Path
 
 import pytest
 
-from netops_auditor import checks_exos
+from netops_auditor import query
 from netops_auditor.engine import load_catalog, registered_checks, run
-from netops_auditor.l1_exos import parse
+from netops_auditor.plugin_host import xt_layer
+
+checks_exos = xt_layer("audit.checks_exos")
+parse = xt_layer("audit.l1_exos").parse
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TENANT = "tenant-rules"
@@ -68,8 +71,21 @@ def test_every_rule_names_the_reference_of_the_running_release():
     for rule in tuple(r for r in load_catalog(PLATFORM) if ".management." not in r.id):
         assert rule.refs
         for reference in rule.refs:
-            assert reference.startswith("ExtremeXOS v33.7.1 Command References, chapter Commands:")
+            assert reference.startswith("Switch Engine v33.7.1 Command References, chapter Commands:")
         assert rule.known_false_positives.strip()
+
+
+def test_findings_on_a_real_switch_engine_dump_cite_the_switch_engine_command_references():
+    # 4220-12P-4X `show configuration` read live (PROVENANCE.md); it configures no syslog target
+    real = (FIXTURES / "exos-switch-engine/4220-12P-4X__show-configuration.conf").read_text(encoding="utf-8")
+    rules = load_catalog(PLATFORM)
+    findings = audit(real)
+    assert SYSLOG_RULE in {finding.rule_id for finding in findings}
+    for finding in findings:
+        refs = query.rule_detail(rules, finding.rule_id)["refs"]
+        assert refs and all(ref.startswith("Switch Engine v33.7.1 Command References, chapter Commands:")
+                            for ref in refs), finding.rule_id
+        assert not any("ExtremeXOS" in ref for ref in refs)
 
 
 def test_clean_fixture_yields_no_finding():

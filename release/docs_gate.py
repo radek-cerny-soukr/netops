@@ -375,10 +375,10 @@ def main(argv=None):
             if args.enrollment:
                 raise ValueError("an enrollment comparison cannot authorize a transfer")
             if "1.0.22" not in tags or (version == "1.0.23" and args.previous not in (None, "1.0.22")):
-                raise ValueError("transfer requires the release tag v1.0.22")
+                raise ValueError("transfer requires the release tag v1.0.22. Run git fetch --tags")
         previous = args.previous or previous_version(args.root, version)
         if previous is None or previous not in tags:
-            raise ValueError("no release tag for the previous version %s; fetch the tags" % previous)
+            raise ValueError("no release tag for the previous version %s. Run git fetch --tags" % previous)
         if transfer:
             diff = {"re_enroll": True, "reasons": ["import does not transfer Admin enrollment"]}
             rows = []

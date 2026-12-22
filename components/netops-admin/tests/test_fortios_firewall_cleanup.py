@@ -7,9 +7,11 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request
 
-from netops_admin import engine, execute, fortios
+from netops_admin import plugin_host
+from netops_admin import engine, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
-from netops_core.fortios import tokenize
+from netops_core.plugins.ft.identity.fortios import tokenize
 
 IPSEC_STATUS = "netops-ipsec"
 NEW = "netops-fw-copy"
@@ -104,7 +106,8 @@ class FortiOSG26(FakeFortiOS):
         text = self.show_phase2(name)
         if name in CREATED and name in self.phase2:
             measured = fixture(CREATED[name])
-            if fortios.shown_object(measured, PHASE2, name) == fortios.shown_object(text, PHASE2, name):
+            if fortios.shown_object(measured, PHASE2, name, requests=plugin_host.host().request) == fortios.shown_object(text, PHASE2, name,
+                                                                   requests=plugin_host.host().request):
                 return 0, measured
         return 0, text
 
@@ -115,7 +118,7 @@ def runtime(tmp_path, target, **kwargs):
 
 
 def create(key=NEW):
-    raw = fortios.shown_object(fixture(CREATED[key]), PHASE2, key)
+    raw = fortios.shown_object(fixture(CREATED[key]), PHASE2, key, requests=plugin_host.host().request)
     changes = raw if key == DIRECT else {
         "copy-from": IPSEC_STATUS, "src-subnet": raw["src-subnet"], "auto-negotiate": "disable",
     }

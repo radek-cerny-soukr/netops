@@ -44,12 +44,44 @@ RUN = "1234567890abcdef" * 2
 TARGETS = "4" * 64
 
 
-def transfer(commit, index, *, source=(FROM_VERSION, FROM_COMMIT, FROM_IMAGE), version="1.0.23"):
-    def record(kind, name):
-        log = f"{kind} {name} {RUN} {TARGETS}\ncompleted"
+def transfer_metrics(previous, version, run):
+    """Synthetic measurements derived from acceptance/transfer_fixture.py (schema 1)."""
+    metrics = {
+        "source": {},
+        "export": dict(blocked_export_rc=2),
+        "import": dict(missing_key_rc=2, wrong_key_rc=2, repeat_import_rc=2, pending_enrollments=1),
+        "start1": dict(instance_starts=1),
+        "enroll": dict(enrolled=True),
+        "roles": dict(enrolled=True, helper_events=2),
+        "restore": dict(restored_bytes=301),
+        "start2": dict(instance_starts=2),
+        "artifacts": dict(instance_starts=2, sealed_instances=2),
+    }
+    for step, values in metrics.items():
+        values.update(version=previous if step in ("source", "export") else version,
+                      elapsed_ms=1000 + len(step), roles=4, devices=1)
+        if step != "source":
+            values.update(export_schema=1, export_bytes=8192)
+    metrics["cleanup"] = dict(removed_volume=run)
+    return metrics
+
+
+def transfer(commit, index, *, source=(FROM_VERSION, FROM_COMMIT, FROM_IMAGE), version="1.0.23", metrics=None):
+    def record(kind, name, body):
+        log = f"{kind} {name} {RUN} {TARGETS}\n{body}"
         return dict(check=name, status="PASS", rc=0, log=log, log_sha256=sha256(log.encode()))
-    checks = [record("step", name) for name in STEPS]
-    protocols = [record("protocol", name) for name in PROTOCOLS]
+    if metrics is None:
+        metrics = transfer_metrics(source[0], version, RUN)
+    checks = [record("step", name, json.dumps(metrics[name])) for name in STEPS]
+    logs = {item["check"]: item["log"] for item in checks}
+    details = {
+        "source-instance": "\n".join(logs[k] for k in ("source", "export")),
+        "target-instance": "\n".join(logs[k] for k in ("import", "enroll", "roles", "restore", "artifacts")),
+        "start1": logs["start1"], "start2": logs["start2"],
+        "steps": "\n".join(f"{name} rc=0 PASS" for name in STEPS),
+        "results": "\n".join(c["log_sha256"] for c in checks),
+    }
+    protocols = [record("protocol", name, details[name]) for name in PROTOCOLS]
     fields = [*source, version, commit, index, RUN, TARGETS]
     digest = sha256("\n".join(fields + [c["log_sha256"] for c in checks + protocols]).encode())
     return dict(schema="netops-acceptance-transfer/1", version=version, from_version=source[0], from_commit=source[1],
@@ -301,12 +333,14 @@ class AcceptanceDir:
         return self
 
 
-# Known release and one simulated successor. Gate code is identical in each tree.
+# The first scoped release and its successor use the published predecessor manifests.
 SCOPED_VERSION = "1.0.24"
 NEXT_VERSION = "1.0.25"
 SCOPED_SOURCE = ("1.0.23", "486e505bd2154ee15f73da0628362705b5ebad63",
                  "ghcr.io/radek-cerny-soukr/netops@sha256:b280759d579232ccdc2f3c2b112b284e0ed303e0b32a41f80b2e54f96b8c79d9")
-NEXT_SOURCE = (SCOPED_VERSION, "d" * 40, "ghcr.io/radek-cerny-soukr/netops@sha256:" + "5" * 64)
+_previous = json.loads(Path(HERE, "fixtures/release-1.0.24/netops-1.0.24-manifest.json").read_text())
+NEXT_SOURCE = (_previous["version"], _previous["source"]["commit"],
+               _previous["image"]["name"] + "@" + _previous["image"]["index_digest"])
 
 
 def transfer_tree(root, version):
@@ -317,10 +351,10 @@ def transfer_tree(root, version):
     fixtures.mkdir(parents=True)
     (root / "src/netops").mkdir(parents=True)
     (root / "src/netops/__init__.py").write_text(f'__version__ = "{version}"\n')
-    for name in ("release/report_gate.py", "release/vendor-schema.json", "scripts/check_release.py"):
+    for name in ("release/report_gate.py", "release/acceptance-sets.json",
+                 "release/vendor-schema.json", "scripts/check_release.py"):
         (root / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(Path(RELEASE).parent / name, root / name)
-    table = json.loads(Path(RELEASE, "client-check-sets.json").read_text())
     order = json.loads(Path(HERE, "fixtures/transfer-order.json").read_text())
     for item in order:
         if "manifest_sha256" in item:
@@ -328,23 +362,8 @@ def transfer_tree(root, version):
             name = f"release-{v}/netops-{v}-manifest.json"
             (fixtures / name).parent.mkdir()
             shutil.copyfile(Path(HERE, "fixtures", name), fixtures / name)
-    if version == NEXT_VERSION:
-        for entry in table["sets"].values():
-            if version not in entry["versions"]:
-                entry["versions"].append(version)
-        v, commit, image = NEXT_SOURCE
-        previous = json.loads((fixtures / "release-1.0.23/netops-1.0.23-manifest.json").read_text())
-        previous["version"] = v
-        previous["source"]["commit"] = commit
-        previous["image"]["index_digest"] = image.split("@")[1]
-        previous["image"]["platforms"]["amd64"]["digest"] = "sha256:" + "6" * 64
-        path = fixtures / f"release-{v}/netops-{v}-manifest.json"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(previous))
-        order = order[:[item["version"] for item in order].index(v)]
-        order.extend([dict(version=v, manifest_sha256=sha256(path.read_bytes())), dict(version=version)])
-    (fixtures / "transfer-order.json").write_text(json.dumps(order))
-    (release / "client-check-sets.json").write_text(json.dumps(table))
+    for name in ("tests/fixtures/transfer-order.json", "client-check-sets.json"):
+        shutil.copyfile(Path(RELEASE, name), release / name)
     return release
 
 

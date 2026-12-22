@@ -10,7 +10,8 @@ from parser_watchdog import measured_growth
 
 import pytest
 
-from netops_helper import normalization, switch_managed, tables, wifi_parse
+from netops_helper import normalization, port_vlan, tables, wifi_parse
+from netops_core.plugins.ft.read import switch_managed
 
 
 @pytest.mark.parametrize('unit', [' ', 'a '])
@@ -29,7 +30,7 @@ def test_table_near_misses_keep_unknown_rows(case, unit):
         if case == 'managed_lldp':
             line = 'port1 Up ' + padding + '!'
             text = 'Portname Status Device-name TTL Capability MED-type Port-ID\n' + line
-            parse = lambda: switch_managed.parse('lldp_neighbor', text)
+            parse = lambda: switch_managed.parse('lldp_neighbor', text, tables=tables, port_vlan=port_vlan)
         elif case == 'exos_mac':
             line = mac + ' vlan(0001) 0 ' + padding + '!'
             parse = lambda: tables.exos('mac_entry', line)

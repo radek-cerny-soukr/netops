@@ -13,7 +13,7 @@ import pytest
 
 from netops_core import transport_lanes as lanes
 from netops_helper import engine, plugin_host
-from support.k_parity import load
+from support.k_parity import current_profile, load
 
 # Keep the production resolver before the autouse fixture substitutes a temporary lane.
 LANE_DIRECTORY = engine._lane_directory
@@ -149,9 +149,9 @@ def test_the_legacy_ssh_refusal_of_the_engine_matches_the_reference(key):
 
 def test_the_role_tables_equal_the_recorded_mapping_and_the_plugin_spacing():
     assert engine._CONNECTION_SPACING_SECONDS == REFERENCE["spacing"]
-    assert engine._SSH_TRANSPORTS == REFERENCE["transports"]
-    assert {k: tuple(v) for k, v in REFERENCE["preamble"].items()} == engine._PLATFORM_PREAMBLE
-    assert set(engine.READ_QUERIES) == set(REFERENCE["read_queries"])
+    assert engine._SSH_TRANSPORTS == {current_profile(k): v for k, v in REFERENCE["transports"].items()}
+    assert {current_profile(k): tuple(v) for k, v in REFERENCE["preamble"].items()} == engine._PLATFORM_PREAMBLE
+    assert set(engine.READ_QUERIES) == {current_profile(k) for k in REFERENCE["read_queries"]}
     for name, value in REFERENCE["constants"].items():
         engine_name = {"TRANSPORT_EXEC": "_TRANSPORT_EXEC", "TRANSPORT_PTY": "_TRANSPORT_PTY"}.get(name, "_" + name)
         assert getattr(engine, engine_name) == value, name

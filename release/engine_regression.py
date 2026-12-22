@@ -539,6 +539,43 @@ def pytest_partition(tests, weights, ignored=()):
     return ordered_partitions(tests, 2, estimates)
 
 
+# Test modules that are selected but yield no test id on purpose: component-relative path -> reason.
+# Every other selected module must yield at least one test id (#23 N3).
+MODULES_WITHOUT_TEST_IDS = {}
+
+
+def modules_without_test_ids(selection, tests, exceptions=MODULES_WITHOUT_TEST_IDS, root=None):
+    """Selected test modules (files, or test_*.py and *_test.py under directories) of which no collected test id
+    comes, unless they are listed as an explicit exception. Paths are relative to root (the working directory)."""
+    root = Path.cwd() if root is None else Path(root)
+    expected = set()
+    for entry in selection:
+        path = root / entry
+        if path.is_dir():
+            expected.update(module.relative_to(root).as_posix()
+                            for pattern in ("test_*.py", "*_test.py") for module in path.rglob(pattern)
+                            if module.is_file())
+        else:
+            expected.add(Path(entry).as_posix())
+    collected = {name.partition("::")[0] for name in tests}
+    return sorted(expected - collected - set(exceptions))
+
+
+def report_modules_without_test_ids(selection, tests, scope="pytest"):
+    """False (and the modules named on stderr) when a selected module yields no test id."""
+    missing = modules_without_test_ids(selection, tests)
+    if missing:
+        print(f"{scope}: selected modules yield no test id: {', '.join(missing)}", file=sys.stderr, flush=True)
+    return not missing
+
+
+def pytest_root():
+    """Test ids relative to the working directory, the root of the selected paths and of the lane modules.
+    Without it a project file above the working directory (TMPDIR inside a working copy) becomes the root of the
+    ids, and the lanes would look for their modules below the working directory once more (#23 N4)."""
+    return (f"--rootdir={Path.cwd()}",)
+
+
 def run_pytest(modules, basetemp, selection=None, isolate_tmp=False, progress=None):
     if progress is None:
         with tempfile.TemporaryDirectory(prefix="engine-progress-", dir=Path(basetemp).parent) as directory:
@@ -566,7 +603,7 @@ def run_pytest(modules, basetemp, selection=None, isolate_tmp=False, progress=No
         tempfile.tempdir = None
     import pytest
 
-    rc = pytest.main([*PYTEST_OPTIONS, f"--basetemp={basetemp}", *modules], plugins=[results])
+    rc = pytest.main([*PYTEST_OPTIONS, *pytest_root(), f"--basetemp={basetemp}", *modules], plugins=[results])
     passed = complete_result(rc, results)
     if passed and selection is not None and Counter(results.tests) != Counter(selection):
         print("pytest collected a different set of tests than the partition selected", file=sys.stderr)
@@ -575,15 +612,23 @@ def run_pytest(modules, basetemp, selection=None, isolate_tmp=False, progress=No
     # down twice or not at all, or a result of a test outside the plan, does not complete the plan.
     if passed and not plan_complete(selection if selection is not None else results.tests, results):
         passed = False
+    # A run without a partition plans its own collection: a module that stops yielding test ids must not vanish.
+    if passed and selection is None and not report_modules_without_test_ids(modules, results.tests):
+        passed = False
     return results, passed
 
 
 def plan_complete(plan, results, scope="pytest"):
     """True when the planned test ids and the ids set up, called and torn down have the same multiplicities."""
+    phases = (("set up", results.started), ("called", results.called), ("torn down", results.finished))
+    return ids_complete(plan, phases, scope)
+
+
+def ids_complete(plan, phases, scope):
+    """Compare each observed ID counter with the planned multiplicities."""
     expected = Counter(plan)
     complete = True
-    for phase, seen in (("set up", results.started), ("called", results.called),
-                        ("torn down", results.finished)):
+    for phase, seen in phases:
         differences = sorted(name for name in expected.keys() | seen.keys() if expected[name] != seen[name])
         if differences:
             complete = False
@@ -597,8 +642,11 @@ def run_parallel_pytest(selection, weights, root_tmp_cases, basetemp_root=Path("
     import pytest
 
     collection = Collection()
-    rc = pytest.main([*PYTEST_OPTIONS, "--collect-only", "-qq", *selection], plugins=[collection])
+    rc = pytest.main([*PYTEST_OPTIONS, *pytest_root(), "--collect-only", "-qq", *selection], plugins=[collection])
     if rc or collection.counts or len(collection.tests) < 2:
+        return collection, False
+    # Before the work is partitioned: every selected module must yield test ids, except the listed ones.
+    if not report_modules_without_test_ids(selection, collection.tests, "pytest collection"):
         return collection, False
     regular = [name for name in collection.tests if name not in root_tmp_cases]
     root_tmp = [name for name in collection.tests if name in root_tmp_cases]

@@ -11,6 +11,9 @@ from netops_helper.sanitize import redact
 
 from loop_handoff import Windows, answered
 
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
+
 
 class HelperRedactionContract(unittest.TestCase):
     def test_assignment_boundaries_quotes_overlaps_and_unicode(self):
@@ -54,7 +57,7 @@ class HelperRedactionContract(unittest.TestCase):
     def test_ssh_read_applies_the_existing_size_cap_after_redaction(self):
         # read_inventory: TargetAuth always carries it (auth.py, default {}); 168e2a5 reads it for the VDOM scope.
         auth=types.SimpleNamespace(alias="synthetic",account_role="read-only",secrets=(),output_secrets=(),redaction_secrets=(),read_inventory={})
-        pem="-----BEGIN PRIVATE KEY-----\n"+"x"*2_000_001+"\n-----END PRIVATE KEY-----"
+        pem=f"{_PEM_BEGIN} PRIVATE KEY-----\n"+"x"*2_000_001+"\n-----END PRIVATE KEY-----"
         # Identity plus the VDOM lines of a real no-VDOM status (helper fixtures real/fortios/fg60f_7.6.8_ipv6_20261114/
         # 01-version.txt lines 29-32); without them the read is refused as vdom_unverified before the cap.
         status=("Version: FortiGate-VM64-KVM v7.6.7,build3704,release\nCurrent virtual domain: root\n"

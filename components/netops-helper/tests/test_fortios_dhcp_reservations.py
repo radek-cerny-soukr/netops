@@ -17,8 +17,9 @@ import pytest
 
 from conftest import FORTIOS_STATUS, PASSWORD, _target
 from netops_core import security_modes
-from netops_helper import disclosure, engine, fortios_monitoring, proxy, read_visibility
-from netops_helper.query_catalog.fortinet import QUERIES
+from netops_core.plugins.ft.read import fortios_monitoring
+from netops_helper import disclosure, engine, proxy, read_visibility
+from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.read_policy import _validate_query_command
 from test_fortios_multivdom import device, fortigate  # noqa: F401  (pytest fixture and target helper)
 

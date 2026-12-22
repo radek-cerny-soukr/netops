@@ -64,8 +64,9 @@ def test_reference_covers_main_branches():
 
 @pytest.mark.parametrize("item", REF["normalize"], ids=lambda item: repr(item[0])[:30])
 def test_normalize_platform(item):
-    from support.k_parity import dec
-    _same(item[1], policy.normalize_platform, dec(item[0]))
+    from support.k_parity import current_profile, dec
+    expected = ["value", current_profile(item[1][1])] if item[1][0] == "value" else item[1]
+    _same(expected, policy.normalize_platform, dec(item[0]))
 
 
 @pytest.mark.parametrize("value,kind,expected", REF["address"])

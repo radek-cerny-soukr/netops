@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_helper import engine, triage_flow, triage_health, triage_routing, wifi_rest
+from netops_helper import engine, triage_flow, triage_health, triage_routing
+from netops_core.plugins.ft.read import wifi_rest
 from netops_helper.auth import PolicyScopeError as ScopeError
 from support.shells import patch_recipe, recipes as diag
 

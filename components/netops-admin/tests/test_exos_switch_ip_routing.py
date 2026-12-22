@@ -19,10 +19,12 @@ from fake_exos import HTTP_OFF_MODULE, FakeExos, fixture as port_fixture, withou
 from test_access import stderr_access
 from test_execute_exos import make_runtime
 
-from netops_admin import engine, execute, exos, prediction
+from netops_admin import engine, execute, prediction, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from netops_core.ssh import SshError
+
+exos = plugin_host.xt_layer("plan.exos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_ip_routing"
 FIRMWARE = "33.6.1.14"

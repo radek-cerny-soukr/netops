@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from netops_core import api as plugin_api
 import pytest
 from fake_exos import HTTP_OFF_MODULE, FakeExos
 from fake_fortios import FakeFortiOS
@@ -7,9 +8,13 @@ from test_execute import make_runtime, request, steps
 from test_execute_exos import make_runtime as make_exos_runtime
 from test_execute_exos import request as exos_request
 
-from netops_admin import audit_gate, exos, execute, fortios
+from netops_admin import plugin_host
+from netops_admin import audit_gate, execute
+from netops_core.plugins.ft.plan import fortios
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply, preview_hash
+
+exos = plugin_host.xt_layer("plan.exos")
 
 
 def at_change(action):
@@ -127,11 +132,13 @@ def test_real_auditor_rules_report_a_new_finding(exos_snapshot):
 def test_fortios_answer_of_the_check_account_is_read():
     answer = ('FortiGate-60F $ config firewall address\n    edit "web"\n        set uuid 1\n'
               '        set comment "two words"\n        set subnet 192.0.2.10 255.255.255.255\n    next\nend\n')
-    assert fortios.shown_object(answer, "firewall address", "web") == {
+    assert fortios.shown_object(answer, "firewall address", "web", requests=plugin_host.host().request) == {
         "uuid": "1", "comment": "two words", "subnet": "192.0.2.10 255.255.255.255"}
-    assert fortios.shown_object("entry is not found in table\n", "firewall address", "web") is None
-    with pytest.raises(Rejected):
-        fortios.shown_object("Command fail. Return code -37\n", "firewall address", "web")
+    assert fortios.shown_object("entry is not found in table\n", "firewall address", "web",
+               requests=plugin_host.host().request) is None
+    with pytest.raises(plugin_api.Rejected):
+        fortios.shown_object("Command fail. Return code -37\n", "firewall address", "web",
+            requests=plugin_host.host().request)
 
 
 def test_exos_answer_of_the_check_account_is_read():

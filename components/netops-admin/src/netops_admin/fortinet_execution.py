@@ -41,7 +41,7 @@ class _Execution:
                     device = getattr(session, "device", None)
                     plan = None
                     if self.module == "exec_schema_fortios":
-                        from . import schema_runtime
+                        schema_runtime = plugin_host.exports("schema_runtime")
                         plan = {"format": schema_runtime.FORMAT}
                     adapter = plugin_host.plugin_call("execution", self.platform, plan,
                                                       target=getattr(device, "name", "admin"), device=device,

@@ -650,7 +650,7 @@
 "vrrp_summary": "59684660afad57f0e08f41ddcf92f640259f15c0aa721dab8fb847ae7f53c7d8",
 "vtp_status": "4d0dca78f7f3f0dc5328bf45f4b6213160b359f91708e97982ab3ecdfc455753"
 },
-"extreme_exos": {
+"exos": {
 "access_list_counters": "a44b1a00392f312f93995fae5821e57d37df748004c50a184efcdff8fdeccdeb",
 "access_lists": "13e375457f7186a49c32573471ec08af2e6339481091800c31598510f01caf04",
 "accounts": "9bb4194e4128133d8c5e7caa641de3728699448bc6694ac652b8e2af702ec411",

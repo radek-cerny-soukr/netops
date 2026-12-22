@@ -2,6 +2,7 @@
 from base64 import b64decode
 import re
 
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 
 USER = "local-account"
@@ -88,7 +89,7 @@ def omit(lines, table, key):
 
 
 def render(table, key, before, after, *, ref=None):
-    from netops_admin.fortios_secrets import placeholder
+    placeholder = plugin_host.exports("fortios_secrets").placeholder
 
     if table == USER:
         line = (f"username {key} privilege {after['privilege']} role {after['role']} secret 0 {placeholder(ref)}"

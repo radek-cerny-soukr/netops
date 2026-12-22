@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from netops_core.host import role_callback
 from netops_core.port_protection import port_name as port_name, port_protected as port_protected
 
 from netops_admin import endpoint_neighbors, plugin_host, port_guard, profiles, slots
@@ -31,8 +32,7 @@ def action_adapter(platform):
         from netops_admin import junos_cycle
         return junos_cycle if hasattr(junos_cycle, "ONESHOT_DRIVER") else None
     if platform == "exos":
-        from netops_admin import exos_poe
-        return exos_poe if hasattr(exos_poe, "ONESHOT_DRIVER") else None
+        return plugin_host.xt_layer("plan.exos_poe")
     return None
 
 
@@ -238,6 +238,16 @@ class OffOn:
 
 def driver_for(plan):
     adapter = action_adapter(plan["platform"])
+    if plan["platform"] == "exos" and adapter is not None:
+        # Keep the journal driver in Admin. Resolve its plugin callbacks only for this operation.
+        return OffOn(
+            lambda access, *args: adapter._action_state(plugin_host.as_api(access), *args),
+            adapter._action_off, adapter._action_restored, adapter._action_ready,
+            adapter._action_send, adapter.RECOVERY_INSTRUCTION,
+            read_neighbors=lambda query, port: adapter._read_neighbors(role_callback(query), port),
+            read_link=lambda access, *args: adapter._action_link(plugin_host.as_api(access), *args),
+            neighbor_ages=adapter._neighbor_ages,
+        )
     return getattr(adapter, "ONESHOT_DRIVER", adapter)
 
 

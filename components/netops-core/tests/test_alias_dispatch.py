@@ -43,7 +43,10 @@ def rules(monkeypatch):
                                 role_keys=replace(system.role_keys, helper=None, admin=None))
                         for system in package.systems if system.aliases)
         if systems:
-            plugins.append(replace(package, systems=systems))
+            # The tested identities of a dropped OS (one without aliases) go with it.
+            names = {system.name for system in systems}
+            identities = tuple(identity for identity in package.identities if identity.os in names)
+            plugins.append(replace(package, systems=systems, identities=identities))
     monkeypatch.setattr(registry, "PLUGINS", tuple(plugins))
     return registry.Registry(Role.AUDITOR)
 

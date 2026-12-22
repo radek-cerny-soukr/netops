@@ -101,6 +101,13 @@ def _schema(host):
                 community_paths=host.configuration.SNMP_COMMUNITY_PATHS, redact=host.sanitize.redact)
 
 
+def _schema_reader(host):
+    return dict(reader=SimpleNamespace(
+        binding=partial(schema_read.binding, inputs=inputs, load=schema.load),
+        selectors=schema_read.selectors, verify_status=partial(schema_read.verify_status, platforms=platforms),
+        snapshot=partial(schema_read.snapshot, **_schema(host)), MAX_SNAPSHOT=schema_read.MAX_SNAPSHOT))
+
+
 def _ports(host):
     return dict(tables=host.tables, port_vlan=host.port_vlan)
 
@@ -268,11 +275,13 @@ def _os():
     yield _local("wifi_reads.wifi_get", wifi_reads.wifi_get)
     for fn in (wifi_reads.rest_result, wifi_reads.firewall_policy_hits, wifi_reads.fortiswitch_overview,
                wifi_reads.wifi_rogue, wifi_reads.triage_wifi_fortios, schema_operation.schema_cache_key,
-               schema_operation.schema_capture_text, schema_operation.schema_continuation_key):
+               schema_operation.schema_capture_text):
         yield parse(_operation_name(fn), fn)
+    for fn in (schema_operation.schema_read, schema_operation.schema_continuation_key):
+        yield parse(_operation_name(fn), fn, _schema_reader)
     yield _value(Role.HELPER, Kind.QUERY, "schema_operation.SchemaOps", schema_operation.SchemaOps)
     for fn in (clients.parse_leases, fortigate_tables.user_devices, locate.profile_of, planned.locate_firmware,
-               schema_operation.schema_read, ssh_result.fortigate_interface_samples, triage_plan.scoped_triage,
+               ssh_result.fortigate_interface_samples, triage_plan.scoped_triage,
                triage_plan.needs_fortios_scope, triage_plan.flow_session_text,
                vdom_tables.membership_commands, vdom_tables.fortiswitch_configuration_output,
                vdom_tables.vdom_refused_table, vdom_tables.vdom_scoped_table, wifi.parse_events,
@@ -371,7 +380,8 @@ def helper(os):
     yield _value(Role.HELPER, Kind.QUERY, "diagnostic_reads.DiagnosticServices", diagnostic_reads.DiagnosticServices)
     yield _value(Role.HELPER, Kind.PARSER, "proxy.family", SimpleNamespace(
         proxy_tools=proxy_tools, slots=slots, costs=costs, tool_options=tool_options, proxy_plan=proxy_plan,
-        diagnostics=_diagnostics, checked_token=wifi_rest.checked_token,
+        diagnostics=_diagnostics, checked_token=wifi_rest.checked_token, checked_pin=wifi_rest.checked_pin,
+        vpn_detail_steps=triage_vpn.DETAIL_STEPS,
         os_read_command=config_fortios.read_command, adc_read_command=config_fortiadc.read_command))
     yield _local("proxy_plan.planned_target", proxy_plan.planned_target)
     yield _call(Role.HELPER, Kind.QUERY, "config_read", config_read.config_read, _configuration)
@@ -400,6 +410,13 @@ def helper(os):
         # Pure declarations used while the role builds its catalogue and table registries.
         yield _value(Role.HELPER, Kind.QUERY, "read.catalogue", SimpleNamespace(
             fortinet=fortinet.QUERIES, fortiadc=fortiadc.QUERIES,
+            adc_log_recipes=adc.RECIPES, adc_state_recipes=adc.STATE_RECIPES, packet_capture=adc.PACKET_CAPTURE,
+            # FortiADC rules the role calls itself; internal to the role, never operations of the registry.
+            adc_interface_exec_refusal=adc.interface_exec_refusal, adc_firmware_support=config_fortiadc.firmware_support,
+            adc_full_capture_complete=config_fortiadc.full_capture_complete,
+            well_formed=diagnostics.well_formed, monitor=wifi_rest.MONITOR, ap_overview=wifi_rest.ap_overview,
+            real_radio=wifi_rest.real_radio, radio_band=wifi_rest.radio_band, width_mhz=wifi_rest.width_mhz,
+            wireless_paths=wifi_rest.PATHS, wireless_log=wifi_rest.WIRELESS_LOG, log_mac=wifi_rest._log_mac,
             validate_command=partial(policy.validate_command, fortinet_commands=commands.FORTINET_COMMANDS,
                                      fortiadc_commands=commands.FORTIADC_COMMANDS, top_prefix=commands.FORTINET_TOP_PREFIX,
                                      top_snapshot=commands.FORTINET_TOP_SNAPSHOT),

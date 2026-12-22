@@ -11,8 +11,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import access, exec_exos, exos, exos_aaa as aaa, exos_secrets
+from netops_admin import access, plugin_host
 from netops_core import session
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+aaa = plugin_host.xt_layer("plan.exos_aaa")
+exos = plugin_host.xt_layer("plan.exos")
+exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
 
 HOST = "lab-sw"
 PLAIN = "Rad1usSharedSecret42"

@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = Path("components/netops-helper")
 CATALOG = HELPER / "docs/query-catalog.md"
 RENDERER = HELPER / "tests/support/render_query_catalog_docs.py"
+# The recorded Fortinet query catalogues (independent of the registered plugin) that the renderer reads.
+CATALOGUES = "tests/fixtures/real/*/catalogue.json"
 OUTPUTS = ("release/support-evidence.json", "release/support-details.md", "README.md",
            "docs/verified-support.md", CATALOG)
 
@@ -29,9 +31,14 @@ def generate(directory):
                    cwd=ROOT, check=True)
 
     # The catalog renderer writes relative to its own file. Give it only its
-    # inputs and an empty output path, without copying the role test fixtures.
+    # inputs and an empty output path, without copying the role test fixtures
+    # other than the recorded query catalogues it compares the plugin against.
     (directory / RENDERER).parent.mkdir(parents=True)
     shutil.copyfile(ROOT / RENDERER, directory / RENDERER)
+    for catalogue in sorted((ROOT / HELPER).glob(CATALOGUES)):
+        target = directory / catalogue.relative_to(ROOT)
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(catalogue, target)
     shutil.copytree(ROOT / HELPER / "docs", directory / HELPER / "docs",
                     ignore=shutil.ignore_patterns(CATALOG.name))
     for src in ("src", "components/netops-core/src", HELPER / "src"):

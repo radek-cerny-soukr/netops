@@ -29,9 +29,14 @@ from enrollment_helpers import certify
 from fake_exos import FakeExos, fixture
 from test_exos_port_admin_poe import make_runtime
 
-from netops_admin import exec_exos, execute, exos, membership
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_exos = plugin_host.xt_layer("adapter.exec_exos")
+
+exos = plugin_host.xt_layer("plan.exos")
+membership = plugin_host.xt_layer("plan.membership")
 
 HELPER_REAL = Path(__file__).resolve().parents[2] / "netops-helper" / "tests" / "fixtures" / "real" / "exos"
 X440 = HELPER_REAL / "x440g2-12p-10g4_33.7.1.6_2"

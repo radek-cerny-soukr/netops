@@ -1,4 +1,5 @@
 """H3 through the real bridge, proxy, server, adapters and private stores."""
+from netops_helper import configuration as config_host
 import json
 import multiprocessing
 import os
@@ -10,7 +11,7 @@ import pytest
 
 from support.history_patch import patch_clock, patch_history_count, patch_utc_now  # noqa: F401
 from netops_helper import configuration
-from netops_helper import config_fortios
+from netops_core.plugins.ft.disclosure import config_fortios
 from netops_helper.history import store
 import test_config_diff_ios_family as family
 from test_config_diff_ios_family import env  # noqa: F401
@@ -21,7 +22,7 @@ from test_wireless_network_services_ruckus import fixture as ruckus_fixture, pub
 
 REAL = Path(__file__).parent / "fixtures" / "real"
 CAPTURES = {
-    "extreme_exos": "exos/switch-config-20261118/vm-running.out",
+    "exos": "exos/switch-config-20261118/vm-running.out",
     "cisco_ios": "cisco_ios/router-config/iosv-running.out",
     "cisco_xe": "cisco_xe/xe-config/iol-xe-router-running.out",
     "cisco_nxos": "cisco_nxos/nxos_config_9.3.12/nexus9300v-running.out",
@@ -81,7 +82,7 @@ def backup(env):
     return result["structuredContent"]
 
 
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_exos_admin_bounded_enrollment_only_allows_configuration_tools(env):
     path = env["helper"] / "inventory.json"
     inventory = json.loads(path.read_text())
@@ -322,8 +323,8 @@ def test_old_fortios_backup_using_the_read_profile_is_withheld(env, archive_path
     path, = archive_paths[0].glob("*/*.json")
     old = json.loads(path.read_bytes())
     firmware = tuple(old["firmware"])
-    assert old["profile"] == config_fortios.policy_for(firmware).identifier == config_fortios.policy_for(
-        firmware, backup=True).identifier
+    assert old["profile"] == config_fortios.policy_for(firmware, configuration=config_host).identifier == config_fortios.policy_for(
+        firmware, backup=True, configuration=config_host).identifier
     from test_config_fortios_policy_upgrade import RECORDED, assert_history_refused
     old["profile"] = RECORDED["7.6.8"]["read"]
     del old["redaction_version"]
@@ -399,7 +400,7 @@ def test_admin_correlation_appears_only_on_the_first_page(env):
     assert env["wire"].calls == calls
 
 
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_same_day_retention_protects_latest_three_and_equal_partial_drift(env, archive_paths):
     backups = [backup(env) for _ in range(5)]
     assert all(item["history_retained"] for item in backups)
@@ -762,7 +763,7 @@ def test_drift_of_a_changed_secret_says_hidden_lines_were_not_compared(env, arch
     assert "fixture-h3-secret" not in json.dumps(result)
 
 
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_backup_partial_visibility_does_not_claim_complete_or_identical(env):
     first, second = (backup(env) for _ in range(2))
     assert first["history_retained"] and second["history_retained"]
@@ -770,7 +771,7 @@ def test_backup_partial_visibility_does_not_claim_complete_or_identical(env):
     assert "identical_to" not in second
 
 
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_complete_backup_does_not_match_an_earlier_partial_capture(env, monkeypatch):
     from dataclasses import replace
 
@@ -795,7 +796,7 @@ SWITCH_ENGINE_CONFIG = Path(__file__).resolve().parents[2] / "netops-auditor" / 
 
 @pytest.mark.parametrize("switch, configuration_file", [("5320", "5320-48T-8XE__show-configuration.conf"),
                                                          ("4220", "4220-12P-4X__show-configuration.conf")])
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_switch_engine_backup_is_retained(env, monkeypatch, switch, configuration_file):
     """config_backup of 5320/4220 (33.7.1.6-patch1-32, untested build) with the real captures of the switch."""
     monkeypatch.setitem(env["spec"], "identity", {
@@ -814,13 +815,13 @@ SWITCH_ENGINE_MODELS = {"5320": "5320-48T-8XE-SwitchEngine", "4220": "4220-12P-4
 
 @pytest.mark.parametrize("switch, configuration_file", [("5320", "5320-48T-8XE__show-configuration.conf"),
                                                          ("4220", "4220-12P-4X__show-configuration.conf")])
-@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+@pytest.mark.parametrize("env", ["exos"], indirect=True)
 def test_switch_engine_backup_stays_untested(env, monkeypatch, switch, configuration_file):
     """config_read and config_diff ran live on 5320/4220 with 33.7.1.6-patch1-32 (2026-12-06), config_backup did not:
     the pages of a stored backup report firmware_support untested with the model, a fresh read of the same switch
     is tested (no firmware_support).  The config_backup reply itself names the archive only (backup.capture): it
     carries neither firmware nor firmware_support, tested or not, for a new backup and for a repeated one."""
-    from netops_helper import config_exos_adapter as adapter
+    from netops_core.plugins.xt.disclosure import config_exos_adapter as adapter
 
     model = SWITCH_ENGINE_MODELS[switch]
     monkeypatch.setitem(env["spec"], "identity", {

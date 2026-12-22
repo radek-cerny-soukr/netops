@@ -15,13 +15,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from conftest import HOST_KEY_BLOB
+from conftest import FORTIADC_STATUS, HOST_KEY_BLOB, _fortinet_wire
 from netops import worker
 from netops.files import write_private
-from netops_core import fabric_engine_ssh, ruckus_zoneflex_ssh
+from netops_core import ruckus_zoneflex_ssh
+from netops_core.plugins.xt.identity import fabric_engine_ssh
 from netops_core.audit import Recorder
 from netops_core.hostkey import fingerprint_of
-from netops_helper import audit as helper_audit, engine, proxy, server
+from netops_helper import audit as helper_audit, configuration, engine, proxy, server
 from netops_helper.proxy import TRIAGE_SLB_REQUIRED_QUERIES
 
 PASSWORD = "synthetic-bridge-password-only"
@@ -105,6 +106,42 @@ class TransportClassesThroughTheBridge(unittest.IsolatedAsyncioTestCase):
     def use(self, code):
         self.plan.write_text(json.dumps(SCENARIOS[code]))
         engine._HOST_KEY_LINE_CACHE.clear()
+
+    async def test_config_read_missing_object_requires_the_exact_complete_reply(self):
+        fixture = (Path(__file__).parent / "fixtures/real/fortiadc"
+                   / "fortiadc-kvm_7.6.7_adc_content_routing_20261117/cr-missing.out")
+        command, reply = fixture.read_text().split("\n", 1)
+        body, prompt = reply.rsplit("\n", 1)
+        body += "\n"
+        # Derived real-server case: change only the family and object name of the recorded exchange.
+        derived = "show load-balance real-server RS_MISSING"
+        missing = {"code": -32602, "message": "The requested configuration object was not found",
+                   "data": {"category": "object-not-found", "reason": "object-not-found",
+                            "guidance": "Check the object name and configuration section."}}
+        failed = {"code": -32603, "message": "Role operation failed"}
+        wire = {"binaries": self.state / "bin", "log": self.state / "calls.jsonl",
+                "transcript": self.state / "transcript.txt"}
+        snapshots = set(configuration._SNAPSHOTS)
+        for case, request, answer, terminal_prompt, expected in (
+            ("recorded", command, body, prompt, missing),
+            # Derived HA prompt. The transport frames the diagnostic with both prompts, no blank line.
+            ("FortiADC primary prompt", command, body.removesuffix("\n"), "(P) " + prompt, missing),
+            ("derived", derived, body.replace("NETOPS_TEST_CR_MISSING", "RS_MISSING"), prompt, missing),
+            ("other object", derived, body, prompt, failed),
+            ("other text", command, body.replace("!", "?"), prompt, failed),
+            ("extra line", command, body + "private detail\n", prompt, failed),
+            ("disconnected", command, {"partial": body}, prompt, failed),
+            ("truncated", command, body.split("found")[0] + "\n", prompt, failed),
+        ):
+            with self.subTest(case=case):
+                _fortinet_wire(wire, {"get system status": FORTIADC_STATUS, request: answer}, prompt=terminal_prompt)
+                result = await self.bridge.call(server.mcp, "config_read", {
+                    "target": "adc-a", "platform": "fortiadc", "section": request.removeprefix("show "),
+                    "redaction": "full"})
+                self.assertEqual(wire["transcript"].read_text().splitlines()[-2:], ["get system status", request])
+                self.assertTrue(result["isError"])
+                self.assertEqual(json.loads(result["content"][0]["text"]), expected)
+                self.assertEqual(set(configuration._SNAPSHOTS), snapshots)
 
     def summaries(self, event):
         lines = self.audit.read_text().splitlines() if self.audit.exists() else []

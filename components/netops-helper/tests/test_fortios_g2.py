@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from support.replay_capture import load, replay
-from netops_helper import fortiswitch_ports, switch_managed
+from netops_helper import tables
+from netops_core.plugins.ft.read import fortiswitch_ports, switch_managed
 
 CAPTURES = load(Path(__file__).parent / 'fixtures/real/scenarios/fortios-g2-route-vlan.json')['captures']
 
@@ -56,6 +57,6 @@ B       192.0.2.0/24 [200/0] via 999.1.1.1 (recursive is directly connected, por
 S       198.51.100.0/24 [254/0] is a summary
 unexpected output
 '''
-    rows, unknown = switch_managed.routes('route', text)
+    rows, unknown = switch_managed.routes('route', text, tables=tables)
     assert rows == []
     assert [item['line'] for item in unknown] == [4, 5, 6]

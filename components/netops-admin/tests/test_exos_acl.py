@@ -9,12 +9,13 @@ import tempfile
 import pytest
 
 from fake_exos import FakeExos
-from netops_admin import exos_acl
+from netops_admin import plugin_host
 from netops_admin.config import DEFAULT_LIMITS
 from netops_core import sftp
 from test_exos_switch_vlan_admin import args, preview_apply, setup, undo
 from test_mcp_server import call
 
+exos_acl = plugin_host.xt_layer("plan.exos_acl")
 ROOT = Path(__file__).parent / "fixtures/exos/switch-ospf"
 NAME = "netops-switch-ospf-capture"
 VLAN = "netops-switch-ospf"

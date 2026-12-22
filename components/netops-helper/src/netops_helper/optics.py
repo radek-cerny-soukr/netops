@@ -398,7 +398,7 @@ def payload(platform: str, query: str, text: str, parameters: dict[str, str] | N
         return {"optics": nxos_transceiver(text, str((parameters or {}).get("interface", "")))}
     if platform in ("cisco_ios", "cisco_xe") and query == "interface_transceiver":
         return {"optics": ios_transceiver(text, str((parameters or {}).get("interface", "")), xe=platform == "cisco_xe")}
-    if platform != "extreme_exos":
+    if platform != "exos":
         return {}
     if query == "interface_transceiver":
         return {"optics": transceiver(text, str((parameters or {}).get("interface", "")))}

@@ -8,7 +8,9 @@ from enrollment_helpers import certify
 from fake_exos import FakeExos
 from test_exos_port_admin_poe import poe_runtime
 from test_mcp_server import call
-from netops_admin import engine, exos, mcp_server
+from netops_admin import engine, mcp_server, plugin_host
+
+exos = plugin_host.xt_layer("plan.exos")
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_vlan_admin"

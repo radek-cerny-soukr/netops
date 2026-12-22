@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_core.exos_config import difference_lines
+from netops_core.plugins.xt.identity.exos_config import difference_lines
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos-ssh-key-order"
@@ -63,7 +63,7 @@ def test_zero_context_preserves_all_signed_lines():
 # --- the counted comparison shared by Admin, Helper and Auditor (exos-opravy-r4 point 5) -------------------------------
 
 def test_the_counted_comparison_command_adds_the_filter():
-    from netops_core.exos_config import counted_comparison_command
+    from netops_core.plugins.xt.identity.exos_config import counted_comparison_command
 
     assert counted_comparison_command("primary.cfg") == "show configuration difference primary context 256 | count"
     assert counted_comparison_command("site-a") == "show configuration difference site-a context 256 | count"
@@ -76,7 +76,7 @@ def test_the_counted_comparison_command_adds_the_filter():
     ("--- a\r\n+x\r\nTotal lines: 2\r\n", "--- a\r\n+x\r\n"),
 ])
 def test_a_counted_answer_gives_its_comparison(answer, body):
-    from netops_core.exos_config import counted_body
+    from netops_core.plugins.xt.identity.exos_config import counted_body
 
     assert counted_body(answer) == body
 
@@ -92,7 +92,7 @@ def test_a_counted_answer_gives_its_comparison(answer, body):
     "%% Invalid input detected at '^' marker.\n",
 ])
 def test_an_answer_without_its_matching_count_is_never_no_difference(answer):
-    from netops_core.exos_config import IncompleteComparison, counted_body
+    from netops_core.plugins.xt.identity.exos_config import IncompleteComparison, counted_body
 
     with pytest.raises(IncompleteComparison):
         counted_body(answer)

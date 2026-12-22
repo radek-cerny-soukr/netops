@@ -3,12 +3,14 @@
 The controller and switch names, truncated inputs and certificate bytes are synthetic.
 """
 from hashlib import sha256
+from http.client import HTTPMessage
 from inspect import getsource
 
 import pytest
 
 from netops_core import session
 from netops_core.plugins.ft.identity import fortiadc_https as adc, fortinet_cli as cli, fortios, session as framing
+from test_ft_collect_rest import conflicting_reply, tls_replies
 from test_fortinet_session import _adc_pool, _device, fake_ssh
 from test_session import key_credential
 
@@ -73,6 +75,7 @@ def test_adc_checks_peer_before_sending(monkeypatch):
             return certificate
 
     class Response:
+        msg = HTTPMessage()
         status = 200
         length = 0
 
@@ -102,3 +105,37 @@ def test_adc_checks_peer_before_sending(monkeypatch):
         else:
             assert client.read("status") == {}
             assert sent == [("GET", "/api/status")]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("status", [200, 401])
+def test_tls_framing_adc_discards_conflict_and_reconnects(tmp_path, reverse, status):
+    bad = conflicting_reply(status, b'{"payload":1}', reverse)
+    extra = b'HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{"payload":2}'
+    valid = b'HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{"payload":3}'
+    with tls_replies(tmp_path, bad + extra, valid) as (port, pin, peers):
+        client = adc.Management("127.0.0.1", port, pin)
+        try:
+            with pytest.raises(adc.RequestError, match="transport_error"):
+                client.read("first")
+            assert client.connection.sock is None
+            assert client.cookies == {}
+            assert client.read("next") == 3
+            assert len(set(peers)) == 2
+        finally:
+            client.connection.close()
+
+
+@pytest.mark.parametrize("wire", [
+    b'Content-Length: 13\r\n\r\n{"payload":1}',
+    b'Content-Length: 13\r\nContent-Length: 13\r\n\r\n{"payload":1}',
+    b'Transfer-Encoding: chunked\r\n\r\nd\r\n{"payload":1}\r\n0\r\n\r\n',
+    b'Connection: close\r\n\r\n{"payload":1}',
+])
+def test_tls_framing_adc_valid_responses(tmp_path, wire):
+    with tls_replies(tmp_path, b"HTTP/1.1 200 OK\r\n" + wire) as (port, pin, peers):
+        client = adc.Management("127.0.0.1", port, pin)
+        try:
+            assert client.read("status") == 1
+        finally:
+            client.connection.close()

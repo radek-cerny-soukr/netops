@@ -14,7 +14,7 @@ from typing import Any
 from netops_core.hostkey import HostKeyError, checked_pin
 from netops_core.legacy_ssh import LegacySshError, checked as checked_legacy_ssh
 from netops_core.vault import PRIVATE_KEY_HEADER
-from netops_core.snmp import validate_snmp_usm
+from netops_core.transport_snmp import validate_snmp_usm
 from netops_core.validation import unprintable_character
 
 from .inventory import (CONFIG_ONLY_ADMIN_PROFILES, INVENTORY_CATEGORIES, InventoryError,
@@ -504,9 +504,10 @@ class TargetAuth:
             rest_token = data.get("fortios_rest_token")
             rest_pin = data.get("fortios_rest_certificate_sha256")
             if rest_token is not None or rest_pin is not None:
-                from .wifi_rest import checked_token, checked_pin as checked_rest_pin
-                rest_token = checked_token(rest_token)
-                rest_pin = checked_rest_pin(rest_pin)
+                from . import plugin_host
+                family = plugin_host.capability("proxy.family", "fortios", services=())
+                rest_token = family.checked_token(rest_token)
+                rest_pin = family.checked_pin(rest_pin)
             rest_rate = _checked_rate_limit("FortiOS REST", data.get("fortios_rest_rate_limit", {
                 "requests": 30, "window_seconds": 60}))
             if rest_token is not None and (ssh_platform != "fortinet" or (rest_pin is None and tls_ca is None)):
@@ -579,14 +580,15 @@ class TargetAuth:
         ):
             raise AuthenticationContextError("a configuration admin-bounded account is limited to config_access")
         if result.ssh_platform == "fabric_engine":
-            from .query_catalog.fabric_engine import PRIVILEGED_QUERIES
+            from . import plugin_host
 
+            catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
             if result.host_key is None:
                 raise AuthenticationContextError("Fabric Engine requires the enrolled SSH host public key")
             if result.account_role == "admin-bounded" and not fabric_engine_privileged_access(
                     result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm):
                 raise AuthenticationContextError("Fabric Engine admin-bounded enrollment is limited to fixed privileged reads")
-            if result.account_role == "read-only" and set(result.enabled_queries) & PRIVILEGED_QUERIES:
+            if result.account_role == "read-only" and set(result.enabled_queries) & catalog.PRIVILEGED_QUERIES:
                 raise AuthenticationContextError("Fabric Engine privileged queries require an admin-bounded enrollment")
         if result.ssh_platform == "ruckus_zoneflex":
             if result.host_key is None or result.credential_kind != "password":

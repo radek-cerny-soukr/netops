@@ -95,25 +95,25 @@ def test_switch_read_is_the_page_of_the_complete_table(monkeypatch, tmp_path):
 
 def test_exos_routing_tables_are_served_only_with_their_parsers(monkeypatch):
     parsers = {key: tables.QUERY_PARSERS[key] for key in (
-        ("extreme_exos", "ospf_neighbor", "ospf_neighbors"),
-        ("extreme_exos", "ospf_neighbor", "ospfv3_neighbors"),
-        ("extreme_exos", "bgp_peer", "bgp_summary"),
+        ("exos", "ospf_neighbor", "ospf_neighbors"),
+        ("exos", "ospf_neighbor", "ospfv3_neighbors"),
+        ("exos", "bgp_peer", "bgp_summary"),
     )}
     for key in parsers:
         monkeypatch.delitem(tables.QUERY_PARSERS, key)
-    assert tables.request("extreme_exos", "ospf_neighbor")[0] is None
+    assert tables.request("exos", "ospf_neighbor")[0] is None
     with pytest.raises(ValueError, match="address_family"):
-        tables.request("extreme_exos", "ospf_neighbor", address_family="ipv6")
+        tables.request("exos", "ospf_neighbor", address_family="ipv6")
     for table, query in (("ospf_neighbor", "ospf_neighbors"), ("bgp_peer", "bgp_summary")):
-        key = ("extreme_exos", table, query)
+        key = ("exos", table, query)
         monkeypatch.setitem(tables.QUERY_PARSERS, key, parsers[key])
-    assert tables.request("extreme_exos", "ospf_neighbor")[0] == "ospf_neighbors"
-    assert tables.request("extreme_exos", "ospf_neighbor", address_family="ipv4")[0] == "ospf_neighbors"
-    assert tables.request("extreme_exos", "bgp_peer")[0] == "bgp_summary"
+    assert tables.request("exos", "ospf_neighbor")[0] == "ospf_neighbors"
+    assert tables.request("exos", "ospf_neighbor", address_family="ipv4")[0] == "ospf_neighbors"
+    assert tables.request("exos", "bgp_peer")[0] == "bgp_summary"
     with pytest.raises(ValueError, match="address_family"):
-        tables.request("extreme_exos", "ospf_neighbor", address_family="ipv6")
-    key = ("extreme_exos", "ospf_neighbor", "ospfv3_neighbors")
+        tables.request("exos", "ospf_neighbor", address_family="ipv6")
+    key = ("exos", "ospf_neighbor", "ospfv3_neighbors")
     monkeypatch.setitem(tables.QUERY_PARSERS, key, parsers[key])
-    assert tables.request("extreme_exos", "ospf_neighbor", address_family="ipv6")[0] == "ospfv3_neighbors"
+    assert tables.request("exos", "ospf_neighbor", address_family="ipv6")[0] == "ospfv3_neighbors"
     with pytest.raises(ValueError, match="address_family"):
-        tables.request("extreme_exos", "bgp_peer", address_family="ipv6")
+        tables.request("exos", "bgp_peer", address_family="ipv6")

@@ -27,7 +27,7 @@ IDENTITY = {'x435': REAL / 'exos/x435-8p-4s_33.7.1.6', 'x440': REAL / 'exos/x440
 ENABLED = ('version', 'switch', 'ports', 'vlan_detail', 'vlan_summary', 'ipconfig', 'route_table', 'arp_table', 'mac_table',
            'lldp_neighbors_detail', 'ports_rx_errors', 'ports_tx_errors', 'lacp', 'lag_summary')
 NAS_IP, NAS_MAC = '192.0.2.20', '00:00:5e:00:53:0e'
-PROFILE = 'extreme_exos'
+PROFILE = 'exos'
 
 
 def outputs(node):

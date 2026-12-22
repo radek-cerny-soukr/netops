@@ -24,14 +24,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import importlib.util as _guard_import
+
 _guard_spec = _guard_import.spec_from_file_location('netops_test_guard', Path(__file__).with_name('_test_guard.py'))
 guard = _guard_import.module_from_spec(_guard_spec)
 _guard_spec.loader.exec_module(guard)
 
 import pytest
 
-from netops_auditor import cli, collect, l1_exos, l1_fortios, sarif
+from netops_auditor import cli, collect, sarif
+from netops_auditor.plugin_host import xt_layer
 
+from netops_core.plugins.ft.identity import fortios as l1_fortios
+
+l1_exos = xt_layer("audit.l1_exos")
 COMPONENT = Path(__file__).resolve().parents[1]
 FIXTURES = COMPONENT / "tests" / "fixtures"
 SOURCES = os.pathsep.join(item for item in (

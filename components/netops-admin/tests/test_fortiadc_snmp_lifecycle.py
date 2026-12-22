@@ -7,14 +7,14 @@ import socket
 
 import pytest
 
-from netops_admin import plugin_host
 
 from fortiadc_audit_fixture import EXPORT, _insert
+from netops_admin import plugin_host
 from netops_admin import execute, mcp_server
 from netops_admin.fortinet_execution import fortiadc_snmp
 from netops_admin.access import AuditSessionLost
 from netops_admin.errors import Rejected
-from netops_admin.fortios_secrets import value_tag
+from netops_core.plugins.ft.plan.fortios_secrets import value_tag
 from test_fortiadc_admin_runtime import FakeADC, make_runtime
 
 

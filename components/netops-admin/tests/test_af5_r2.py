@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import pytest
 
-from netops_admin import execute, fortios_ntp, plugin_host, profiles
+from netops_admin import execute, plugin_host, profiles
+from netops_core.plugins.ft.plan import fortios_ntp
 from netops_admin.errors import Rejected
-from netops_admin.fortios_tab_ntp import TABLE_NAMES
+from netops_core.plugins.ft.plan.fortios_tab_ntp import TABLE_NAMES
 from test_fortios_ntp import (
     LabNtp, ZONE_REPLY, add_server, interrupted_apply, mode, run_ntp, runtime_for, simulated_profiles,
 )

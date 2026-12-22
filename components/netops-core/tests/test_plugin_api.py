@@ -40,7 +40,7 @@ def test_declaration_preserves_os_scope_and_order():
 
 
 def test_adapter_declarations_need_no_role_import_or_implicit_admin_profile():
-    assert {family.value for family in Family if family.adapted} == {"xt", "cs", "ar", "ju", "ru", "lx"}
+    assert {family.value for family in Family if family.adapted} == {"cs", "ar", "ju", "ru", "lx"}
     rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "check_ports")
     keys = RoleKeys(helper="juniper_junos_els", auditor="juniper-junos")
     els = OperatingSystem("juniper_junos_els", keys, (rule,))
@@ -139,6 +139,41 @@ def test_contract_imports_only_core_and_stdlib(module):
         else:
             continue
         for name in modules:
+            # Family.adapted reads the registry data through a lazy import.
             assert name.split(".")[0] in sys.stdlib_module_names or name in {
-                "netops_core.domain", "netops_core.api",
+                "netops_core.domain", "netops_core.api", "netops_core.registry",
             }, (source, node.lineno, name)
+
+
+def test_plugin_identity_scope_and_validation():
+    from netops_core import tested
+
+    row = api.TestedIdentity("fortios", "build1", "device", "parse_status")
+    connection = api.TestedIdentity("fortios", "build2")
+    plugin = replace(PLUGIN, identities=(row, connection))
+    with pytest.raises(FrozenInstanceError):
+        row.build = "other"
+    with pytest.raises(ValueError):
+        replace(PLUGIN, identities=(replace(row, os="exos"),))
+    with pytest.raises(TypeError):
+        replace(PLUGIN, identities=[row])
+    assert tested.identities("fortios", plugin=plugin) == (connection,)
+    assert tested.identities("fortios", "parse_status", plugin=plugin) == (row,)
+    assert tested.identities("fortiadc", "parse_status", plugin=plugin) == ()
+    assert tested.identity_support("fortios", "build1", "device", "parse_status", plugin=plugin)["status"] == "tested"
+    assert tested.identity_support("fortios", "build1", None, "parse_status", plugin=plugin)["status"] == "untested"
+    assert tested.identity_support("fortios", "build1", "device", "other", plugin=plugin) is None
+    assert tested.identity_support("fortios", "7.6.8 build3744", plugin=PLUGIN)["status"] == "tested"
+
+
+def test_adapted_plugin_keeps_core_evidence():
+    from netops_core import tested
+
+    # Juniper is adapted and Core holds its connection evidence (26.2R1.7); Extreme is native since 1.0.25.
+    assert Family.JUNIPER.adapted
+    system = OperatingSystem("juniper_junos", RoleKeys(helper="juniper_junos"),
+                             (replace(PARSER, handler=None),))
+    plugin = PluginV1(Family.JUNIPER, "1", "Juniper", (system,),
+                      identities=(api.TestedIdentity("juniper_junos", "other"),))
+    assert tested.identity_support("juniper_junos", "26.2R1.7", plugin=plugin)["status"] == "tested"
+    assert tested.identity_support("juniper_junos", "other", plugin=plugin)["status"] == "untested"

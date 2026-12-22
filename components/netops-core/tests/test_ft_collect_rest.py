@@ -3,10 +3,12 @@
 Expected values are pinned literals (texts, digests and events of the 1.0.23 Auditor collector). The
 host services Snapshot, ChannelEvent, finished and moment are a local stand-in with the same contract.
 """
+from contextlib import contextmanager
 import hashlib
 import http.client
 import http.server
 import re
+import ssl
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -426,3 +428,101 @@ def test_the_chunk_size_check_is_one_function_shared_with_the_wifi_read():
 def test_closed_ignores_missing_and_failing_close():
     rest.closed(object())
     rest.closed(SimpleNamespace(close=lambda: 1 / 0))
+
+
+@contextmanager
+def tls_replies(tmp_path, *replies):
+    """Serve synthetic HTTP/1.1 wire bytes, recording which TLS connection carried each request."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "test.invalid")])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+            .sign(key, hashes.SHA256()))
+    pem = tmp_path / "server.pem"
+    pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    peers = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            reply = replies[len(peers)]
+            peers.append(self.client_address)
+            self.close_connection = b"Connection: close" in reply
+            self.wfile.write(reply)
+
+        do_POST = do_GET
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            yield server.server_port, cert.fingerprint(hashes.SHA256()).hex(), peers
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def conflicting_reply(status, body, reverse):
+    sizes = (len(body), len(body) + 1)
+    lengths = sizes[::-1] if reverse else sizes
+    return (b"HTTP/1.1 %d Response\r\n" % status + b"Content-Length: %d\r\nContent-Length: %d\r\n" % lengths
+            + b"Set-Cookie: authid=invalid\r\n\r\n" + body + b" ")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("status", [200, 403])
+def test_tls_framing_conflict_fails_collection(tmp_path, reverse, status):
+    with tls_replies(tmp_path, conflicting_reply(status, CONFIG.encode(), reverse)) as (port, pin, peers):
+        address = "127.0.0.1:%d" % port
+        with pytest.raises(CollectError) as caught:
+            collect_rest.collect_fortios_rest("fw1", address, Credential(), "audit-readonly", pin, host=HOST)
+        assert str(caught.value) == "POST https://%s failed (HTTPException)" % address
+        event = caught.value.event
+        assert (event.outcome, event.response_bytes, event.response_sha256) == ("failed", 0, EMPTY)
+        assert len(peers) == 1
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_tls_framing_valid_status_keeps_failed_event(tmp_path, status):
+    reply = b"HTTP/1.1 %d Denied\r\nContent-Length: 4\r\n\r\nnope" % status
+    with tls_replies(tmp_path, reply) as (port, pin, peers):
+        address = "127.0.0.1:%d" % port
+        with pytest.raises(CollectError) as caught:
+            collect_rest.collect_fortios_rest("fw1", address, Credential(), "audit-readonly", pin, host=HOST)
+        assert str(caught.value) == "POST https://%s returned http status %d" % (address, status)
+        event = caught.value.event
+        assert (event.outcome, event.response_bytes, event.response_sha256) == ("failed", 0, EMPTY)
+
+
+@pytest.mark.parametrize("reply,expected", [
+    (b"HTTP/1.1 403 Denied\r\nContent-Length: 8192\r\n\r\n" + b"x" * 8192, (403, b"")),
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok", (200, b"ok")),
+    (conflicting_reply(403, b"no", False), None),
+], ids=["unread-tail", "connection-close", "conflict"])
+def test_tls_framing_never_reuses_or_reconnects(tmp_path, reply, expected):
+    with tls_replies(tmp_path, reply, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") as (port, pin, peers):
+        link = rest.open_connection("127.0.0.1", port, 5, True)
+        try:
+            rest.verified(link, pin, SOURCE, lambda: None)
+            if expected is None:
+                with pytest.raises(http.client.HTTPException, match="conflicting"):
+                    link.request("GET", "/", {})
+            else:
+                assert link.request("GET", "/", {}) == expected
+            with pytest.raises(http.client.CannotSendRequest):
+                link.request("GET", "/next", {})
+            assert len(peers) == 1
+            assert link.fingerprint() is None
+        finally:
+            link.close()

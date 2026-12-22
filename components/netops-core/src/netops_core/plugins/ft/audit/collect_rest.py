@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 
+from ..identity.fortios import fortios_config_identity
 from netops_core import firmware_warnings, transport_rest as rest
 from netops_core.api import CollectError
 from netops_core.host import AuditorHost
@@ -141,6 +142,6 @@ def collect_fortios_rest(
     )
     metadata = fortios_audit.snapshot_metadata(snapshot, {}, {}, host=host)
     snapshot = replace(
-        snapshot, metadata=replace(metadata, identity=firmware_warnings.fortios_config_identity(text))
+        snapshot, metadata=replace(metadata, identity=fortios_config_identity(text))
     )
     return snapshot, event

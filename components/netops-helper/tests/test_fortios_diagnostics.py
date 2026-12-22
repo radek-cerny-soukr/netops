@@ -1,3 +1,8 @@
+from netops_core.plugins.ft.disclosure.config_fortiadc import verify_identity
+from netops_core.plugins.ft.read.bindings import _diagnostics
+from netops_core.plugins.ft.read.fortios_diagnostics import valid_log_stamp
+from netops_helper import plugin_host
+from netops_helper.read_policy import enrolled_lookup
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -6,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from support.shells import patch_shell
-from netops_helper import fortios_diagnostics as d
+from netops_core.plugins.ft.read import fortios_diagnostics as d
 from netops_core.plugins.ft.read import fortios_diagnostics as plugin_recipes
 
 IP = "192.0.2.183"
@@ -117,7 +122,7 @@ def test_invalid_request(kwargs):
     values = dict(recipe="ping",address=IP,interface=INTERFACE,count=3,timeout=1,max_bytes=16000)
     values.update(kwargs)
     with pytest.raises(ValueError):
-        d.validate(**values)
+        _diagnostics(plugin_host.host()).validate(**values)
 
 
 @pytest.mark.parametrize("category", ["diagnostic_recipes","addresses","interfaces"])
@@ -125,13 +130,13 @@ def test_missing_grant(category):
     auth = Auth()
     auth.read_inventory = {k:v for k,v in Auth.read_inventory.items() if k!=category}
     with pytest.raises(ValueError):
-        d.authorize(auth,"ping",IP,INTERFACE)
+        _diagnostics(plugin_host.host()).authorize(auth,"ping",IP,INTERFACE)
 
 
 def test_ping_restores_every_changed_option():
     shell = Shell("ping")
     before = dict(shell.options)
-    result, timeout, identity, domain = d.run(shell,"ping",IP,INTERFACE,2,1)
+    result, timeout, identity, domain = _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,2,1)
     assert result == "untrusted device output" and not timeout
     assert shell.options == before
 
@@ -141,7 +146,7 @@ def test_ping_transport_failure_restores_options():
     before = dict(shell.options)
     shell.fail = "execute ping "+IP
     with pytest.raises(RuntimeError):
-        d.run(shell,"ping",IP,INTERFACE,2,1)
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,2,1)
     assert shell.options == before
 
 
@@ -155,7 +160,7 @@ def test_keyboard_interrupt_restores_options():
         return original(value,timeout)
     shell.command = command
     with pytest.raises(KeyboardInterrupt):
-        d.run(shell,"ping",IP,INTERFACE,2,1)
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,2,1)
     assert shell.options == before
 
 
@@ -169,7 +174,7 @@ def test_filtered_sessions_restore(protocol):
     ):
         shell = Shell("sessions")
         shell.status_line = status_line
-        d.run(shell,"sessions",IP,INTERFACE,2,1,
+        _diagnostics(plugin_host.host()).run(shell,"sessions",IP,INTERFACE,2,1,
               source_address=source,source_port=49152,destination_port=443,protocol=protocol)
         assert shell.filter == "any"
         expected = []
@@ -188,7 +193,7 @@ def test_foreign_filter_is_not_replaced(recipe):
     shell = Shell(recipe)
     shell.filter = "192.0.2.99"
     with pytest.raises(ValueError):
-        d.run(shell,recipe,IP,INTERFACE,2,1)
+        _diagnostics(plugin_host.host()).run(shell,recipe,IP,INTERFACE,2,1)
     assert shell.filter == "192.0.2.99"
     assert not any(command.endswith(" clear") for command in shell.commands)
 
@@ -199,7 +204,7 @@ def test_flow_deadline_and_cleanup(protocol):
     source = "192.0.2.184"
     values = dict(source_address=source, source_port=49152,
                   destination_port=443, protocol=protocol)
-    d.validate("flow", IP, INTERFACE, 2, 1, 1000, **values)
+    _diagnostics(plugin_host.host()).validate("flow", IP, INTERFACE, 2, 1, 1000, **values)
     args = proxy.Proxy()._validate_tool_arguments("fortios_diagnostics", {
         "target": "fixture", "recipe": "flow", "address": IP,
         "interface": INTERFACE, "count": 2, "timeout": 1,
@@ -212,7 +217,7 @@ def test_flow_deadline_and_cleanup(protocol):
     ):
         shell = Shell("flow")
         shell.status_line = status_line
-        result, timed_out, identity, domain = d.run(shell,"flow",IP,INTERFACE,2,1, **values)
+        result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell,"flow",IP,INTERFACE,2,1, **values)
         assert result == "bounded flow data" and timed_out
         assert shell.filter == "any" and not shell.enabled
         assert all(value == "any" for value in shell.flow_values.values())
@@ -238,7 +243,7 @@ def test_existing_debug_is_not_disabled():
     shell = Shell("flow")
     shell.enabled = True
     with pytest.raises(ValueError):
-        d.run(shell,"flow",IP,INTERFACE,2,1)
+        _diagnostics(plugin_host.host()).run(shell,"flow",IP,INTERFACE,2,1)
     assert shell.enabled
     assert not any(command.startswith(("diagnose debug flow filter ",
                                        "diagnose debug flow trace ",
@@ -253,7 +258,7 @@ def test_untested_identity_runs_and_reports_firmware_support():
     before = dict(shell.options)
     shell.status_line = shell.status_line.replace("build3704", "build9999")
     support = []
-    result, timed_out, identity, domain = d.run(shell, "ping", IP, INTERFACE, 2, 1, support=support)
+    result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "ping", IP, INTERFACE, 2, 1, support=support)
     assert result == "untrusted device output" and identity == ("FortiGate-VM64-KVM", "7.6.7", "9999")
     assert shell.options == before and "execute ping " + IP in shell.commands
     assert support[0]["status"] == "untested" and support[0]["device_version"] == "7.6.7 build9999"
@@ -264,7 +269,7 @@ def test_untested_identity_runs_and_reports_firmware_support():
     # The tuple was tested on other identities only: it runs, and a FortiOS 7.x takes the 7.6.8 range form.
     tuple_shell = Shell("sessions")
     support = []
-    d.run(tuple_shell, "sessions", IP, INTERFACE, 2, 1, source_address="192.0.2.184", source_port=49152,
+    _diagnostics(plugin_host.host()).run(tuple_shell, "sessions", IP, INTERFACE, 2, 1, source_address="192.0.2.184", source_port=49152,
           destination_port=443, protocol=6, support=support)
     assert support[0]["status"] == "untested"
     assert support[0]["message"] is None
@@ -285,7 +290,7 @@ def test_filter_range_variant_follows_the_major_version(status_line, repeated):
     shell = Shell("sessions")
     shell.status_line = status_line
     support = []
-    d.run(shell, "sessions", IP, INTERFACE, 2, 1, source_address="192.0.2.184", source_port=49152,
+    _diagnostics(plugin_host.host()).run(shell, "sessions", IP, INTERFACE, 2, 1, source_address="192.0.2.184", source_port=49152,
           destination_port=443, protocol=6, support=support)
     command = "diagnose sys session filter dst " + IP + (" " + IP if repeated else "")
     assert command in shell.commands
@@ -303,14 +308,14 @@ def test_tested_identity_reports_tested_firmware_support():
         shell = Shell(recipe)
         shell.status_line = line
         support = []
-        d.run(shell, recipe, IP, INTERFACE, 2, 1, support=support, **kwargs)
+        _diagnostics(plugin_host.host()).run(shell, recipe, IP, INTERFACE, 2, 1, support=support, **kwargs)
         assert support[0]["status"] == "tested" and support[0]["message"] is None
 
 
 def test_missing_live_interface_never_sets_options():
     shell = Shell("ping")
     with pytest.raises(ValueError):
-        d.run(shell,"ping",IP,"port3",2,1)
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,"port3",2,1)
     assert not any("ping-options" in command for command in shell.commands)
 
 
@@ -318,7 +323,7 @@ def test_failed_cleanup_still_attempts_every_other_step():
     shell = Shell("flow")
     shell.fail = "diagnose debug disable"
     with pytest.raises(ValueError):
-        d.run(shell,"flow",IP,INTERFACE,2,1)
+        _diagnostics(plugin_host.host()).run(shell,"flow",IP,INTERFACE,2,1)
     assert "diagnose debug flow trace stop" in shell.commands
     assert "diagnose debug flow filter clear" in shell.commands
     assert shell.filter == "any"
@@ -542,7 +547,7 @@ def test_flow_with_measured_console_timestamp_counts_the_trace(adc_engine, monke
 def test_flow_runs_when_console_timestamp_is_not_enabled(timestamp):
     shell = Shell("flow")
     shell.timestamp = timestamp
-    result, timed_out, identity, domain = d.run(shell, "flow", IP, INTERFACE, 2, 1)
+    result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "flow", IP, INTERFACE, 2, 1)
     assert result == "bounded flow data" and "diagnose debug enable" in shell.commands
     assert not shell.enabled and shell.filter == "any"
 
@@ -603,12 +608,12 @@ def test_diagnostic_audit_fields_are_accepted_by_core(tmp_path):
 @pytest.mark.parametrize("vdom", ["VD1\nend", 'VD1" next', "x"*32, 3])
 def test_invalid_vdom(vdom):
     with pytest.raises(ValueError):
-        d.validate("ping",IP,INTERFACE,1,1,1000,vdom)
+        _diagnostics(plugin_host.host()).validate("ping",IP,INTERFACE,1,1,1000,vdom)
 
 
 def test_vdom_requires_an_independent_grant():
     with pytest.raises(ValueError):
-        d.authorize(Auth(),"ping",IP,INTERFACE,"VD1")
+        _diagnostics(plugin_host.host()).authorize(Auth(),"ping",IP,INTERFACE,"VD1")
 
 
 def multi(current="VD1", interface="VD1"):
@@ -618,13 +623,13 @@ def multi(current="VD1", interface="VD1"):
 
 
 def test_valid_vdom_passes_validation():
-    d.validate("ping",IP,INTERFACE,1,1,1000,"VD1")
+    _diagnostics(plugin_host.host()).validate("ping",IP,INTERFACE,1,1,1000,"VD1")
 
 
 def test_vdom_scoped_session_runs_without_switching():
     shell = multi()
     before = dict(shell.options)
-    result, timed_out, identity, domain = d.run(shell,"ping",IP,INTERFACE,1,1,"VD1")
+    result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,1,1,"VD1")
     assert result == "untrusted device output" and domain == "VD1"
     assert shell.options == before
     assert not any(c.startswith(("config ","edit ","end","next")) for c in shell.commands)
@@ -645,13 +650,13 @@ def test_unscoped_vdom_session_is_refused_after_status_only(mode,current,interfa
     shell = Shell("ping")
     shell.mode, shell.current_vdom, shell.interface_vdom = mode, current, interface
     with pytest.raises(d.UnsupportedPlatform, match="config_platform_not_supported"):
-        d.run(shell,"ping",IP,INTERFACE,1,1,vdom)
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,1,1,vdom)
     assert shell.commands == ["get system status"]
 
 
 def test_explicit_root_on_single_vdom_device_is_accepted():
     shell = Shell("ping")
-    assert d.run(shell,"ping",IP,INTERFACE,1,1,"root")[3] == "root"
+    assert _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,1,1,"root")[3] == "root"
 
 
 @pytest.mark.parametrize("text", [
@@ -660,13 +665,13 @@ def test_explicit_root_on_single_vdom_device_is_accepted():
 ])
 def test_duplicate_vdom_markers_are_refused(text):
     with pytest.raises(ValueError):
-        d.status_identity(text)
+        _diagnostics(plugin_host.host()).status_identity(text)
 
 
 def test_multi_vdom_interface_of_another_vdom_is_refused_before_options():
     shell = multi(interface="root")
     with pytest.raises(d.ScopeRefused, match="^the enrolled interface belongs to another VDOM$"):
-        d.run(shell,"ping",IP,INTERFACE,1,1,"VD1")
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,1,1,"VD1")
     assert not any("ping-options" in command for command in shell.commands)
 
 
@@ -674,7 +679,7 @@ def test_interface_in_another_vdom_is_refused_before_options():
     shell=Shell("ping")
     shell.interface_vdom="VD1"
     with pytest.raises(d.ScopeRefused, match="^the enrolled interface belongs to another VDOM$"):
-        d.run(shell,"ping",IP,INTERFACE,1,1)
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,1,1)
     assert not any("ping-options" in command for command in shell.commands)
     assert not any(command.startswith("edit ") for command in shell.commands)
 
@@ -685,7 +690,7 @@ def test_interface_without_a_reported_owner_is_unverified_not_another_vdom():
     shell.command=lambda command, timeout=10: ('config system interface\n edit "port2"\n next\nend'
         if command.startswith('show full-configuration system interface "') else device(command, timeout))
     with pytest.raises(ValueError, match="^the interface owner cannot be verified$") as refused:
-        d.run(shell,"ping",IP,INTERFACE,1,1,"VD1")
+        _diagnostics(plugin_host.host()).run(shell,"ping",IP,INTERFACE,1,1,"VD1")
     assert not isinstance(refused.value, d.ScopeRefused)
     assert not any("ping-options" in command for command in shell.commands)
 
@@ -720,13 +725,13 @@ def test_release_gate_rejects_diagnostic_boundary_mutations(old,new):
     ('mode == "disable" and domains != ["root"]', 'False'),
     ('vdom is None and mode != "disable"', 'False'),
     ('vdom is not None and vdom != domain', 'False'),
-    ('identity, domain, mode = status_identity(shell.command("get system status"))',
+    ('identity, domain, mode = self.status_identity(shell.command("get system status"))',
      'identity, domain, mode = (("FortiGate-VM64-KVM", "7.6.7", "3704"), "root", "disable")'),
 ])
 def test_release_gate_rejects_unverified_vdom_mutations(old,new):
     import ast
     root,gate=load_gate()
-    text=(root/"src/netops_helper/fortios_diagnostics.py").read_text()
+    text=Path(d.__file__).read_text()
     assert gate._diagnostic_vdom_allowed(ast.parse(text))
     assert old in text
     assert not gate._diagnostic_vdom_allowed(ast.parse(text.replace(old,new,1)))
@@ -762,7 +767,7 @@ def test_disconnect_after_set_reconnects_to_restore_only_recorded_state():
     recovery = Shell("ping")
     recovery.options = primary.options
     with pytest.raises(RuntimeError, match="transport lost"):
-        d.run(primary, "ping", IP, INTERFACE, 2, 1, reconnect=_reconnect_to(recovery))
+        _diagnostics(plugin_host.host()).run(primary, "ping", IP, INTERFACE, 2, 1, reconnect=_reconnect_to(recovery))
     expected_restore = [
         "execute ping-options use-sdwan no",
         "execute ping-options source auto",
@@ -795,7 +800,7 @@ def test_reconnect_identity_mismatch_never_runs_restore_commands():
 
     recovery.command = mismatched_status
     with pytest.raises(ValueError, match="restoration could not be verified"):
-        d.run(primary, "ping", IP, INTERFACE, 2, 1, reconnect=_reconnect_to(recovery))
+        _diagnostics(plugin_host.host()).run(primary, "ping", IP, INTERFACE, 2, 1, reconnect=_reconnect_to(recovery))
     assert recovery.commands == ["get system status"]
     assert primary.options != dict(Shell("ping").options)
 
@@ -806,7 +811,7 @@ def test_reconnect_restore_refusal_remains_unverified():
     recovery.options = primary.options
     recovery.fail = "execute ping-options repeat-count 5"
     with pytest.raises(ValueError, match="restoration could not be verified"):
-        d.run(primary, "ping", IP, INTERFACE, 2, 1, reconnect=_reconnect_to(recovery))
+        _diagnostics(plugin_host.host()).run(primary, "ping", IP, INTERFACE, 2, 1, reconnect=_reconnect_to(recovery))
     assert recovery.commands[0] == "get system status"
     assert recovery.commands[-2] == "execute ping-options repeat-count 5"
     assert recovery.options["Repeat Count"] != "5"
@@ -817,14 +822,14 @@ def test_tcp_udp_sniffer_is_scoped_bidirectional_and_header_only(protocol):
     source = "192.0.2.184"
     values = dict(source_address=source, source_port=49152,
                   destination_port=443, protocol=protocol)
-    d.validate("sniffer", IP, INTERFACE, 2, 1, 1000, **values)
+    _diagnostics(plugin_host.host()).validate("sniffer", IP, INTERFACE, 2, 1, 1000, **values)
     auth = Auth()
     auth.read_inventory = {"diagnostic_recipes": ["sniffer"],
                            "addresses": [source, IP], "interfaces": [INTERFACE]}
-    d.authorize(auth, "sniffer", IP, INTERFACE, source_address=source)
+    _diagnostics(plugin_host.host()).authorize(auth, "sniffer", IP, INTERFACE, source_address=source)
     auth.read_inventory = {**auth.read_inventory, "addresses": [IP]}
     with pytest.raises(ValueError):
-        d.authorize(auth, "sniffer", IP, INTERFACE, source_address=source)
+        _diagnostics(plugin_host.host()).authorize(auth, "sniffer", IP, INTERFACE, source_address=source)
     for status_line in (
         "Version: FortiGate-VM64 v8.0.2,build0251,240101",
         "Version: FortiGate-80F v8.0.2,build0251,260928 (GA.F)",
@@ -832,7 +837,7 @@ def test_tcp_udp_sniffer_is_scoped_bidirectional_and_header_only(protocol):
     ):
         shell = Shell("sniffer")
         shell.status_line = status_line
-        output, timed_out, identity, domain = d.run(
+        output, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(
             shell, "sniffer", IP, INTERFACE, 2, 1, **values)
         transport = "tcp" if protocol == 6 else "udp"
         selector = (transport + " and ((src host " + source +
@@ -900,10 +905,10 @@ class AdcShell:
 @pytest.mark.parametrize("recipe,address", [("ping", IP), ("traceroute", IP), ("nslookup", ADC_NAME)])
 def test_adc_runs_only_the_fixed_command_after_identity(recipe, address):
     auth = AdcAuth()
-    d.adc_validate(recipe, address, "", 3, 1, 16000)
+    _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", 3, 1, 16000)
     d.adc_authorize(auth, recipe, address)
     shell = AdcShell()
-    d.adc_run(shell, recipe, address, 1)
+    _diagnostics(plugin_host.host()).adc_run(shell, recipe, address, 1)
     assert shell.commands == ["get system status", d.ADC_RECIPES[recipe] + address]
     assert auth.checked == {"ping": ["icmp"], "traceroute": [], "nslookup": ["dns"]}[recipe]
 
@@ -914,7 +919,7 @@ def test_adc_runs_only_the_fixed_command_after_identity(recipe, address):
 ])
 def test_adc_refuses_untyped_requests(recipe, address, interface):
     with pytest.raises(ValueError):
-        d.adc_validate(recipe, address, interface, 3, 1, 16000)
+        _diagnostics(plugin_host.host()).adc_validate(recipe, address, interface, 3, 1, 16000)
 
 
 @pytest.mark.parametrize("recipe,count,timeout,accepted", [
@@ -924,10 +929,10 @@ def test_adc_refuses_untyped_requests(recipe, address, interface):
 def test_adc_limits_traceroute_deadline_and_fixed_ping_count(recipe, count, timeout, accepted):
     address = ADC_NAME if recipe == "nslookup" else IP
     if accepted:
-        d.adc_validate(recipe, address, "", count, timeout, 16000)
+        _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", count, timeout, 16000)
     else:
         with pytest.raises(ValueError):
-            d.adc_validate(recipe, address, "", count, timeout, 16000)
+            _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", count, timeout, 16000)
 
 
 @pytest.mark.parametrize("recipe,address,auth", [
@@ -1311,10 +1316,10 @@ def test_audit_detail_marks_only_a_reached_deadline(result, detail):
 ])
 def test_adc_http_probe_and_health_check_send_the_exact_granted_command(recipe, address, health_check, count, commands):
     auth = AdcAuth(icmp=False, dns=False)
-    d.adc_validate(recipe, address, "", count, 1, 16000, None, health_check)
+    _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", count, 1, 16000, None, health_check)
     d.adc_authorize(auth, recipe, address, health_check)
     shell = AdcShell()
-    d.adc_run(shell, recipe, address, 1, count, health_check)
+    _diagnostics(plugin_host.host()).adc_run(shell, recipe, address, 1, count, health_check)
     assert shell.commands == ["get system status"] + commands
     assert auth.checked == []
 
@@ -1323,7 +1328,7 @@ def test_adc_http_probe_and_health_check_send_the_exact_granted_command(recipe, 
 def test_adc_http_probe_refuses_a_curl_header_or_body_before_curl(header, raw_data):
     shell = AdcShell(header, raw_data)
     with pytest.raises(ValueError, match="Header and Raw data auto") as error:
-        d.adc_run(shell, "http_probe", ADC_URL, 1)
+        _diagnostics(plugin_host.host()).adc_run(shell, "http_probe", ADC_URL, 1)
     assert shell.commands == ["get system status", ADC_VIEW]
     assert "Bearer" not in str(error.value)
 
@@ -1335,10 +1340,10 @@ def test_adc_health_check_timeout_reaches_60_seconds(recipe, timeout, accepted):
     address, health_check = (IP, ADC_HC) if recipe == "health_check_verify" else (ADC_URL, None)
     count = 5 if health_check else 3
     if accepted:
-        d.adc_validate(recipe, address, "", count, timeout, 16000, None, health_check)
+        _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", count, timeout, 16000, None, health_check)
     else:
         with pytest.raises(ValueError):
-            d.adc_validate(recipe, address, "", count, timeout, 16000, None, health_check)
+            _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", count, timeout, 16000, None, health_check)
 
 
 @pytest.mark.parametrize("recipe,address,health_check,count", [
@@ -1352,7 +1357,7 @@ def test_adc_health_check_timeout_reaches_60_seconds(recipe, timeout, accepted):
 ])
 def test_adc_http_probe_and_health_check_refuse_untyped_requests(recipe, address, health_check, count):
     with pytest.raises(ValueError):
-        d.adc_validate(recipe, address, "", count, 1, 16000, None, health_check)
+        _diagnostics(plugin_host.host()).adc_validate(recipe, address, "", count, 1, 16000, None, health_check)
 
 
 @pytest.mark.parametrize("recipe,address,health_check,inventory", [
@@ -1566,14 +1571,14 @@ def _log_commands(shell):
 
 def test_logs_display_between_equal_filter_dumps_without_setting_a_filter():
     shell = LogShell(display=LOG_DISPLAY)
-    result, timed_out, identity, domain = d.run(shell, "logs", IP, INTERFACE, 1, 1)
+    result, timed_out, identity, domain = _diagnostics(plugin_host.host()).run(shell, "logs", IP, INTERFACE, 1, 1)
     assert not timed_out
     assert _log_commands(shell) == ["execute log filter dump", "execute log display", "execute log filter dump"]
     assert result["state"] == "ok" and result["filter"]["category"] == "traffic"
     assert (result["found"], result["loaded"], result["matched"], result["returned"]) == (4, 3, 2, 1)
     assert result["truncated"] and result["time_range"] == ["2026-01-01 10:00:01", "2026-01-03 10:00:03"]
     assert result["output"].startswith("1: date=") and "198.51.100.2" not in result["output"]
-    windowed = d.run(LogShell(display=LOG_DISPLAY), "logs", IP, INTERFACE, 3, 1, window=("2026-01-02 00:00:00", "2026-01-03 23:59:59"))[0]
+    windowed = _diagnostics(plugin_host.host()).run(LogShell(display=LOG_DISPLAY), "logs", IP, INTERFACE, 3, 1, window=("2026-01-02 00:00:00", "2026-01-03 23:59:59"))[0]
     assert windowed["matched"] == 1 and windowed["output"].startswith("3: date=")
     assert d.log_window("logs", "2026-01-02 00:00:00", None) == ("2026-01-02 00:00:00", None)
     for bad in (("sessions", "2026-01-02 00:00:00", None), ("logs", "2026-01-02", None),
@@ -1584,19 +1589,19 @@ def test_logs_display_between_equal_filter_dumps_without_setting_a_filter():
     for display, state in (("0 logs found.\n0 logs returned.\n", "empty"),
                            ("Command fail. Return code -1\n", "device_refused"),
                            ("untrusted log output", "unsupported")):
-        other = d.run(LogShell(display=display), "logs", IP, INTERFACE, 3, 1)[0]
+        other = _diagnostics(plugin_host.host()).run(LogShell(display=display), "logs", IP, INTERFACE, 3, 1)[0]
         assert other["state"] == state and other["output"] == ""
     mismatch = LOG_DISPLAY.replace("3 logs returned.", "4 logs returned.")
-    assert d.run(LogShell(display=mismatch), "logs", IP, INTERFACE, 3, 1)[0]["state"] == "incomplete"
+    assert _diagnostics(plugin_host.host()).run(LogShell(display=mismatch), "logs", IP, INTERFACE, 3, 1)[0]["state"] == "incomplete"
     missing_date = LOG_DISPLAY.replace("date=2026-01-01 time=10:00:01", "timestamp=missing")
-    assert d.run(LogShell(display=missing_date), "logs", IP, INTERFACE, 3, 1)[0]["state"] == "incomplete"
+    assert _diagnostics(plugin_host.host()).run(LogShell(display=missing_date), "logs", IP, INTERFACE, 3, 1)[0]["state"] == "incomplete"
     assert d.log_read(LOG_DISPLAY, LOG_DUMP, IP, 3, timed_out=True)["state"] == "incomplete"
 
 
 def test_logs_filter_changed_in_session_is_verified_from_a_new_session():
     primary = LogShell(changes=True)
     recovery = LogShell()
-    result, _, _, _ = d.run(primary, "logs", IP, INTERFACE, 3, 1, reconnect=_reconnect_to(recovery))
+    result, _, _, _ = _diagnostics(plugin_host.host()).run(primary, "logs", IP, INTERFACE, 3, 1, reconnect=_reconnect_to(recovery))
     assert result["state"] == "unsupported"
     assert recovery.commands == ["get system status", "execute log filter dump"]
 
@@ -1604,12 +1609,12 @@ def test_logs_filter_changed_in_session_is_verified_from_a_new_session():
 def test_unmeasured_log_filter_is_never_displayed():
     shell = LogShell(dump=LOG_DUMP.replace("\nOftp search string: ", ""))
     with pytest.raises(ValueError):
-        d.run(shell, "logs", IP, INTERFACE, 3, 1)
+        _diagnostics(plugin_host.host()).run(shell, "logs", IP, INTERFACE, 3, 1)
     assert set(_log_commands(shell)) == {"execute log filter dump"}
 
 
 def test_logs_recipe_is_accepted_and_audited(tmp_path):
-    d.validate("logs", IP, INTERFACE, 3, 1, 16000)
+    _diagnostics(plugin_host.host()).validate("logs", IP, INTERFACE, 3, 1, 16000)
     from netops_core.audit import Recorder
     from netops_helper.engine import _audit_fields
     from netops_helper.read_policy import _validate_slot
@@ -1631,7 +1636,7 @@ def test_logs_recipe_is_accepted_and_audited(tmp_path):
     assert _validate_slot("waf_attack_logs", "fortios_diagnostic_recipe") == "waf_attack_logs"
 
 
-from netops_helper import fortiadc_diagnostics as adc
+from netops_core.plugins.ft.read import fortiadc_diagnostics as adc
 
 ADC_STATUS = "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)\n"
 ADC_DATA = ('begin to search logs\n'
@@ -1677,10 +1682,10 @@ class ADCEventAuth:
 
 def test_fortiadc_system_event_recipe_uses_fixed_selectors_and_restores_empty_filter():
     auth = ADCEventAuth()
-    adc.authorize(auth, "system_event_logs")
-    adc.validate("system_event_logs", "", "", 1, 20, 16384)
+    adc.authorize(auth, "system_event_logs", enrolled_lookup=enrolled_lookup)
+    adc.validate("system_event_logs", "", "", 1, 20, 16384, valid_log_stamp=valid_log_stamp)
     shell = ADCEventShell()
-    result = adc.run(shell, 1, 20)
+    result = adc.run(shell, 1, 20, verify_identity=verify_identity)
     assert not result["timed_out"] and result["ok"] and result["state"] == "data"
     assert result["line_count"] == 1 and result["cleanup"] == "verified"
     assert "System event" in result["output"]
@@ -1701,10 +1706,10 @@ def test_fortiadc_system_event_recipe_uses_fixed_selectors_and_restores_empty_fi
 def test_fortiadc_waf_attack_recipe_uses_fixed_selectors_and_restores_empty_filter():
     auth = ADCEventAuth()
     auth.read_inventory = {"diagnostic_recipes": ("waf_attack_logs",)}
-    adc.authorize(auth, "waf_attack_logs")
-    adc.validate("waf_attack_logs", "", "", 1, 20, 16384)
+    adc.authorize(auth, "waf_attack_logs", enrolled_lookup=enrolled_lookup)
+    adc.validate("waf_attack_logs", "", "", 1, 20, 16384, valid_log_stamp=valid_log_stamp)
     shell = ADCEventShell()
-    result = adc.run(shell, 1, 20, recipe="waf_attack_logs")
+    result = adc.run(shell, 1, 20, recipe="waf_attack_logs", verify_identity=verify_identity)
     assert result["ok"] and result["state"] == "data" and result["cleanup"] == "verified"
     assert shell.commands == [
         "get system status",
@@ -1718,13 +1723,13 @@ def test_fortiadc_waf_attack_recipe_uses_fixed_selectors_and_restores_empty_filt
         "execute log display 0",
     ]
     with pytest.raises(ValueError):
-        adc.authorize(ADCEventAuth(), "waf_attack_logs")
+        adc.authorize(ADCEventAuth(), "waf_attack_logs", enrolled_lookup=enrolled_lookup)
 
 
 def test_fortiadc_system_event_recipe_refuses_nonempty_baseline_before_mutation():
     shell = ADCEventShell("type: traffic")
     with pytest.raises(ValueError):
-        adc.run(shell, 1, 20)
+        adc.run(shell, 1, 20, verify_identity=verify_identity)
     assert shell.commands == ["get system status", "execute log filter show"]
     assert not shell.selected
 
@@ -1782,10 +1787,10 @@ def adc_state_sequence(family):
 def test_fortiadc_state_list_selects_enrolled_virtual_server_and_restores_empty_filter(recipe, family):
     auth = ADCEventAuth()
     auth.read_inventory = {"diagnostic_recipes": (recipe,), "diagnostic_virtual_servers": (ADC_VS,)}
-    adc.authorize(auth, recipe, ADC_VS)
-    adc.validate(recipe, ADC_VS, "", 50, 10, 16384)
+    adc.authorize(auth, recipe, ADC_VS, enrolled_lookup=enrolled_lookup)
+    adc.validate(recipe, ADC_VS, "", 50, 10, 16384, valid_log_stamp=valid_log_stamp)
     shell = ADCStateShell(family)
-    result = adc.run_state_list(shell, recipe, ADC_VS, 3, 10)
+    result = adc.run_state_list(shell, recipe, ADC_VS, 3, 10, verify_identity=verify_identity)
     assert result["ok"] and result["state"] == "data" and result["cleanup"] == "verified"
     assert result["header_only"] and result["returned_records"] == 0 and result["virtual_server"] == ADC_VS
     assert shell.commands == adc_state_sequence(family)
@@ -1794,14 +1799,14 @@ def test_fortiadc_state_list_selects_enrolled_virtual_server_and_restores_empty_
     shaped = {"session": "192.0.2.1 %d 192.0.2.10 80 192.0.2.2 2 192.0.2.11 80 6 http ESTABLISHED 0 0 100 " + ADC_VS + " RS_A",
               "persistence": "192.0.2.1 %d 192.0.2.10 80 0.0.0.0 0 192.0.2.11 80 6 http 300 " + ADC_VS + " RS_A"}[family]
     rows = ADCStateShell(family, rows=(shaped % 1, shaped % 2))
-    listed = adc.run_state_list(rows, recipe, ADC_VS, 1, 10)
+    listed = adc.run_state_list(rows, recipe, ADC_VS, 1, 10, verify_identity=verify_identity)
     assert listed["ok"] and not listed["header_only"] and listed["count_truncated"]
     assert listed["loaded_records"] == 2 and listed["returned_records"] == 1
     assert listed["output"] == adc.LIST_HEADERS[family] + "\n" + shaped % 1
     assert [row["client_port"] for row in listed["records"]] == [1] and listed["records"][0]["real_server"] == "RS_A"
-    unparsed = adc.run_state_list(ADCStateShell(family, rows=("row 1",)), recipe, ADC_VS, 3, 10)
+    unparsed = adc.run_state_list(ADCStateShell(family, rows=("row 1",)), recipe, ADC_VS, 3, 10, verify_identity=verify_identity)
     assert not unparsed["ok"] and unparsed["unrecognized_body"] and unparsed["records"] == []
-    unknown = adc.run_state_list(ADCStateShell(family, header="other header"), recipe, ADC_VS, 3, 10)
+    unknown = adc.run_state_list(ADCStateShell(family, header="other header"), recipe, ADC_VS, 3, 10, verify_identity=verify_identity)
     assert not unknown["ok"] and unknown["state"] == "incomplete" and unknown["unrecognized_body"]
     assert unknown["cleanup"] == "verified"
 
@@ -1809,13 +1814,13 @@ def test_fortiadc_state_list_selects_enrolled_virtual_server_and_restores_empty_
 def test_fortiadc_state_list_refuses_existing_filter_before_mutation():
     shell = ADCStateShell("session", baseline=adc_state_show("session", "1000", "OTHER_VS"))
     with pytest.raises(ValueError, match="not replaced"):
-        adc.run_state_list(shell, "session_list", ADC_VS, 3, 10)
+        adc.run_state_list(shell, "session_list", ADC_VS, 3, 10, verify_identity=verify_identity)
     assert shell.commands == adc_state_sequence("session")[:2]
 
 
 def test_fortiadc_state_list_clears_after_unexpected_filter_readback():
     shell = ADCStateShell("persistence", selected_vs="OTHER_VS")
-    result = adc.run_state_list(shell, "persistence_list", ADC_VS, 3, 10)
+    result = adc.run_state_list(shell, "persistence_list", ADC_VS, 3, 10, verify_identity=verify_identity)
     assert not result["ok"] and result["state"] == "incomplete" and result["cleanup"] == "verified"
     sequence = adc_state_sequence("persistence")
     assert shell.commands == sequence[:4] + sequence[5:]
@@ -1823,7 +1828,7 @@ def test_fortiadc_state_list_clears_after_unexpected_filter_readback():
 
 def test_fortiadc_state_list_reports_unverified_restore():
     shell = ADCStateShell("session", restore=False)
-    result = adc.run_state_list(shell, "session_list", ADC_VS, 3, 10)
+    result = adc.run_state_list(shell, "session_list", ADC_VS, 3, 10, verify_identity=verify_identity)
     assert not result["ok"] and result["state"] == "incomplete" and result["cleanup"] == "unverified"
 
 
@@ -1831,9 +1836,9 @@ def test_fortiadc_state_list_requires_enrolled_valid_virtual_server(tmp_path):
     auth = ADCEventAuth()
     auth.read_inventory = {"diagnostic_recipes": ("session_list",), "diagnostic_virtual_servers": (ADC_VS,)}
     with pytest.raises(ValueError, match="not enrolled"):
-        adc.authorize(auth, "session_list", "OTHER_VS")
+        adc.authorize(auth, "session_list", "OTHER_VS", enrolled_lookup=enrolled_lookup)
     with pytest.raises(ValueError):
-        adc.validate("session_list", "VS' ; x", "", 3, 10, 16000)
+        adc.validate("session_list", "VS' ; x", "", 3, 10, 16000, valid_log_stamp=valid_log_stamp)
     from netops_helper.engine import _audit_fields
     from netops_helper.read_policy import _validate_slot
     assert _validate_slot(ADC_VS, "fortiadc_virtual_server") == ADC_VS

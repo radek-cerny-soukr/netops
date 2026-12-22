@@ -26,8 +26,12 @@ from test_exos_switch_port_controls import ControlExos
 from test_exos_switch_vlan_admin import args, preview_apply, setup
 from test_mcp_server import call
 
-from netops_admin import backup_exos, execute, exos_restore
+from netops_admin import execute, plugin_host
+from netops_core import api, registry
 from netops_admin.errors import Rejected
+
+backup_exos = registry.layer(api.Family.EXTREME, "adapter.backup_exos")
+exos_restore = plugin_host.xt_layer("adapter.exos_restore")
 
 
 def outcome(call, *arguments, **options):

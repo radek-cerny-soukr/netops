@@ -23,7 +23,7 @@ from pathlib import Path
 from fake_fortios import quoted
 from fake_fortios_tables import FakeFortiOSTables, FakeFortiOSTablesWebhook, Table
 
-from netops_auditor import l1_fortios
+from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 PHASE1, VAP, LOCAL, GROUP, SNMP = ("vpn ipsec phase1-interface", "wireless-controller vap", "user local", "user group",
                                    "system snmp user")

@@ -653,7 +653,7 @@ def test_certificate_expiry_collection(tmp_path, monkeypatch, capsys, scenario):
     from types import SimpleNamespace
     from urllib.parse import parse_qs, urlsplit
 
-    from netops_core import fortiadc_https
+    from netops_core.plugins.ft.identity import fortiadc_https
     from support.fortinet import checks_fortiadc
 
     fixture = Path(__file__).with_name("fixtures") / "rules" / checks_fortiadc.CERTIFICATE_RULE / "rest-projection.json"
@@ -691,6 +691,7 @@ def test_certificate_expiry_collection(tmp_path, monkeypatch, capsys, scenario):
     calls = []
 
     class Response(BytesIO):
+        msg = fortiadc_https.http.client.HTTPMessage()
         status = 200
         length = 0
 

@@ -24,18 +24,18 @@ def _read_with(monkeypatch, platform, query, rc, body):
 def test_real_output_with_status_250_is_ok_with_a_warning(directory, name):
     text = (directory / f"{name}.txt").read_text()
     assert text.strip()
-    assert normalization.exos_exit_250("extreme_exos", 250, text)
-    assert normalization.output_status(text, rc=250, profile="extreme_exos") == "ok"
+    assert normalization.exos_exit_250("exos", 250, text)
+    assert normalization.output_status(text, rc=250, profile="exos") == "ok"
 
 
 @pytest.mark.parametrize("directory", DIRS, ids=lambda path: path.name)
 def test_ssh_read_accepts_complete_real_output_with_status_250(monkeypatch, directory):
     text = (directory / "ipv6_route_summary.txt").read_text()
-    answer = _read_with(monkeypatch, "extreme_exos", "ipv6_route_summary", 250, text)
+    answer = _read_with(monkeypatch, "exos", "ipv6_route_summary", 250, text)
     assert answer["ok"] is True
     assert answer["rc"] == 250
     # Raw catalogue output has no adapter yet, so a plain rc 0 read is "unparsed" too.
-    assert answer["status"] == _read_with(monkeypatch, "extreme_exos", "ipv6_route_summary", 0, text)["status"] != "transport_error"
+    assert answer["status"] == _read_with(monkeypatch, "exos", "ipv6_route_summary", 0, text)["status"] != "transport_error"
     assert answer["normalized"]["warnings"] == ["exit_status_250"]
 
 
@@ -46,16 +46,16 @@ def test_ssh_read_accepts_complete_real_output_with_status_250(monkeypatch, dire
     "Incomplete command\n",
 ])
 def test_status_250_with_an_error_mark_is_a_cli_error(monkeypatch, body):
-    assert not normalization.exos_exit_250("extreme_exos", 250, body)
-    answer = _read_with(monkeypatch, "extreme_exos", "ipv6_route_summary", 250, body)
+    assert not normalization.exos_exit_250("exos", 250, body)
+    answer = _read_with(monkeypatch, "exos", "ipv6_route_summary", 250, body)
     assert answer["ok"] is False
     assert answer["error_code"] == "device_cli_error"
     assert "exit_status_250" not in answer["normalized"]["warnings"]
 
 
 def test_empty_output_with_status_250_fails(monkeypatch):
-    assert not normalization.exos_exit_250("extreme_exos", 250, " \n")
-    answer = _read_with(monkeypatch, "extreme_exos", "ipv6_route_summary", 250, "\n")
+    assert not normalization.exos_exit_250("exos", 250, " \n")
+    answer = _read_with(monkeypatch, "exos", "ipv6_route_summary", 250, "\n")
     assert answer["ok"] is False
     assert answer["error_code"] == "device_cli_error"
     assert answer["status"] == "transport_error"
@@ -86,9 +86,9 @@ def test_cli_refusal_with_status_250_is_not_a_transport_error(monkeypatch, query
     body, parameters = REFUSALS[query]
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
     monkeypatch.setattr(engine, "_verified_read", lambda *a, **kw: (250, body))
-    auth = replace(_target("extreme_exos", query),
+    auth = replace(_target("exos", query),
                    read_inventory={"interfaces": ["1"], "addresses": ["2001:db8:1::1"]})
-    answer = engine.ssh_read(auth, "extreme_exos", query, parameters, 0, 48000)
+    answer = engine.ssh_read(auth, "exos", query, parameters, 0, 48000)
     assert answer["ok"] is False and answer["rc"] == 250
     assert answer["error_code"] == "device_cli_error"
     # The status of the other CLI refusals that are neither a permission nor an unsupported command (NX-OS and

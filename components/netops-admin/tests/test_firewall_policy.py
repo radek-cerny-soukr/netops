@@ -328,7 +328,8 @@ def test_running_operation_makes_doctor_refuse(tmp_path):
 
 
 def test_19a_cleanup_removes_only_its_own_safeguard(tmp_path):
-    from netops_admin import fortios, readiness
+    from netops_admin import readiness
+    from netops_core.plugins.ft.plan import fortios
     from netops_admin.fortinet_execution import exec_fortios
     device = FakeFortiOS()
     rt = runtime(tmp_path, device)

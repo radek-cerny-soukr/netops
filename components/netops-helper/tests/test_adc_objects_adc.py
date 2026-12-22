@@ -14,7 +14,8 @@ import threading
 import pytest
 
 from conftest import _calls, _fortinet_wire, _target
-from netops_helper import engine, fortiadc_diagnostics as adc, proxy, read_policy
+from netops_helper import engine, proxy, read_policy
+from netops_core.plugins.ft.read import fortiadc_diagnostics as adc
 from netops_helper.query_catalog import READ_QUERIES
 
 FIXTURES = Path(__file__).parent / "fixtures/real/fortiadc/fortiadc-kvm_7.6.7_adc_objects_20261117"

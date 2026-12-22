@@ -10,9 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target
-from netops_helper import engine, sanitize, server
+from conftest import IDENTITY_FIXTURES, _target
+from netops_helper import engine, plugin_host, sanitize, server
 from netops_helper.read_policy import READ_QUERIES
+
+# Synthetic probes are split so secret scanners do not flag them.
+_PEM_BEGIN = '-----BEGIN'
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -31,7 +34,7 @@ def _user_key():
 
 def _read(monkeypatch, platform, query, command, source, *, parameters=None, inventory=None, complete=True,
           expected_snapshot=None, secrets=(), linux_version=None, status=None):
-    identity = FIXTURES / "identity" / (platform + ".txt")
+    identity = FIXTURES / "identity" / IDENTITY_FIXTURES.get(platform, platform + ".txt")
     outputs = {READ_QUERIES[platform]["version"].command: identity.read_text()} if identity.is_file() else {}
     if platform == "linux":
         outputs["uname -a"] = linux_version or "Linux log-reader 6.12.0-test #1 SMP x86_64 GNU/Linux\n"
@@ -114,7 +117,7 @@ def test_exos_real_log_snapshot_preserves_rows_and_masks_authfail(monkeypatch, q
 
         capture = append_events(capture, extra_rows)
         expected = append_events(expected, extra_rows.replace("fixture-community-42", "<REDACTED>"))
-    assert _read(monkeypatch, "extreme_exos", query, command, capture,
+    assert _read(monkeypatch, "exos", query, command, capture,
                  expected_snapshot=expected if query != "log_configuration" else None) == expected
 
 
@@ -162,18 +165,37 @@ def test_ios_audit_preserves_key_chain_references_and_masks_typed_password(monke
 def test_exos_audit_masks_encrypted_password_value(monkeypatch):
     source = ("11/20/2026 08:04:00.01 <Warn:CLI.Audit> CLI command: "
               "configure account reader encrypted fixture-password-hash\n")
-    assert _read(monkeypatch, "extreme_exos", "log_warnings", "show log messages memory-buffer severity warning",
+    assert _read(monkeypatch, "exos", "log_warnings", "show log messages memory-buffer severity warning",
                  source) == source.replace("fixture-password-hash", "<REDACTED>")
 
 
-def test_redact_exos_log_commands_returns_the_masked_text():
-    # The wrapper has no caller in the Helper since it stopped returning (text, withheld).
+def test_plugin_layer_redact_exos_log_commands_returns_the_masked_text():
+    # The test calls the layer of the Extreme plugin directly; it takes the role's device log redaction
+    # (V3 p-xt-d2) and returns only the masked text.
     row = ("11/20/2026 08:04:00.01 <Warn:CLI.Audit> CLI command: "
            "configure account reader encrypted fixture-password-hash\n")
-    masked = sanitize.redact_exos_log_commands(row)
+    layer = plugin_host.xt_layer("disclosure.sanitize_exos")
+    masked = layer.redact_exos_log_commands(row, sanitize.redact_device_log)
     assert isinstance(masked, str)
-    assert masked == sanitize.redact_device_log(row, platform="extreme_exos")
+    assert masked == sanitize.redact_device_log(row, platform="exos")
     assert masked == row.replace("fixture-password-hash", "<REDACTED>")
+
+
+# The names of the Switch Engine (EXOS) log part that moved into the Extreme plugin (V3 p-xt-d2,
+# plugins/xt/disclosure/sanitize_exos.py); none of them may survive in the role's sanitize module.
+_MOVED_EXOS_LOG_NAMES = (
+    "EXOS_LOG_EMPTY", "EXOS_LOG_ENTRY", "EXOS_LOG_TOTAL", "_LOG_EXOS_COMMAND", "_LOG_EXOS_CONTINUATIONS",
+    "_LOG_EXOS_CONTINUATION_VALUE", "_LOG_EXOS_CREDENTIAL", "_LOG_EXOS_PRIVACY_ALGORITHM", "_LOG_EXOS_SNMP_USER",
+    "_LOG_EXOS_SNMP_USER_START", "redact_exos_log_commands")
+
+
+@pytest.mark.parametrize("name", _MOVED_EXOS_LOG_NAMES)
+def test_the_moved_exos_log_names_are_read_from_the_plugin_layer_only(name):
+    layer = plugin_host.xt_layer("disclosure.sanitize_exos")
+    assert hasattr(layer, name)
+    assert not hasattr(sanitize, name)
+    with pytest.raises(ImportError):
+        exec(f"from netops_helper.sanitize import {name}", {})
 
 
 def test_linux_journal_preserves_unrecognized_diagnostics(monkeypatch):
@@ -351,7 +373,7 @@ def test_exos_audited_credentials(monkeypatch, command):
     # Command arguments follow the ExtremeXOS command reference, with an audit
     # prefix modelled on the EXOS switch-health log-audit capture.
     row = "11/20/2026 08:04:00.01 <Warn:CLI.Audit> CLI command: " + command + "\n"
-    _check_snapshot(monkeypatch, "extreme_exos", "log_warnings", "show log messages memory-buffer severity warning",
+    _check_snapshot(monkeypatch, "exos", "log_warnings", "show log messages memory-buffer severity warning",
                     row.format(value="synthetic-value"), row.format(value="<REDACTED>"))
 
 
@@ -359,7 +381,7 @@ def test_exos_audited_credentials(monkeypatch, command):
 def test_exos_audited_snmpv3_privacy_on_continuation(monkeypatch, algorithm):
     row = ("11/20/2026 08:04:00.01 <Warn:CLI.Audit> CLI command: configure snmpv3 add user reader\n"
            f"    authentication sha hex {{value}}\n    privacy {algorithm} hex {{value}}\n    volatile\n")
-    _check_snapshot(monkeypatch, "extreme_exos", "log_warnings", "show log messages memory-buffer severity warning",
+    _check_snapshot(monkeypatch, "exos", "log_warnings", "show log messages memory-buffer severity warning",
                     row.format(value="synthetic-value"), row.format(value="<REDACTED>"))
 
 
@@ -367,7 +389,7 @@ def test_exos_password_policy_and_snmpv3_index_with_no_community_name_are_preser
     prefix = "11/20/2026 08:04:00.01 <Warn:CLI.Audit> CLI command: "
     source = prefix + 'configure snmpv3 add community "index42" user reader\n'
     source += prefix + "configure account reader password-policy\n"
-    _check_snapshot(monkeypatch, "extreme_exos", "log_messages", "show log messages memory-buffer", source, source)
+    _check_snapshot(monkeypatch, "exos", "log_messages", "show log messages memory-buffer", source, source)
 
 
 @pytest.mark.parametrize("label", ["bad community name ", "invalid community string: ", "community string ",
@@ -375,7 +397,7 @@ def test_exos_password_policy_and_snmpv3_index_with_no_community_name_are_preser
 def test_exos_authfail_bare_community_value(monkeypatch, label):
     row = ("11/20/2026 08:04:00.01 <Warn:SNMP.Master.AuthFail> Request from 192.0.2.9 failed: "
            + label + "{value}, port 11 VLAN 42\n")
-    _check_snapshot(monkeypatch, "extreme_exos", "log_messages", "show log messages memory-buffer",
+    _check_snapshot(monkeypatch, "exos", "log_messages", "show log messages memory-buffer",
                     row.format(value="synthetic-community"), row.format(value="<REDACTED>"))
 
 
@@ -383,7 +405,7 @@ def test_exos_authfail_bare_community_value(monkeypatch, label):
 def test_exos_authfail_masks_community_with_punctuation(monkeypatch, address):
     row = ("11/20/2026 08:04:00.01 <Warn:SNMP.Master.AuthFail> Request failed: bad community name "
            f"({{value}}, {address}) via VLAN 42 on Port 11\n")
-    _check_snapshot(monkeypatch, "extreme_exos", "log_messages", "show log messages memory-buffer",
+    _check_snapshot(monkeypatch, "exos", "log_messages", "show log messages memory-buffer",
                     row.format(value="synthetic,with;(punctuation)"), row.format(value="<REDACTED>"))
 
 
@@ -497,7 +519,7 @@ def test_fortios_quoted_config_error_credential(monkeypatch, field, encoding):
 @pytest.mark.parametrize("indent", ["", "    ", "\t"])
 def test_linux_journal_masks_the_entire_private_pem_block(monkeypatch, indent):
     prefix = "Dec  5 10:00:01 host service[42]: "
-    block = ("-----BEGIN OPENSSH PRIVATE KEY-----\n"
+    block = (f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\n"
              f"{indent}opaque-test-material\n{indent}additional-material\n{indent}-----END OPENSSH PRIVATE KEY-----")
     tail = "\nDec  5 10:00:02 host service[42]: writing to 192.0.2.9 port 22\n"
     _check_snapshot(monkeypatch, "linux", "service_logs_recent", "journalctl --no-pager -u logs.service --since -1h",

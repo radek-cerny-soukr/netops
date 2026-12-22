@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("netops_admin")
 pytest.importorskip("netops_helper")
 
-from netops_admin import cli as admin_cli, config, fabric_engine_fabric, profiles, zoneflex_admin
+from netops_admin import cli as admin_cli, config, profiles, zoneflex_admin
 from netops_admin import mcp_server as admin_mcp
 from netops_auditor import cli as audit_cli, engine, query
 from netops_auditor import mcp_server as audit_mcp
@@ -28,7 +28,7 @@ from netops_helper.query_catalog import READ_QUERIES
 COMPONENTS = Path(__file__).resolve().parents[2]
 # Independent of MANIFEST and the adapter. The shared keys apply only in their own column.
 SYSTEMS = {
-    "exos": ("xt", "extreme_exos", "exos", "exos"),
+    "exos": ("xt", "exos", "exos", "exos"),
     "fabric_engine": ("xt", "fabric_engine", "fabric-engine", "fabric_engine"),
     "cisco_ios": ("cs", "cisco_ios", "cisco-ios", "ios"),
     "cisco_xe": ("cs", "cisco_xe", "cisco-ios", "iosxe"),
@@ -40,28 +40,34 @@ SYSTEMS = {
     "ruckus_zoneflex": ("ru", "ruckus_zoneflex", "ruckus", "ruckus_zoneflex"),
     "linux": ("lx", "linux", "linux", "linux"),
 }
-GRAMMARS = {"exos": formats.LineGrammar, "fabric_engine": formats.TextGrammar,
-            "cisco_nxos": formats.CommandGrammar}
+# Declared natively by P/xt, not by the legacy map (the CLI and MCP lists below still name them).
+NATIVE_XT = ("exos", "fabric_engine")
+GRAMMARS = {"cisco_nxos": formats.CommandGrammar}
 
 
 def released_operations():
     # Pin only the fields used for dispatch. SHA-256 of sorted JSON rows extracted
-    # from components tree add81f08d5d379300d7de7bb520c2d64d24f209c (1.0.23).
+    # from components tree add81f08d5d379300d7de7bb520c2d64d24f209c (1.0.23); the query rows name the Switch Engine
+    # profile exos since 1.0.25 (xt-id).
     sources = json.loads((COMPONENTS / "netops-helper/docs/query-sources.json").read_text())
     queries = [(q["profile"], q["query"]) for q in sources["queries"].values()
                if q["profile"] not in ("fortinet", "fortiadc")]
+    catalogs = ("netops-auditor/src/netops_auditor/catalog", "netops-core/src/netops_core/plugins/xt/audit/catalog")
     rules = [(path.stem, rule["id"])
-             for path in (COMPONENTS / "netops-auditor/src/netops_auditor/catalog").glob("*.json")
+             for directory in catalogs for path in (COMPONENTS / directory).glob("*.json")
              if path.stem not in ("fortios", "fortiadc", "fortiswitch")
              for rule in json.loads(path.read_text())["rules"]]
+    # The Admin profiles come from the role and from the P/xt plan layer, as the loader reads them.
     operations = []
-    for path in (COMPONENTS / "netops-admin/src/netops_admin/profiles").glob("*.json"):
-        profile = json.loads(path.read_text())
+    for _, platform, _, entry in profiles.profile_sources():
+        if platform is not None:  # FortiOS and FortiADC tables of their plugin, excluded below anyway
+            continue
+        profile = json.loads(entry.read_text())
         if profile["platform"] not in ("fortios", "fortiadc"):
             operations.extend((profile["platform"], profile["table"], field, op)
                               for field in ("ops", "undo_ops") for op in profile.get(field, ()))
     for rows, digest in (
-        (queries, "39b78e9ea595614f58979e357a41ef09b9cc380e1187905da0769c6bd20de0f1"),
+        (queries, "ebc6c4b8059e89d3caac2e9904c9d66abe86b0afe748f84547eadc1ff4512c55"),
         (rules, "ade37fa3f638fdf04a02ab4d0a10032a8029c0a14dc4b93a09ad68c352910306"),
         (operations, "3c3eadefffb65101c067f5a1cbb7193440475e3cc90a1eb50cdfee598cdd1357"),
     ):
@@ -69,6 +75,8 @@ def released_operations():
 
     expected = {}
     for os, (_, helper, auditor, admin) in SYSTEMS.items():
+        if os in NATIVE_XT:
+            continue
         for role in Role:
             if role != Role.ADMIN or admin:
                 expected[Operation(role, os, "disclosure")] = CapabilityKind.DISCLOSURE
@@ -89,25 +97,12 @@ def released_operations():
 
 
 def admin_operation(os, table, field, op):
-    pair = os == "fabric_engine" and table in ("virtual-ist", "smlt")
-    name = f"pair:{table}:{op}" if pair else f"{table}:{op}"
+    name = f"{table}:{op}"
     if field == "undo_ops":
         name = f"undo:{name}"
-    special = pair or os in ("linux", "ruckus_zoneflex")
+    special = os in ("linux", "ruckus_zoneflex")
     kind = CapabilityKind.STEP_ADAPTER if special else CapabilityKind.PROFILE
     return Operation(Role.ADMIN, os, name), kind
-
-
-def test_paired_undo_matches_catalogue():
-    # The released paired profiles have no undo verbs. Exercise both prefixes together.
-    profile = SimpleNamespace(platform="fabric_engine", table="smlt", ops=("update",), undo_ops=("restore",))
-    catalog = legacy.admin([profile], pair_tables={"smlt"}, zoneflex_tables=())
-    forward, undo = catalog[profile.platform]
-    assert forward.operation == "pair:smlt:update"
-    assert undo.operation == "undo:pair:smlt:restore"
-    assert admin_operation(profile.platform, profile.table, "undo_ops", "restore") == (
-        Operation(Role.ADMIN, profile.platform, undo.operation), undo.kind
-    )
 
 
 def unused(resources, request):
@@ -119,8 +114,7 @@ def catalogs():
     return {
         Role.HELPER: legacy.helper(READ_QUERIES),
         Role.AUDITOR: legacy.auditor({key: engine.load_catalog(key) for key in engine.available_platforms()}),
-        Role.ADMIN: legacy.admin(profiles.load_profiles().values(), pair_tables=fabric_engine_fabric.PAIR_PROFILES,
-                                 zoneflex_tables=zoneflex_admin.FAMILIES),
+        Role.ADMIN: legacy.admin(profiles.load_profiles().values(), zoneflex_tables=zoneflex_admin.FAMILIES),
     }
 
 
@@ -141,7 +135,8 @@ def test_complete_map_matches_released_operations(views):
         families = {p.id for p in view.plugins if p.id.adapted}
         assert families == {f for f in Family if f.adapted}
         systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id.adapted for s in p.systems}
-        assert systems == {os: (family, RoleKeys(*keys)) for os, (family, *keys) in SYSTEMS.items()}
+        assert systems == {os: (family, RoleKeys(*keys)) for os, (family, *keys) in SYSTEMS.items()
+                           if os not in NATIVE_XT}
         for operation, variants in view.operations.items():
             if operation.os in systems:
                 cap, = variants
@@ -198,15 +193,14 @@ def test_missing_catalog_and_special_source_refused(catalogs):
     with pytest.raises(ValueError, match="catalogue for linux"):
         Registry(Role.HELPER, catalogs={k: v for k, v in catalogs[Role.HELPER].items() if k != "linux"})
     with pytest.raises(ValueError, match="ZoneFlex"):
-        legacy.admin(profiles.load_profiles().values(), pair_tables=fabric_engine_fabric.PAIR_PROFILES,
-                     zoneflex_tables=())
+        legacy.admin(profiles.load_profiles().values(), zoneflex_tables=())
 
 
 @pytest.mark.parametrize("role", list(Role))
 def test_disclosure_requires_a_binding_and_refuses_output_on_failure(catalogs, role):
     catalog = catalogs[role]
     handlers = bindings(role, catalog)
-    op = Operation(role, "exos", "disclosure")
+    op = Operation(role, "cisco_ios", "disclosure")
     del handlers[op, "default"]
     with pytest.raises(ValueError, match="missing handler"):
         Registry(role, handlers, catalogs=catalog)
