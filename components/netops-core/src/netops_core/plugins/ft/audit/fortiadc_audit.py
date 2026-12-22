@@ -276,7 +276,7 @@ def _single(node, attribute):
 
 def _profile_limitations(tree, profile, identity, duplicates):
     if (profile is None or len(profile) != 1 or profile[0].startswith(_MARKS)
-            or identity != checks_fortiadc.TESTED or ACCPROFILE in duplicates):
+            or identity not in checks_fortiadc.FULL_READ_VERIFIED or ACCPROFILE in duplicates):
         return None
     profiles = tree.section(ACCPROFILE)
     entry = profiles.entries.get(profile[0]) if profiles is not None else None
@@ -286,7 +286,8 @@ def _profile_limitations(tree, profile, identity, duplicates):
     if all(level == ("read",) for level in rights.values()):
         # L1 compared the catalog's inputs to an administrator export.
         return {checks_fortiadc.ADMIN_ROWS_LIMITATION}
-    if all(level == (("none",) if name in L2_HIDDEN_AREAS else ("read",)) for name, level in rights.items()):
+    if identity == checks_fortiadc.TESTED and all(
+            level == (("none",) if name in L2_HIDDEN_AREAS else ("read",)) for name, level in rights.items()):
         # L2 proved omission of the interface family for this profile. The other audited areas stay readable.
         return L2_HIDDEN_AREAS | {checks_fortiadc.ADMIN_ROWS_LIMITATION}
     return None

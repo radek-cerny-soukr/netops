@@ -13,6 +13,8 @@ from netops_core.inputs import InputError, read_regular
 # FortiADC version or build is no scope gate and the rules are evaluated.  Since 1.0.14 no rule reports an
 # untested identity; docs/compatibility-boundaries.md describes the tested scope.
 TESTED = ("FortiADC-KVM", "7.6.7", "0676")
+# Builds on which an export of a profile with read on all nine areas was compared with an administrator export.
+FULL_READ_VERIFIED = (TESTED, ("FortiADC-KVM", "7.6.8", "0711"))
 TESTED_NAME = "FortiADC"
 # A product that is not a FortiADC at all (e.g. a FortiGate identity) stays outside the catalog's scope.
 PRODUCT_PREFIX = "FortiADC"

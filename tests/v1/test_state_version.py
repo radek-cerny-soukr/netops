@@ -17,40 +17,41 @@ class StateCompatibility(unittest.TestCase):
     def fixture(self, root, document=None):
         gateway = root / "gateway"
         gateway.mkdir(mode=0o700)
-        data = {"version": 1, "product_version": "1.0.25", "audit": {"mode": "local"}}
+        data = {"version": 1, "product_version": "1.0.26", "audit": {"mode": "local"}}
         if document is not None:
             data = document
         write_private(gateway / "config.json", json.dumps(data).encode())
         return data
 
     def test_only_exact_current_product_and_schema_are_accepted(self):
-        current = {"version": 1, "product_version": "1.0.25"}
+        current = {"version": 1, "product_version": "1.0.26"}
         self.assertIs(state.check_state_version(current), current)
-        for document in ({"version": 1, "product_version": "1.0.26"},
+        for document in ({"version": 1, "product_version": "1.0.27"},
                          {"version": 1, "product_version": "0.3.12"},
                          {"version": 1, "product_version": "CANARY_PRIVATE_VALUE"},
-                         {"version": 2, "product_version": "1.0.25"},
-                         {"version": True, "product_version": "1.0.25"},
+                         {"version": 2, "product_version": "1.0.26"},
+                         {"version": True, "product_version": "1.0.26"},
                          {"version": 1}, [], None):
             with self.subTest(document=document), self.assertRaises(state.StateCompatibilityError) as caught:
                 state.check_state_version(document)
             self.assertNotIn("CANARY_PRIVATE_VALUE", str(caught.exception))
 
     def test_transfer_guidance_for_old_volumes(self):
-        older = "Follow the NetOps 1.0.24 transfer instructions first"
+        older = "Follow the NetOps 1.0.25 transfer instructions first"
         for version, hint in (("1.0.20", older), ("1.0.21", older), ("1.0.22", older),
                               ("1.0.23", older),
-                              ("1.0.24", "NetOps 1.0.24 volumes must be transferred by export")):
+                              ("1.0.24", older),
+                              ("1.0.25", "NetOps 1.0.25 volumes must be transferred by export")):
             with self.subTest(version=version):
                 with self.assertRaises(state.StateCompatibilityError) as caught:
                     state.check_state_version({"version": 1, "product_version": version})
                 message = str(caught.exception)
-                for part in (hint, "image 1.0.24", "netops export --check", "import into an empty NetOps 1.0.25",
+                for part in (hint, "image 1.0.25", "netops export --check", "import into an empty NetOps 1.0.26",
                              "docs/transfer.md"):
                     self.assertIn(part, message)
 
     def test_invalid_version_refuses_before_creating_lock_or_changing_data(self):
-        for version in ("1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.26"):
+        for version in ("1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.25", "1.0.27"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temp, \
                     patch.dict(UIDS, {"gateway": os.geteuid()}):
                 root = Path(temp)
@@ -66,14 +67,14 @@ class StateCompatibility(unittest.TestCase):
             root = Path(temp)
             self.fixture(root)
             path = root / "gateway/config.json"
-            self.assertEqual(state.read_state_settings(root)["product_version"], "1.0.25")
-            for bad in (b'{"version":1,"product_version":"1.0.26","product_version":"1.0.25"}',
-                        b'{"version":1,"product_version":"1.0.25","value":NaN}', b'{'):
+            self.assertEqual(state.read_state_settings(root)["product_version"], "1.0.26")
+            for bad in (b'{"version":1,"product_version":"1.0.27","product_version":"1.0.26"}',
+                        b'{"version":1,"product_version":"1.0.26","value":NaN}', b'{'):
                 with self.subTest(bad=bad):
                     write_private(path, bad, replace=True)
                     with self.assertRaises(state.StateCompatibilityError):
                         state.read_state_settings(root)
-            write_private(path, b'{"version":1,"product_version":"1.0.25"}', replace=True)
+            write_private(path, b'{"version":1,"product_version":"1.0.26"}', replace=True)
             path.chmod(0o644)
             with self.assertRaises(state.StateCompatibilityError):
                 state.read_state_settings(root)
@@ -94,7 +95,7 @@ class StateCompatibility(unittest.TestCase):
 
     def test_serve_refuses_other_versions_before_prepare_or_child_start(self):
         from netops import bootstrap
-        for version in ("1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.26"):
+        for version in ("1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.25", "1.0.27"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temp, \
                     patch.dict(UIDS, {"gateway": os.geteuid()}):
                 root = Path(temp)

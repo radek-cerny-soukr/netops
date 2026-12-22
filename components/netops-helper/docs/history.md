@@ -296,7 +296,8 @@ The JSON result of a state run has these members:
   connection was lost after the request was sent, the gateway answered with an error without
   `operation_may_have_completed: false`, or the reply could not be read) or `invalid_response` (the reply does not
   match the request: a target outside the selection or the cursor, a kind or managed switch that was not requested,
-  a malformed or repeated snapshot ID, a cursor that does not follow the page, a negative or non-integer wait, or a
+  a kind named in `--kinds` that a target neither stored nor reported as pending or missing (a target with status
+  `failed` may omit kinds), the same unit listed twice in one reply, a malformed or repeated snapshot ID, a cursor that does not follow the page, a negative or non-integer wait, or a
   member of the wrong type).
 - `position`: `pages` confirmed, `next_after` (the cursor after the last confirmed page) and `complete` (every page
   of the selection was confirmed).

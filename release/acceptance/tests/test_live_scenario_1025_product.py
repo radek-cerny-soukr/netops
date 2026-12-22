@@ -8,15 +8,16 @@ version on PYTHONPATH, through the real Gateway schema validation, Helper proxy,
 unreachable SSH transport), the Admin request validation and the Auditor CLI, inventory and policy validation.
 Each version gets the calls the scenario sends to it: the reads on both, the Admin operations and readbacks on 1.0.25.
 
-Inputs: 1.0.25 is this tree. 1.0.24 is NETOPS_LIVE_1024_TREE (an unpacked `git archive 2da7c92fb`) or, without
-it, `git archive 2da7c92fb` of this checkout. The product needs its locked dependencies (fastmcp): run the test
-in the engine regression image, for example
+Inputs: the released sources of both versions. They are NETOPS_LIVE_1024_TREE and NETOPS_LIVE_1025_TREE (an unpacked
+`git archive 2da7c92fb` and `git archive 022b8e78c`) or, without them, the same archives of this checkout. The product
+needs its locked dependencies (fastmcp): run the test in the engine regression image, for example
 
-    docker run --rm --network none -v "$PWD:/repo:ro" -v "$OLD:/old:ro" -e NETOPS_LIVE_1024_TREE=/old \\
-      --entrypoint /testenv/bin/python <engine image> -B /repo/release/acceptance/tests/test_live_scenario_1025_product.py
+    docker run --rm --network none -v "$PWD:/repo:ro" -v "$OLD:/old:ro" -v "$NEW:/new:ro" \\
+      -e NETOPS_LIVE_1024_TREE=/old -e NETOPS_LIVE_1025_TREE=/new --entrypoint /testenv/bin/python \\
+      <engine image> -B /repo/release/acceptance/tests/test_live_scenario_1025_product.py
 
-Without the dependencies or without the 1.0.24 source ProductValidation is skipped and says why (the acceptance
-leg of CI installs only release/requirements-sbom.lock and checks out no 1.0.24 objects); ScenarioCalls, the
+Without the dependencies or without a released source ProductValidation is skipped and says why (the acceptance
+leg of CI installs only release/requirements-sbom.lock and checks out no released objects); ScenarioCalls, the
 recorded calls without the product, always runs. NETOPS_LIVE_PRODUCT_REPORT names a file for the matrix
 group x step x call x result of both versions.
 """
@@ -33,7 +34,8 @@ import unittest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OLD, RC = "1.0.24", "1.0.25"
-RELEASED = "2da7c92fb0a65174096f8196f31fa82d5f8fa374"
+RELEASED = {OLD: "2da7c92fb0a65174096f8196f31fa82d5f8fa374", RC: "022b8e78c5e12df9fd93651ff5376a087b30817f"}
+TREES = {OLD: "NETOPS_LIVE_1024_TREE", RC: "NETOPS_LIVE_1025_TREE"}
 SOURCES = ("src", "components/netops-core/src", "components/netops-helper/src", "components/netops-auditor/src",
            "components/netops-admin/src")
 replay = runpy.run_path(str(HERE / "test_live_scenario_1025.py"), run_name="live_scenario_replay")
@@ -124,21 +126,21 @@ def recorded(group, lost=False):
         case.tmp.cleanup()
 
 
-def old_tree(directory):
-    """The 1.0.24 source: NETOPS_LIVE_1024_TREE or git archive of the released commit; None if unavailable."""
-    given = os.environ.get("NETOPS_LIVE_1024_TREE")
+def released_tree(directory, version):
+    """The source of a release: its variable in TREES or git archive of the released commit; None if unavailable."""
+    given = os.environ.get(TREES[version])
     if given:
         return Path(given) if (Path(given) / "src/netops/__init__.py").is_file() else None
-    archive = Path(directory) / "old.tar"
+    archive = Path(directory) / f"{version}.tar"
     try:
         with archive.open("wb") as stream:
-            done = subprocess.run(["git", "-C", str(ROOT), "archive", RELEASED, "--", *SOURCES], stdout=stream,
+            done = subprocess.run(["git", "-C", str(ROOT), "archive", RELEASED[version], "--", *SOURCES], stdout=stream,
                                   stderr=subprocess.DEVNULL, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
     if done.returncode != 0:
         return None
-    tree = Path(directory) / "old"
+    tree = Path(directory) / f"tree-{version}"
     tree.mkdir()
     with tarfile.open(archive) as bundle:
         bundle.extractall(tree, filter="data")
@@ -253,12 +255,13 @@ class ProductValidation(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory()
         if not product_available():
             raise unittest.SkipTest("product dependencies missing: run in the engine regression image")
-        cls.old = old_tree(cls.directory.name)
-        if cls.old is None:
-            raise unittest.SkipTest(f"1.0.24 source missing: set NETOPS_LIVE_1024_TREE or provide {RELEASED[:9]}")
+        cls.trees = {version: released_tree(cls.directory.name, version) for version in (OLD, RC)}
+        for version, tree in cls.trees.items():
+            if tree is None:
+                raise unittest.SkipTest(f"{version} source missing: set {TREES[version]} or provide {RELEASED[version][:9]}")
         cls.calls = scenario_calls()
         cls.results = {}
-        for version, tree in ((OLD, cls.old), (RC, ROOT)):
+        for version, tree in cls.trees.items():
             sent = [c for c in cls.calls if c["version"] == version]
             cls.results[version] = (sent, check(tree, sent, cls.directory.name, version))
 
@@ -285,7 +288,7 @@ class ProductValidation(unittest.TestCase):
                 "assert tool_failed('admin', 'admin_status', {'structuredContent': {'result': 'unknown-operation'}}); "
                 "add(a, modes); add(b, modes); print(json.dumps([a['result'], b['result']]))")
         scenario = runpy.run_path(str(HERE.parent / "live-1.0.25" / "scenario.py"))
-        for version, tree in ((OLD, self.old), (RC, ROOT)):
+        for version, tree in self.trees.items():
             env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(Path(tree) / part) for part in SOURCES))
             done = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, timeout=120,
                                   input=json.dumps([error, refusal, security["security_modes"]]), cwd=self.directory.name)

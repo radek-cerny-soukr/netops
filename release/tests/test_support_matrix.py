@@ -2,6 +2,7 @@ import contextlib
 import copy
 import io
 import json
+import runpy
 import shutil
 import sys
 import tempfile
@@ -460,41 +461,64 @@ class SupportMatrixTest(unittest.TestCase):
         item = next(item for item in row["firmware"] if item["version"] == build)
         self.assertNotIn("awaiting_live", item)
         found = sm.role_evidence(self.data)
-        for role, records in (("Helper", ["fortiadc.helper.identity-interfaces.0711"]),
+        for role, records in (("Helper", ["fortiadc.helper.identity-interfaces.0711",
+                                          "fortiadc.helper.certificate-inventory.0711"]),
                               ("Auditor", ["fortiadc.auditor.ssh-collection.0711"])):
             status, evidence = sm.item_evidence(item, role, found)
             self.assertEqual((status, [record["id"] for record in evidence]), ("live", records))
             self.assertEqual({record["release"] for record in evidence}, {"1.0.24"})
             self.assertEqual(sm.role_cell(row, role, found), ("✓", ""))
-        # Admin ran only with 1.0.25, whose evidence is a scoped measurement outside this table.
+        # Admin ran with 1.0.25 and 1.0.26, whose evidence is a scoped measurement outside this table.
         self.assertEqual(sm.item_evidence(item, "Admin", found), (None, []))
         cell, note = sm.role_cell(row, "Admin", found)
         self.assertEqual(cell, sm.ROLE_NOT_LIVE)
-        self.assertIn("NetOps 1.0.25 verified creation, readback and undo of one `load-balance real-server`", note)
+        self.assertIn("All eleven Admin profiles have a live write, independent readback and undo on "
+                      "FortiADC-KVM 7.6.8 build0711 (2026-12-21 and 2026-12-22): three with 1.0.25 and eight with "
+                      "1.0.26 development builds.", note)
         # The generated negative clause covers historical records only, as an exception to the legend.
         self.assertIn("As an exception to the legend, “not verified live” and “none” for FortiADC Admin on build0711 "
                       "mean only that no historical role record through NetOps 1.0.24 is available.", note)
         self.assertTrue(note.endswith(". The rest of this note covers only historical role records through NetOps "
                                       "1.0.24; no recorded evidence on FortiADC-KVM 7.6.8 build0711"), note)
         self.assertEqual(note.count("no recorded evidence on"), 1)
-        # The live measurements of 1.0.25 that the note names exist, with their public receipts.
+        # The live measurements that the note names exist, with their public receipts.
         source = json.loads((ROOT / "release/support-records.json").read_text(encoding="utf-8"))
         measured = [m for m in source["measurements"] if m["role"] == "Admin" and m["device"]["os"] == "fortiadc"]
-        self.assertEqual([m["kind"] for m in measured], ["write", "readback", "return"])
+        kinds = {}
         for m in measured:
-            self.assertEqual((m["release"], m["device"]["version"], m["device"]["build"], m["origin"], m["result"],
-                              m["function"], m["operation"]),
-                             ("1.0.25", "7.6.8", "0711", "device", "success", "load-balance real-server", "create"))
+            kinds.setdefault((m["function"], m["operation"]), []).append(m["kind"])
+            self.assertEqual((m["device"]["version"], m["device"]["build"], m["origin"], m["result"]),
+                             ("7.6.8", "0711", "device", "success"))
             self.assertTrue((ROOT / "release" / m["link"]).is_file(), m["link"])
+        self.assertEqual(set(map(tuple, kinds.values())), {("write", "readback", "return")})
+        # Every Admin profile declared as tested on this build has its own live write, readback and return.
+        declared = runpy.run_path(str(ROOT / "components/netops-core/src/netops_core/plugins/ft/identity/tested_builds.py"))
+        self.assertEqual({table for table, _ in kinds}, {
+            function.removeprefix("admin_profile:") for (platform, function), builds in declared["FUNCTIONS"].items()
+            if platform == "fortiadc" and build in builds})
         # The HA mode and the VDOM were read from both devices. A device with VDOMs disabled is recorded as
         # root, the VDOM that the product reports for it. A managed switch carries the scope of its controller.
-        current = [m for m in source["measurements"] if m["release"] == "1.0.25"]
-        self.assertEqual(len(current), 11)
-        for m in current:
+        for m in source["measurements"]:
             self.assertEqual((m["scope"]["vdom"], m["scope"]["ha"]), ("root", "standalone"), m["id"])
-        gaps = sm.live_role_gaps(self.data, "1.0.25")
-        for role in sm.ROLES:
-            self.assertIn(("FortiADC", role, "fortiadc-kvm", build), gaps)
+        # A measurement belongs to the release that contains the measured code. The 1.0.26 commits carry the FortiADC
+        # corrections, so 1.0.25 must not claim the pool or the certificate rule.
+        commits = {"2f4ac409902c78bd6ce1213bc750a1b569306131": ("1.0.25", 11),
+                   "022b8e78c5e12df9fd93651ff5376a087b30817f": ("1.0.25", 9),
+                   "63edb3b73b5abd87ebeaba5e62d204580b390e53": ("1.0.26", 30),
+                   "80701f2ff0b2e757cbe146f5336f135acfe0871d": ("1.0.26", 1)}
+        counts = {}
+        for m in source["measurements"]:
+            counts[m["commit"], m["release"]] = counts.get((m["commit"], m["release"]), 0) + 1
+        self.assertEqual(counts, {(commit, release): count for commit, (release, count) in commits.items()})
+        released = {(m["function"], m["operation"]) for m in source["measurements"] if m["release"] == "1.0.25"}
+        self.assertNotIn(("load-balance pool", "update"), released)
+        self.assertNotIn("fortiadc.tls.certificate-expiry", {function for function, _ in released})
+        self.assertEqual({table for table, _ in kinds if (table, "create") in released or (table, "update") in released},
+                         {"load-balance real-server", "system dns", "system health-check"})
+        for release in ("1.0.25", "1.0.26"):
+            gaps = sm.live_role_gaps(self.data, release)
+            for role in sm.ROLES:
+                self.assertIn(("FortiADC", role, "fortiadc-kvm", build), gaps)
 
     def test_role_cells_name_the_builds_without_live_evidence(self):
         """A grouped row names which builds have replay evidence and which have no evidence."""

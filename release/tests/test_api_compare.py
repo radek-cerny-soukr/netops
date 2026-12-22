@@ -360,7 +360,8 @@ class ReleasedApi(unittest.TestCase):
                          [])
         # Each declared reason code is named in the CHANGELOG section of the release; the capture codes in the
         # entry of the state capture reasons.
-        section = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## ")[1]
+        section = next(part for part in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## ")
+                       if part.startswith("1.0.25 - "))
         entry = next(line for line in section.splitlines() if line.startswith("- State capture reports"))
         for code in ("page_limit", "target_missing", "backup_failed", "invalid_response", "unconfirmed_write"):
             self.assertIn(f"`{code}`", entry)

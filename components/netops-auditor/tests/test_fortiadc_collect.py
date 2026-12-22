@@ -156,6 +156,28 @@ def test_another_build_is_evaluated_without_a_scope_finding(tmp_path, monkeypatc
     assert report["rule_status"]["fortiadc.lb.pool-no-health-check"]["reason"] == "visibility:access-profile-unverified"
 
 
+@pytest.mark.parametrize(("profile", "limitation"), [
+    (fake.ALL_READ, None),
+    # The omission of hidden areas was measured on 7.6.7 build0676 only.
+    (fake.L2_PROFILE, "visibility:access-profile-unverified"),
+])
+def test_full_read_profile_is_verified_on_7_6_8_build0711(tmp_path, monkeypatch, capsys, profile, limitation):
+    fake.install(tmp_path, monkeypatch, answers(
+        status=STATUS.replace(b"v7.6.7,build0676", b"v7.6.8,build0711"),
+        export=fake.with_account(fake.export_text(), profile_body=profile)))
+    calls = []
+    monkeypatch.setattr("netops_core.plugins.ft.audit.fortiadc_certificates.read",
+                        lambda address, pin, credential, identity: calls.append(identity) or ())
+    _code, out, _err, _runs, _events = run_collect(tmp_path, capsys, tls_fingerprint="ab" * 32)
+    status = json.loads(out)["rule_status"]
+    if limitation:
+        assert status["fortiadc.lb.pool-no-health-check"]["reason"] == limitation and not calls
+        return
+    assert status["fortiadc.lb.pool-no-health-check"]["status"] == "evaluated"
+    assert status["fortiadc.tls.certificate-expiry"]["status"] == "evaluated"
+    assert calls == [("FortiADC-KVM", "7.6.8", "0711")]
+
+
 def test_connection_warning_leaves_fortiadc_findings_and_scoring_unchanged(tmp_path, monkeypatch, capsys):
     export = fake.with_account(fake.export_text(), system_admin=True)
     reports = []

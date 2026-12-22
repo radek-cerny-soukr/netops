@@ -171,16 +171,51 @@ def set_mode(store, audit, value: str, reason: str) -> dict:
     return dict(document, source="operator")
 
 
+# the reviewed fields of a preview, and those of the plan of a preview that returns its plan as one document (Fabric
+# Engine, its pair, Linux and FortiOS maintenance): there the commands and the difference are only inside the plan
+SUMMARY_FIELDS = ("platform", "firmware", "table", "op", "key", "commands", "predicted", "return_mechanism",
+                  "operation", "steps", "firmware_support")
+# the target, the backup and what cannot be returned: short, kept also in a summary over MAX_SUMMARY_BYTES
+NOTICE_FIELDS = ("selected", "backup", "boot", "rollback_evidence", "return_note", "rescue", "timer_minutes")
+RETURN_FIELDS = ("inverse", "recovery_command", "safeguard")
+PLAN_FIELDS = (*SUMMARY_FIELDS, *NOTICE_FIELDS, *RETURN_FIELDS, "diff", "changed_lines", "security_modes",
+               # Linux
+               "file", "drop_in", "extra_files", "reload", "link_delete_after_reload", "link_delete_on_return",
+               "restore_reload", "prechecks",
+               # FortiOS maintenance ("target" also names the enrolled target of a Fabric Engine save)
+               "target", "inventory", "cluster", "image", "evidence", "endpoint_impact", "observed_impact",
+               "management_path_declared")
+PEER_FIELDS = ("device", "commands", "diff", "changed_lines", "boot", "timer_minutes", "inverse", "recovery_command",
+               "peer_precondition")
+
+
+def _fields(document, names):
+    return {name: document[name] for name in names
+            if name in document and isinstance(document[name], (str, int, list, tuple, dict))}
+
+
+def _cycle(preview):
+    """Both steps of a port bounce or PoE cycle and the pause between them; commands holds only the first step."""
+    if isinstance(preview.get("oneshot"), dict):
+        return {"oneshot": preview["oneshot"]}
+    return _fields(preview, ("cycle_commands", "hold_seconds"))
+
+
 def _summary(tool, body, preview):
     """What the person reviews before approving: the request without request_id and the planned commands."""
     summary = {"request": _without_request_id(body)}
-    for name in ("platform", "firmware", "table", "op", "key", "commands", "predicted", "return_mechanism",
-                 "operation", "steps", "firmware_support"):
-        if name in preview and isinstance(preview[name], (str, int, list, dict)):
-            summary[name] = preview[name]
+    plan = preview.get("plan")
+    if isinstance(plan, dict):
+        summary.update(_fields(plan, PLAN_FIELDS))
+        if isinstance(plan.get("peers"), list):
+            summary["peers"] = [_fields(peer, PEER_FIELDS) for peer in plan["peers"]]
+    summary.update(_fields(preview, SUMMARY_FIELDS))
+    summary.update(_cycle(preview))
     if len(json.dumps(summary, ensure_ascii=True, default=str)) > MAX_SUMMARY_BYTES:
+        commands = summary.get("commands")
         summary = {"request": summary["request"], "truncated": True,
-                   "commands": len(preview.get("commands") or []) if isinstance(preview.get("commands"), list) else None}
+                   "commands": len(commands) if isinstance(commands, list) else None,
+                   **_fields(summary, NOTICE_FIELDS)}
     return summary
 
 

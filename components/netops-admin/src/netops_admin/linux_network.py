@@ -31,6 +31,34 @@ def ifupdown_syntax(tolerated=()):
     return "/bin/sh -c " + shlex.quote(script)
 
 
+TOLERATED = "ifupdown2 syntax check warning before the change (tolerated): "
+# ifupdown2 quotes values of the whole installed configuration in its warnings, also of interfaces that Admin does not
+# manage (a Wi-Fi password or a key, which can also be a number); only a number of an attribute measured in this form
+# is shown
+PUBLIC_WARNING = re.compile(
+    r'bridge-fd: value of out range "[0-9]{1,10}": valid attribute range: [0-9]{1,10}-[0-9]{1,10}')
+
+
+def public_warning(line):
+    found = re.fullmatch(r"(warning: [A-Za-z0-9_.-]+: )([a-z0-9-]+: )(.*)", line)
+    if found is None:
+        return "warning: <REDACTED>"
+    return line if PUBLIC_WARNING.fullmatch(found[2] + found[3]) else found[1] + found[2] + "<REDACTED>"
+
+
+def public_plan(plan):
+    """The plan of a preview without the values of the tolerated ifupdown2 warnings. plan_sha256 stays the hash of
+    the exact plan, which the apply computes again."""
+    warnings = [line.removeprefix(TOLERATED) for line in plan["prechecks"] if line.startswith(TOLERATED)]
+    if not warnings:
+        return plan
+    exact, shown = ifupdown_syntax(warnings), ifupdown_syntax([public_warning(line) for line in warnings])
+    return {**plan, "prechecks": [TOLERATED + public_warning(line.removeprefix(TOLERATED))
+                                  if line.startswith(TOLERATED) else line for line in plan["prechecks"]],
+            **{name: [shown if command == exact else command for command in plan[name]]
+               for name in ("reload", "restore_reload") if name in plan}}
+
+
 def family(release, services):
     if release.get("ID") != "debian":
         return None
@@ -305,8 +333,7 @@ def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_
     return Change(backend, primary, before, after, {**obj, "present": creating}, {**obj, "present": not creating},
                   {"table": table, "op": common.INVERSE[op], "key": key, "changes": inverse},
                   ["exclusive %s owner for %s" % (backend, name), "management, default routes and PVE links excluded",
-                   *("ifupdown2 syntax check warning before the change (tolerated): " + line
-                     for line in sorted(set(warnings)))],
+                   *(TOLERATED + line for line in sorted(set(warnings)))],
                   apply, impact, extra_files=extra, restore_reload=rollback)
 
 

@@ -92,7 +92,7 @@ class SupportRecordsTest(unittest.TestCase):
         history = dict(source, measurements=[], admin_decisions=[])
         self.assertEqual(self.s.import_history(public), history)
         self.assertEqual(len(source["platforms"]), 31)
-        self.assertEqual(len(source["evidence"]), 507)
+        self.assertEqual(len(source["evidence"]), 508)
         row = source["evidence"][1]
         self.assertEqual(row["id"], "fabric_engine.admin.preflight")
         self.assertEqual(row["release"], "1.0.16")
@@ -244,7 +244,7 @@ class SupportRecordsTest(unittest.TestCase):
         self.assertEqual(detail.encode(), (ROOT / "release/support-details.md").read_bytes())
         self.assertIn(f"Only new live evidence can verify NetOps {matrix.current_release(ROOT)}.", detail)
         rows = [line for line in detail.splitlines() if line.endswith("| Not yet verified |")]
-        self.assertEqual(len(rows), 507)
+        self.assertEqual(len(rows), 508)
         for line, row in zip(rows, matrix.load_evidence()["evidence"], strict=True):
             self.assertIn(row["id"], line)
             self.assertIn(row["release"], line)

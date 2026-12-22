@@ -159,7 +159,9 @@ bridge membership changes are outside these profiles.
   installed configuration and only the warnings it reports there pass: they are part of the plan (`reload`,
   `restore_reload` and `prechecks`), so a change of them before the apply is `plan_changed`. These warnings do not
   stop the reload or the safeguard return; Admin records the warnings of the write as the `linux_reload_warnings`
-  step in the change journal and the operation log. A warning that the change adds, an `error:` line or any other
+  step in the change journal and the operation log, one step for each warning. A value quoted in a warning is shown
+  only for an out-of-range number of `bridge-fd`; any other value is `<REDACTED>`. The plan hash still covers the
+  exact warnings. A warning that the change adds, an `error:` line or any other
   output stops the reload; an error in the installed configuration refuses the preview with
   `linux_ifupdown_invalid`. The reload restricts `ifreload -a` to the affected
   interfaces. Routes use ifupdown2 hooks, with explicit removal of an owned route when its hook is removed.

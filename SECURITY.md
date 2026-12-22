@@ -1,6 +1,6 @@
 # Security policy
 
-This policy applies to NetOps 1.0.25, the release it ships with. Security fixes are listed under `### Security` in the [changelog](CHANGELOG.md) and the [changelog archive](docs/changelog-archive.md).
+This policy applies to NetOps 1.0.26, the release it ships with. Security fixes are listed under `### Security` in the [changelog](CHANGELOG.md) and the [changelog archive](docs/changelog-archive.md).
 
 ## Operator checklist
 

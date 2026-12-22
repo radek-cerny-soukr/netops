@@ -1,0 +1,150 @@
+{
+ "from": "1.0.25",
+ "to": "1.0.26",
+ "changes": [],
+ "behavior": [
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "pool-health-check",
+   "before": {
+    "enable_pool_health_check": "reverted",
+    "reason": "foreign change"
+   },
+   "after": {
+    "enable_pool_health_check": "confirmed"
+   },
+   "reason": "FortiADC prints health-check-relation AND and direct-route-mode disable only while the health check of a pool is enabled. Admin accepts exactly these two defaults on the changed pool. Any other value stays a foreign change."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "auditor_run",
+   "aspect": "completeness",
+   "point": "full-read-profile",
+   "before": {
+    "7.6.8 build0711": "access-profile-unverified"
+   },
+   "after": {
+    "7.6.8 build0711": "verified"
+   },
+   "reason": "An export of an account with read on all nine areas was compared with an administrator export on this build, so Auditor evaluates its rules and reads the certificate inventory. A restricted profile stays unverified there."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "ifupdown2-warnings",
+   "before": {
+    "two_or_more_tolerated_warnings": "linux_session_lost"
+   },
+   "after": {
+    "two_or_more_tolerated_warnings": "confirmed"
+   },
+   "reason": "Admin records each tolerated ifupdown2 warning as its own step, because an audit event holds a single line."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "masking",
+   "point": "ifupdown2-warnings",
+   "before": {
+    "quoted_warning_value": "shown"
+   },
+   "after": {
+    "quoted_warning_value": "<REDACTED>"
+   },
+   "reason": "ifupdown2 quotes values of the whole installed configuration. Only an out-of-range number of bridge-fd stays visible. The plan hash still covers the exact warnings."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "netplan-file",
+   "before": {
+    "unknown_attribute_in_own_file": "accepted"
+   },
+   "after": {
+    "unknown_attribute_in_own_file": "linux_dropin_foreign"
+   },
+   "reason": "Admin writes only addresses, routes, id and link. Any other attribute in its own netplan file, such as a Wi-Fi password, is a foreign edit."
+  },
+  {
+   "families": [
+    "cisco_nxos"
+   ],
+   "operation": "admin_preview",
+   "aspect": "command",
+   "point": "port-bounce",
+   "before": {
+    "commands": "first_step",
+    "cycle_commands": "absent"
+   },
+   "after": {
+    "commands": "first_step",
+    "cycle_commands": "both_steps"
+   },
+   "reason": "In 1.0.25 the NX-OS port-bounce preview returned only the first step, in commands. It now also returns cycle_commands with the commands of both steps."
+  },
+  {
+   "operation": "admin_approve",
+   "aspect": "state",
+   "point": "summary",
+   "before": {
+    "plan_document_previews": "request_only"
+   },
+   "after": {
+    "plan_document_previews": "commands_diff_return_and_notices"
+   },
+   "reason": "The approval list and prompt show the planned commands, the difference, the backup, the way back and the warnings of Fabric Engine, Linux and FortiOS maintenance previews. The approval hash is unchanged."
+  },
+  {
+   "operation": "admin_approve",
+   "aspect": "state",
+   "point": "cycle",
+   "before": {
+    "port_bounce_and_poe_cycle": "first_step"
+   },
+   "after": {
+    "port_bounce_and_poe_cycle": "both_steps_and_pause"
+   },
+   "reason": "The approval summary shows both steps and the pause between them. A FortiOS PoE cycle remains a single command."
+  },
+  {
+   "operation": "capture",
+   "aspect": "rejection",
+   "point": "kinds",
+   "before": {
+    "default_with_another_kind": "invalid_response"
+   },
+   "after": {
+    "default_with_another_kind": "accepted"
+   },
+   "reason": "The client expands default in --kinds before it checks which kinds the reply may contain."
+  },
+  {
+   "operation": "capture",
+   "aspect": "completeness",
+   "point": "state",
+   "before": {
+    "omitted_named_kind": "complete",
+    "repeated_unit_in_one_reply": "complete"
+   },
+   "after": {
+    "omitted_named_kind": "invalid_response",
+    "repeated_unit_in_one_reply": "invalid_response"
+   },
+   "reason": "A state reply must account for every kind named in --kinds, except for a device with status failed, and report each unit once. Units confirmed by earlier replies are kept."
+  }
+ ]
+}

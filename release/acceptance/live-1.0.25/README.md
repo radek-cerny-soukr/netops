@@ -201,7 +201,7 @@ at most eight SSH sessions; the run is serial, so one is open at a time).
 ## Offline tests
 
 `../tests/test_live_scenario_1025_product.py` records every Gateway call of the five groups with the example
-input and checks it against the product code of 1.0.24 (`git archive` of the release) and 1.0.25: the
+input and checks it against the product code of the 1.0.24 and 1.0.25 releases (`git archive` of each): the
 Gateway schema validation, the Helper proxy and engine up to an unreachable SSH transport, the Admin
 request validation and the Auditor CLI, inventory and policy validation (`live_scenario_product.py`). It needs
 the locked product dependencies and runs in the engine regression image; without them it is skipped.

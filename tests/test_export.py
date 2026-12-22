@@ -281,21 +281,21 @@ store.block('other', None, 'administrator table')
 
 class TransferVersionTests(unittest.TestCase):
     def test_supported_pairs(self):
-        for source, target in (("1.0.23", "1.0.24"), ("1.0.24", "1.0.25")):
+        for source, target in (("1.0.23", "1.0.24"), ("1.0.24", "1.0.25"), ("1.0.25", "1.0.26")):
             with self.subTest(source=source, target=target):
                 self.assertEqual(transfer_versions(target), (source, target))
 
     def test_older_sample_is_independent(self):
-        check_transfer("1.0.24", "1.0.25", "1.0.25", sample="1.0.22", expected_sample="1.0.22")
+        check_transfer("1.0.25", "1.0.26", "1.0.26", sample="1.0.22", expected_sample="1.0.22")
 
     def test_wrong_predecessor(self):
-        with self.assertRaisesRegex(SystemExit, "Expected a NetOps 1[.]0[.]24 export"):
-            check_transfer("1.0.22", "1.0.25", "1.0.25", sample="1.0.22", expected_sample="1.0.22")
+        with self.assertRaisesRegex(SystemExit, "Expected a NetOps 1[.]0[.]25 export"):
+            check_transfer("1.0.22", "1.0.26", "1.0.26", sample="1.0.22", expected_sample="1.0.22")
 
     def test_wrong_candidate(self):
-        with self.assertRaisesRegex(SystemExit, "NetOps 1[.]0[.]25 candidate"):
-            check_transfer("1.0.24", "1.0.25", "1.0.24", sample="1.0.22", expected_sample="1.0.22")
+        with self.assertRaisesRegex(SystemExit, "NetOps 1[.]0[.]26 candidate"):
+            check_transfer("1.0.25", "1.0.26", "1.0.25", sample="1.0.22", expected_sample="1.0.22")
 
     def test_wrong_sample(self):
         with self.assertRaisesRegex(SystemExit, "sample"):
-            check_transfer("1.0.24", "1.0.25", "1.0.25", sample="1.0.24", expected_sample="1.0.22")
+            check_transfer("1.0.25", "1.0.26", "1.0.26", sample="1.0.25", expected_sample="1.0.22")

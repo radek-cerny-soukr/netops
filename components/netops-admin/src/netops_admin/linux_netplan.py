@@ -133,6 +133,16 @@ def parse_own(family, data: bytes | None):
             model = {name: value for name, value in network.items() if name != "version"}
             if network.get("version") != 2 or set(document) != {"network"}:
                 raise ValueError
+            # Admin writes only these attributes; any other one (a Wi-Fi password, a tunnel key) is a foreign edit
+            # and so is any other type where Admin writes a mapping (renderer: networkd, a list of names)
+            for entries in model.values():
+                if not isinstance(entries, dict):
+                    raise ValueError
+                for entry in entries.values():
+                    if not isinstance(entry, dict) or set(entry) - {"addresses", "routes", "id", "link"}:
+                        raise ValueError
+                    if any(not isinstance(route, dict) for route in entry.get("routes", ())):
+                        raise ValueError
         elif family == "timesyncd":
             found = re.fullmatch(r"\[Time\]\nNTP=([^\n]+)\n", rest)
             if found is None:
@@ -660,6 +670,7 @@ def syslog_line(item) -> str:
 
 
 def preview_text(before, after) -> list:
-    """The lines of the drop-in before and after: the files hold no secrets, so every line is shown."""
+    """The lines of the drop-in before and after. Every line is shown: the plan of each family refuses an own file with
+    content Admin does not write (linux_dropin_foreign, linux_nm_connection_foreign), so it holds no secret."""
     return {"before": None if before is None else before.decode("ascii").splitlines(),
             "after": None if after is None else after.decode("ascii").splitlines()}

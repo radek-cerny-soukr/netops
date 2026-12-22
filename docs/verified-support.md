@@ -6,9 +6,9 @@ Use this guide to check which hosts, device models, firmware builds and operatio
 
 The connection warnings compare a device with the tested identities that each family declares (Fortinet in its plugin, the other families in Core); they follow the live firmware evidence in [support-evidence.json](../release/support-evidence.json), except for Ruckus ZoneFlex, which uses a qualified Core capture until its live rows are recorded.
 
-The NetOps 1.0.21 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.25 is unconfirmed.
+The NetOps 1.0.21 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.26 is unconfirmed.
 
-Host qualification and MCP client acceptance of NetOps 1.0.25 are recorded only in its signed acceptance reports. See [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
+Host qualification and MCP client acceptance of NetOps 1.0.26 are recorded only in its signed acceptance reports. See [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
 
 ## Roles by platform
 
@@ -35,7 +35,7 @@ This summary also appears in the [README platform summary](../README.md#supporte
 
 ² FortiSwitch Admin: FortiLink port bounce on 108E 7.4.9 build0946 and 224E-POE 8.0.2 build0107. PoE cycle was measured on the 224E-POE only.
 
-³ FortiADC Admin: NetOps 1.0.25 verified creation, readback and undo of one `load-balance real-server` on FortiADC-KVM 7.6.8 build0711. The other ten Admin profiles were not verified live on this build. As an exception to the legend, “not verified live” and “none” for FortiADC Admin on build0711 mean only that no historical role record through NetOps 1.0.24 is available. The NetOps 1.0.25 live measurements are listed separately in the support details. The rest of this note covers only historical role records through NetOps 1.0.24; no recorded evidence on FortiADC-KVM 7.6.8 build0711.
+³ FortiADC Admin: All eleven Admin profiles have a live write, independent readback and undo on FortiADC-KVM 7.6.8 build0711 (2026-12-21 and 2026-12-22): three with 1.0.25 and eight with 1.0.26 development builds. As an exception to the legend, “not verified live” and “none” for FortiADC Admin on build0711 mean only that no historical role record through NetOps 1.0.24 is available. The NetOps 1.0.25 and 1.0.26 live measurements are listed separately in the support details. The rest of this note covers only historical role records through NetOps 1.0.24; no recorded evidence on FortiADC-KVM 7.6.8 build0711.
 
 ⁴ Extreme Switch Engine (EXOS) Admin: The 1.0.18 runs covered EXOS-VM, both patched X435/X440-G2 models, 4220-12P-4X and 5320-48T-8XE. The X435 changes were limited to one empty port.
 
@@ -75,7 +75,7 @@ Each row gives the strongest recorded evidence for a role and build, the number 
 | FortiSwitch | Admin | 224E-POE 8.0.1 build0069 | live, build not recorded | 2 | 2026-11-28 | 1.0.14 | historical |
 | FortiSwitch | Admin | 224E-POE 8.0.2 build0107 | live | 4 | 2026-12-07 to 2026-12-09 | 1.0.18, 1.0.19 | current |
 | FortiADC | Helper | FortiADC-KVM 7.6.7 build0676 | live | 8 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
-| FortiADC | Helper | FortiADC-KVM 7.6.8 build0711 | live | 1 | 2026-12-21 | 1.0.24 | current |
+| FortiADC | Helper | FortiADC-KVM 7.6.8 build0711 | live | 2 | 2026-12-21 to 2026-12-22 | 1.0.24 | current |
 | FortiADC | Auditor | FortiADC-KVM 7.6.7 build0676 | live | 2 | 2026-12-01 to 2026-12-07 | 1.0.16, 1.0.18 | current |
 | FortiADC | Auditor | FortiADC-KVM 7.6.8 build0711 | live | 1 | 2026-12-21 | 1.0.24 | current |
 | FortiADC | Admin | FortiADC-KVM 7.6.7 build0676 | live | 11 | 2026-12-02 to 2026-12-07 | 1.0.16, 1.0.18 | current |
@@ -948,7 +948,7 @@ IOS / IOS XE IPv4 route lookups use the authorized whole routing table as a fall
 
 **NetOps 1.0.21 development evidence.** Development builds of NetOps 1.0.21 were measured live before the release candidate. On FortiGate 60F 7.6.9 build3752, Helper `ssh_read` `dhcp_reservations` matched the native DHCP server configuration read by the same read-only account; Admin updated an IPv4 Phase 2 selector and a Phase 1 gateway with the cli-script safeguard (apply, undo and the return at expiry, one of them ending with an unexplained block that three repeated runs did not show); the operator command `fortios-restore` restored an archive and returned the sealed pre-image by its undo, each verified after the restart. On a FortiGate-VM with FortiOS 8.0.3 build0253, which has no row in the role table, the same IPsec updates ran with the webhook safeguard. Through an HA FortiGate 80F 8.0.3 build0253, Helper read the firmware and the status of modem 1 of two FortiExtender 101F 8.0.1 build058. On X440G2-12p-10G4 with Switch Engine 33.7.1.6-patch1-11, Admin added and removed an explicit STPD VLAN-port binding with undo and a UPM return; the profile stays in the list of profiles awaiting live verification.
 
-**FortiADC and FortiSwitch 108E live evidence (2026-12-21).** Separate live runs compared released NetOps 1.0.24 with the NetOps 1.0.25 candidate on FortiADC and FortiSwitch 108E. In each run, both versions read the same devices. On FortiADC-KVM 7.6.8 build0711, Helper read identity and interfaces and Auditor completed its collection with an incomplete evaluation. With 1.0.25 only, Helper read the configuration of one server, and Admin created one `load-balance real-server`, read it back and undid it. The other ten Admin profiles tested on 7.6.7 build0676 were not run on this build. On the 108E 7.4.9 build0946 with a complete uplink list, Auditor evaluated all six port-role rules in both versions: two passed and four reported findings. The 1.0.25 measurements are listed in [Measurements by exact scope](../release/support-details.md#measurements-by-exact-scope).
+**FortiADC and FortiSwitch 108E live evidence (2026-12-21).** Separate live runs compared released NetOps 1.0.24 with the NetOps 1.0.25 candidate on FortiADC and FortiSwitch 108E. In each run, both versions read the same devices. On FortiADC-KVM 7.6.8 build0711, Helper read identity and interfaces and Auditor completed its collection with an incomplete evaluation. With 1.0.25 only, Helper read the configuration of one server, and Admin created one `load-balance real-server`, read it back and undid it. The other ten Admin profiles followed on 2026-12-22, each with a write, a readback by a separate read-only account and an undo that returned the configuration export to its previous state: `system dns` and `system health-check` with released NetOps 1.0.25, the other eight with a development build of NetOps 1.0.26. Released 1.0.25 reverts the pool health-check update as a foreign change and blocks the device, and its Auditor does not evaluate the certificate rule on build0711. On the same day a development build of 1.0.26 with both corrections completed the pool update and read the certificate inventory of build0711 with a read-only account. In a further run on 2026-12-22, Helper 1.0.24 and 1.0.25 read the same inventory of six certificates through pinned management HTTPS. On the 108E 7.4.9 build0946 with a complete uplink list, Auditor evaluated all six port-role rules in both versions: two passed and four reported findings. The 1.0.25 and 1.0.26 measurements are listed in [Measurements by exact scope](../release/support-details.md#measurements-by-exact-scope).
 
 **Operational qualifications**
 

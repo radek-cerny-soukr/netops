@@ -585,7 +585,7 @@ def preview(runtime, device, request, *, original=None, issue=False):
                 return execute.gate_refused(device, exc)
     if issue and original is not None:
         execute._issue_preview(runtime, device.name, "undo", original["change_id"], plan["plan_sha256"])
-    return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
+    return {"result": "ready", "plan": linux_network.public_plan(plan), "plan_sha256": plan["plan_sha256"]}
 
 
 def _start(runtime, device, request, plan, change, undo_of):
@@ -593,7 +593,7 @@ def _start(runtime, device, request, plan, change, undo_of):
     record = {
         "kind": KIND, "change_id": secrets.token_hex(16), "request_id": request.request_id,
         "request_sha256": request.fingerprint(), "device": device.name, "status": "running", "result": None,
-        "plan": plan, "steps": [], "created_at": audit.now_utc(), "created_at_epoch": time.time(),
+        "plan": linux_network.public_plan(plan), "steps": [], "created_at": audit.now_utc(), "created_at_epoch": time.time(),
         "budget_at_epoch": runtime.store.budget_now(), "linux_change": _change_data(change),
         **({"undo_of": undo_of} if undo_of is not None else {}),
     }
@@ -615,10 +615,13 @@ def _executor(runtime, device, writer, checker, record, path):
     execute = _execute()
 
     def journal(tx):
+        tx.warnings = tuple(linux_network.public_warning(line) for line in tx.warnings)
         record["linux_transaction"] = exec_linux.transaction_data(tx)
         if tx.warnings and not any(step["step"] == "linux_reload_warnings" for step in record.get("steps", ())):
             # warnings of the ifupdown2 syntax check that did not stop the reload (bridge-fd 0 of Proxmox VE)
-            execute._step(runtime, record, "linux_reload_warnings", "\n".join(tx.warnings))
+            # one step each: an audit event holds a single line
+            for line in tx.warnings:
+                execute._step(runtime, record, "linux_reload_warnings", line)
         execute._step(runtime, record, "linux_" + tx.phase.replace("-", "_"), tx.reason)
 
     family = record["linux_change"]["family"]

@@ -230,6 +230,59 @@ def test_a_reply_that_does_not_match_its_request_counts_nothing(capsys, reply, v
     assert len(calls) == 1 and slept == []
 
 
+@pytest.mark.parametrize("first, values", [
+    (device("a", unit("mac")), {"kinds": ["mac", "lldp"]}),
+    (device("a", unit("mac")), {"kinds": ["mac", "lldp"], "target": ["a"]}),
+    (device("a", unit("mac"), missing=[{"kind": "lldp", "reason": "policy_scope"}]), {"kinds": ["mac", "lldp"]}),
+    (device("a", unit("mac")), {"kinds": ["default", "lag"]}),
+    (device("a", unit("mac", "failed", reason="device_cli_error"), unit("mac")), {}),
+    (device("a", unit("mac"), unit("mac", "failed", reason="device_cli_error")), {}),
+    (device("a", unit("mac"), unit("mac")), {}),
+    (device("a", unit("mac", "failed", managed_switch="S108ENTF00000001", reason="device_cli_error"),
+            unit("mac", managed_switch="S108ENTF00000001")), {}),
+], ids=["kind", "kind-of-a-target", "kind-not-required", "kind-besides-default", "failed-then-ok", "ok-then-failed",
+        "ok-twice", "switch-failed-then-ok"])
+def test_an_unreported_kind_or_a_unit_listed_twice_is_an_invalid_reply(capsys, first, values):
+    """RED before: complete with code 0 (ok-then-failed: failed with code 1 and no issue)."""
+    code, result, calls, slept = run(lambda name, args: page(first), capsys, **values)
+    assert (code, result["status"], result["units"], result["issues"]) == (1, "failed", [], ["invalid_response"])
+    assert len(calls) == 1 and slept == []
+
+
+@pytest.mark.parametrize("second", [
+    device("b", unit("mac")), device("b", unit("mac", "failed", reason="unparsed"), unit("mac"), unit("lldp")),
+], ids=["kind", "unit-twice"])
+def test_an_incomplete_later_page_keeps_the_units_of_the_first_page(capsys, second):
+    """RED before: complete with code 0."""
+    answers = {None: page(device("a", unit("mac"), unit("lldp")), next_after="a"), "a": page(second)}
+    code, result, calls, _ = run(lambda name, args: answers[args.get("after")], capsys, kinds=["mac", "lldp"])
+    assert (code, result["status"], result["issues"]) == (2, "incomplete", ["invalid_response"]) and len(calls) == 2
+    assert [(item["target"], item["kind"], item["status"]) for item in result["units"]] == [
+        ("a", "mac", "ok"), ("a", "lldp", "ok")]
+    assert result["position"] == {"pages": 1, "next_after": "a", "complete": False}
+
+
+def test_a_failed_target_need_not_list_the_named_kinds(capsys):
+    reply = page(device("a", status="failed", reason="auth_failed"), device("b", unit("mac"), unit("lldp")))
+    code, result, _, _ = run(lambda name, args: {**reply, "status": "partial"}, capsys, kinds=["mac", "lldp"])
+    assert (code, result["status"], result["issues"]) == (2, "incomplete", [])
+    assert result["targets"] == [{"target": "a", "status": "failed", "reason": "auth_failed"}]
+    assert [item["target"] for item in result["units"]] == ["b", "b"]
+
+
+@pytest.mark.parametrize("wait, slept, code", [(120, [120], 0), (121, [], 1)], ids=["at-the-limit", "over-the-limit"])
+def test_a_rate_limited_unit_waits_at_most_120_seconds(capsys, wait, slept, code):
+    def handler(name, args):
+        if "managed_switches" in args:
+            return page(device("a", unit("mac")))
+        return page(device("a", unit("mac", "failed", reason="rate_limited"), status="partial"),
+                    pending=[{"target": "a", "kind": "mac", "reason": "rate_limited", "retry_after_seconds": wait}])
+
+    rc, result, calls, waits = run(handler, capsys)
+    assert (rc, waits, len(calls)) == (code, slept, 1 + len(slept))
+    assert result["units"][0]["status"] == ("ok" if code == 0 else "failed")
+
+
 def test_a_repeated_target_on_the_next_page_ends_the_run_with_the_first_page_kept(capsys):
     def handler(name, args):
         return page(device("a", unit("mac")), next_after="a")
@@ -301,13 +354,14 @@ def config_handler(backup, scope=None):
     ({"ok": True, "target": "other", "status": "complete", "snapshot_id": sid("cfg_")}, "invalid_response"),
     ({"ok": True, "status": "complete", "snapshot_id": sid("cfg_")}, "invalid_response"),
     ({"ok": False, "target": "edge", "status": "complete", "snapshot_id": sid("cfg_")}, "invalid_response"),
+    ({"ok": False, "target": "edge", "status": "complete"}, "invalid_response"),
     ({"ok": True, "target": "edge", "status": "complete"}, "unconfirmed_write"),
     ({"ok": True, "target": "edge", "status": "complete", "snapshot_id": "cfg_example"}, "unconfirmed_write"),
     ({"ok": False, "target": "edge", "status": "failed", "error_code": "capture_busy", "retry_after_seconds": -1},
      "invalid_response"),
     ({"ok": False, "target": "edge", "status": "failed", "error_code": "capture_busy", "retry_after_seconds": "30"},
      "invalid_response"),
-], ids=["other-target", "no-target", "ok-false", "no-snapshot", "bad-snapshot", "negative-wait", "text-wait"])
+], ids=["other-target", "no-target", "ok-false", "ok-false-no-snapshot", "no-snapshot", "bad-snapshot", "negative-wait", "text-wait"])
 def test_a_configuration_backup_must_confirm_its_target_and_write(capsys, reply, reason):
     """RED before: these replies counted as stored (code 0), or slept for -1 seconds (ValueError, units lost)."""
     code, result, calls, slept = run(config_handler(lambda args: reply), capsys, kind="config", target=["edge"])

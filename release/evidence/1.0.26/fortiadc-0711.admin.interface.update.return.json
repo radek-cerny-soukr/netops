@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "63edb3b73b5abd87ebeaba5e62d204580b390e53",
+  "controller": null,
+  "date": "2026-12-22",
+  "device": {
+    "build": "0711",
+    "model": "FortiADC-KVM",
+    "os": "fortiadc",
+    "version": "7.6.8"
+  },
+  "digest": null,
+  "function": "system interface",
+  "id": "fortiadc-0711.admin.interface.update.return",
+  "kind": "return",
+  "limits": null,
+  "operation": "update",
+  "origin": "device",
+  "release": "1.0.26",
+  "result": "success",
+  "role": "Admin",
+  "run": "fortiadc-profiles-20261222",
+  "scope": {
+    "access": "direct",
+    "ha": "standalone",
+    "permissions": "admin",
+    "vdom": "root"
+  }
+}

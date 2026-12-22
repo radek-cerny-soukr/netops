@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-CANONICAL = "release/acceptance/api-changes-1.0.24-1.0.25.json"
+CANONICAL = "release/acceptance/api-changes-1.0.25-1.0.26.json"
 EXEMPT = {
     "release/tests/test_api_change_source.py": "Negative examples of forbidden readers and lists",
     "release/tests/test_api_changes.py": "Synthetic valid and invalid records for the reader",
@@ -25,15 +25,15 @@ DATA = {".json", ".jsonl", ".yaml", ".yml", ".toml", ".csv", ".txt"}
 
 def violation(path, text):
     # Known limitation (kept on purpose, the heuristic is not changed): the version patterns match any text, so
-    # a comment that names a release (for example "(1.0.25)") or a number such as 1024 from 4 * 1024 * 1024 in a
+    # a comment that names a release (for example "(1.0.26)") or a number such as 1025 in a
     # file that also reads text or names api-changes counts as a pair and can make a harmless file a violation.
     # Rephrase such a comment instead of adding an exemption; a real second reader or list must still fail.
     if path in EXEMPT:
         return False
     context = path + "\n" + text
-    target = re.search(r"(?<![0-9a-f])1[._-]?0[._-]?25(?![0-9a-f])", context)
-    pair = target and re.search(r"(?<![0-9a-f])1[._-]?0[._-]?24(?![0-9a-f])", context)
-    dynamic = re.search(r"api-changes-([%{*$]|1\.0\.24-1\.0\.25)", text)
+    target = re.search(r"(?<![0-9a-f])1[._-]?0[._-]?26(?![0-9a-f])", context)
+    pair = target and re.search(r"(?<![0-9a-f])1[._-]?0[._-]?25(?![0-9a-f])", context)
+    dynamic = re.search(r"api-changes-([%{*$]|1\.0\.25-1\.0\.26)", text)
     if (dynamic or (pair and "api-changes-" in text)) and READ.search(text):
         return True
     if re.search(r"declaration_path\(", text) and re.search(
@@ -42,7 +42,7 @@ def violation(path, text):
         return True
     if target and LIST.search(path):
         return True
-    if target and re.search(r"(expected|allowed|approved|known)[\w.-]*(diff|change|delta)[\w.-]*1[._-]?0[._-]?25", text, re.I):
+    if target and re.search(r"(expected|allowed|approved|known)[\w.-]*(diff|change|delta)[\w.-]*1[._-]?0[._-]?26", text, re.I):
         return True
     if not pair:
         return False
@@ -74,11 +74,11 @@ class SingleSource(unittest.TestCase):
             ("release/check.py", "path = f'api-changes-{old}-{new}.json'\njson.loads(path.read_text())"),
             ("release/acceptance/read.py", "open(api_changes.declaration_path(old, new))"),
             ("release/acceptance/check.sh", f"jq .changes {CANONICAL}"),
-            ("release/expected-diffs-1.0.24-1.0.25.yaml", "[]"),
-            ("components/example.py", "EXPECTED_CHANGES_1024_1025 = []"),
-            ("release/replay.py", "ALLOWED_DIFFS_1025 = []"),
-            ("release/other-1.0.24-1.0.25.json", '[{"operation":"query","aspect":"state","before":1,"after":2}]'),
-            ("release/copy.json", '{"from":"1.0.24","to":"1.0.25","changes":[]}'),
+            ("release/expected-diffs-1.0.25-1.0.26.yaml", "[]"),
+            ("components/example.py", "EXPECTED_CHANGES_1025_1026 = []"),
+            ("release/replay.py", "ALLOWED_DIFFS_1026 = []"),
+            ("release/other-1.0.25-1.0.26.json", '[{"operation":"query","aspect":"state","before":1,"after":2}]'),
+            ("release/copy.json", '{"from":"1.0.25","to":"1.0.26","changes":[]}'),
         ]:
             with self.subTest(name=name):
                 self.assertTrue(violation(name, body))

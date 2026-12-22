@@ -14,7 +14,7 @@ CONNECTION = {
 }
 
 # "admin_profile:<table>" supplements the profile versions for the listed FortiADC tables. Live records
-# cover 7.6.7 build0676 (fortiadc.admin.*, 1.0.16). Live verification of 7.6.8 build0711 is pending.
+# cover 7.6.7 build0676 (fortiadc.admin.*, 1.0.16) and 7.6.8 build0711 (fortiadc-0711.admin.*, 1.0.25 and 1.0.26).
 # "admin_profile:<table>:<operation>": builds
 # with live Admin evidence of one operation that its profile does not count as measured: the IPsec updates on
 # FortiGate-60F 7.6.9 build3752 (cli-script safeguard) and on FortiGate-VM 8.0.3 build0253 (webhook safeguard,

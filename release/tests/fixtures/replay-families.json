@@ -1,7 +1,7 @@
 {
   "source": "release/ft_replay.py --list --root . --family all counted by fixture_family; xt from --family xt",
   "commit": "22fd16277b025d5b09bcef8ad5beab1702df4db2",
-  "included": "release/tests/fixtures/replay-families.json",
+  "included": "release/tests/fixtures/replay-families.json plus the 1.0.25 transfer manifest and provenance",
   "families": {
     "ar": 709,
     "cs": 2510,
@@ -10,7 +10,7 @@
     "lx": 176,
     "mixed:xt+cs": 4,
     "ru": 217,
-    "unclassified": 378,
+    "unclassified": 380,
     "xt": 1471
   },
   "xt": [

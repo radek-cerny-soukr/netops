@@ -72,7 +72,7 @@ INVENTORY = {
     "netops-admin/src/netops_admin/live_admin_builds.py": ('BUILDS',),
     f"{FT}/identity/tested_builds.py": ('CONNECTION', '_FORTIADC_LIVE', '_IPSEC_LIVE', 'FUNCTIONS'),
     "netops-admin/src/netops_admin/nxos_clear.py": ('FIRMWARE',),
-    f"{AUDIT}/checks_fortiadc.py": ('TESTED',),
+    f"{AUDIT}/checks_fortiadc.py": ('TESTED', 'FULL_READ_VERIFIED'),
     "netops-auditor/src/netops_auditor/disclosure.py": ('FORTI_FIRMWARE',),
     f"{AUDIT}/fortiswitch_audit.py": ('TESTED_SWITCH_FIRMWARE',),
     "netops-auditor/src/netops_auditor/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
@@ -156,6 +156,7 @@ SCOPES = {
     (f"{FT}/identity/tested_builds.py", "_IPSEC_LIVE"): ("within", ('fortigate-60f', 'fortigate-vm')),
     (f"{FT}/plan/fortiadc_counter_actions.py", "ARP_DELETE_FIRMWARE"): ("exact", ('fortiadc-kvm',)),
     (f"{AUDIT}/checks_fortiadc.py", "TESTED"): ("exact", ('fortiadc-kvm',)),
+    (f"{AUDIT}/checks_fortiadc.py", "FULL_READ_VERIFIED"): ("within", ('fortiadc-kvm',)),
     (f"{FT}/disclosure/config_fortiadc.py", "SUPPORTED"): ("exact", ('fortiadc-kvm',)),
     # Each scope covers the literals at their definition. FE_VERIFIED includes
     # FE_VM by reference. CONNECTION adds the unpatched release to SE_X440.
@@ -308,10 +309,12 @@ class Catalogue:
         return {(key, identity) for key in (self.platforms(model) if model else keys)} & self.pairs(keys)
 
 
-# Builds whose live runs cover identity, interfaces, collection and one Admin profile only. The local lists of other
+# Builds whose live runs cover identity, interfaces, certificates, collection and the eleven Admin profiles of
+# _FORTIADC_LIVE, but not the operations of the other local lists. The local lists of other
 # operations must not name them; the connection and Admin profile lists of TESTED_SCOPE must.
 PARTLY_MEASURED = {("fortiadc-kvm", "7.6.8 build0711")}
-TESTED_SCOPE = ((f"{FT}/identity/tested_builds.py", "CONNECTION"), (f"{FT}/identity/tested_builds.py", "_FORTIADC_LIVE"))
+TESTED_SCOPE = ((f"{FT}/identity/tested_builds.py", "CONNECTION"), (f"{FT}/identity/tested_builds.py", "_FORTIADC_LIVE"),
+                (f"{AUDIT}/checks_fortiadc.py", "FULL_READ_VERIFIED"))
 
 
 def catalogue(*, include_pending=False):
@@ -450,11 +453,12 @@ class LocalMeasurementListsTest(unittest.TestCase):
         self.assertIn(build, self.tested.scopes["fortiadc-kvm"])
         self.assertNotIn(build, self.known.measured)
 
-    def test_the_inventory_names_76_assignments_in_48_files_and_two_joined_ones(self):
+    def test_the_inventory_names_77_assignments_in_48_files_and_two_joined_ones(self):
         # 1.0.25: the Fortinet builds of Core tested.py, of live_admin_builds.py (LIVE_8_0_3,
         # OPERATION_BUILDS, the FortiADC entries of BUILDS) and the unused IDENTITIES of the Helper triage_flow,
         # triage_routing and triage_wifi moved to or were replaced by the plugin declaration
         # (plugins/ft/identity/tested_builds.py: four assignments): 77 - 5 + 4 = 76, 48 - 1 + 1 = 48 files.
+        # 1.0.26: the FULL_READ_VERIFIED list of the FortiADC audit adds one assignment.
         local = {path: names for path, names in INVENTORY.items() if path != XT_BUILDS}
         for path, names in XT_CONSUMERS.items():
             local[path] = local.get(path, ()) + names
@@ -463,8 +467,8 @@ class LocalMeasurementListsTest(unittest.TestCase):
                     value = declaration(COMPONENTS / path, name)
                     self.assertIsNotNone(value)
                     self.assertEqual(identities(value), [], "local copy of an Extreme measurement")
-        self.assertEqual((len(local), sum(map(len, local.values()))), (48, 76))
-        self.assertEqual(len(JOINED), 2, "navrh-v4 cites 79 places: 77 assignments and the two joined lists")
+        self.assertEqual((len(local), sum(map(len, local.values()))), (48, 77))
+        self.assertEqual(len(JOINED), 2, "the two joined lists")
         for path, names in INVENTORY.items():
             for name in names:
                 with self.subTest(path=path, name=name):

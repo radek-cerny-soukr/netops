@@ -16,8 +16,9 @@ wait at most 120 seconds. A target that the Helper reports as failed or partial 
 is listed in `targets` and makes the run incomplete.
 
 Every reply is checked against its request before anything in it is counted: the targets (explicit selection, past
-the cursor, in order, no repeat), the kinds and managed switches, the confirmed write of every stored unit (its
-snapshot ID), the cursor and the waits. A reply that does not match ends the run with `invalid_response`. A call
+the cursor, in order, no repeat), the kinds and managed switches (no unit twice in one reply, every kind named in
+`--kinds` accounted for on every target that did not fail), the confirmed write of every stored unit (its snapshot
+ID), the cursor and the waits. A reply that does not match ends the run with `invalid_response`. A call
 that fails ends the run as well and keeps what earlier replies confirmed, with the last confirmed page in
 `position`: `page_refused` when the gateway or the Helper reported that the call did not run or failed, and
 `effect_unknown` when the call may have stored snapshots (connection lost after sending, a gateway error without
@@ -43,6 +44,7 @@ import time
 
 import httpx
 
+from netops_core.history_kinds import DEFAULT_ALIAS, DEFAULT_KINDS
 from netops_core.inputs import InputError
 
 from .operator_client import client as _client
@@ -248,7 +250,10 @@ def _state_page(page, arguments, seen_ids, key=None):
         raise InvalidResponse
     after = arguments.get("after")
     requested = set(arguments["targets"]) if "targets" in arguments else None
-    kinds = set(arguments["kinds"]) if "kinds" in arguments else None
+    kinds = named = None
+    if "kinds" in arguments:
+        named = set(arguments["kinds"]) - {DEFAULT_ALIAS}
+        kinds = named | set(DEFAULT_KINDS) if DEFAULT_ALIAS in arguments["kinds"] else named
     issues = set()
     if selection.get("unverified"):
         issues.add("group_unverified")
@@ -267,10 +272,15 @@ def _state_page(page, arguments, seen_ids, key=None):
         if not isinstance(device_units, list) or not isinstance(required, list):
             raise InvalidResponse
         listed = []
+        accounted = {item["kind"] for item in waiting if isinstance(item, dict) and item.get("target") == target
+                     and _text(item.get("kind"))}
         for unit in device_units:
             entry = _checked_unit(unit, kinds, seen_ids)
             if key is not None and _unit_key(target, entry) != key:
                 raise InvalidResponse  # a continuation answers its own unit only
+            if _unit_key(target, entry) in units:
+                raise InvalidResponse  # one reply reports a unit once; a continuation repeats it in its own reply
+            accounted.add(entry["kind"])
             units[_unit_key(target, entry)] = {"target": target, **entry}
             listed.append(units[_unit_key(target, entry)])
         for item in required:
@@ -279,6 +289,7 @@ def _state_page(page, arguments, seen_ids, key=None):
             _checked_names(item)
             if item.get("required") is not True or not _text(item.get("kind")):
                 continue
+            accounted.add(item["kind"])
             unit_key = _unit_key(target, item)
             if key is not None and unit_key != key:
                 continue
@@ -287,6 +298,10 @@ def _state_page(page, arguments, seen_ids, key=None):
                 name: item[name] for name in ("kind", "managed_switch", "reason") if name in item}, "trend": False}
             listed.append(units[unit_key])
         status = device.get("status")
+        if named is not None and status != "failed" and not named <= accounted:
+            # The Helper reports every kind named in the request as a unit, as pending or as a required missing unit;
+            # only a failed target may stop before it.
+            raise InvalidResponse
         if not listed:
             targets[target] = {"target": target, "status": "failed", "reason": device.get("reason") or "no_units"}
         elif status in ("failed", "partial") and all(unit["status"] in COMPLETE_UNITS for unit in listed):

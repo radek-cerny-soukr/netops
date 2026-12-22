@@ -2059,7 +2059,8 @@ def preview(runtime, device, action, cycle_request):
     from netops_admin import execute
 
     try:
-        result, refused = execute._preview(runtime, device, cycle_request, action=action)
+        plans = []
+        result, refused = execute._preview(runtime, device, cycle_request, action=action, plan_out=plans)
     except Rejected as exc:
         if not isinstance(exc, execute.BudgetExhausted):
             execute._count_rejection(runtime)
@@ -2068,6 +2069,9 @@ def preview(runtime, device, action, cycle_request):
         execute._count_rejection(runtime)
     if "commands" in result:
         result = dict(result, operation=action, hold_seconds=HOLD_SECONDS)
+    if plans:
+        # run_bounce sends the commands, waits HOLD_SECONDS and sends the inverse
+        result["cycle_commands"] = [*plans[0]["commands"], *plans[0]["inverse"]]
     return result
 
 

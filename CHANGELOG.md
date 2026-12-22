@@ -1,5 +1,29 @@
 # NetOps changelog
 
+## 1.0.26 - 2026-12-22
+
+### Fixed
+
+- Admin no longer reverts the enabling of a health check on a FortiADC pool (`load-balance pool`, `update`) as a foreign change. FortiADC 7.6.8 build0711 then also prints `health-check-relation AND` and `direct-route-mode disable`; Admin now accepts exactly these two defaults on the changed pool, and any other value is still a foreign change. NetOps 1.0.25 returned the pool to its previous state and blocked the device. Release such a device on 1.0.25 before the export: stop the instance, check the operation record and the pool, and run `docker compose run --rm netops admin unblock --device NAME --reason "TEXT"`. [Admin configuration](docs/admin-configuration.md)
+- A Linux change on a host with two or more tolerated ifupdown2 warnings no longer ends as `linux_session_lost` after the write.
+- `netops capture --kinds default,<kind>` works again. This was a regression in 1.0.25: the client did not expand `default` and refused the units of the default kinds with `invalid_response` as not requested.
+- `netops admin approve --list` and `netops admin approve` now show the planned commands and the configuration difference for Fabric Engine changes, saves and pairs, the commands of FortiOS maintenance actions, and the reload commands and drop-in file of Linux changes. They also show the target, the backup, the way back and the warnings of these plans. For a Fabric Engine save they show the startup file it replaces and that it has no undo. Previously, the summary of these previews contained only the request. The approval hash is unchanged. [Admin configuration](docs/admin-configuration.md)
+- Auditor reads the certificate inventory of FortiADC 7.6.8 build0711 and evaluates `fortiadc.tls.certificate-expiry` there when the access profile of its account grants `read` on all nine areas. Previously, it verified the visibility of such an account only on 7.6.7 build0676, so this rule and the configuration rules stayed `not-evaluated` on build0711. A restricted profile stays unverified on build0711. [Auditor tools](components/netops-auditor/docs/tools.md)
+- `netops capture --kind state` now ends with `invalid_response` instead of `complete` when a reply omits a kind named in `--kinds` for a device whose status is not `failed`, or lists the same unit twice. A device with status `failed` may omit kinds; the result lists it as failed. Units confirmed by earlier replies are kept. [History](components/netops-helper/docs/history.md#timer)
+
+### Changed
+
+- The approval summary of a port bounce or PoE cycle now shows both steps and the pause between them on every platform; a FortiOS PoE cycle remains a single command. Previously, it showed only the first step. The NX-OS `port-bounce` preview now also returns the complete `cycle_commands`.
+- Linux Admin masks values quoted in tolerated ifupdown2 warnings as `<REDACTED>` in the preview, the stored approval and the operation log. Only an out-of-range number of `bridge-fd` stays visible. The plan hash still covers the exact warnings, so a change of a masked value before the apply is `plan_changed`. [Linux](docs/admin-linux.md)
+- Linux Admin refuses its own netplan file with `linux_dropin_foreign` when the file contains an attribute that Admin does not write, such as a Wi-Fi password.
+
+### Documentation
+
+- The quickstart lists the state key message of `init`, and its checks in steps 9 and 10 now fail when any command in a pipe fails, including `audit export`.
+- The Admin reason code table describes all situations in which `fortios_admin_scope`, `fortios_service_readback_unreadable` and `fortios_session_source_unknown` are returned.
+- The support matrix records the Helper certificate inventory on FortiADC 7.6.8 build0711 and a live write, readback and undo of all eleven Admin profiles on that build. Three profiles were measured with 1.0.25 and eight with development builds of 1.0.26.
+- The 1.0.26 release notes correct a statement in the 1.0.25 notes about the live acceptance scenario.
+
 ## 1.0.25 - 2026-12-22
 
 ### Changed

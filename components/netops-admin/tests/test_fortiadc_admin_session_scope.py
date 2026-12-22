@@ -163,6 +163,50 @@ def test_preview_ciphertext_coverage_survives_apply_and_readback(tmp_path, basel
         assert "value-a" not in path.read_text() and "value-b" not in path.read_text()
 
 
+def test_enabling_a_pool_health_check_accepts_only_its_printed_defaults():
+    import fortiadc_audit_fixture as fixture
+
+    # Lines printed by 7.6.8 build0711 for a new pool, before and after its health check is enabled.
+    disabled = ("edit fixture-pool\nset type static\nset addr-type ipv4\nset health-check-ctrl disable\n"
+                "unset health-check-list\nconfig pool_member\nend\nnext\n")
+    enabled = disabled.replace("ctrl disable", "ctrl enable").replace(
+        "unset health-check-list\n", "set health-check-list HC\nset health-check-relation AND\nset direct-route-mode disable\n")
+    plan = {"table": "load-balance pool", "key": "fixture-pool", "op": "update", "predicted": {
+        "before": {}, "after": {"health-check-ctrl": "enable", "health-check-list": "HC"}}}
+
+    def digest(pool):
+        text = fixture._insert(fixture.export("admin"), "load-balance pool", pool)
+        return fortiadc_admin_session_scope.fingerprint(fixture.read("admin", text), plan)[0]
+
+    assert digest(disabled) == digest(enabled)
+    assert digest(disabled) != digest(enabled.replace("relation AND", "relation OR"))
+    assert digest(disabled) != digest(enabled.replace("route-mode disable", "route-mode enable"))
+    assert digest(disabled) != digest(enabled.replace("type static", "type dynamic"))
+
+
+def test_pool_health_check_target_refuses_a_write_that_did_not_happen():
+    import fortiadc_audit_fixture as fixture
+    from netops_admin import plugin_host
+
+    disabled = ("edit fixture-pool\nset type static\nset addr-type ipv4\nset health-check-ctrl disable\n"
+                "unset health-check-list\nconfig pool_member\nend\nnext\n")
+    enabled = disabled.replace("ctrl disable", "ctrl enable").replace(
+        "unset health-check-list\n", "set health-check-list HC\nset health-check-relation AND\nset direct-route-mode disable\n")
+    before = {"health-check-ctrl": "disable"}
+    after = {"health-check-ctrl": "enable", "health-check-list": "HC"}
+    plan = {"platform": "fortiadc", "firmware": "7.6.8", "table": "load-balance pool", "key": "fixture-pool",
+            "op": "update", "attributes": after, "predicted": {"before": before, "after": after}}
+
+    def matches(pool):
+        audited = fixture.read("admin", fixture._insert(fixture.export("admin"), "load-balance pool", pool))
+        return fortiadc_admin_session_scope.target_matches(audited, plan, host=plugin_host.host())
+
+    # The accepted defaults exempt only the scope comparison: the approved values must still be on the device.
+    assert matches(enabled)
+    assert not matches(disabled)
+    assert not matches(enabled.replace("check-list HC", "check-list OTHER"))
+
+
 def test_staged_virtual_server_scope_verifies_only_its_exact_local_mirror():
     import fortiadc_audit_fixture as fixture
 

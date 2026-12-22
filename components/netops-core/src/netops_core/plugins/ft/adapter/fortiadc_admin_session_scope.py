@@ -59,6 +59,10 @@ def count_foreign(text: str, logins) -> int:
     return sum((users - own).values())
 
 
+# A pool prints these defaults only while its health check is enabled (measured on 7.6.8 build0711).
+HEALTH_CHECK_DEFAULTS = {"health-check-relation": ("AND",), "direct-route-mode": ("disable",)}
+
+
 def _target_parts(plan):
     table, key = plan["table"], plan["key"]
     if table == fortiadc_plan.TABLE:
@@ -108,6 +112,9 @@ def _node_config(node, target, changed, encrypted, mirror):
         if node.path == target and name in changed:
             continue
         values = attr.values
+        if (node.path == target and target[0] == fortiadc_plan.POOLS and "health-check-ctrl" in changed
+                and HEALTH_CHECK_DEFAULTS.get(name) == values):
+            continue
         if len(values) > 1 and values[0] == "ENC":
             encrypted[node.path, name] = values
             values = ("ENC",)
