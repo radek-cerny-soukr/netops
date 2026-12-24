@@ -124,7 +124,7 @@ class ProcessProfileInvocation(unittest.TestCase):
         return ctx.items[0], run
 
     def test_rejected_collector_profile_reports_bounded_reason(self):
-        for reason in ("namespace-snapshot-budget-or-closure", "root-in-role-tree"):
+        for reason in ("namespace-snapshot-over-budget-214ms-limit-200ms", "root-in-role-tree"):
             with self.subTest(reason=reason):
                 item, _ = self.invoke({"assessment": {"passed": False, "reason": reason},
                                        "private": SECRET}, rc=1)
@@ -138,9 +138,9 @@ class ProcessProfileInvocation(unittest.TestCase):
                 item, _ = self.invoke({"assessment": {"passed": False, "reason": reason}}, rc=1)
                 self.assertEqual(item[2], "FAIL")
                 self.assertNotIn("; reason=", item[3])
-        for rc, output in ((2, '{"assessment":{"passed":false,"reason":"namespace-snapshot-budget-or-closure"}}'),
+        for rc, output in ((2, '{"assessment":{"passed":false,"reason":"namespace-snapshot-not-closed"}}'),
                            (1, "invalid JSON"), (1, "[]"), (1, '{"assessment":[]}'),
-                           (1, '{"assessment":{"passed":true,"reason":"namespace-snapshot-budget-or-closure"}}')):
+                           (1, '{"assessment":{"passed":true,"reason":"namespace-snapshot-not-closed"}}')):
             with self.subTest(rc=rc, output=output):
                 item, _ = self.invoke(rc=rc, output=output)
                 self.assertEqual(item[2], "FAIL")

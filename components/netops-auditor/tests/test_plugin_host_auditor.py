@@ -159,8 +159,8 @@ def _variants(monkeypatch, platform, change, *, aliases=()):
 def test_registry_choice_is_independent_of_request(monkeypatch):
     from netops_auditor import legacy
 
-    # An adapted check can accept None. It is absent from the native declarations (Extreme is native since V4).
-    rule = next(rule for rule in engine.load_catalog("linux") if not engine.rule_engine().checks[rule.check].contextual)
+    # An adapted check can accept None. It is absent from the native declarations (Extreme and Linux are native).
+    rule = next(rule for rule in engine.load_catalog("cisco-ios") if not engine.rule_engine().checks[rule.check].contextual)
     bindings = legacy._bind
 
     def bind(adapter, function, *args):
@@ -171,9 +171,9 @@ def test_registry_choice_is_independent_of_request(monkeypatch):
     monkeypatch.setattr(legacy, "_bind", bind)
     full = legacy.start()
     monkeypatch.setattr(plugin_host, "registry", lambda: full)
-    assert plugin_host.plugin_call(rule.id, "linux") is None
+    assert plugin_host.plugin_call(rule.id, "cisco_ios") is None
     with pytest.raises(collect.CollectError, match="unsupported platform"):
-        plugin_host.plugin_call(rule.id, "linux", object(), static=True)
+        plugin_host.plugin_call(rule.id, "cisco_ios", object(), static=True)
 
 
 def test_host_services_follow_the_selected_declaration(monkeypatch):
@@ -285,7 +285,7 @@ def test_plugin_callbacks_in_management_and_engine_convert_errors(monkeypatch, e
     rule = next(rule for rule in engine.load_catalog("fortios") if rule.id == "fortios.management.address-unused")
     tree = l1_fortios.parse("")
     check = dataclasses.replace(engine.rule_engine().checks[rule.check], function=hits, status=fail)
-    monkeypatch.setitem(management._FORTIOS, "address-unused", check)
+    monkeypatch.setitem(management.MANAGEMENT.fortios, "address-unused", check)
     substitute(monkeypatch, check=check)
     with pytest.raises(engine.CheckError, match="callback failed"):
         tuple(management.hits("fortios", "address-unused", tree))

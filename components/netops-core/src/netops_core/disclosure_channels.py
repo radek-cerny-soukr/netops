@@ -375,15 +375,21 @@ def metadata(result: Mapping[str, Any]) -> dict[str, Any]:
     return kept_fields
 
 
-def normalized_page(value: Any, text: str) -> Any:
+def normalized_page(value: Any, text: str, stated: Callable[[Mapping, str], Any] | None = None, *,
+                    row: bool = False) -> Any:
     """Keep the parsed values supported by this page of the delivered text.
+
+    ``stated`` is the rule of a query whose device prints a boolean in its own words: it names the fields of a record
+    whose value the page states. Without a rule a boolean is kept only as printed (true, false).
     From ``netops_helper.read_visibility._normalized_page``."""
     if isinstance(value, dict):
-        return {key: child for key, item in value.items()
-                if (child := normalized_page(item, text)) is not None}
+        flags = stated(value, text) if row and stated is not None else ()
+        found = {key: item if key in flags else normalized_page(item, text, stated, row=key == "records")
+                 for key, item in value.items()}
+        return {key: child for key, child in found.items() if child is not None}
     if isinstance(value, (list, tuple)):
         return [child for item in value
-                if (child := normalized_page(item, text)) is not None and child not in ({}, [])]
+                if (child := normalized_page(item, text, stated, row=row)) is not None and child not in ({}, [])]
     if isinstance(value, str):
         return value if value and value in text else None
     if type(value) in (bool, int, float) and json.dumps(value) in text:

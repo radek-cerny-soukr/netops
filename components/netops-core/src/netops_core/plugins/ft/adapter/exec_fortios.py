@@ -15,6 +15,7 @@ from netops_core.api import (
 )
 from netops_core.domain import Role
 from netops_core.host import AdminHost
+from netops_core.plan_state import persist  # noqa: F401  (member of the execution adapter)
 from netops_core.port_protection import port_protected
 from netops_core.profile_request import Request
 
@@ -900,10 +901,6 @@ def safeguard_disarmed(access, record) -> bool:
 # FortiOS keeps a one-shot automation stitch configured after it ran: the firing is never observed, so the adapter has
 # no safeguard_fired and the settlement after expiry decides from the state of the object (execute._wait_for_proof)
 FIRING_OBSERVED = False
-
-
-def persist(access, spec) -> bool:
-    return False
 
 
 def observe(access, plan, *, before=False, host: AdminHost):

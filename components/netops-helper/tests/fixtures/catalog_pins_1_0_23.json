@@ -1,5 +1,5 @@
 {
-"count": 1302,
+"count": 1305,
 "queries": {
 "arista_eos": {
 "aaa_sessions": "f9301aac2f52fbb0ad9b112a499927ad29741f3e34eebc8c2d41c50384cd9cdc",
@@ -1276,7 +1276,7 @@
 },
 "linux": {
 "addresses": "37a997a51dcf126e0d96547d0d2cf8e9b542f934b28c393f6f04740b62892130",
-"bridge_fdb": "47e1bacc137e06ce4e382b156f7f58035259e819c6d99eca5ee5ccc30860a9fc",
+"bridge_fdb": "d6fcf150a5d2d14c3e9daec99b04c5683dacb9e22c08c57d1d1ed40956fdd07d",
 "filesystems": "c05f70cac2fe6fb1e1cb0f710cc0f4531c06d1af9ec62bf332b73881d8026aa3",
 "hostname": "8191adffbeba8448a1e0c2e09916765117614a3f4c92893d017b1beebabb98d9",
 "interface_addresses": "eff1d968a3870aa0dda9e2e048264b809ac439fd1d919b85a9b4964cd2f016f9",
@@ -1291,6 +1291,7 @@
 "service_logs_recent": "ff6b47a5eff977a70269f967e34debaf189a7bceb2aa6a7ecf209e83d4f951dd",
 "service_status": "adb1872cb2fa672428f4ee1a2730132f8407b8421151e194540bf25a700ae76e",
 "sockets": "8a3934d5091938ce1af65df8b07203376e377abb10699e2520cf26b79ded53cf",
+"system_support": "9144c52e9e7924c9c0c2179330aa92eb4f203c4c5f34758c1ff609f3a0e514da",
 "uptime": "83c6ac924c38855d69773e325e54bd7d0859acd49d2a24810029530cbfe257a4"
 },
 "ruckus_unleashed": {
@@ -1322,7 +1323,9 @@
 "ruckus_zoneflex": {
 "clients": "f2bf9b55f9fe5ea2a0b5f4f137e32a886ce302eaa1a2aa3a5a0bd2e61f68ada9",
 "ethernet_info": "7038585b23d4e0bb022b14c18d8c593b515171a46ca530c08ac6d436c45fbf9a",
+"management_access": "d1ad2acccfc6cee25b3a931282b7762cb0d3d157d7fb9b5673722e035674341a",
 "management_ip": "0a1b7a518d5c9c00d5bd6f8b934f1b4eda0766b8841fb70d839cfe096f372351",
+"ntp": "804a7cdb2f87df29a7703683fe88a7fdd88a81e116e55bc1b31c3963ce33bf1f",
 "radios": "91c43e65762fed8ae5441387a06d3f14ea39cbddaf6c6e4d67d24fd0ab020868",
 "snmp": "ba342905be8afd27e082f5f179f30f6f8fc2252c8260626653b98b21f15a98a1",
 "syslog": "66c6865640c8969d0f7a9ed2328abddc2b912a790da72c026dfa1bf668c7e918",
@@ -1330,5 +1333,5 @@
 "wlans": "f64177469d83401e683dde2355f4413fab8048fa88ddc1d3df2ef82130963580"
 }
 },
-"source": "tree of the parent of commit 1d120dd6 (role query model and catalogues, 1.0.23 values)"
+"source": "tree of the parent of commit 1d120dd6 (role query model and catalogues, 1.0.23 values); linux system_support and ruckus_zoneflex management_access and ntp added in 1.0.27"
 }

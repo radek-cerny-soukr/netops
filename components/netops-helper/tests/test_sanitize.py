@@ -47,7 +47,8 @@ def test_snmp_community_value_is_redacted_and_a_bgp_community_kept() -> None:
 def test_a_radius_client_record_masks_the_secret_and_keeps_the_prefix() -> None:
     # aaa-shared-secret, Linux `192.0.2.0/24 {secret}` (netops_core.secret_classes): a clients-file record. The rule
     # is the Linux read step (engine._ssh_read), not a rule of the generic chain.
-    from netops_helper.sanitize import redact_linux_radius_clients, redact_response
+    from netops_core.plugins.lx.disclosure.sanitize_linux import redact_linux_radius_clients
+    from netops_helper.sanitize import redact_response
 
     for record, masked in (("192.0.2.0/24 Rk7clientSecret", "192.0.2.0/24 <REDACTED>"),
                            ("  2001:db8:10::/48\tRk7client+Secret/9  ", "  2001:db8:10::/48\t<REDACTED>  ")):

@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "0676752e7fe454e46f667858c7a5a6d38d1edda7",
+  "controller": null,
+  "date": "2026-12-22",
+  "device": {
+    "build": "0711",
+    "model": "FortiADC-KVM",
+    "os": "fortiadc",
+    "version": "7.6.8"
+  },
+  "digest": null,
+  "function": "fortios_diagnostics",
+  "id": "fortiadc-0711.helper.diagnostics.health-check-verify",
+  "kind": "read",
+  "limits": null,
+  "operation": "health_check_verify",
+  "origin": "device",
+  "release": "1.0.27",
+  "result": "success",
+  "role": "Helper",
+  "run": "fortiadc-reads-20261222",
+  "scope": {
+    "access": "direct",
+    "ha": "standalone",
+    "permissions": "admin",
+    "vdom": "root"
+  }
+}

@@ -381,7 +381,7 @@ class PolicyParityTests(unittest.TestCase):
             "fortiadc": "fortiadc",
         }
         expected_counts = {
-            "linux": 17,
+            "linux": 18,
             "fortinet": 161,
             "exos": 119,
             "fabric_engine": 97,
@@ -392,7 +392,7 @@ class PolicyParityTests(unittest.TestCase):
             "juniper_junos": 93,
             "juniper_junos_els": 99,
             "ruckus_unleashed": 24,
-            "ruckus_zoneflex": 8,
+            "ruckus_zoneflex": 10,
             "fortiadc": 43,
         }
         self.assertEqual(tuple(read_policy.PLATFORM_MAP.items()), tuple(expected_aliases.items()))

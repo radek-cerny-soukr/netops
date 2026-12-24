@@ -1,0 +1,3 @@
+f /etc/netplan/90-NM-75a1216a-9d1a-30cd-8aca-ace5526ec021.yaml
+f /lib/netplan/00-network-manager-all.yaml
+end

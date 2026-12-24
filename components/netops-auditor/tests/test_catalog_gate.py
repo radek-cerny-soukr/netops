@@ -475,6 +475,17 @@ def test_third_party_import_in_the_core_is_rejected(tmp_path):
         "query.py" in detail and "requests" in detail for detail in details
     ), details
 
+@pytest.mark.parametrize("name", ["query.py", "nested/module.py"])
+def test_an_import_of_another_role_is_rejected(tmp_path, name):
+    root = _tree(tmp_path)
+    path = root / "src" / "netops_auditor" / name
+    path.parent.mkdir(exist_ok=True)
+    source = path.read_text(encoding="utf-8") if path.exists() else ""
+    path.write_text(source + "from netops_admin import access\n", encoding="utf-8")
+    result = _run(root)
+    _only_gate_failed(result, "core_stdlib")
+    assert any(name in detail and "netops_admin" in detail for detail in _details(result, "core_stdlib"))
+
 def test_the_shared_access_layer_is_not_a_third_party_import(tmp_path):
     root = _tree(tmp_path)
     path = root / "src" / "netops_auditor" / "query.py"

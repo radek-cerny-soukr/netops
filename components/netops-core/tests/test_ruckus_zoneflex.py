@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from netops_core import hostkey, inventory, platforms, ruckus_zoneflex, session, ssh, vault
-from netops_core import ruckus_zoneflex_ssh as transport
+from netops_core import hostkey, inventory, platforms, session, ssh, vault
+from netops_core.plugins.ru.identity import ruckus_zoneflex, ruckus_zoneflex_ssh as transport
 from test_fortinet_session import PIN, PUBLIC_KEY
 
 CAPTURE = json.loads((Path(__file__).parent / "fixtures" / "ruckus-zoneflex" / "pty.json").read_text())

@@ -1271,7 +1271,7 @@ def test_adc_untested_firmware_runs_without_a_warning(adc_engine):
     support = result["firmware_support"]
     assert (support["status"], support["platform"], support["device_version"]) == ("untested", "FortiADC",
                                                                                    "7.6.8 build0700")
-    assert support["tested_versions"] == ["FortiADC-KVM 7.6.7 build0676"]
+    assert support["tested_versions"] == ["FortiADC-KVM 7.6.7 build0676", "FortiADC-KVM 7.6.8 build0711"]
     assert support["message"] is None
     assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 

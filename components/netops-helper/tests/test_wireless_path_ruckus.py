@@ -16,7 +16,7 @@ import pytest
 
 from conftest import HOST_KEY_PIN, _target
 import netops_helper.engine as engine
-from netops_helper import wifi_parse
+from netops_core.plugins.ru.read import wifi_parse_ruckus as wifi_parse
 from netops_helper.query_catalog import READ_QUERIES
 
 WIRELESS_INVENTORY = Path(__file__).parent / "fixtures" / "ruckus_wireless_inventory"
@@ -586,10 +586,12 @@ def test_public_ruckus_redacts_secret_fields_before_parsing_and_hashing(public, 
         args = {"targets": ["r610", "switch-a", "switch-b"], "endpoint": HOME_CLIENT}
         query = "clients"
 
-    from netops_helper import triage_wifi
+    from netops_helper import plugin_host
 
     original = wifi_parse.summarize_ruckus
-    original_source = triage_wifi._source
+    # The plugin takes the source record of a triage read from the Helper host.
+    triage_wifi = plugin_host.host().triage_wifi
+    original_source = triage_wifi.source
     parser_inputs, triage_sources = [], []
 
     def observe_source(name, answer, moment):
@@ -598,7 +600,7 @@ def test_public_ruckus_redacts_secret_fields_before_parsing_and_hashing(public, 
             triage_sources.append(source)
         return source
 
-    monkeypatch.setattr(triage_wifi, "_source", observe_source)
+    monkeypatch.setattr(triage_wifi, "source", observe_source)
 
     def observe(name, content):
         if name == query:

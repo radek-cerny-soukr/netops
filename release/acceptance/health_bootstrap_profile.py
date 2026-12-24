@@ -468,6 +468,11 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
                 bound_identity(row["binding"], key, cgroup)
                 require(number(row["binding"]["bound_at"]) <= number(row["read_started_at"]) <=
                         number(row["read_finished_at"]) <= now, "stale-process-binding")
+                if "command_wait" in row:
+                    wait = row["command_wait"]
+                    require(key not in previous and type(wait["reads"]) is int and 1 <= wait["reads"] <= 3 and
+                            row["read_started_at"] <= number(wait["read_started_at"]) <=
+                            number(wait["read_finished_at"]) <= row["read_finished_at"], "unverified-command-wait")
                 if key in bindings:
                     require(bindings[key] == row["binding"], "process-binding-changed")
                 else:
@@ -718,6 +723,18 @@ def namespace_mount(value):
             "unbound-namespace-procfs-mount")
 
 
+def snapshot_verdict(elapsed, closed, failures):
+    """Name the condition that failed: the time with its limit, an open snapshot, or both. Nothing else leaves the trace."""
+    require(elapsed >= 0, "namespace-snapshot-clock-reversed")
+    slow = elapsed > .200000001
+    # The collector also records its own budget overrun as a failure, which alone is not a second condition.
+    other = closed is not True and not (slow and type(failures) is list and failures and
+                                        all(item == {"reason": "namespace-snapshot-budget-exceeded"} for item in failures))
+    time = f"{min(math.ceil(elapsed * 1000), 999999)}ms-limit-200ms"
+    require(not slow, "namespace-snapshot-over-budget-" + time + ("-and-not-closed" if other else ""))
+    require(not other, "namespace-snapshot-not-closed")
+
+
 def assess_namespace_scope(trace):
     require(trace["collector_schema"] == "health-bootstrap-trace-v5", "mandatory-namespace-scope-missing")
     header = trace["scope"]
@@ -743,8 +760,7 @@ def assess_namespace_scope(trace):
     for sample in trace["samples"]:
         proof = sample["scope"]
         begin, end = number(sample["read_started_at"]), number(sample["time"])
-        require(0 <= end - begin <= .200000001 and proof["closed"] is True,
-                "namespace-snapshot-budget-or-closure")
+        snapshot_verdict(end - begin, proof["closed"], sample.get("failures"))
         count = proof["capture_passes"]
         inventories = proof["inventories"]
         require(type(count) is int and 0 <= count <= header["max_capture_passes"] and type(inventories) is list and

@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project, strict_layer
-from netops_core.disclosure_strict.grammars import ruckus as grammar_module
-from netops_core.disclosure_strict.tables import ruckus as ruckus_tables
+from netops_core.plugins.ru.disclosure import grammar_ruckus as grammar_module
+from netops_core.plugins.ru.disclosure.tables import table_ruckus as ruckus_tables
 
 PLATFORM = "ruckus_unleashed"
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "ruckus_unleashed"

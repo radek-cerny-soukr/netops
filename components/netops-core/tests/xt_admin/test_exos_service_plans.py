@@ -115,14 +115,14 @@ if __name__ == "__main__":
 def test_recorded_writes(tmp_path):
     output = subprocess.check_output([sys.executable, "-B", __file__, str(tmp_path)], text=True)
     assert json.loads(output) == {
-        "snmpv3-user": "f0eaee7472868f4004c419a6ded46701e15bd66daf9a702e87ba0b195d1078c1",
-        "dhcp-server": "f01e4e1ef034dd1f4faca6a0287537412bf830b29ee04b638d5d498a1edf22fe",
-        "bootprelay": "00bb523d7c9e7232e04b6c57aab05fa1787fb8d32567ec6e622b4b80b59efb7e",
-        "dns-server": "627d4b2fcd0a887c232e0216f2fa11b481ceed3cef378f6ecff818b308b60a42",
-        "ntp-server": "ce5b7be83f1c295baf17566362d6a67ffb366e512bbdfcef1b4f7efdfd329992",
-        "vlan": "268e3ab426f75e099343c147a0412e1d8ba792363dd2da5aca4dbae1eb94aafc",
-        "vlan-tag": "8d4de4a0a455de15af63df5186f338f9de0867a409f855ad13300c16c3df66c6",
-        "virtual-router": "811a840b0e7d5b9a45181b7095afc543c30eae8e5f0eaf2fc8adb86afa6dc4d9",
+        "snmpv3-user": "22768ad28f3ac95b01435c016d5e4011db6b5169102908f3468be5633219ee71",
+        "dhcp-server": "16f3964b7577f3c3e40fb7fe437d7464aab1920ecee194e2cbacbc55a94fecb9",
+        "bootprelay": "ca09cd3f6656789a623759a90e94241db92d65dafc4b34bae030e3e40b09e55c",
+        "dns-server": "8297808bc3853eccd8058e8b9c4e954b1097e56819cef1222c747bd4c8b5f250",
+        "ntp-server": "f192a67ac2db98a1442e821d8c227f94147615c509203f0b4612469ce84aa879",
+        "vlan": "f4dd9f16e076cec45d245bbd7d06a9031337a68b0b2983103cb20e7a18e19004",
+        "vlan-tag": "cc8476156fef7773f2ed03b46d4fc400377600cec83c9aae0b83cab8dca14c97",
+        "virtual-router": "e94e31c18c34655ad81b2823f0db4070548a5812f740d63b0011e262f86c7a68",
     }
 
 

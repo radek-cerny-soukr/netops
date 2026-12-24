@@ -10,7 +10,8 @@ the same key order).
 xt-nazvy N2: the firmware_support platform name of the xt plugin (backup, maintenance, port and L3 support) is read
 from the same table and stays Switch Engine. The 29 exos-* profiles whose measured_evidence names Switch Engine /
 EXOS-VM change their fingerprints, so an Admin enrollment bound to the 1.0.24 fingerprints refuses the write plan
-before any write. Fabric Engine and ZoneFlex enrollments bind their own profiles and still hold."""
+before any write. Fabric Engine and ZoneFlex enrollments bind their own profiles: a Fabric Engine enrollment still holds,
+a ZoneFlex one ended with the two profiles that 1.0.27 added."""
 import ast
 import hashlib
 import json
@@ -290,18 +291,35 @@ def test_a_fabric_engine_enrollment_of_1_0_24_still_holds(tmp_path):
         "bound_1_0_24": ["valid", True], "other": ["rejected", ["enrollment_required"]]}
 
 
-def check_zoneflex(zoneflex, monkeypatch):
+def check_zoneflex(zoneflex, monkeypatch, tmp_path):
     import test_zoneflex_admin as zf
     from netops_core import ssh
+    from netops_core.plugins.ru.adapter import zoneflex_execution
 
     # The installed product calls /usr/bin/ssh (netops_core._image); the fake AP is the ssh client on PATH.
     monkeypatch.setattr(ssh, "SSH_BINARY", "ssh")
 
     # Captured by enrolling the same 7055 fixture on 1.0.24.
     released = "24f49dd6aa07d9558068210bbf075c7d7b5a681c938a8888b7c2de9bd29e106d"
-    runtime, ap, _ = zf.enrolled(zoneflex)
+    # the same with the two profiles 1.0.27 added
+    current = "20e80a252565ce24d0866aa84ea6168b2592e4f14b2e1acff3567750d9ff4395"
+    added = {"ruckus-zoneflex-ntp.json", "ruckus-zoneflex-management-access.json"}
+    older = tmp_path / "profiles-1.0.24"
+    older.mkdir()
+    for entry in (ROOT / "components/netops-admin/src/netops_admin/profiles").iterdir():
+        if entry.name.startswith("ruckus-zoneflex-") and entry.name not in added:
+            shutil.copyfile(entry, older / entry.name)
+    with monkeypatch.context() as patch:
+        patch.setattr(zoneflex_execution, "_profile_directory", lambda: older)
+        runtime, ap, _ = zf.enrolled(zoneflex)
+        assert runtime.store.enrollment("ap")["binding"] == released
+        assert zf.approved(runtime, ap)["result"] == "ready"
+    with pytest.raises(zf.Rejected) as refused:
+        zf.execute.preview(runtime, "ap", zf.request())
+    assert list(refused.value.reason_codes) == ["enrollment_required"]
+    zf.enrolled(zoneflex)
     certificate = runtime.store.enrollment("ap")
-    assert certificate["binding"] == released
+    assert certificate["binding"] == current
     assert zf.approved(runtime, ap)["result"] == "ready"
     runtime.store.save_enrollment("ap", {**certificate, "binding": "0" * 64})
     with pytest.raises(zf.Rejected) as refused:
@@ -310,7 +328,7 @@ def check_zoneflex(zoneflex, monkeypatch):
     assert ap.writes() == []
 
 
-def test_a_zoneflex_enrollment_of_1_0_24_still_holds(tmp_path):
+def test_a_zoneflex_enrollment_of_1_0_24_holds_only_without_the_profiles_added_in_1_0_27(tmp_path):
     subprocess.run([sys.executable, "-B", __file__, "ruckus_zoneflex", str(tmp_path)], check=True)
 
 

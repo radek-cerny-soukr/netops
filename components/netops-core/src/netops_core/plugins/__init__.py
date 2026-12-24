@@ -38,9 +38,9 @@ def __getattr__(name: str) -> object:
     if name == "PLUGINS":
         return union()
     if name == "PACKAGES":
-        from . import ft, xt
+        from . import ft, lx, ru, xt
 
-        globals()[name] = (ft, xt)
+        globals()[name] = (ft, xt, lx, ru)
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return globals()[name]

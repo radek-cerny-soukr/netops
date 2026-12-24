@@ -71,7 +71,7 @@ def test_names_that_are_not_credentials(name):
     ("secret", "/run/secrets/db", (), "credential-reference"),
     ("client-key", "/srv.pem", (), "credential-reference"),
     ("ssh-key", "ssh-ed25519 AAAAC3Nz", (), "public-material"),
-    ("access-key", _AWS_ACCESS_ID, (), "access-key-id"),
+    pytest.param("access-key", _AWS_ACCESS_ID, (), "access-key-id", id="access-key-id"),
     ("key", "Authorization", (), "http-header-name"),
     ("key", "X-Auth-Token", (), "http-header-name"),
     ("vpn-key", "192.0.2.0/24", (), "attribute-network-fact"),

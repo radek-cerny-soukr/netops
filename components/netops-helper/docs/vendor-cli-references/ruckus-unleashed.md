@@ -6,7 +6,7 @@
 - Product and document title: Ruckus Unleashed 200.13 CLI Reference Guide.
 - Reviewed version: Unleashed 200.13.
 - Verification date: 2026-09-16.
-- Catalog module: `src/netops_helper/query_catalog/ruckus.py`.
+- Catalog module: `netops_core/plugins/ru/read/query_catalog/catalog_ruckus.py`.
 
 The exact machine-checked templates and per-query source records are in the [generated query catalog](../query-catalog.md); the source-ID records are in [`query-sources.json`](../query-sources.json).
 

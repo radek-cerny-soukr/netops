@@ -40,6 +40,30 @@ def test_forbidden_capability_is_reported(tree, line, fragment):
     module.write_text(module.read_text(encoding="utf-8") + line, encoding="utf-8")
     assert any(fragment in error for error in gates.import_errors(tree)), gates.import_errors(tree)
 
+@pytest.mark.parametrize("name", ["access.py", "audit_gate.py", "schema_runtime.py", "unlisted_module.py"])
+@pytest.mark.parametrize("line", ["from netops_auditor import collect\n", "from netops_auditor import management\n",
+                                  "from netops_auditor.engine import EVALUATED\n", "import netops_auditor.collect\n"])
+def test_the_auditor_is_admitted_to_no_module(tree, name, line):
+    assert _new_import_errors(tree, name, line)
+
+
+def test_an_import_rule_that_admits_another_role_is_reported(tree, monkeypatch):
+    assert gates.role_rule_errors() == []
+    modules, allowed = gates.FILE_RULES["access.py"]
+    monkeypatch.setitem(gates.FILE_RULES, "access.py",
+                        (modules, {**allowed, "netops_auditor": frozenset(("collect",))}))
+    assert "the import rule of access.py admits another role: netops_auditor" in gates.import_errors(tree)
+
+
+@pytest.mark.parametrize(("table", "name"), [("FILE_RULES", "access.py"),
+                                             ("PATH_RULES", "src/netops_admin/enrollment.py")])
+@pytest.mark.parametrize("role", ["netops_auditor", "netops_helper.engine"])
+def test_a_plain_import_of_another_role_in_a_rule_is_reported(tree, monkeypatch, table, name, role):
+    modules, allowed = getattr(gates, table)[name]
+    monkeypatch.setitem(getattr(gates, table), name, (modules | {role}, allowed))
+    assert f"the import rule of {name} admits another role: {role}" in gates.import_errors(tree)
+
+
 def _new_import_errors(tree, name, line):
     module = tree / "src" / "netops_admin" / name
     before = set(gates.import_errors(tree))
@@ -429,3 +453,28 @@ def test_fortios_context_exception_does_not_cover_another_block(tree, name):
     errors = _new_import_errors(tree, name, source)
     assert any(error.startswith(f"src/netops_admin/{name}:") and "conversion block" in error
                for error in errors)
+
+
+@pytest.mark.parametrize(("caller", "line", "fragment"), [
+    ("access.py", 'ssh = plugin_host.ru_layer("identity.ruckus_zoneflex_ssh")\n', None),
+    ("family_ruckus.py", 'users = plugin_host.ru_layer("plan.ruckus_users")\n', None),
+    ("cli.py", 'ssh = plugin_host.ru_layer("identity.ruckus_zoneflex_ssh")\n',
+     "takes ruckus_zoneflex_ssh from netops_core.plugins.ru.identity through ru_layer"),
+    ("access.py", 'plan = plugin_host.lx_layer("plan.common")\n',
+     "takes common from netops_core.plugins.lx.plan through lx_layer"),
+    ("access.py", 'take = plugin_host.ru_layer\n', "uses ru_layer outside a call"),
+    ("access.py", 'ssh = plugin_host.lx_layer(name)\n', "calls lx_layer without one literal layer name"),
+    ("access.py", "from netops_core.plugins.ru.identity import ruckus_zoneflex_ssh\n",
+     "only through plugin_host.ru_layer"),
+])
+def test_linux_and_ruckus_layers_are_checked_like_the_extreme_ones(tree, caller, line, fragment):
+    errors = _new_import_errors(tree, caller, line)
+    assert errors == [] if fragment is None else any(fragment in error for error in errors), errors
+
+
+@pytest.mark.parametrize("module", [".plugin_host", "netops_admin.plugin_host"])
+@pytest.mark.parametrize("accessor", ["xt_layer", "lx_layer", "ru_layer"])
+def test_a_renamed_layer_accessor_is_reported(tree, accessor, module):
+    """A call under another name would pass the layer check unseen."""
+    errors = _new_import_errors(tree, "cli.py", f'from {module} import {accessor} as x\nplan = x("plan.common")\n')
+    assert len(errors) == 1 and errors[0].endswith(f"imports {accessor} under another name"), errors

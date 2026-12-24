@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "d52a5953d1e95de80dde6fde39b685783aae2a25",
+  "controller": null,
+  "date": "2026-12-23",
+  "device": {
+    "build": null,
+    "model": "networkd",
+    "os": "linux",
+    "version": "debian 12.15"
+  },
+  "digest": null,
+  "function": "static-route",
+  "id": "linux.admin.debian-12.15.networkd.static-route.delete.return",
+  "kind": "return",
+  "limits": "Virtual machine",
+  "operation": "delete",
+  "origin": "device",
+  "release": "1.0.27",
+  "result": "limited",
+  "role": "Admin",
+  "run": "linux-20261223",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

@@ -105,8 +105,7 @@ def _other_tokens():
                         yield item.id, syntax.platform, text, _section(lines, index), match.start(), match.group()
 
 
-@pytest.mark.parametrize("class_id,platform,line,section,start,token", list(_other_tokens()),
-                         ids=lambda item: item if isinstance(item, str) else str(item))
+@pytest.mark.parametrize("class_id,platform,line,section,start,token", list(_other_tokens()))
 def test_no_token_of_a_taxonomy_form_but_the_value_is_a_secret(class_id, platform, line, section, start, token):
     # SPIs, algorithms, key sizes, types and keywords of a form stay visible; only
     # the placeholder position is a secret (classify with the whole line, as the redaction analysis calls it).
@@ -397,7 +396,7 @@ def test_url_userinfo_ends_at_the_rfc_3986_authority(text, userinfo):
     ("https://user:pa?ss#1@host/notify", "https://<m>@host/notify"),
     ("https://hooks.example.test:8443?to=ops@example.org", "https://hooks.example.test:8443?to=ops@example.org"),
     ("https://<m>@host/notify", "https://<m>@host/notify"),
-])
+], ids=lambda item: "text")
 def test_mask_url_userinfo_masks_the_whole_userinfo_once(text, masked):
     assert secret_classes.mask_url_userinfo(text, lambda: "<m>", keep=lambda userinfo: userinfo == "<m>") == masked
 
@@ -488,7 +487,7 @@ def test_a_json_integration_key_is_a_token_in_plain_and_escaped_json(prefix):
      'set comment "FortiToken Mobile for alice, activation-code <M> until Friday"'),
     ("activation-code: %s" % _CODE, "activation-code: <M>"),
     ('set activation-code "%s"' % _CODE, 'set activation-code "<M>"'),
-])
+], ids=lambda item: "text")
 def test_mask_labeled_secret_values_masks_only_the_value(text, masked):
     masked = masked.replace("<M>", "<redacted-secret>")
     assert secret_classes.mask_labeled_secret_values(text, lambda: "<redacted-secret>") == masked
@@ -501,7 +500,7 @@ def test_mask_labeled_secret_values_masks_only_the_value(text, masked):
     "activation-code\n%s" % _CODE, "activation-code <redacted-secret>", "activation-code ENC <redacted-secret>",
     '{"routing_key": "<REDACTED:credential#3>"}', '{"routing_key": "<vault-secret:pagerduty>"}',
     "set activation-expire 72", "the routing_keys list", "activation-code-expiry 7",
-])
+], ids=lambda item: "text")
 def test_mask_labeled_secret_values_leaves_text_without_such_a_value(text):
     assert secret_classes.labeled_redaction_spans(text) == []
     assert secret_classes.mask_labeled_secret_values(text, lambda: "<M>") == text

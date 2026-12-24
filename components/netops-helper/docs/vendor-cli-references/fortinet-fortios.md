@@ -7,7 +7,7 @@
 - Reviewed versions: FortiOS 7.6.x, 8.0.0 and 8.0.2. The 7.6.x evidence set contains vendor pages for 7.6.0, 7.6.3, and 7.6.4; the 8.0 evidence is for 8.0.0, and the 8.0.2 CLI Reference, CLI troubleshooting cheat sheet and Administration Guide were re-checked against every accepted Phase-1 command. Each command found in the 8.0.0 documents is present in the 8.0.2 documents and the 8.0.2 text shows no syntax change; `get system interface physical` appears there only as `get system interface`, and `diagnose sys top 1 5 1` only as `diagnose sys top 1`, both as in 8.0.0.
 - Verification date: 2026-10-27. The 7.6.x and 8.0.0 evidence was first verified on 2026-09-09.
 - `system_interfaces` (`get system interface`, the source of the normalized `ip_interface` table) was added on 2026-11-09 from the same CLI references; a read-only account ran it on a FortiGate-80F with FortiOS 8.0.2 build0251 the same day (`tests/fixtures/real/fortinet/fortigate80f_8.0.2`).
-- Catalog module: `src/netops_helper/query_catalog/fortinet.py`.
+- Catalog module: `components/netops-core/src/netops_core/plugins/ft/read/query_catalog/fortinet.py`.
 
 The exact machine-checked templates and per-query source links are in the [generated query catalog](../query-catalog.md); the source-ID records are in [`query-sources.json`](../query-sources.json).
 

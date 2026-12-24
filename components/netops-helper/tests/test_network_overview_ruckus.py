@@ -1,6 +1,7 @@
 """Ruckus controller overview through real auth, catalogue and PTY dialogue."""
 
-from netops_helper.overview import ruckus, runner
+from netops_core.plugins.ru.read.overview import overview_ruckus as ruckus
+from netops_helper.overview import runner
 from netops_helper.overview.model import ReadResult
 
 from test_network_overview_linux import FIXTURES, h5, overview_device

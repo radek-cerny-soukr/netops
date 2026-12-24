@@ -1,0 +1,374 @@
+{
+  "hostname": {
+    "kind": "Query",
+    "values": {
+      "command": "hostname",
+      "slots": [],
+      "description": "Show the system hostname.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "kernel": {
+    "kind": "Query",
+    "values": {
+      "command": "uname -a",
+      "slots": [],
+      "description": "Show kernel and architecture details.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "uptime": {
+    "kind": "Query",
+    "values": {
+      "command": "uptime",
+      "slots": [],
+      "description": "Show uptime and load averages.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "filesystems": {
+    "kind": "Query",
+    "values": {
+      "command": "df -h",
+      "slots": [],
+      "description": "Show mounted filesystem usage.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "memory": {
+    "kind": "Query",
+    "values": {
+      "command": "free -m",
+      "slots": [],
+      "description": "Show memory usage in MiB.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "links": {
+    "kind": "Query",
+    "values": {
+      "command": "ip -brief link",
+      "slots": [],
+      "description": "Summarize network link state.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "overview_link_statistics": {
+    "kind": "Query",
+    "values": {
+      "command": "ip -s -d -j link show",
+      "slots": [],
+      "description": "Show interface flags, link state, link kind, bond mode and membership, and cumulative counters as JSON.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "addresses": {
+    "kind": "Query",
+    "values": {
+      "command": "ip -brief address",
+      "slots": [],
+      "description": "Summarize interface addresses.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "routes": {
+    "kind": "Query",
+    "values": {
+      "command": "ip route show",
+      "slots": [],
+      "description": "Show the IPv4 routing table.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "sockets": {
+    "kind": "Query",
+    "values": {
+      "command": "ss -lntup",
+      "slots": [],
+      "description": "Show listening TCP and UDP sockets.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "running_services": {
+    "kind": "Query",
+    "values": {
+      "command": "systemctl --no-pager --state=running --type=service",
+      "slots": [],
+      "description": "Show running systemd services.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "interface_addresses": {
+    "kind": "Query",
+    "values": {
+      "command": "ip -brief address show dev {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "interface",
+          false
+        ]
+      ],
+      "description": "Show addresses on one enrolled interface.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "interface"
+      }
+    }
+  },
+  "interface_link": {
+    "kind": "Query",
+    "values": {
+      "command": "ip -details link show dev {interface}",
+      "slots": [
+        [
+          "interface",
+          "interfaces",
+          "interface",
+          false
+        ]
+      ],
+      "description": "Show detailed state for one enrolled interface.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "interface": {
+        "inventory": "interfaces",
+        "kind": "interface"
+      }
+    }
+  },
+  "service_status": {
+    "kind": "Query",
+    "values": {
+      "command": "systemctl --no-pager --full status {service}",
+      "slots": [
+        [
+          "service",
+          "services",
+          "service",
+          false
+        ]
+      ],
+      "description": "Show status for one enrolled systemd service.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "service": {
+        "inventory": "services",
+        "kind": "service"
+      }
+    }
+  },
+  "service_logs_recent": {
+    "kind": "Query",
+    "values": {
+      "command": "journalctl --no-pager -u {service} --since -1h",
+      "slots": [
+        [
+          "service",
+          "services",
+          "service",
+          false
+        ]
+      ],
+      "description": "Show the last hour of logs for one enrolled service.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {
+      "service": {
+        "inventory": "services",
+        "kind": "service"
+      }
+    }
+  },
+  "neighbors": {
+    "kind": "Query",
+    "values": {
+      "command": "ip neigh show",
+      "slots": [],
+      "description": "Show the IP neighbor table.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "bridge_fdb": {
+    "kind": "Query",
+    "values": {
+      "command": "/usr/sbin/bridge fdb show",
+      "slots": [],
+      "description": "Show the bridge forwarding database.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "system_support": {
+    "kind": "Query",
+    "values": {
+      "command": "LC_ALL=C; export LC_ALL; printf 'netops:os_release\\n'; cat /etc/os-release 2>/dev/null; printf '\\nnetops:os_release:%s\\n' \"$?\"; printf 'netops:debian_version\\n'; cat /etc/debian_version 2>/dev/null; printf '\\nnetops:debian_version:%s\\n' \"$?\"; printf 'netops:pve_manager\\n'; dpkg-query -W -f='${{db:Status-Status}} ${{Version}}' pve-manager 2>/dev/null; printf '\\nnetops:pve_manager:%s\\n' \"$?\"; printf 'netops:pve_dir\\n'; test -e /etc/pve 2>/dev/null; printf '\\nnetops:pve_dir:%s\\n' \"$?\"; printf 'netops:rpi_issue\\n'; test -e /etc/rpi-issue 2>/dev/null; printf '\\nnetops:rpi_issue:%s\\n' \"$?\"; printf 'netops:manager\\n'; sh -c 'export LC_ALL=C; networkd=; for u in NetworkManager systemd-networkd networking; do s=$(systemctl is-active \"$u\" 2>/dev/null); rc=$?; case \"$rc:$s\" in 0:active) ;; 3:inactive|4:inactive|3:failed|4:failed) s=inactive;; *) exit 4;; esac; [ \"$u\" != systemd-networkd ] || networkd=$s; printf \"%s=%s\\n\" \"$u\" \"$s\"; done; if [ \"$networkd\" = active ]; then l=$(networkctl list --json=short 2>/dev/null) || exit 4; printf \"networkctl=%s\\n\" \"$l\"; fi; i=no; if command -v dpkg-query >/dev/null 2>&1 && [ -x /usr/sbin/ifreload ]; then i=yes; fi; printf \"ifupdown2=%s\\n\" \"$i\"' 2>/dev/null; printf '\\nnetops:manager:%s\\n' \"$?\"",
+      "slots": [],
+      "description": "Show the operating system, its exact version, the network manager and the Admin operations with live evidence on them. The state tested applies only to the operations listed in tested_operations; admin doctor gives the complete overview.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  }
+}

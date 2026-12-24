@@ -254,7 +254,7 @@ def test_shipped_profiles_load():
         assert record.date == "2026-12-02"
         assert record.operations == ("apply", "undo")
     assert all(loaded[identity].ops == ("update",) for identity in ruckus_e23)
-    zoneflex_tables = {"device-name", "wlan", "wlan-vlan", "radio", "syslog", "snmp"}
+    zoneflex_tables = {"device-name", "wlan", "wlan-vlan", "radio", "syslog", "snmp", "ntp", "management-access"}
     assert {table for platform, table in added if platform == "ruckus_zoneflex"} == zoneflex_tables
     for table in sorted(zoneflex_tables):
         zoneflex = loaded[("ruckus_zoneflex", table)]
@@ -339,8 +339,8 @@ def test_every_shipped_profile_states_measured_explicitly():
     # O10 (A1.4): each profile declares measurement for its current execution path.
     raw = {name: json.loads(entry.read_bytes()) for name, _, _, entry in profiles.profile_sources()}
     assert all(isinstance(data.get("measured"), bool) for data in raw.values())
-    # 251 from 1.0.17, plus the measured FortiADC health-check profile.
-    assert sum(data["measured"] for data in raw.values()) == 252
+    # 251 from 1.0.17, plus the measured FortiADC health-check profile and the ZoneFlex tables ntp and management-access.
+    assert sum(data["measured"] for data in raw.values()) == 254
     assert all(("measured_evidence" in data) == data["measured"] for data in raw.values())
     loaded = profiles.load_profiles()
     for (platform, table), profile in loaded.items():
@@ -413,8 +413,9 @@ def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     names = sorted(set(names) | account_firewall)
     assert "fabric-engine-startup-config.json" in names
     assert [name for name in names if name.startswith("ruckus-zoneflex-")] == [
-        "ruckus-zoneflex-device-name.json", "ruckus-zoneflex-radio.json", "ruckus-zoneflex-snmp.json",
-        "ruckus-zoneflex-syslog.json", "ruckus-zoneflex-wlan-vlan.json", "ruckus-zoneflex-wlan.json",
+        "ruckus-zoneflex-device-name.json", "ruckus-zoneflex-management-access.json", "ruckus-zoneflex-ntp.json",
+        "ruckus-zoneflex-radio.json", "ruckus-zoneflex-snmp.json", "ruckus-zoneflex-syslog.json",
+        "ruckus-zoneflex-wlan-vlan.json", "ruckus-zoneflex-wlan.json",
     ]
     assert {"fortios-firewall-address6.json", "fortios-firewall-addrgrp6.json",
             "fortios-router-static6.json"} <= set(names)

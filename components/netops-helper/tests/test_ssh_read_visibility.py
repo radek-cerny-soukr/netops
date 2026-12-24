@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import IDENTITY_FIXTURES, _target
-from netops_core import disclosure_strict, security_modes
+from netops_core import disclosure_channels as channels, disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_core.platforms import normalize as core_platform
 from netops_helper import disclosure, engine, read_visibility, server
@@ -91,19 +91,29 @@ def _stable(result):
     return result
 
 
+# The one documented exception: what a ZoneFlex AP prints about the services of management_access.
+SERVICE_STATEMENTS = {"telnet": "Telnet Service is %s", "http": "HTTP access is %s"}
+
+
 def assert_normalized_page(result):
-    """Every scalar in normalized is supported by this page's text."""
+    """Every scalar in normalized is supported by this page's text; the state of a ZoneFlex service by its statement."""
+    text = result.get("untrusted_device_output", "")
+    services = (result.get("platform"), result.get("query")) == ("ruckus_zoneflex", "management_access")
+
     def values(value):
         if isinstance(value, dict):
-            for item in value.values():
-                yield from values(item)
+            for key, item in value.items():
+                if services and key == "enabled" and value.get("service") in SERVICE_STATEMENTS:
+                    assert isinstance(item, bool)
+                    yield SERVICE_STATEMENTS[value["service"]] % ("enabled" if item else "disabled")
+                else:
+                    yield from values(item)
         elif isinstance(value, list):
             for item in value:
                 yield from values(item)
         elif value is not None and value != "":
             yield value if isinstance(value, str) else json.dumps(value)
 
-    text = result.get("untrusted_device_output", "")
     assert all(value in text for value in values(result.get("normalized")))
 
 
@@ -549,3 +559,50 @@ def test_log_of_a_platform_without_log_grammar_is_hidden_like_opaque(profile, na
     assert view.coverage == "opaque"
     assert view.text == (markers.OPAQUE_LINE + "\n") * 2
     disclosure_strict.assert_subset(text, view.text, view, platform=platform)
+
+
+PAGE = "get telnet\nTelnet Service is disabled\n"
+
+
+@pytest.mark.parametrize(("record", "page", "kept"), [
+    ({"service": "telnet", "enabled": False}, PAGE, {"service": "telnet", "enabled": False}),
+    # the page states the opposite
+    ({"service": "telnet", "enabled": True}, PAGE, {"service": "telnet"}),
+    # the page names the service but not its state, or the state of another service
+    ({"service": "telnet", "enabled": False}, "get telnet\n", {"service": "telnet"}),
+    ({"service": "http", "enabled": False}, PAGE + "get http\n", {"service": "http"}),
+    ({"service": "telnet", "enabled": False}, "get telnet\nHTTP access is disabled\n", {"service": "telnet"}),
+    ({"service": "elsewhere", "enabled": False}, PAGE, None),
+    ({"enabled": False}, PAGE, None),
+    # every other value needs its own text on the page
+    ({"service": "telnet", "enabled": False, "user": "SYNTHETIC", "port": 2323, "up": True, "detail": {"up": True}},
+     PAGE, {"service": "telnet", "enabled": False, "detail": {}}),
+])
+def test_a_zoneflex_service_state_needs_its_statement_on_the_page(record, page, kept):
+    rule = read_visibility.stated_flags("ruckus_zoneflex", "management_access")
+    normalized = {"records": [record], "coverage": {"complete": True}, "ready": False}
+    assert read_visibility._normalized_page(normalized, page, rule) == {
+        "records": [] if kept is None else [kept], "coverage": {}}
+    assert channels.normalized_page(normalized, page, rule) == read_visibility._normalized_page(normalized, page, rule)
+
+
+def test_only_zoneflex_management_access_has_a_rule_for_its_flags():
+    assert [(profile, query) for profile, queries in READ_QUERIES.items() for query in queries
+            if read_visibility.stated_flags(profile, query)] == [("ruckus_zoneflex", "management_access")]
+
+
+def test_a_page_of_the_stp_detail_carries_no_flag_of_another_page(monkeypatch):
+    body = (FIXTURES / "real/cisco_ios/iosvl2_15.2.20200924_router_ports/stp_detail.out").read_text()
+    auth = _device(monkeypatch, "cisco_ios", "stp_detail", body)
+
+    def flags(result):
+        return [(row.get("instance"), key, value) for row in result["normalized"]["records"]
+                for key, value in row.items() if isinstance(value, bool)]
+    pages = _pages(auth, "cisco_ios", "stp_detail", STRICT, 1_000)
+    assert len(pages) > 1
+    for page in pages:
+        assert_normalized_page(page)
+    # the standard page carries root_bridge of all four VLANs; the device prints none of them as true or false
+    assert len(flags(_read(auth, "cisco_ios", "stp_detail", STANDARD, max_bytes=1_000))) == 4
+    assert [row["instance"] for row in pages[0]["normalized"]["records"] if "instance" in row] == ["VLAN0001"]
+    assert [flags(page) for page in pages] == [[]] * len(pages)

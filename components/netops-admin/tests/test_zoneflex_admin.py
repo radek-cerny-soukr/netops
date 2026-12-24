@@ -16,12 +16,15 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import config, execute, gate, readiness, zoneflex_admin, zoneflex_compensation as compensation
-from netops_admin import zoneflex_execution
+from netops_admin import config, execute, family_ruckus, gate, plugin_host, readiness
 from netops_admin.access import DeviceAccess
 from netops_admin.errors import DeviceBusy, Rejected
 from netops_admin.request import parse_request
 from netops_core import hostkey, session
+
+compensation = plugin_host.ru_layer("adapter.zoneflex_compensation")
+zoneflex_admin = plugin_host.ru_layer("plan.zoneflex_admin")
+zoneflex_execution = plugin_host.ru_layer("adapter.zoneflex_execution")
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "ruckus_zoneflex" / "pty.json").read_text())
 CANARY = "fixture-only-zoneflex-password"
@@ -172,6 +175,11 @@ class Clock:
     def __init__(self):
         self.now = 1000.0
         self.step = 0.0
+        self.waits = []
+
+    def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
 
     def __call__(self):
         self.now += self.step
@@ -209,7 +217,8 @@ def zoneflex(tmp_path, monkeypatch):
                                       "audit_file": str(tmp_path / "audit.jsonl"), "mcp_undo": True,
                                       "devices": devices}))
         clock = Clock()
-        runtime = execute.Runtime(config.load_config(source), DeviceAccess, require_export=False, monotonic=clock)
+        runtime = execute.Runtime(config.load_config(source), DeviceAccess, require_export=False, monotonic=clock,
+                                  sleep=clock.sleep)
         return runtime, clock
 
     runtime, clock = build()
@@ -784,6 +793,30 @@ def test_zoneflex_rejects_an_unavailable_pinned_session(zoneflex, monkeypatch, o
     assert ap.writes() == []
 
 
+@pytest.mark.parametrize("operation", ["enroll", "preview", "doctor"])
+def test_zoneflex_reports_unreadable_credentials_as_an_unreadable_ap(zoneflex, tmp_path, operation):
+    """The access itself raises the Admin AccessError; the execution in the plugin must recognize it as its own."""
+    from netops_admin import enrollment
+
+    runtime, ap, _clock = enrolled(zoneflex)
+    start = len(ap.commands())
+    (tmp_path / "vault.json").unlink()
+    if operation == "doctor":
+        report = readiness.doctor(runtime, "ap")
+        checks = {item["check"]: item for item in report["checks"]}
+        codes = checks["ZoneFlex identity, super account and check session"]["reason_codes"]
+    else:
+        with pytest.raises(Rejected) as caught:
+            if operation == "enroll":
+                enrollment.run(runtime, "ap", None)
+            else:
+                execute.preview(runtime, "ap", request())
+        codes = caught.value.reason_codes
+
+    assert codes == [zoneflex_execution.READ_UNAVAILABLE]
+    assert ap.commands(start) == []
+
+
 def test_stored_plan_is_bound_to_its_hash_and_registered_commands(zoneflex):
     runtime, ap, _clock = enrolled(zoneflex)
     change = confirmed_change(runtime, ap)
@@ -814,8 +847,8 @@ def test_stored_plan_with_a_missing_step_field_is_refused(zoneflex):
 
 
 def test_execute_and_profile_share_the_operation_kind():
-    assert execute.ZONEFLEX_KIND == zoneflex_admin.KIND == zoneflex_execution.KIND
-    assert execute.ZONEFLEX == zoneflex_admin.PLATFORM
+    assert family_ruckus.ZONEFLEX_KIND == zoneflex_admin.KIND == zoneflex_execution.KIND
+    assert family_ruckus.ZONEFLEX == zoneflex_admin.PLATFORM
 
 
 def test_device_name_parser_reads_only_the_captured_line_shape():

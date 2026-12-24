@@ -68,26 +68,20 @@ def auditor(catalogs: Mapping[str, Iterable[_Rule]]) -> Catalogs:
     }
 
 
-def admin(profiles: Iterable[_Profile], *, zoneflex_tables: Collection[str]) -> Catalogs:
-    """Keep step-adapter families and undo-only verbs out of ordinary profile dispatch."""
+def admin(profiles: Iterable[_Profile], *, zoneflex_tables: Collection[str] = ()) -> Catalogs:
+    """Keep undo-only verbs out of ordinary profile dispatch. zoneflex_tables is accepted and not used: ZoneFlex is
+    native and its plugin declares its own tables."""
     native = _native_keys(Role.ADMIN)
     catalogs: dict[str, list[Capability]] = {}
-    zoneflex = set()
     for profile in profiles:
         key, table = profile.platform, profile.table
         if key in native:
             continue
-        if key == "ruckus_zoneflex":
-            zoneflex.add(table)
-        special = key in ("ruckus_zoneflex", "linux")
-        kind = CapabilityKind.STEP_ADAPTER if special else CapabilityKind.PROFILE
         caps = catalogs.setdefault(key, [])
         for op in profile.ops:
-            caps.append(Capability(Role.ADMIN, kind, f"{table}:{op}"))
+            caps.append(Capability(Role.ADMIN, CapabilityKind.PROFILE, f"{table}:{op}"))
         for op in profile.undo_ops:
-            caps.append(Capability(Role.ADMIN, kind, f"undo:{table}:{op}"))
-    if zoneflex != set(zoneflex_tables):
-        raise ValueError("ZoneFlex families disagree with profiles")
+            caps.append(Capability(Role.ADMIN, CapabilityKind.PROFILE, f"undo:{table}:{op}"))
     return {key: tuple(caps) for key, caps in catalogs.items()}
 
 

@@ -6,7 +6,7 @@ import re
 from typing import TYPE_CHECKING
 
 import netops_admin
-from netops_admin import plugin_host
+from netops_admin import family_ruckus, plugin_host
 from netops_admin import (
     cisco_bgp_profiles, cisco_capture_profiles, cisco_management_auth, cisco_port_auth, cisco_port_settings,
     cisco_routing, cisco_snmp_profile, cisco_snmp_vacm, cisco_tracking_profiles, endpoint_neighbors, eos_save,
@@ -42,11 +42,11 @@ fortios = _Planner("fortios")
 
 @cache
 def _adapters():
-    from netops_admin import eos, ios, nxos, ruckus
+    from netops_admin import eos, ios, nxos
 
     return plugin_host.Adapters(
         {"fortios": fortios, "eos": eos, "ios": ios, "iosxe": ios,
-         "fortiadc": _Planner("fortiadc"), "nxos": nxos, "junos": junos, "ruckus": ruckus},
+         "fortiadc": _Planner("fortiadc"), "nxos": nxos, "junos": junos, "ruckus": family_ruckus.planning()},
         exos=lambda: plugin_host.xt_layer("plan.exos"),
     )
 
@@ -109,7 +109,7 @@ def _preserve_configured_default(profile, name):
 
 
 def normalize(profile, attributes: dict):
-    from netops_admin import ruckus
+    ruckus = family_ruckus.planning()
 
     if profile.platform in FORTINET:
         return _normalizer(profile.platform).normalize(profile, attributes)
@@ -542,27 +542,6 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     return _digest(bound)
 
 
-def _ruckus_wlan_without_security(plan) -> bool:
-    from netops_admin import ruckus
-
-    return plan["table"] == ruckus.TABLE and all(
-        ruckus.SECURITY_FIELDS.keys().isdisjoint(side or {}) for side in plan["predicted"].values()
-    )
-
-
-def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
-    """Recognize a v1 preview hash so it can be refused with the re-preview reason."""
-    from netops_admin import ruckus
-
-    if plan.get("platform") != "ruckus" or expected is None or expected == plan["plan_sha256"]:
-        return False
-    snapshot = ruckus.load(snapshot_text, plan["firmware"])
-    # a v1 preview (before redacted-v2) never bound the admin_gate decision (security_modes, since 1.0.19)
-    legacy = {key: value for key, value in plan.items() if key not in ("snapshot_input", SECURITY_MODES)}
-    legacy["rest_sha256"] = snapshot.rest_digest(plan["table"], plan["key"], legacy=True)
-    return expected == plan_digest(legacy)
-
-
 def _fortios_plan_input(raw, vdom):
     fortios_redact = plugin_host.exports("fortios_redact")
 
@@ -601,10 +580,11 @@ def build_plan_with_operation(platform: str, snapshot_raw: bytes, request, firmw
                exos_sysname=None, exos_model=None, defer_fortios_tagged_check=False) -> tuple[dict, ProfileOperation | None]:
     from netops_admin import (
         cisco_accounts, cisco_edge_gateway, cisco_identity, eos, eos_maintenance, eos_snmp_user, ios, nxos,
-        ruckus, oneshot,
+        oneshot,
     )
     from netops_admin.profiles import profile_operation, CISCO_EXEC_ACTIONS, LIST_TYPES
     from netops_admin.request import ProfileBatch, list_items
+    ruckus = family_ruckus.planning()
     aaa = plugin_host.xt_layer("plan.exos_aaa")
     acl = plugin_host.xt_layer("plan.exos_acl")
     exos = _adapters()["exos"]
@@ -2298,7 +2278,7 @@ def _fortios_rule_7(profile, snapshot, request):
 
 def _read_snapshot_input(plan) -> None:
     """Require the current public form for plans that use a configuration snapshot."""
-    from netops_admin import ruckus
+    ruckus = family_ruckus.planning()
 
     marked = "snapshot_input" in plan or "secret_digest" in plan
     if plan.get("platform") == "ruckus":
@@ -2374,11 +2354,12 @@ def _optional_plan_fields():
 def _read_plan(plan) -> dict:
     from netops_admin import (
         cisco_accounts, cisco_edge_gateway, cisco_maintenance, cisco_restore, eos, eos_maintenance, eos_snmp_user,
-        ios, ios_save, nxos, ruckus, oneshot,
+        ios, ios_save, nxos, oneshot,
     )
     from netops_admin.config import PIN
     from netops_admin.profiles import CISCO_EXEC_ACTIONS, RUNTIME_TABLES
     from netops_admin.request import BATCH, MAX_BATCH_STEPS, endpoint_impact_scope
+    ruckus = family_ruckus.planning()
     exos_save = plugin_host.xt_layer("adapter.exos_save")
     acl = plugin_host.xt_layer("plan.exos_acl")
     exos = _adapters()["exos"]
@@ -2839,8 +2820,9 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
 
 @plugin_host.converting()
 def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=None) -> dict:
-    from netops_admin import cisco_edge_gateway, cisco_identity, eos, ios, ruckus
+    from netops_admin import cisco_edge_gateway, cisco_identity, eos, ios
     from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, RUNTIME_TABLES
+    ruckus = family_ruckus.planning()
     exos = _adapters()["exos"]
     exos_g46 = plugin_host.xt_layer("plan.exos_g46")
     exos_services = plugin_host.xt_layer("plan.exos_services")
@@ -2950,7 +2932,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     if ("policy_order" in plan and plan["op"] == "delete" and expect == "before"
             and not tracks_policy_uuid(plan)):
         differences.append("the original firewall policy UUID was not recorded")
-    legacy_ruckus = plan["platform"] == "ruckus" and _ruckus_wlan_without_security(plan)
+    legacy_ruckus = plan["platform"] == "ruckus" and family_ruckus._ruckus_wlan_without_security(plan)
     if legacy_ruckus and wanted is not None:
         if plan["op"] == "create":
             wanted = {**wanted, **ruckus.CREATE_SECURITY}
@@ -3252,8 +3234,7 @@ def __getattr__(name):
         from netops_admin import nxos
         return nxos
     if name == "ruckus":
-        from netops_admin import ruckus
-        return ruckus
+        return family_ruckus.planning()
     if name == "exos_save":
         return plugin_host.xt_layer("adapter.exos_save")
     if name == "aaa":

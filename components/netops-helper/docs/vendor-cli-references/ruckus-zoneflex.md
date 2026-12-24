@@ -16,12 +16,16 @@ The [ZoneFlex Indoor AP 104.0 User Guide (800-71241-001 Rev A)](https://support.
 | `radios` | `get countrycode` | none | normal | R-ZF-INDOOR-104 |
 | `syslog` | `get syslog info` | none | normal | R-ZF-INDOOR-104 |
 | `snmp` | `get snmp` | none | normal | R-ZF-INDOOR-104 |
+| `ntp` | `get ntp` | none | normal | R-ZF-INDOOR-104 |
+| `management_access` | `get telnet` | none | normal | R-ZF-INDOOR-104 |
 
 Every fresh capture validates the standalone identity with `get version` on its pinned PTY. `system_info` adds `get device-name` and `get uptime` and obtains the serial number from the login banner. `ethernet_info` joins `get eth` with `get interface`. `management_ip` adds `get ipaddr mgmt`, which can explicitly report `Network mgmt: n/a`.
 
 `wlans` joins `get interface` and reads `get ssid <wlan>` and `get encryption <wlan>` for each AP WLAN. It reads `get pmf <wlan>` when the encryption reply has no PMF field. Normalized AP WLAN records include the security type, WPA version, authentication, encryption, cipher and PMF where reported. `clients` sends `get station <wlan> list all` for every active AP WLAN. The recipes accept up to 32 distinct AP or monitor rows from the listing. Only a validated `wlan` plus 1–3 digits is used as a CLI selector. An empty station reply ending in `OK` means the AP reported no active stations. Incomplete or refused supplementary reads leave the aggregate incomplete.
 
 `radios` adds `get channel wifi0`, `get channel wifi1`, `get txpower wifi0` and `get txpower wifi1`. The country code is AP-wide. `snmp` reads agent, version and SNMPv2c trap settings from `get snmp`, including contact and location. The `get snmpv3` reply adds a normalized v3 record with trap settings and users, including name, access (`ro`, `rw` or `trap`), authentication type and privacy type.
+
+`ntp` reads the active and backup server, the sync interval, whether NTP is enabled and the device time from `get ntp`. Enabled NTP does not mean that the clock is synchronized: the reply has no synchronization state. A missing, repeated or unknown line leaves the read incomplete. `management_access` adds `get http` to `get telnet` and returns one record per service that was read. With HTTP disabled the AP keeps port 80 open and redirects to HTTPS.
 
 ## Redaction
 

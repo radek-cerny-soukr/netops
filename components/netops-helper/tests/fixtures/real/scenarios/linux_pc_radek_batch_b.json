@@ -214,7 +214,8 @@
       "firmware": "Ubuntu 24.04.5 LTS; kernel 6.8.0-147-generic",
       "query": "bridge_fdb",
       "table": "mac_entry",
-      "command": "bridge fdb show",
+      "command": "/usr/sbin/bridge fdb show",
+      "captured_command": "bridge fdb show",
       "rc": 0,
       "stdout": "00:00:5e:00:53:86 dev eno1 self permanent\n00:00:5e:00:53:81 dev eno1 self permanent\n00:00:5e:00:53:88 dev eno1 self permanent\n00:00:5e:00:53:83 dev eno1 self permanent\n00:00:5e:00:53:84 dev eno1 self permanent\n00:00:5e:00:53:85 dev eno1 self permanent\n00:00:5e:00:53:86 dev docker0 self permanent\n00:00:5e:00:53:82 dev docker0 self permanent\n00:00:5e:00:53:87 dev docker0 self permanent\n00:00:5e:00:53:81 dev docker0 self permanent\n00:00:5e:00:53:89 dev docker0 self permanent\n00:00:5e:00:53:02 dev docker0 vlan 1 master docker0 permanent\n00:00:5e:00:53:02 dev docker0 master docker0 permanent\n",
       "expected": {

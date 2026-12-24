@@ -13110,6 +13110,13 @@
       "source_ids": [],
       "source_note": "Project contract; upstream source audit pending."
     },
+    "linux/system_support": {
+      "profile": "linux",
+      "query": "system_support",
+      "source_type": "project_contract",
+      "source_ids": [],
+      "source_note": "Project contract; upstream source audit pending."
+    },
     "linux/uptime": {
       "profile": "linux",
       "query": "uptime",
@@ -13350,9 +13357,25 @@
         "R-ZF-INDOOR-104"
       ]
     },
+    "ruckus_zoneflex/management_access": {
+      "profile": "ruckus_zoneflex",
+      "query": "management_access",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
     "ruckus_zoneflex/management_ip": {
       "profile": "ruckus_zoneflex",
       "query": "management_ip",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/ntp": {
+      "profile": "ruckus_zoneflex",
+      "query": "ntp",
       "source_type": "official_vendor",
       "source_ids": [
         "R-ZF-INDOOR-104"

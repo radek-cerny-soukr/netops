@@ -10,9 +10,8 @@ from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role, Variant
 from netops_core.platforms import MANIFEST
 from netops_core.registry import Handler, Registry
-from netops_core.ruckus_zoneflex import Identity
 
-from . import read_policy, read_visibility, tables, wifi_parse, zoneflex_reads
+from . import read_policy, read_visibility, tables
 from .inventory import HelperSection
 from .query_catalog import READ_QUERIES, slot_contract
 
@@ -54,18 +53,6 @@ class ParseTable:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class ParseUnleashed:
-    text: str
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ParseZoneFlex:
-    """The host supplies the bounded read service and keeps the parser's issue list."""
-
-    issues: list[str]
-
-
-@dataclass(frozen=True, slots=True, repr=False)
 class Disclosure:
     """Strict projection of standard, already redacted query output."""
 
@@ -74,12 +61,6 @@ class Disclosure:
 
 
 def _parser(profile: str, name: str) -> Callable | None:
-    if profile == "ruckus_zoneflex":
-        return zoneflex_reads.system_info if name == "system_info" else zoneflex_reads.PARSERS.get(name)
-    if profile == "ruckus_unleashed":
-        if name == "system_info":
-            return wifi_parse.ruckus_identity
-        return wifi_parse.summarize_ruckus if callable(wifi_parse.RUCKUS_PARSERS.get(name)) else None
     if callable(tables.PARSERS.get(profile)):
         return tables.parse
     return None
@@ -94,7 +75,7 @@ def _query(profile: str, name: str) -> Handler:
     if not callable(parse) or not all(map(callable, (render, overview_cost, slot_contract))):
         raise ValueError(f"missing query implementation for {profile}/{name}")
 
-    def invoke(resources: PluginResources[Identity, object, Callable], request: object) -> object:
+    def invoke(resources: PluginResources[object, object, Callable], request: object) -> object:
         match request:
             case Slots():
                 return slot_contract(definition)
@@ -109,11 +90,6 @@ def _query(profile: str, name: str) -> Handler:
                 # The proxy itself obtains its family from this registry.
                 from .proxy import Proxy
                 return Proxy._rate_cost("ssh_read", request.rest_token, request.section, args)
-            case ParseUnleashed() if profile == "ruckus_unleashed":
-                return parse(request.text) if name == "system_info" else parse(name, request.text)
-            case ParseZoneFlex() if profile == "ruckus_zoneflex":
-                source = resources.device if name == "system_info" else definition.command
-                return parse(source, resources.services, request.issues)
             case ParseTable() if table_parser:
                 return parse(profile, request.table, name, request.text, rc=request.rc, status=request.status,
                              filters=request.filters, command=request.command, refused=request.refused,

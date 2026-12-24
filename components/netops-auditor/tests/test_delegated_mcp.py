@@ -15,7 +15,7 @@ import pytest
 
 from netops import access_tokens, auditor_delegation, gateway, ipc, operator, worker
 from netops.files import write_private
-from netops_auditor import cli, inventory, l1_linux, mcp_server, store as store_module
+from netops_auditor import cli, inventory, mcp_server, store as store_module
 from netops_core.plugins.ft.audit import fortios_audit
 from netops_auditor.disclosure import COVERAGE_ORDER, NO_DEVICE_TEXT_TOOLS, STRICT_TOOLS
 from netops_auditor.store import Store
@@ -23,13 +23,14 @@ from netops_core import security_modes
 from netops_core.disclosure_strict import strict_layer
 from test_channel_events_on_failure import CONSOLE, DEVICE, DUMP, LOGIN, stored, write_inventory, write_vault
 from test_fabric_engine_auditor import _fake_transport, _responses
-from netops_auditor.plugin_host import xt_layer
+from netops_auditor.plugin_host import lx_layer, xt_layer
 from test_fortinet_ssh_collection import LDAP_COMMAND, PUBLIC_KEY, READBACKS, _fake_client
 from test_fortios_delegated_profile import HIDDEN_RULES, SNAPSHOT, live_replies, restricted_client
 from test_linux_auditor import CANARY, LinuxHost, _canary_sources
 from test_schema_reports import fixture as schema_report_fixture
 
 fabric = xt_layer("audit.fabric_engine_collect")
+l1_linux = lx_layer("audit.l1_linux")
 OWNER = "synthetic-owner-authentication-token-for-tests"
 COLLECTOR = "synthetic-collector-authentication-token-for-tests"
 OBSERVER = "synthetic-observer-authentication-token-for-tests"
@@ -567,7 +568,10 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             second, error = await call(COLLECTOR, "audit_collect", device=DEVICE)
             assert not error and second["ok"] and second["run_id"] != first["run_id"]
             assert (second["evaluation_complete"], second["coverage"]) == (first["evaluation_complete"], first["coverage"])
-            assert linux_host.commands == [command for command, _ in l1_linux.SOURCES.values()] * 2
+            # the host is Ubuntu: the dnf sources are read on Fedora only
+            sources = [command for name, (command, _) in l1_linux.SOURCES.items()
+                       if name not in l1_linux.FEDORA_SOURCES]
+            assert linux_host.commands == sources * 2
 
             listing, error = await call(OBSERVER, "list_findings", device=DEVICE)
             assert not error and "linux.snmp.v1v2c-community" in {row["rule_id"] for row in listing["findings"]}
@@ -582,7 +586,7 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             fields = ("request", "response_sha256", "response_bytes")
             assert [{key: row[key] for key in fields} for row in first_events] == [
                 {key: row[key] for key in fields} for row in second_events]
-            assert len(first_events) == len(l1_linux.SOURCES)
+            assert len(first_events) == len(sources)
             snmp_event = next(row for row in first_events if row["request"].endswith(" " + snmp_command))
             expected = l1_linux.redact("snmpd", stdout.decode()).encode()
             assert snmp_event["response_sha256"] == hashlib.sha256(expected).hexdigest()

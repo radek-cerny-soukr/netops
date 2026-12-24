@@ -1,87 +1,202 @@
 # Admin for Linux
 
-Admin manages owned configuration files and an owned firewall table, makes scoped local-account changes and manages
-owned SSH-key blocks. An on-host safeguard restores the saved configuration or account and key state if the change
-goes unconfirmed. See the [local account limits](#local-users-ssh-keys-and-firewall) for home directory data. The first supported family is netplan rendered by systemd-networkd on Ubuntu, with
-systemd-timesyncd and rsyslog drop-ins.
+Admin manages its own configuration files and its own firewall table, makes scoped local-account changes and manages
+its own SSH-key blocks. A safeguard on the host restores the saved state if the change is not confirmed. See the
+[local account limits](#local-users-ssh-keys-and-firewall) for home directory data.
 
-**Verification.** Every Linux profile is `measured: true`. On 2026-12-04 a development build of NetOps 1.0.17
-verified the operations below live through the Admin CLI on two snapshot-backed virtual machines (KVM), each with one
-management interface and a data
-interface (a bridge with a dummy port) that the administrator configured:
+Moving from NetOps 1.0.26? Read [After the upgrade to 1.0.27](#after-the-upgrade-to-1027) first.
 
-- **Ubuntu 26.04.1** (netplan 1.2, systemd-networkd, rsyslog 8.2512 with its enforced AppArmor profile): IPv4
-  address, VLAN and static route on the data interface, NTP server, syslog host, local user creation, SSH key and an
-  `inet netops` accept rule. Each ran preview, apply with the approved `plan_sha256`, readback by the check account
-  and an independent read, undo preview and undo. The NTP profile ran after systemd-timesyncd replaced the default
-  chrony, and the account profiles ran with classic sudo instead of the default sudo-rs (see below).
-- **Debian 13.7** with native systemd-networkd (the cloud image's netplan configuration was replaced by `.network`
-  files for the measurement): IPv4 address (also on a new VLAN), VLAN and static route.
-- **IPv4 address safeguard on both hosts:** an apply whose Admin was stopped after the write and never confirmed was returned by
-  the timer after `safeguard_seconds` and reported as `reverted`; a SIGKILL of Admin after the write and reload ended
-  as `reverted` through `admin recover`; a restart of the host inside the window was returned by the enabled timer
-  `safeguard_seconds` after the boot; enrollment's empty self-test expired as `reverted`.
-- **Refusals without a write on both hosts:** the management interface (from the inventory and, without it, from the
-  SSH session), a route through or covering the management path, the default route, `root` and the Admin accounts.
-  Ubuntu also refused a firewall rule dropping the Admin SSH port (`linux_nft_management`). Debian refused the
-  firewall family as unsupported.
+## Supported systems
 
-After each scenario the `ip -j` address, route and link state and the SHA-256 of files under `/etc` matched the
-previous state, except for the shadow utilities' backup files (`/etc/passwd-` and similar) after local user changes.
-Undo leaves those backup files alone. No `netops-guard-*` unit remained.
+Admin decides from four facts: the system, its main version, the network manager and the operation. An NTP operation
+also depends on the running time service. A combination that is not in this table is refused with
+`linux_family_unsupported`. A system that is not in this table at all, for example RHEL or CentOS, is refused with
+`linux_system_unknown`.
 
-**What is verified live and what only offline.** The live runs used development builds of NetOps 1.0.17 on
-virtual machines; the dates are those of the runs.
+| System | Main version | Network manager | IPv4 address, VLAN, static route | NTP server | Syslog host | Local user, SSH key | Firewall rule |
+|---|---|---|---|---|---|---|---|
+| Ubuntu | 26.04 | netplan | yes | timesyncd, chrony | yes | yes | yes |
+| Ubuntu | 24.04 | netplan | yes | timesyncd, chrony | yes | yes | yes |
+| Ubuntu | 22.04 | netplan | – | timesyncd | yes | yes | yes |
+| Debian | 13 | netplan | yes | timesyncd, chrony | yes | yes | yes |
+| Debian | 13 | networkd | yes | timesyncd | yes | yes | yes |
+| Debian | 13 | ifupdown | – | timesyncd | yes | yes | yes |
+| Debian | 12 | networkd | yes | timesyncd | yes | yes | yes |
+| Fedora | 45 | networkmanager | yes | chrony | yes | yes | yes |
+| Fedora | 44 | networkmanager | yes | chrony | yes | yes | – |
+| Raspberry Pi OS | 13 | networkmanager | yes | timesyncd | yes | yes | yes |
+| Proxmox VE | 9 | ifupdown2 | yes | chrony | yes | yes | – |
 
-| Area | Ubuntu 26.04.1 (netplan, systemd-networkd) | Debian 13.7 (native systemd-networkd) | Date |
-|---|---|---|---|
-| IPv4 address: apply, undo, rollback | live | live | 2026-12-04 |
-| VLAN, static route: apply, undo | live | live | 2026-12-04 |
-| NTP server, syslog host | live | refused: unsupported family | 2026-12-04 |
-| Local user (create), SSH key, `inet netops` firewall rule | live | refused: unsupported family | 2026-12-04 |
-| IPv4 address safeguard after no confirmation, SIGKILL and restart | live | live | 2026-12-04 |
-| Refusal of management interface and path, default route, root and Admin accounts | live | live | 2026-12-04 |
-| Refusal of a firewall rule dropping the Admin SSH port | live | refused: unsupported firewall family | 2026-12-04 |
-| Pending systemd-networkd edit (`linux_networkd_pending`), also a copy with an older modification time | – | live | 2026-12-04 |
-| Update of a local user | offline only | unsupported account family | – |
-| ifupdown2 (Proxmox VE) network configuration | offline only (simulated host) | offline only; IPv4 address apply and undo live on Proxmox VE 9.3.1 (Debian 13.8) | 2026-12-07 |
-| NetworkManager network configuration | offline only (simulated host) | offline only | – |
+"Yes" means `create` and `delete`; a local user has `create` and `update`. Every operation in the table passed a live test
+on one exact version of that main version: see [Verification](#verification). Other main versions, for example Fedora 43,
+Debian 14 or Raspberry Pi OS 12, have no live test, so Admin refuses them.
 
-Offline means tests on a simulated host with real command outputs. Runtime `firmware_support.status` describes the
-profile family on the host. The Ubuntu 26.04.1 account family reports `tested` for `local-user update`, which was
-verified only offline. Ubuntu 24.04.5 is covered offline and reports `untested`, as do ifupdown2 and NetworkManager. Debian refuses the account, NTP, syslog and
-firewall families as unsupported. [Verified support](verified-support.md#roles-by-platform)
+**System and version.** Admin reads `/etc/os-release`. For Ubuntu it reports the point release, for example
+`ubuntu 24.04.5`. Debian names its point release only in `/etc/debian_version`, for example `debian 13.8`. Proxmox VE is
+recognized by the installed package `pve-manager` together with `/etc/pve`, and its version is the version of that
+package, for example `proxmox-ve 9.3.1`. Raspberry Pi OS is recognized by `/etc/rpi-issue`. When these facts are missing
+or contradict each other, for example `VERSION` and `VERSION_ID` name two versions, Admin refuses the host with
+`linux_system_unknown`.
 
-Automated tests replace only the SSH transport under Admin's device access: every command, including the
-validation, staging, write, restore, confirmation and cleanup scripts, runs with `/bin/sh` on a simulated host whose
-reads use real `ip -j`, `netplan`, `systemctl list-timers`, `sudo -l` and `rsyslogd -N1` outputs of Ubuntu 24.04.5
-and outputs measured in the live run; they cover a lost SSH session, a safeguard that runs during the confirmation and
-a restart between the steps of a confirmation. Other network managers and ambiguous ownership are refused.
+**Network manager.** The running services decide, not the installed packages:
 
-**Data interfaces.** Admin adds addresses, routes and VLANs to netplan definitions of type ethernet, VLAN, bridge or
-bond. A netplan `dummy-devices` definition is refused (`linux_interface_not_netplan`); a bridge with a dummy port is a
-data interface that netplan and networkd keep up.
+| Network manager | How Admin recognizes it |
+|---|---|
+| `networkmanager` | NetworkManager is active and systemd-networkd is not. |
+| `netplan` | systemd-networkd is active, NetworkManager is not, and every interface file networkd uses was generated by netplan (`/run/systemd/network/10-netplan-*`). |
+| `networkd` | systemd-networkd is active, NetworkManager is not, and every interface file networkd uses is in `/etc/systemd/network`. |
+| `ifupdown2`, `ifupdown` | The service `networking` is active, and NetworkManager and systemd-networkd are not. It is `ifupdown2` when `/usr/sbin/ifreload` exists. |
+
+Any other state is undetermined and enrollment refuses it (`linux_family_unsupported`).
+
+**Evidence.** Live evidence belongs to the exact version, the network manager and the operation. `firmware_support` is
+`tested` only when all of them match, for an NTP server also the time service. Evidence for `create` does not cover
+`delete` or `update`. Every other supported operation is `untested`. With `admin_gate` `enforce` (the default) Admin
+refuses an untested operation with `firmware_not_verified` until the operator accepts the exact version
+([Admin gate](admin-configuration.md#admin-gate-on-unverified-firmware)). An accepted version never opens an operation
+that is not in the table above. A table without a supported operation is reported as `unknown`. This gate does not
+refuse the undo of a confirmed change.
+
+`admin doctor` and enrollment list the operations of the host under `operations` in three groups: `tested`, `untested`
+and `unsupported`. In `admin doctor`, `gate_operations` shows the answer of the Admin gate for each operation with live
+evidence, for example `ip-address:create`; `gate` of the table applies to its other supported operations. A table that
+is `unknown` shows `refused (linux_family_unsupported)` in `gate`; accepting the version does not change that. An operation
+with a service after `@` applies only while that service runs. The Helper table `system_support` shows the same system,
+version and network manager without Admin access ([Helper tools](../components/netops-helper/docs/tools.md#linux-system-and-admin-evidence-system_support)).
+
+## Verification
+
+Every operation was tested live on a virtual machine with exactly these versions. "Live" means both operations of the
+table: `create` and `delete`, for a local user `create` and `update`. "–" means that Admin does not have the operation
+there.
+
+| System | Network manager | IPv4 address, VLAN, static route | NTP server | Syslog host | Local user, SSH key | Firewall rule |
+|---|---|---|---|---|---|---|
+| `ubuntu 26.04.1` | netplan | live | live: timesyncd, chrony | live | live | live |
+| `ubuntu 24.04.5` | netplan | live | live: timesyncd, chrony | live | live | live |
+| `ubuntu 22.04.5` | netplan | – | live: timesyncd | live | live | live |
+| `debian 13.8` | netplan | live | live: timesyncd, chrony | live | live | live |
+| `debian 13.7` | networkd | live | live: timesyncd | live | live | live |
+| `debian 13.7` | ifupdown | – | live: timesyncd | live | live | live |
+| `debian 12.15` | networkd | live | live: timesyncd | live | live | live |
+| `fedora 45` | networkmanager | live | live: chrony | live | live | live |
+| `fedora 44` | networkmanager | live | live: chrony | live | live | – |
+| `raspberry-pi-os 13.7` | networkmanager | live | live: timesyncd | live | live | live |
+| `proxmox-ve 9.3.1` | ifupdown2 | live | live: chrony | live | live | – |
+
+On any other point release, for example `debian 13.9` or `debian 13.8` with networkd, the operations are `untested`. Only
+automated tests on a simulated host cover them there. Raspberry Pi OS was tested in a virtual machine only, not on
+physical hardware.
+
+**NetOps 1.0.27, 2026-12-23.** The runs used development builds. Each operation ran preview, apply with the approved
+`plan_sha256`, readback by the check account, an independent read of the host, undo preview and undo. After the undo the
+host was in its earlier state. The safeguard was tested on every network manager:
+
+- A change without a confirmation returned by itself, also after a restart of the host inside the window.
+- After Admin was stopped, `admin recover` reported `reverted`.
+- When an Admin account could no longer log in, Admin did not confirm the change and the safeguard returned it.
+- With netplan, networkd, ifupdown2 and NetworkManager, the same happened when the write account lost sudo or the
+  connection was lost. This was not tested with ifupdown.
+
+The safeguard was not tested on Ubuntu 22.04.
+
+**NetOps 1.0.17 and 1.0.18, 2026-12-04 to 2026-12-07.** The earlier runs used development builds. Each virtual machine had
+one management interface and a separate data interface (a bridge with a dummy port). On 2026-12-04:
+
+- **Ubuntu 26.04.1** (netplan 1.2, systemd-networkd, rsyslog 8.2512 with its enforced AppArmor profile) ran the `create`
+  of every table. Each ran preview, apply with the approved `plan_sha256`, readback by the check account and an
+  independent read, undo preview and undo. For the NTP run systemd-timesyncd replaced the default chrony. For the
+  account runs classic sudo replaced the default sudo-rs.
+- **Debian 13.7** with native systemd-networkd ran the three network operations. The netplan configuration of the cloud
+  image was replaced by `.network` files for the measurement.
+- **IPv4 address safeguard on both hosts:** a change whose Admin was stopped after the write was returned by the timer
+  and reported as `reverted`. A SIGKILL of Admin after the write and reload ended as `reverted` through `admin recover`.
+  After a restart of the host inside the window the enabled timer returned the change. The empty self-test of the
+  enrollment ended as `reverted`.
+- **Refusals without a write on both hosts:** the management interface, a route through or covering the management path,
+  the default route, `root` and the Admin accounts. Ubuntu also refused a firewall rule that drops the Admin SSH port.
+
+After each scenario the addresses, routes, links and the SHA-256 of the files under `/etc` matched the previous state,
+except for the backup files of the shadow utilities (`/etc/passwd-` and similar). Undo leaves those files alone.
+On 2026-12-07 NetOps 1.0.18 builds verified the NTP server on Ubuntu 24.04.5, the syslog host on Ubuntu 26.04.1, an
+IPv4 address on Debian 13.7 and an IPv4 address on Proxmox VE 9.3.1 (Debian 13.8), each with undo.
+
+[Verified support](verified-support.md#roles-by-platform)
+
+**Data interfaces.** With netplan, Admin adds addresses, routes and VLANs to definitions of type ethernet, VLAN, bridge
+or bond. A netplan `dummy-devices` definition is refused (`linux_interface_not_netplan`). A bridge with a dummy port is
+a data interface that netplan and networkd keep up.
 
 ## Operations
 
 | Table | Key | Changes | Own file | Check account reads |
 |---|---|---|---|---|
-| `ip-address` | `INTERFACE:ADDRESS/PREFIX` (IPv4) | none | `/etc/netplan/90-netops.yaml` | `ip -j addr show` |
-| `vlan` | `PARENT.ID` (ID 1–4094, name up to 15 characters) | none | `/etc/netplan/90-netops.yaml` | `ip -j -d link show` (kind, ID and parent) |
-| `static-route` | `DESTINATION/PREFIX` (IPv4) | `via`, `interface` on create | `/etc/netplan/90-netops.yaml` | `ip -j route show` |
-| `ntp-server` | IPv4 address or host name | none | `/etc/systemd/timesyncd.conf.d/netops.conf` | `timedatectl show-timesync -p SystemNTPServers` |
-| `syslog-host` | IPv4 address | `port` (514), `protocol` (`udp` or `tcp`) | `/etc/rsyslog.d/90-netops.conf` | `systemctl is-active rsyslog` and the forwarding line in the configuration the service loads (`rsyslogd -N1 -f FILE -o /dev/stdout`, where `FILE` is the `-f` option of the service's `ExecStart`, else `/etc/rsyslog.conf`; the drop-in must be included); forwarding delivery is not read |
+| `ip-address` | `INTERFACE:ADDRESS/PREFIX` (IPv4) | none | of the network manager, see below | `ip -j addr show` |
+| `vlan` | `PARENT.ID` (ID 1–4094, name up to 15 characters) | none | of the network manager | `ip -j -d link show` (kind, ID and parent) |
+| `static-route` | `DESTINATION/PREFIX` (IPv4) | `via`, `interface` on create | of the network manager | `ip -j route show` |
+| `ntp-server` | IPv4 address or host name | none | of the running time service, see [NTP servers](#ntp-servers) | the configured servers of that service |
+| `syslog-host` | IPv4 address | `port` (514), `protocol` (`udp` or `tcp`) | `/etc/rsyslog.d/90-netops.conf` | `systemctl is-active rsyslog` and the forwarding line in the configuration the service loads; delivery is not read |
 
-Every table offers `create` and `delete`; undo is the inverse operation. The check account also reads the sha256 of
-the own file. It proves an absent file only when it can search the nearest existing directory above it; the netplan
+The own network files are `/etc/netplan/90-netops.yaml` with netplan, the files under
+[Native networking](#native-networking-on-debian-and-proxmox) with networkd and ifupdown2, and one keyfile for each VLAN
+with [NetworkManager](#networkmanager-operations). `local-user`, `ssh-key` and `firewall-rule` are described under
+[Local users, SSH keys and firewall](#local-users-ssh-keys-and-firewall).
+
+Every table above offers `create` and `delete`; undo is the inverse operation. The check account also reads the sha256 of
+the own file. It proves an absent file only when it can search the nearest existing directory above it. The netplan
 drop-in under a directory it cannot search (for example `/etc/netplan` with mode 0700) is read through its one sudo
-entry, any other unreachable file is an unproven read. Removing the last NTP server or the last NetOps syslog host
-needs `endpoint_impact` naming it. A syslog change is refused (`linux_read_incomplete`) when the `ExecStart` of
-`rsyslog.service` cannot be resolved to one configuration file (several commands, variables or quoting), and
-(`linux_family_unsupported`) when it does not start `rsyslogd` itself: a wrapper or a shell may pass its own `-f`
-inside, so the file the service loads cannot be named. The plan names the file as `rsyslog_config`; a file other
-than `/etc/rsyslog.conf` is part of the plan's `other_files_sha256`, so an edit of it after the preview refuses the
+entry; any other unreachable file is an unproven read. Removing the last NTP server or the last NetOps syslog host
+needs `endpoint_impact` naming it.
+
+### NTP servers
+
+The running time service decides. Exactly one of systemd-timesyncd and chrony must be active. When both or none run, or
+when the state of one cannot be read, the change is refused (`linux_family_unsupported`).
+
+| Time service | Own file | Restarted service | Check account reads |
+|---|---|---|---|
+| systemd-timesyncd | `/etc/systemd/timesyncd.conf.d/netops.conf` | `systemd-timesyncd` | `timedatectl show-timesync -p SystemNTPServers` |
+| chrony on Ubuntu, Debian and Proxmox VE | `/etc/chrony/conf.d/90-netops.conf` | `chrony.service` | `/usr/sbin/chronyd -p` and `/etc/chrony/sources.d/*.sources` |
+| chrony on Fedora | `/etc/chrony.d/90-netops.conf` | `chronyd.service` | `/usr/sbin/chronyd -p` |
+
+Admin never edits the main chrony file. That file must load the directory of the own file with a `confdir` line, otherwise
+the change is refused with `linux_chrony_include_missing`. On Fedora prepare it once:
+
+```sh
+sudo install -d -o root -g root -m 0755 /etc/chrony.d
+echo 'confdir /etc/chrony.d' | sudo tee -a /etc/chrony.conf
+sudo systemctl restart chronyd
+```
+
+On the other systems the line is `confdir /etc/chrony/conf.d` in `/etc/chrony/chrony.conf`.
+
+A server that the chrony files of the administrator already name, also in `/etc/chrony/sources.d`, is refused as
+`linux_object_exists`. Servers from DHCP are not counted. Both accounts must read the same servers
+(`linux_read_incomplete`). When you add the same server to your own files after Admin did, a later `delete` through
+Admin cannot be verified and the safeguard returns it (`linux_verification_failed`).
+
+### Syslog hosts
+
+The administrator installs rsyslog; Admin does not install packages. A syslog change needs an active `rsyslog.service`
+(`linux_family_unsupported`). Admin calls `/usr/sbin/rsyslogd` by its full path.
+
+Admin reads the configuration that the service loads with `/usr/sbin/rsyslogd -N1 -f FILE -o /dev/stdout`. `FILE` is the
+`-f` option of the service's `ExecStart`, else `/etc/rsyslog.conf`. The change is refused with `linux_read_incomplete`:
+
+- when `ExecStart` cannot be resolved to one configuration file (several commands, variables or quoting);
+- on Fedora, when `SYSLOGD_OPTIONS` in `/etc/sysconfig/rsyslog` is not empty;
+- when rsyslog does not load an existing NetOps drop-in, for example because of its permissions or a missing include.
+
+It is refused with `linux_family_unsupported` when the service does not start `rsyslogd` itself: a wrapper or a shell may
+pass its own `-f`, so the file the service loads cannot be named. The plan names the file as `rsyslog_config`. A file
+other than `/etc/rsyslog.conf` is part of the plan's `other_files_sha256`, so an edit of it after the preview refuses the
 write (`plan_changed`).
+
+### Netplan
+
+Netplan is used on Ubuntu and on Debian 13. Admin runs `/usr/sbin/netplan` and only on a host whose network netplan
+manages. The interface to change must run on a file that netplan generated (`linux_mixed_ownership`). Ubuntu 22.04 has
+no network operations.
 
 The netplan drop-in is JSON (valid YAML flow style) after one comment line. netplan merges it with the
 administrator's files: it adds addresses and routes to an existing definition (the definition named by
@@ -95,12 +210,21 @@ under its ID would change all of them. This applies to every operation, also to 
 definition started to configure more interfaces after the route was created. The delete of a NetOps VLAN that another
 netplan file also defines is refused (`linux_mixed_ownership`): that configuration still requires the link, which
 Admin would otherwise delete after the reload.
-`netplan apply` is global, so Admin refuses a netplan change while the netplan files have changes that are not applied
-yet (`linux_netplan_pending`). Two reads decide it: `netplan status --diff` (configuration items the system lacks,
+
+<a id="vlan-in-use"></a>**A VLAN in use is not removed** (`linux_vlan_in_use`), also not by an undo. With netplan, systemd-networkd and
+ifupdown2 a VLAN is in use when it has an IPv4 or IPv6 address beyond the link, a route in any routing table that the
+kernel did not add by itself, or another interface on it. An address from a router advertisement counts too; a
+link-local address (`fe80::`) does not. With netplan a new VLAN accepts router advertisements, so in a network that sends
+them it gets such an address by itself. When nothing uses the VLAN any more, run `sudo ip link set dev NAME down` on the
+host, which removes its IPv6 addresses, and then remove the VLAN with Admin.
+With NetworkManager Admin refuses a VLAN whose running addresses or routes differ from its profile
+(`linux_object_changed`); these profiles have IPv6 turned off.
+`/usr/sbin/netplan apply` is global, so Admin refuses a netplan change while the netplan files have changes that are not applied
+yet (`linux_netplan_pending`). Two reads decide it: `/usr/sbin/netplan status --diff-only` (configuration items the system lacks,
 defined interfaces missing and static IPv4 addresses or routes the files no longer hold) and the networkd files
-`netplan generate --root-dir` produces from a private copy of all netplan files, compared by name and SHA-256 with the
+`/usr/sbin/netplan generate --root-dir` produces from a private copy of all netplan files, compared by name and SHA-256 with the
 `10-netplan-*` files the running system uses in `/run/systemd/network`; the second also finds an edit that
-`status --diff` does not compare, such as an MTU or a `match`. The reason names only the interfaces and generated file
+`status --diff-only` does not compare, such as an MTU or a `match`. The reason names only the interfaces and generated file
 names. IPv6 addresses and routes the system adds by itself are not counted. The plan carries the digest of the other
 netplan files (`netplan_files_sha256`); an edit of them after the preview changes the plan, and the write step checks
 the digest again under the safeguard lock before it writes and reloads.
@@ -117,15 +241,16 @@ finish your own netplan changes with `netplan apply` (or revert them) before you
 
 ## Native networking on Debian and Proxmox
 
-The IPv4 address, VLAN and static route operations also work with native systemd-networkd on Debian 13.7 and
-ifupdown2 on Proxmox VE 9 (Admin reports the Debian 13 point release it runs on; the profiles list no Proxmox
-version). systemd-networkd was measured live on Debian 13.7 (see Verification). For ifupdown2, the IPv4 address
-create and its undo were measured live on Proxmox VE 9.3.1 with Debian 13.8 on 2026-12-07. The other ifupdown2
-operations were verified offline using tool outputs and a simulated transport. A Debian host whose network netplan owns (the
-default of the Debian cloud images) has no Admin family: the native families refuse it (`linux_mixed_ownership`,
-netplan configuration is also present) and the netplan family is limited to Ubuntu. Debian names its point release
-only in `/etc/debian_version`; Admin reports that version (for example 13.7) when it belongs to `VERSION_ID`. MTU and
-bridge membership changes are outside these profiles.
+The IPv4 address, VLAN and static route operations also work with native systemd-networkd on Debian and with ifupdown2
+on Proxmox VE. The older `ifupdown` on Debian 13 has no network operations; NTP, syslog and firewall changes work there. A
+Debian host whose network netplan owns uses the netplan operations above. When netplan files are present on a host whose
+interfaces networkd or ifupdown2 owns, network changes are refused (`linux_mixed_ownership`). MTU and bridge membership
+changes are outside these profiles.
+
+**Debian 12 (systemd 252).** After you change files of systemd-networkd yourself, run
+`sudo systemctl restart systemd-networkd` before a network change through Admin. `networkctl reload` does not move the
+load time there, so Admin keeps refusing with `linux_networkd_pending`. systemd 252 also does not report a drop-in that
+is still loaded but was removed, so Admin cannot detect that case.
 
 - **systemd-networkd** uses `networkctl list --json=short` to identify the active file. An existing interface
   needs a unique literal `Name=` match in its active `.network` file. Admin extends it with
@@ -147,8 +272,8 @@ bridge membership changes are outside these profiles.
   extracted archive) counts too, and so does a change of the owner or mode alone. The last load is the
   `StateChangeTimestamp` of `systemd-networkd.service` (read with `busctl`): networkd is `Type=notify-reload` and
   reports each reload, also `networkctl reload` without changed files, to systemd (measured on Debian 13.7 with
-  systemd 257). Load the edits (`networkctl reload`) or revert them first; a revert that networkd has not loaded is
-  itself a change to load. NetOps' own files are bound to the journal instead. Not detected: the removal of a file
+  systemd 257). Load the edits (`networkctl reload`, on Debian 12 a restart of the service) or
+  revert them first; a revert that networkd has not loaded is itself a change to load. NetOps' own files are bound to the journal instead. Not detected: the removal of a file
   networkd does not use for a link.
 - **ifupdown2** uses `/etc/network/interfaces.d/netops` after proving a direct `source` or `source-directory`
   include with the installed parser. It checks the running configuration with `ifquery -a -c`, parses the candidate
@@ -160,15 +285,16 @@ bridge membership changes are outside these profiles.
   `restore_reload` and `prechecks`), so a change of them before the apply is `plan_changed`. These warnings do not
   stop the reload or the safeguard return; Admin records the warnings of the write as the `linux_reload_warnings`
   step in the change journal and the operation log, one step for each warning. A value quoted in a warning is shown
-  only for an out-of-range number of `bridge-fd`; any other value is `<REDACTED>`. The plan hash still covers the
-  exact warnings. A warning that the change adds, an `error:` line or any other
+  only for an out-of-range number of `bridge-fd`; any other value is `<REDACTED>`, also in the stored commands that
+  `netops admin apply` and `netops admin status` print. The plan hash still covers the exact warnings. A warning that the change adds, an `error:` line or any other
   output stops the reload; an error in the installed configuration refuses the preview with
   `linux_ifupdown_invalid`. The reload restricts `ifreload -a` to the affected
   interfaces. Routes use ifupdown2 hooks, with explicit removal of an owned route when its hook is removed.
   Proxmox bridges and their ports, corosync links, pending Proxmox configuration and foreign hooks are protected.
 
 For both families each account reads its `$SSH_CONNECTION` and `ss` in the same command (Admin opens one SSH
-connection per command), looks up each management path with `ip route get` and protects default-route interfaces.
+connection per command), looks up each management path with `ip route get` and protects the interface of
+every gateway of a default route.
 The check account reads the native file hashes directly and checks the live address, VLAN or route. It needs no sudo
 entry: an account without one cannot list its rights itself (`sudo -n -l` answers "a password is required"), so the
 write account proves the absence with root's `sudo -n -l -U CHECK-LOGIN` ("User … is not allowed to run sudo"). Removing an active native object requires `endpoint_impact`. A networkd
@@ -177,30 +303,42 @@ safeguard returns the change.
 
 ## NetworkManager operations
 
-On Fedora and RHEL-like systems with active NetworkManager 1.48 or later, use the same `create` and `delete` requests
+On Fedora and Raspberry Pi OS 13 with active NetworkManager 1.48 or later, use the same `create` and `delete` requests
 for `vlan`, `ip-address` (IPv4) and `static-route` (IPv4). The minimum version comes from the offline mode of `nmcli`
-(`nmcli --offline`, NetworkManager 1.48) that renders and validates every keyfile; with an older NetworkManager (for
-example RHEL 9.0 to 9.4) every operation is refused as `linux_nm_invalid`. The offline verification used Fedora 43
-with NetworkManager 1.54.3. NetworkManager operations were verified only offline, so their `firmware_support.status` is never `tested` (`untested`, or `unknown` when the OS version is not read) on any host; the profiles list no Fedora version. VLAN creation requires an active NetworkManager connection
-on the parent. NetOps creates a root-owned keyfile with mode 0600 at
+(`nmcli --offline`, NetworkManager 1.48) that renders and validates every keyfile; with an older NetworkManager
+every operation is refused as `linux_nm_invalid`. Tests use keyfiles that `nmcli --offline` wrote on Fedora 44
+(NetworkManager 1.56.0) and Fedora 45 (1.58.1).
+
+**Raspberry Pi OS 13** needs `network-manager` 1.52.1-1+rpt4 or later. From this version on NetworkManager writes only the
+profiles `netplan-*` to `/etc/netplan`. With an older one Admin refuses the change (`linux_family_unsupported`). Admin
+accepts only the netplan files of NetworkManager itself: `/etc/netplan/90-NM-<uuid>.yaml` and
+`/lib/netplan/00-network-manager-all.yaml`, as regular files. It refuses any other YAML file (`linux_mixed_ownership`),
+because a foreign file was replaced by `90-NM-*` files after `netplan generate` and `nmcli connection reload`. Admin reads
+only the names of the files, never their contents, and never writes to `/etc/netplan`.
+
+VLAN creation requires an active NetworkManager connection on the parent. NetOps creates a root-owned keyfile with mode 0600 at
 `/etc/NetworkManager/system-connections/netops-PARENT.ID.nmconnection`. The new VLAN starts without IP addresses.
 
-Add IPv4 addresses and routes to that active VLAN using its NetOps-owned connection. An owned connection is
-identified by the UUID, filename, and digest recorded in the Admin journal. A connection created by an administrator
-is refused with `linux_nm_connection_foreign`. The VLAN must be empty before deletion. A route gateway must remain
-in a connected subnet of the VLAN. Supply `endpoint_impact` with the request key to remove a live address or route.
-Other network managers are grounds for refusal (`linux_mixed_ownership`) when networkd is active or definitions
-from netplan or ifupdown are found. As in the native families, the protection of the management interfaces and of the
-default route interfaces extends over `master` and `link` in `ip -d link`: a port of a bridge or bond that carries the
-management path, and a VLAN parent joined to it, are refused (`linux_management_interface`).
+Add IPv4 addresses and routes to that active VLAN using its NetOps-owned connection. An owned connection is identified
+by the UUID, filename, and digest recorded in the Admin journal. A connection created by an administrator is refused
+with `linux_nm_connection_foreign`, and so is a VLAN from
+[an earlier instance](#objects-from-an-earlier-instance), whose journal does not move. The VLAN must be empty before deletion. A route gateway must remain in a connected
+subnet of the VLAN. Supply `endpoint_impact` with the request key to remove a live address or route. Other network
+managers are grounds for refusal (`linux_mixed_ownership`) when networkd is active or definitions from netplan or
+ifupdown are found, except the netplan files of Raspberry Pi OS 13 named above and its `lo` in ifupdown. As in the
+native families, the protection of the management interfaces and of the default route interfaces extends over `master`
+and `link` in `ip -d link`: a port of a bridge or bond that carries the management path, and a VLAN parent joined to it,
+are refused (`linux_management_interface`).
 
 Admin generates a new VLAN with `nmcli --offline connection add`. For an edit, `nmcli --offline connection modify`
-validates and renders the journaled keyfile in memory. The approved preview includes the candidate file and its
-digest. When applying the change, Admin writes the planned file under the safeguard, reloads NetworkManager's
-connection files and activates the owned UUID. After deletion, Admin reloads the files and removes the remaining
-VLAN link if its parent and tag match. The check account reads the digest, NetworkManager profile and kernel VLAN,
-addresses and routes. Undo restores the original file bytes or absence through the same safeguard and requires the
-keyfile and running VLAN to match the approved change.
+validates and renders the journaled keyfile in memory. The approved preview includes the candidate file and its digest.
+When applying the change, Admin writes the planned file under the safeguard, reloads NetworkManager's connection files
+and activates the owned UUID. On a host with SELinux the keyfile gets the label of its path (`/usr/sbin/restorecon`)
+before NetworkManager loads it, also when the safeguard returns it. After deletion, Admin reloads the files, waits up to
+5 seconds for the VLAN to disappear and removes a remaining link if its parent and tag match. A VLAN that stays with
+another parent or tag is not deleted and the step fails. The check account reads the digest, NetworkManager profile and
+kernel VLAN, addresses and routes. Undo restores the original file bytes or absence through the same safeguard and
+requires the keyfile and running VLAN to match the approved change.
 
 The persistent timer restores the keyfile and reloads the VLAN after a reboot or after the controller loses its
 session. The safeguard uses the saved keyfile for recovery because a NetworkManager checkpoint is held by the running
@@ -209,22 +347,23 @@ daemon. Deleting a running VLAN requires `endpoint_impact` naming it.
 ## Safeguard
 
 1. Admin reads the host fresh, plans the new drop-in and validates it before installing or removing the managed configuration.
-   For netplan, Admin runs `netplan generate --root-dir ROOT`, where `ROOT` is a temporary directory with a private copy
+   For netplan, Admin runs `/usr/sbin/netplan generate --root-dir ROOT`, where `ROOT` is a temporary directory with a private copy
    of all netplan files, as the write account without root rights; when the change removes the drop-in, the copy leaves
    out the managed file and the rest is validated. For a non-empty replacement syslog drop-in, Admin
-   runs `rsyslogd -N1 -f CANDIDATE`, where `CANDIDATE` is the path to the temporary copy of the proposed drop-in.
+   runs `/usr/sbin/rsyslogd -N1 -f CANDIDATE`, where `CANDIDATE` is the path to the temporary copy of the proposed drop-in.
    The syslog candidate is written to a hidden temporary
    directory under `/etc/rsyslog.d` (removed at once), because the enforced AppArmor profile of rsyslogd on Ubuntu
    26.04 lets it read configuration only there and in `/etc/rsyslog.conf`. Netplan reports its exit status and the file and line when available.
    Rsyslog reports its exit status and any recognized error numbers. Admin withholds raw validator output.
 2. It saves the current owned files (or their absence), their SHA-256 digests, the boot ID and the deadline in
    `/var/lib/netops-admin/<change>/` and enables `netops-guard-<change>.service` and `.timer` in
-   `/etc/systemd/system` (`OnActiveSec` = `safeguard_seconds`, no `OnBootSec`).
+   `/etc/systemd/system`. A [drop-in of the timer](#safeguard-deadline) under `/run` holds the deadline of this boot.
 3. It reads the safeguard back before the change: one timer row with its next elapse inside the window and beyond the
    confirmation margin (`systemctl list-timers --output=json`), the timer enabled for the next boot, the saved state
    and the restore script.
-4. One exec writes the owned files and reloads the family (`netplan generate` and `netplan apply`, a restart of
-   systemd-timesyncd, or `rsyslogd -N1` and a restart of rsyslog). The same exec applies account operations through
+4. One exec writes the owned files and reloads the family (`/usr/sbin/netplan generate` and
+   `/usr/sbin/netplan apply`, a restart of the running time service, or `/usr/sbin/rsyslogd -N1` and a restart of rsyslog;
+   when the service loads another main file, the check is `/usr/sbin/rsyslogd -N1 -f FILE` with that file). The same exec applies account operations through
    the helper (it writes no file for them: the account and key state of the plan is only the helper's input and the
    journal's record, never the content of `/etc/passwd` or `authorized_keys`), nftables through its own batch, and native networking or NetworkManager through the commands above.
    A VLAN that remains after the reload is deleted with
@@ -232,52 +371,208 @@ daemon. Deleting a running VLAN requires `endpoint_impact` naming it.
    safeguard is armed in this boot, has neither run nor been confirmed and leaves at least `confirm_margin_seconds`;
    otherwise nothing is written (`linux_guard_expired`). It also checks that the other files the reload of the family
    reads still have the digest of the plan (`netplan_files_sha256`, or `other_files_sha256` for networkd, ifupdown2,
-   NetworkManager connection files, timesyncd and rsyslog); otherwise nothing is written (`plan_changed`). The reload
+   NetworkManager connection files, timesyncd, chrony and rsyslog); otherwise nothing is written (`plan_changed`). The reload
    runs under `timeout` (120 s, then SIGKILL) without the lock descriptor, so a hanging reload ends as a failed reload
    and frees the lock long before the safeguard stops waiting for it (240 s); the safeguard's own reload has the same
    limit inside the `TimeoutStartSec` of its service.
-5. The check account verifies the object and the SHA-256 digests of the owned files or the account state. The confirmation then takes the lock, writes
-   its marker and only then removes the units and the saved state: `confirmed`.
+5. The check account verifies the object and the SHA-256 digests of the owned files or the account state. Admin then
+   [logs in again with both accounts](#new-login-before-the-confirmation). Only then the confirmation takes the lock,
+   writes its marker and removes the units and the saved state: `confirmed`.
 6. A failed write, reload or verification runs the safeguard at once and the check account proves the return:
    `reverted`. The safeguard restores the saved drop-in, reloads the family and deletes a VLAN the change created
-   (`ip link delete`; `netplan apply` alone does not remove a virtual interface that left the configuration). It keeps
-   the lock until its units are removed. The return ends with a cleanup under the same lock that removes units a
-   safeguard stopped or restarted after its status left (also a timer that is still loaded) and then the saved state;
-   `reverted` needs that cleanup to succeed and fresh reads without a timer or saved state of the change, otherwise
-   the result is `unknown`. Before the cleanup removes the safeguard's status with the saved state, Admin records in
-   its journal that the status was a successful restore and that the check account read the state before the change
-   (step `linux_restored`). When the session is lost or Admin stops after the cleanup, `admin recover` therefore
-   reports `reverted` from fresh reads without a timer or saved state and with the state before the change; without
-   that record, missing saved state proves nothing and the result is `unknown`.
+   (`ip link delete`; `netplan apply` alone does not remove a virtual interface that left the configuration). It keeps the
+   lock until its units are removed. The return ends with a cleanup under the same lock that removes units a safeguard
+   stopped or restarted after its status left (also a timer that is still loaded) and then the saved state; `reverted`
+   needs that cleanup to succeed and fresh reads without a timer or saved state of the change, otherwise the change stays
+   open and `admin recover` repeats the cleanup. While a unit of the safeguard, or its saved state without a status, is still on the host, the change is
+   not closed: it stays open and `admin recover` decides it after the safeguard has finished. Before the cleanup removes
+   the safeguard's status with the saved state, Admin records in its journal that the status was a successful restore
+   and that the check account read the state before the change (step `linux_restored`). When the session is lost or
+   Admin stops after the cleanup, `admin recover` therefore reports `reverted` from fresh reads without a timer or saved
+   state and with the state before the change; without that record, missing saved state proves nothing and the result is
+   `unknown`.
 7. A lost SSH session (for example a reload that cuts the management path) leaves the change to the safeguard: Admin
-   polls until the deadline and the grace time and proves the return with fresh sessions. A killed Admin and a
+   polls until the deadline and the grace time (20 seconds) and proves the return with fresh sessions. When the session is
+   lost during the confirmation, Admin reads the state with new logins for the same time and reports `confirmed` or
+   `reverted` only with proof. A return that takes longer than the grace time leaves the change open; see
+   [Open changes and recovery](#open-changes-and-recovery). A killed Admin and a
    restart inside the window end in the same restore without Admin; after a restart the enabled timer fires
    `safeguard_seconds` after the boot.
+
+### New login before the confirmation
+
+Before a change Admin reads the names that both accounts log in with. When a name cannot be read, nothing is written
+(`linux_read_unavailable`). After the change Admin opens a new SSH login for each account:
+
+- The write account must answer with the same name, run a command through sudo and be allowed to run the confirmation.
+- The check account must answer with the same name.
+
+If one of these fails, Admin does not confirm. It waits for the safeguard to return the change and reports the reason
+`linux_login_failed` or `linux_sudo_lost`.
+
+**Not checked: other accounts.** Admin verifies new logins of its own write and check account only. It has no keys or
+passwords of other accounts and does not verify that they can still log in. Check your own login before you rely on a
+change of accounts, keys, the network or the firewall.
+
+### Open changes and recovery
+
+A change that Admin could not decide in time stays open, and Admin refuses new changes on the device with
+`linux_recovery_required`. Wait until the safeguard time has passed, then let Admin decide the change from the state of
+the host:
+
+```sh
+docker compose stop
+docker compose run --rm netops admin recover --device linux-host
+docker compose run --rm netops admin doctor --device linux-host
+docker compose up -d --wait
+```
+
+When the safeguard still runs, `admin recover` waits up to 60 seconds and then leaves the change open. Wait a minute and
+run it again. Repeat it also when the host was not reachable. Otherwise do what the message says first:
+
+| The message says | Before you run `admin recover` again |
+|---|---|
+| The safeguard, or its rest, could not be removed from the host | Free some space if the disk of the host is full. |
+| Admin could not save its journal or its local audit | Repair the state and audit directories of the NetOps instance, not the host. |
+| The check account cannot log in | Restore its access to the host. |
+| The check account cannot read the state that proves the outcome | [Repair the read](#unreadable-state). |
+| The [account helper](#account-helper) is refused | Install the right one with the command from the result, or restore the sudo rule that the result shows. |
+| Write `0` to `restored`, or run `/bin/sh .../restore` | Do the [manual step](#manual-return). |
+
+Do not delete `/var/lib/netops-admin/<change>` or the `netops-guard-*` units by hand: they are the proof that decides the
+change. Delete them only where a message or the steps below tell you to.
+
+<a id="manual-return"></a>**The host needs a manual step.** When systemd cannot start the safeguard, Admin runs its restore
+script itself. The change stays open when that does not help or when the host does not prove how the change ended. Free
+some space first if the disk of the host is full, do the step as root on the host and then run `admin recover`:
+
+- **The script failed.** Remove the cause and run `/bin/sh /var/lib/netops-admin/<change>/restore`. Status 27 means that
+  the script could not save its result, for example on a full disk.
+- **The script is missing, the safeguard left an empty status, or the return is proven but the host shows a
+  confirmation.** Return the earlier state by hand and write `0` to `/var/lib/netops-admin/<change>/restored`. For a
+  removed SSH key first [put its line back](#put-a-key-back).
+
+Admin still reads the host and reports `reverted` only when the earlier state is proven.
+
+<a id="unreadable-state"></a>**The check account cannot read the state.** The safeguard returned the change, or Admin confirmed it, but
+the read that proves it failed. The change stays open and nothing more is removed. Run the read of the changed object as
+the check account and repair what it reports: `timedatectl show-timesync -p SystemNTPServers` or
+`/usr/sbin/chronyd -p` for an NTP server, `/usr/sbin/rsyslogd -N1 -f FILE -o /dev/stdout` for a syslog host,
+`ip -j addr show`, `ip -j -d link show` or `ip -j route show` for the network, and the rule in `sudo -n -l` for a file or an
+account that it reads through sudo. Then run `admin recover`: it repeats the read and ends the change as `reverted` or
+`confirmed`. When the read works and shows another state, the result is `unknown` and the device is blocked.
+
+**The return failed (`revert-failed`).** Admin removes the safeguard from the host, and the device stays blocked. Repair
+the host, then run `admin unblock`. After the removal of an SSH key the saved state stays and blocks new changes
+(`linux_guard_pending`), because Admin records only the fingerprint of the key. [Put the line back](#put-a-key-back) and
+remove the directory with the command from the message.
+
+<a id="put-a-key-back"></a>**Put a removed SSH key back.** Take the line of the key from the file `key` in
+`/var/lib/netops-admin/<change>` and put it into `authorized_keys`, between the lines `# netops-ID begin` and
+`# netops-ID end`, unless it is already there.
+
+**Enrollment finds the saved state of an earlier change.** `admin enroll` does not remove the saved state of a return that
+failed or has an empty status, or of an unfinished removal of an SSH key. It ends with `linux_guard_pending`, and its
+message names the directory. When it gives a command that removes the directory, first take from the directory what is
+missing on the host. Then run the command and `admin enroll` again. When the message only says that a safeguard is pending,
+wait until it is over; if it stays, see [Enrollment on a full disk](#enrollment-on-a-full-disk).
+
+<a id="unfinished-key-removal"></a>**An unfinished removal of an SSH key.** When the safeguard of a removed key could not
+save its result, for example on a full disk, `admin enroll` of another NetOps instance asks for `admin recover`. Free some
+space if the disk is full, run `admin recover` in the instance that started the change and then `admin enroll` again.
+
+Only when the instance that started the change no longer exists, finish the change by hand:
+
+1. Check the journals of all other NetOps instances that manage the host and wait until no safeguard works: do steps 1
+   and 2 of [Enrollment on a full disk](#enrollment-on-a-full-disk). The time of the directory is here the time of the key removal.
+2. Decide whether the key may still log in. To keep it, [put its line back](#put-a-key-back). When the removal was
+   intended, check that the line is not in `authorized_keys`.
+3. Remove the directory and run `admin enroll` again. Replace `DIRECTORY` with the 32 characters of its name:
+
+   ```sh
+   id=DIRECTORY
+   sudo rm -rf -- "/var/lib/netops-admin/${id:?}"
+   ```
+
+<a id="enrollment-on-a-full-disk"></a>**Enrollment on a full disk.** When the disk of the host fills up during the
+self-test of `admin enroll`, the directory of its safeguard can stay on the host. An enrollment has no change record, so
+`admin recover` does not remove it. After you free some space, wait two minutes and run `admin enroll` again: it removes
+a safeguard that returned its change by itself. When its message names a directory to remove, do that step. When it still ends with `linux_guard_pending`, remove the rest by hand:
+
+1. Prove that no change is open on the device. Run this in the directory of the instance:
+
+   ```sh
+   docker compose stop
+   docker compose run --rm -T netops export --check < /dev/null
+   ```
+
+   The output must not name the device. Otherwise stop here and settle the change or the block as described above. Check
+   every other NetOps instance that manages the host too: its changes are only in its own journal.
+2. On the host, list what is left:
+
+   ```sh
+   sudo systemctl list-timers --all 'netops-guard-*'
+   sudo systemctl list-units --all 'netops-guard-*.service'
+   sudo ls -l /var/lib/netops-admin
+   ```
+
+   Wait until no timer shows a time in the column `NEXT` and the second command lists no service as `activating`. A timer that
+   failed or already ran can stay listed; step 3 removes it. The time of the directory must be the time of the failed enrollment. Keep `guard.lock`. Do
+   not remove a directory that the message of a `revert-failed` change or of `admin enroll` names before you took what is missing on the host from it: it can hold the only copy of an SSH key.
+3. Remove the directory and the units with the same name. Replace `DIRECTORY` with the 32 characters of its name:
+
+   ```sh
+   id=DIRECTORY
+   sudo systemctl disable --now "netops-guard-$id.timer"
+   sudo rm -f -- "/etc/systemd/system/netops-guard-$id.timer" "/etc/systemd/system/netops-guard-$id.service"
+   sudo rm -rf -- "/run/systemd/system/netops-guard-${id:?}.timer.d"
+   sudo systemctl daemon-reload
+   sudo systemctl reset-failed "netops-guard-$id.timer"
+   sudo rm -rf -- "/var/lib/netops-admin/${id:?}"
+   ```
+
+   The commands `disable` and `reset-failed` may report that the unit does not exist or is not loaded.
+
+4. Run `admin enroll` again. The result must contain `"enrollment": "valid"`. Then start the instance.
 
 **One lock, one outcome.** The write step, the safeguard and the confirmation take the same lock
 (`/var/lib/netops-admin/guard.lock`, `flock`). A safeguard that fires while Admin writes or confirms waits for the
 lock; a confirmation that comes while the safeguard runs waits for its end and reports its return. The safeguard never
 restores after the confirmation marker, and the confirmation refuses after the safeguard's status. `admin recover`
 decides an interrupted change from these markers: a confirmation marker finishes the confirmation, a status is the
-return, and without either the safeguard is run (its service, or its restore script when its units are gone), because
-Admin cannot vouch for a confirmation it did not start. A restore that failed is `revert-failed`, an unproven state
-`unknown`; both block the device. `admin_unblock_preview` has no Linux read; after checking the host a person lifts
+return, and without either the safeguard is run (its service, or its restore script when its units are gone or systemd
+does not start the service), because Admin cannot vouch for a confirmation it did not start. A restore that failed is `revert-failed`, an unproven state
+`unknown`; both block the device. A failed restore is reported from the safeguard's status alone, without a login of the
+check account. `admin_unblock_preview` has no Linux read; after checking the host a person lifts
 the block with the operator command `admin unblock`.
 
-`OnBootSec` is not used: systemd evaluates an `OnBootSec` point that has already passed when the timer starts, so on a
-running host it could fire the safeguard at once or leave only seconds. Transient `systemd-run` timers do not survive
-a restart, and `atd` is not part of a default installation, so the safeguard uses persistent units. `netplan try` is
-not used: it needs a terminal and is bound to the SSH session.
+<a id="safeguard-deadline"></a>**The deadline does not move.** An unconfirmed change returns `safeguard_seconds` after
+the safeguard was set, also when another program runs `systemctl daemon-reload` on the host or the clock is changed in
+the meantime. For this boot the timer has the deadline as a fixed time since the start of the host (`OnBootSec` in the
+drop-in under `/run`). After a restart of the host inside the window the drop-in is gone and the timer runs
+`safeguard_seconds` from the new start (`OnStartupSec`), but not before the network, SSH and the services that Admin
+restarts have started. It does not wait for the rest of the boot, for example for the guests that Proxmox VE starts.
+
+Transient `systemd-run` timers do not survive a restart, and `atd` is not part of a default installation, so the
+safeguard uses persistent units. `netplan try` is not used: it needs a terminal and is bound to the SSH session.
 
 ## What Admin never changes
 
 - the interface, addresses or routes of the write and check SSH sessions (from `$SSH_CONNECTION` and
   `ip -j route get <client>`), an address whose prefix covers a management client, the default route and any route
   covering a management client;
+- interfaces that carry an IPv4 or IPv6 default route of any routing table (`ip -4 route show table all`,
+  `ip -6 route show table all`), with more gateways the interface of each one, and interfaces joined to them or to the
+  management interface, with every network manager: a VLAN and its parent, a bridge or bond and its ports
+  (`linux_management_interface`, with NetworkManager `linux_default_route` for the interface of the route itself). This
+  covers a second uplink with policy routing, a VRF and a VPN with its own table. The other interfaces of a VRF stay
+  free, and a default route that only rejects packets protects nothing. When the interface of a gateway cannot be
+  determined, every network change is refused (`linux_management_unknown`);
 - interfaces in `protected.interface` of the inventory and interfaces without an exclusive owner in the selected
   family (`linux_mixed_ownership`);
 - `sshd`, PAM, sudoers, packages, the kernel, the boot loader, the host name, the resolver, reboots and `/etc/pve`.
-  Firewall changes are limited to `inet netops`. Account changes cover only the properties and key blocks documented below.
+  Firewall changes are limited to `inet netops`; firewalld, the main nftables file and the tables of other programs stay
+  as they are. Account changes cover only the properties and key blocks documented below.
 
 ## Accounts and enrollment
 
@@ -290,16 +585,24 @@ netops-admin ALL=(root) NOPASSWD: ALL
 netops-check ALL=(root) NOPASSWD: /usr/bin/sha256sum /etc/netplan/90-netops.yaml
 ```
 
+The check account needs the netplan line on every Ubuntu host and on Debian 13 with netplan. Without it Admin refuses
+every change on that host, also of accounts and time. Fedora and Raspberry Pi OS 13 need the NetworkManager line below
+instead, under the same condition; enrollment refuses the netplan line there. Debian with networkd or ifupdown and
+Proxmox VE need no line for the network. The rule for the
+[firewall](#firewall) is an addition; on a system without firewall support enrollment refuses it.
+
 The check account is unprivileged. Enrollment and `admin doctor` refuse root logins, privileged groups and sudo
 entries outside the read allowlist, and a check account that may write anything Admin manages or whose state decides a
 return, in every family: every file and directory below `/etc/netplan`, `/etc/rsyslog.d`,
-`/etc/systemd/timesyncd.conf.d`, `/etc/systemd/network`, `/etc/network`, `/etc/NetworkManager/system-connections`,
+`/etc/systemd/timesyncd.conf.d`, `/etc/chrony`, `/etc/chrony.d`, `/etc/systemd/network`, `/etc/network`, `/etc/NetworkManager/system-connections`,
 `/etc/nftables.d`, `/etc/netops-admin`, `/etc/sudoers.d` and `/var/lib/netops-admin`, and the paths `/etc`,
 `/etc/systemd`, `/etc/systemd/system` and its `netops-guard-*` units, the own drop-ins, `/etc/nftables.conf`,
-`/etc/rsyslog.conf`, `/etc/systemd/timesyncd.conf`, `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`,
+`/etc/rsyslog.conf`, `/etc/systemd/timesyncd.conf`, `/etc/chrony.conf`, `/etc/sysconfig` with its `rsyslog` and
+`nftables.conf`, `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`,
 `/etc/sudoers`, the account helper and its directory, `/var/lib`, `/home` and the `.ssh` and `authorized_keys` of
 the homes (its own home excepted). The check uses `find -writable`, which applies ACLs;
-`linux_check_account_privileged` names up to five paths. A file in a directory the check account may search but not
+`linux_check_account_privileged` names up to five paths. A link to `/dev/null`, which masks a file or a
+unit, is no such path; a directory where the account could replace the link is. A file in a directory the check account may search but not
 list is checked only when the list above names it. Netplan requires the fixed SHA-256 rule above. The native networking families
 can read their managed files directly. NetworkManager uses the following sudoers rule to read the digest of a single
 VLAN keyfile.
@@ -323,25 +626,16 @@ Add the device entry to `config.devices` in the complete Admin input. This examp
 ```
 
 `admin enroll --config FILE --device linux-host --linux` checks both accounts, records the baseline (users with a login
-UID, members of the `sudo` and `admin` groups, `wheel` on Fedora and RHEL-like systems, and the sha256 of the sudoers files; names and digests only) and runs
+UID, members of the `sudo` and `admin` groups, `wheel` on Fedora, and the sha256 of the sudoers files; names and digests only) and runs
 the self-test: a safeguard with an empty change that must expire by itself and end as `reverted` (about one minute).
-The enrollment is bound to the device entry, both logins and the distribution release (`ID` and `VERSION_ID` of
-`/etc/os-release`); `admin doctor` reports the release and the leftover safeguards.
+The enrollment is bound to the device entry, both logins, the system, its main version and the network manager. After a
+change of one of them, for example an upgrade from Debian 12 to 13, enroll the host again (`enrollment_required`). A new
+point release keeps the enrollment. `admin doctor` reports the exact version, the network manager, the operations and
+the leftover safeguards.
 
 ## Local users, SSH keys and firewall
 
-These Ubuntu profiles were measured live on Ubuntu 26.04.1 (creation and undo; see Verification). Offline fixtures and
-isolated containers exercise the account and nftables command formats.
-
-**sudo-rs.** Ubuntu 26.04 uses sudo-rs (0.2.13) by default. It rejects the regular expression of the `verify` rule
-below ("regular expressions are not supported"), so its `visudo -cf` fails. Without that rule the account profiles
-are refused without a write (`linux_account_read_failed`); the netplan, NTP, syslog and firewall rules have fixed
-arguments and work with sudo-rs. For the account profiles select classic sudo
-(`update-alternatives --set sudo /usr/bin/sudo.ws`) before installing the drop-in, and validate it with its
-`visudo -cf`.
-
-**NTP on Ubuntu 26.04.** The default NTP client is chrony; the NTP profile is refused (`linux_family_unsupported`)
-until systemd-timesyncd replaces it.
+Local users, SSH keys and the firewall are supported on the systems in the [table](#supported-systems). See [Verification](#verification) for the live evidence.
 
 | Table | Key | Operations and changes |
 |---|---|---|
@@ -350,7 +644,9 @@ until systemd-timesyncd replaces it.
 | `firewall-rule` | rule ID | `create` with `source`, `destination`, `protocol`, `port`, `verdict`; `delete` without attributes |
 
 A new local user has an empty `/home/LOGIN`, the `users` primary group, a disabled password and `/bin/bash` by
-default. Creation requires the Ubuntu default `CREATE_MAIL_SPOOL=no`. The lock sets the account expiry, which Ubuntu's default SSH PAM configuration enforces even for public key
+default. When `useradd` makes a mail spool (`CREATE_MAIL_SPOOL=yes`, Fedora),
+Admin removes the new empty one; an existing spool is never changed. The account gets the lowest free UID from 1000. A UID
+that still owns a file in `/var/spool/mail` is not free, so a new account does not get the mail of a removed one. The lock sets the account expiry, which the default SSH PAM configuration of Ubuntu enforces even for public key
 logins. Existing password fields stay on the host. Admin protects root, UIDs below 1000, both actual Admin SSH
 logins and the standard Auditor login names. Put any additional protected or custom Auditor logins in the device's
 `protected.local-user` list. Account updates, undo of account creation and key removal need `endpoint_impact` equal
@@ -360,37 +656,294 @@ and the login is expired (a login of the user, for example, leaves `.cache` behi
 `linux_no_change` with that reason; the account stays as it is. The undo of a key creation also
 removes the `.ssh` directory and `authorized_keys` file that the creation made when nothing else is in them. A changed identity or a changed `authorized_keys` digest makes an approved undo stale.
 
-The host helper requires Python 3. Before using either account profile, install `linux_account_host.py` from the Admin package as the root-owned
-executable `/usr/local/libexec/netops-linux-account` (mode `0755`). Grant the check account only the `verify`
-subcommand in addition to the base sudo rule. The helper checks names and local account ownership; for the write
-account it emits metadata and fingerprints, and for the check account `verify` answers only `match` or `differs` for
-the SHA-256 of the state Admin expects (the account and, for a key, its block's fingerprint, the digest of the other
-lines and which of `.ssh` and `authorized_keys` exist). The check account therefore never reads whether a home holds
-data, the password field or the other `authorized_keys` lines of an account; an earlier `inspect` rule of the check
-account must be replaced by the `verify` rule below, otherwise enrollment refuses the sudo entries. Stage a public Ed25519 key for each ID in the root-owned directory
-`/etc/netops-admin/keys` as `ID.pub`. Keep that file available while undo may need it. Each key occupies one
-`# netops-ID begin` / `# netops-ID end` block in the account's `.ssh/authorized_keys`. The check account reads
-`getent passwd LOGIN` and the `verify` answer for the expected state. Key material stays on the host. Removing a key
-block needs no staged file: after a rotation or the removal of `ID.pub` the old block can still be revoked (the
-safeguard keeps the removed line for its return). The undo of such a removal needs `ID.pub` with the removed
-fingerprint again; a different key is refused as `linux_object_changed`, a missing file as
-`linux_account_key_unavailable`.
+**Requirements for `authorized_keys`.** Admin changes keys only for an account whose home is `/home/LOGIN`. The home, `.ssh`
+and `authorized_keys` must belong to the account, must not be links and must not be writable by the group or others.
+`authorized_keys` must be a regular file with one name (no hard links) and at most 1 MiB, otherwise the change is refused
+with `linux_account_read_failed`. The other lines must end with a newline, also before the removal of a key, and the file
+with a new key must fit into 1 MiB, otherwise the change is refused with `linux_account_key_unavailable`. Admin creates a
+missing `.ssh` or `authorized_keys`. When somebody adds a line to a new `authorized_keys` before the confirmation and the change
+is returned, Admin removes only its own key and reports `revert-failed`.
+
+After an account or key change Admin also asks the helper whether the account or key can be used. If not, the safeguard
+runs at once (`linux_account_not_ready`). On a host with SELinux Admin sets the labels of the home and the key files.
+
+Stage a public Ed25519 key for each ID in the root-owned directory `/etc/netops-admin/keys` as `ID.pub`. Keep that file
+available while undo may need it. Each key occupies one `# netops-ID begin` / `# netops-ID end` block in the account's
+`.ssh/authorized_keys`. Key material stays on the host. Removing a key block needs no staged file: after a rotation or the
+removal of `ID.pub` the old block can still be revoked (the safeguard keeps the removed line for its return). The undo of
+such a removal needs `ID.pub` with the removed fingerprint again; a different key is refused as `linux_object_changed`, a
+missing file as `linux_account_key_unavailable`.
+
+### Account helper
+
+Account and key changes need a small Python 3 program on the host. The same file is installed twice, as two separate
+files:
+
+| File in `/usr/local/libexec` | Who runs it | What it does |
+|---|---|---|
+| `netops-linux-account` | the write account | reads and changes accounts and key blocks |
+| `netops-linux-verify` | the check account | only answers `match` or `differs` for the SHA-256 of the state Admin expects |
+
+The check account never sees whether a home holds data, the password field or the other `authorized_keys` lines. Do not
+make one file a link to the other. Before Admin starts the helper, it checks the owner, the mode, links and the SHA-256 of
+the files. It refuses an older or changed file (`linux_account_helper_outdated`) and a file or directory that others could
+change (`linux_account_helper_unsafe`).
+
+**Install or update the helper** on each host where Admin manages accounts:
+
+1. Check that no safeguard is pending: `admin doctor` reports none.
+2. Write the file from the NetOps image. Run this in the directory of the NetOps instance and copy `helper.new` to the
+   host:
+
+   ```sh
+   docker run --rm --network none --entrypoint python "$(docker compose config --images)" -c 'import pathlib, sys; from netops_core.plugins.lx.adapter import linux_account_host as m; sys.stdout.buffer.write(pathlib.Path(m.__file__).read_bytes())' > helper.new
+   ```
+
+3. On the host, install both copies:
+
+   ```sh
+   sudo install -d -o root -g root -m 0755 /usr/local/libexec
+   for n in netops-linux-account netops-linux-verify; do
+     sudo install -o root -g root -m 0755 helper.new /usr/local/libexec/$n.new &&
+       sudo mv -T /usr/local/libexec/$n.new /usr/local/libexec/$n
+   done
+   sha256sum helper.new /usr/local/libexec/netops-linux-account /usr/local/libexec/netops-linux-verify
+   ```
+
+   All three digests must be the same.
+   On Fedora then run
+   `sudo restorecon /usr/local/libexec/netops-linux-account /usr/local/libexec/netops-linux-verify`.
+4. Give the check account a rule for the second file only. Remove its old rule for `netops-linux-account`. Keep the
+   network rule. Check the file with `visudo -cf` before you activate it:
+
+   ```text
+   netops-check ALL=(root) NOPASSWD: /usr/local/libexec/netops-linux-verify
+   ```
+
+5. Run `admin doctor` again. The row `account helper` must be `ok`.
+
+The new rule works with classic sudo and with sudo-rs, the default of Ubuntu 26.04. The old rule with a regular expression
+needs sudo 1.9.10 or later; Ubuntu 22.04 has 1.9.9, and sudo-rs refuses it. When Admin has no usable rule for the check
+account, it refuses the change with `linux_account_verify_unavailable`.
+
+### Firewall
+
+Admin manages one table, `inet netops`. It has one input chain with an `accept` policy and rules in ascending ID order.
+Every rule names same-family IPv4 or IPv6 source and destination selectors, TCP or UDP, one destination port, and
+`accept` or `drop`. Drop creation and rule deletion need `endpoint_impact` naming the rule. A TCP drop that overlaps
+either Admin SSH peer source and server port is refused. Admin reads the complete table using
+`nft -j list table inet netops` and its drop-in digest via the check account. It checks the entire replacement batch with
+`nft -c -f` before staging the safeguard. The apply and restore batches replace only `inet netops` atomically, including
+removal of the last rule.
+
+**firewalld.** Admin refuses firewall rule changes on a host whose firewalld runs or starts at boot
+(`linux_firewalld_active`). All other supported operations work with firewalld running, so do not turn it off for them.
+Admin never changes firewalld.
+
+**Start at boot.** Admin reads the main nftables file from the command of `nftables.service`: `/etc/nftables.conf` on
+Debian, Ubuntu and Raspberry Pi OS, `/etc/sysconfig/nftables.conf` on Fedora. The service must be enabled and the file
+must have the line `include "/etc/nftables.d/*.nft"` (`linux_nft_boot_unverified`). The service then loads
+`/etc/nftables.d/netops.nft` at boot. During a change Admin applies its own batch directly and does not restart the
+service.
+
+> **Warning: Docker and other firewall programs.** `/etc/nftables.conf` starts with `flush ruleset`. Starting or
+> restarting `nftables.service` deletes all rules on the host, including the rules of Docker. The commands below
+> therefore enable the service without `--now`. Do not start or restart it on a host that runs Docker without a plan to
+> restore those rules.
+
+On Debian, Ubuntu and Raspberry Pi OS install the package `nftables` if it is missing, then run:
+
+```sh
+sudo install -d -o root -g root -m 0755 /etc/nftables.d
+echo 'include "/etc/nftables.d/*.nft"' | sudo tee -a /etc/nftables.conf
+sudo systemctl enable nftables
+```
+
+On Fedora 45 do this only if you decide not to use firewalld on that host. Without firewalld its protection is gone, and
+Admin does not replace it: the table `inet netops` accepts everything that no rule drops. This step is your own change
+outside the safeguard of Admin. Have a second way to reach the host and your own protection ready first.
+
+```sh
+sudo systemctl disable --now firewalld
+sudo systemctl mask firewalld
+sudo install -d -o root -g root -m 0755 /etc/nftables.d
+echo 'include "/etc/nftables.d/*.nft"' | sudo tee -a /etc/sysconfig/nftables.conf
+sudo systemctl enable nftables
+```
+
+The check account needs exactly this rule. On Fedora it may also name `/usr/bin/nft`. Do not allow `nft` in general.
 
 ```text
-netops-check ALL=(root) NOPASSWD: /usr/local/libexec/netops-linux-account ^verify [a-z_][a-z0-9_-]* (-|[a-z][a-z0-9_-]*) [0-9a-f]{64}$
 netops-check ALL=(root) NOPASSWD: /usr/sbin/nft -j list table inet netops
 ```
 
-Use `visudo -cf` before activating the drop-in. The helper also enforces argument lengths and the writer uses its write subcommands.
+## After the upgrade to 1.0.27
 
-The firewall uses one input chain in `inet netops` with an `accept` policy and rules in ascending ID order. Every
-rule names same-family IPv4 or IPv6 source and destination selectors, TCP or UDP, one destination port, and `accept`
-or `drop`. Drop creation and rule deletion need `endpoint_impact` naming the rule. A TCP drop that overlaps either
-Admin SSH peer source and server port is refused. Admin reads the complete table using `nft -j list table inet netops`
-and its drop-in digest via the check account. It checks the entire replacement batch with `nft -c -f` before staging
-the safeguard. The apply and restore batches replace only `inet netops` atomically, including removal of the last rule.
+NetOps 1.0.27 is a clean installation. Move your settings with [export and import](transfer.md). Enrollments and
+accepted versions do not move, and Linux versions now have the name of the system in front: `debian 13.8` instead of
+`13.8`. The examples use the device names `linux-host` and `zoneflex-ap`. The **old directory** holds the `compose.yaml`
+of NetOps 1.0.26, the **new directory** that of NetOps 1.0.27. Do these steps in this order.
 
-For persistence, enable Ubuntu's `nftables.service` with its standard `/usr/sbin/nft -f /etc/nftables.conf`
-start command and add the top-level line `include "/etc/nftables.d/*.nft"` to `/etc/nftables.conf`. The service
-then loads `/etc/nftables.d/netops.nft` at boot when present. The administrator owns the main service and its
-configuration. Admin applies its own batch directly during a change and when the safeguard restores the prior state.
+1. **Record the settings that do not move, then back up NetOps 1.0.26.** Run this in the old directory while the instance
+   runs, and keep the output for step 9:
+
+   ```sh
+   docker compose exec netops netops mode show
+   docker compose exec netops netops admin approval-mode
+   ```
+
+   Finish all Admin operations and check that the audit receiver has all records. Then stop the instance. Back up its state volume, and separately the
+   directory `netops-key/`:
+
+   ```sh
+   docker compose stop
+   ```
+
+2. **Settle open changes on NetOps 1.0.26, then export and import.** The export refuses an unfinished change, and only the
+   old instance has its journal. Run this in the old directory:
+
+   ```sh
+   docker compose run --rm -T netops export --check < /dev/null
+   ```
+
+   `Ready to export` means that nothing is open. Otherwise the check names each device with an unfinished change, an armed
+   safeguard or a block. Wait until the safeguard time has passed.
+
+   **Then save removed SSH keys, also when nothing is open.** When the return of a removed SSH key failed, only the host
+   still has the key. `admin recover` of NetOps 1.0.26 deletes that copy. Run this on every host
+   where Admin manages SSH keys:
+
+   ```sh
+   sudo sh -c 'grep -H . /var/lib/netops-admin/*/key /var/lib/netops-admin/*/account'
+   ```
+
+   `No such file or directory` means that there is nothing to save. Otherwise keep the output: the file `key` holds the
+   line of the key, the file `account` in the same directory names the login (`name`) and the ID of the key (`key`).
+
+   Now run this in the old directory for every device that the check named, also for a ZoneFlex access point:
+
+   ```sh
+   docker compose run --rm netops admin recover --device linux-host
+   docker compose run --rm netops admin doctor --device linux-host
+   ```
+
+   If a change ended as `unknown` or `revert-failed`, the device stays blocked. Check the device itself and repair it. If you
+   saved a key and its removal did not end as `confirmed`, put the line back into `authorized_keys` of that login when it is
+   missing there, between the lines `# netops-ID begin` and `# netops-ID end`. Then lift the block:
+
+   ```sh
+   docker compose run --rm netops admin unblock --device linux-host --reason "Checked on the host"
+   ```
+
+   Repeat the check until it prints `Ready to export`. Then [export](transfer.md#export-and-copy-the-files) and
+   [import](transfer.md#import-before-the-first-start). Do not start the new instance yet.
+
+3. **Replace the account helper and its sudo rule** on every host where Admin manages local users or SSH keys. Do this after
+   the export: NetOps 1.0.26 needs the old helper and the old rule. Keep both in case you return to it: copy the sudoers file
+   of the check account to `/root` and run
+
+   ```sh
+   sudo cp -p /usr/local/libexec/netops-linux-account /root/netops-linux-account-1.0.26
+   ```
+
+   Then follow steps 2 to 4 of [Account helper](#account-helper). Run the `docker run` command in the **new** directory; in
+   the old one it fails and leaves an empty `helper.new`. Skip steps 1 and 5 there: step 2 above already checked the
+   safeguards, and you run doctor in step 8. Until the helper is replaced, Admin refuses account changes with
+   `linux_account_helper_outdated`.
+
+4. **Check the other sudo rules of the check account.** Debian 13 with netplan now needs the netplan line. Raspberry Pi OS 13
+   now needs the NetworkManager line; remove the netplan line there. See [Accounts and enrollment](#accounts-and-enrollment).
+   Log in to the host as the check account and run `sudo -n -l`: it must list the line.
+
+5. **Prepare chrony on Fedora** if Admin should change NTP servers there. See [NTP servers](#ntp-servers):
+
+   ```sh
+   sudo install -d -o root -g root -m 0755 /etc/chrony.d
+   echo 'confdir /etc/chrony.d' | sudo tee -a /etc/chrony.conf
+   sudo systemctl restart chronyd
+   systemctl is-active chronyd
+   ```
+
+   The last command must print `active`.
+
+6. **Prepare nftables** only where Admin should manage firewall rules. Read the warning about Docker and `flush ruleset`
+   under [Firewall](#firewall) first and use the commands there. Do not start or restart `nftables.service` on a Docker host.
+   `systemctl is-enabled nftables` must print `enabled`.
+
+7. **Enroll every Linux host and every ZoneFlex access point again**, with the new instance stopped. Run the commands of
+   steps 7 to 9 in the new directory. Use the Compose project name that you chose for the import, here `netops-new`. Without
+   `-p`, Compose can use the state volume of the old instance, which NetOps 1.0.27 refuses:
+
+   ```sh
+   docker compose -p netops-new run --rm netops admin enroll --device linux-host --linux
+   docker compose -p netops-new run --rm netops admin enroll --device zoneflex-ap --zoneflex
+   ```
+
+   Each result must contain `"enrollment": "valid"`. The Linux result shows the exact version as `firmware`. Enrollment now
+   refuses systems outside the [table](#supported-systems), for example RHEL and CentOS. Enroll all other Admin devices again
+   too, with the option that the import printed. Until then Admin refuses their changes with `enrollment_required`.
+
+8. **Check each device**, still with the new instance stopped:
+
+   ```sh
+   docker compose -p netops-new run --rm netops admin doctor --device linux-host
+   docker compose -p netops-new run --rm netops admin doctor --device zoneflex-ap
+   ```
+
+   Each result must contain `"ready": true`. On a host with the account helper the row `account helper` must be `ok`.
+
+9. **Start the instance and accept the versions again.** Accept a version only if you want to run untested operations on
+   that device. Use the exact text that enrollment or doctor shows as `firmware`:
+
+   ```sh
+   docker compose -p netops-new up -d --wait
+   docker compose -p netops-new exec netops netops mode accept-firmware --platform linux --firmware "debian 13.8" --device linux-host --reason "Accept Debian 13.8 after the upgrade"
+   docker compose -p netops-new exec netops netops mode show
+   ```
+
+   `mode show` must list the accepted version. An acceptance of `13.8` without the name of the system has no effect. A delete,
+   an update and any other operation need the acceptance on every version that is not in [Verification](#verification).
+
+   Compare `mode show` and `admin approval-mode` with the output from step 1 and set again what you still need.
+
+   Preview pending changes again. A preview from 1.0.26 is not valid.
+
+10. **Take over VLANs of NetworkManager** on Fedora, only if Admin should manage them further. See
+    [Objects from an earlier instance](#objects-from-an-earlier-instance).
+
+11. **Check restricted SSH accounts of the Helper.** Helper targets need no new registration of their queries. The Linux
+    query `bridge_fdb` now runs `/usr/sbin/bridge fdb show`. If the SSH account on the host allows only listed commands,
+    replace `bridge fdb show` there with the new command.
+
+    Then finish [Start and verify the target](transfer.md#start-and-verify-the-target). The instance already runs and its
+    Linux hosts and ZoneFlex access points are enrolled.
+
+### Objects from an earlier instance
+
+The Admin journal does not move to a new instance, so the new instance cannot undo an earlier change. What happens to the
+objects that the earlier instance created depends on the network manager:
+
+- **NetworkManager (Fedora):** the VLANs keep working, but the new instance does not own them. It refuses to delete such a
+  VLAN and to add or remove its addresses and routes (`linux_nm_connection_foreign`). New VLANs are not affected.
+- **Everything else:** Admin continues with the existing objects, and every [operation](#operations) works on them. This
+  applies to addresses, VLANs and routes with netplan, systemd-networkd and ifupdown2, and to NTP servers, syslog hosts,
+  firewall rules, local users and SSH keys. Do not create an existing object again (`linux_object_exists`).
+
+To let Admin manage a VLAN of NetworkManager again, replace it. **This interrupts the traffic of the VLAN.** The example is
+the VLAN `eth1.30`:
+
+1. On the host, write down its addresses and routes:
+
+   ```sh
+   nmcli -f ipv4.addresses,ipv4.routes connection show netops-eth1.30
+   ```
+
+2. Delete the connection. This also removes the interface:
+
+   ```sh
+   sudo nmcli connection delete netops-eth1.30
+   ```
+
+3. Create the VLAN with Admin, then its addresses and then its routes.
+
+On RHEL and CentOS, which Admin no longer supports, manage these VLANs by hand.

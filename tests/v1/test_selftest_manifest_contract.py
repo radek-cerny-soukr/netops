@@ -55,7 +55,7 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(value["version"], __version__)
         roles = value["roles"]
-        self.assertEqual(value["version"], "1.0.26")
+        self.assertEqual(value["version"], "1.0.27")
         self.assertEqual(set(roles), {"helper", "auditor", "admin"})
         admin = ADMIN_TOOLS if changeset.implementation() is None else ADMIN_TOOLS | CHANGESET_TOOLS
         for role, expected in (("helper", HELPER_TOOLS), ("auditor", AUDITOR_TOOLS), ("admin", admin)):

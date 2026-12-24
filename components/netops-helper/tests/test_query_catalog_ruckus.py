@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from netops_helper.query_catalog.ruckus import QUERIES  # noqa: E402
+from netops_core.plugins.ru.read.query_catalog.catalog_ruckus import QUERIES  # noqa: E402
 
 
 # Exact volume rationale: the access-point and WLAN lists grow with the network

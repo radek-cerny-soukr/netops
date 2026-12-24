@@ -116,11 +116,11 @@ class ExecTransitionDuringRetry(unittest.TestCase):
     def test_empty_command_failure_records_exact_failed_invariants(self):
         partial = {}
         self.original_error(commands=(("runc", "init"), col.EvidenceError("empty-process-command")),
-                            partial=partial)
+                            exe=((88, 5555), (88, 5555)), partial=partial)
         evidence = partial["runtime_parent_retry_failure"]
         self.assertEqual(evidence["stage"], "empty-command")
         self.assertEqual({name for name, passed in evidence["checks"].items() if not passed},
-                         {"executable_after"})
+                         {"executable_before", "executable_after"})
 
     def test_unknown_command_is_not_copied_to_diagnostics(self):
         partial = {}

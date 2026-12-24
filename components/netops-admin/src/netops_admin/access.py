@@ -4,19 +4,18 @@ from contextlib import ExitStack, contextmanager, nullcontext
 import errno
 from logging import getLogger
 import re
-from dataclasses import replace
 import time
 from socket import SOCK_STREAM, getaddrinfo
 
-from netops_auditor import collect
-from netops_core import firmware_warnings, session_steps, transport_access
+from netops_core import firmware_warnings, session_steps, ssh_collection, transport_access
+from netops_core.api import CollectError
 from netops_core.host import role_callback
 from netops_core.session_steps import (
     LINE_TIMEOUT_SECONDS, LINGER_MAX_SECONDS, PASSWORD_FRAGMENT_BYTES, _answer, _line_seconds,
     _linger_disconnect, _login_anchor, _where, _without_secret,
 )
-from netops_admin import plugin_host
-from netops_core import hostkey, platforms, prompt, ruckus_zoneflex_ssh, session, ssh, vault, schema
+from netops_admin import family_ruckus, plugin_host
+from netops_core import hostkey, platforms, prompt, session, ssh, vault, schema
 from netops_admin.errors import Rejected
 from netops_core.validation import unprintable_character
 
@@ -25,6 +24,9 @@ fortios_redact = plugin_host.exports("fortios_redact")
 fortios_write_scope = plugin_host.exports("fortios_write_scope")
 schema_runtime = plugin_host.exports("schema_runtime")
 fabric_engine_ssh = plugin_host.xt_layer("identity.fabric_engine_ssh")
+ruckus_zoneflex_ssh = plugin_host.ru_layer("identity.ruckus_zoneflex_ssh")
+# The collected snapshot: the order of the commands comes from the plugin layer, the session from Core.
+COLLECT_LAYERS = {ssh_collection.EXOS: plugin_host.xt_layer("audit.exos_collect")}
 
 QUERY_TIMEOUT_SECONDS = 60.0
 NXOS_IMPACT_TIMEOUT_SECONDS = 300.0
@@ -338,53 +340,6 @@ class FabricEngineAdminShell:
         return self._send("boot -y", "privileged_exec")
 
 
-class ZoneFlexAdminShell:
-    """One pinned ZoneFlex CLI session: the Core read commands and the registered family writes.
-
-    A write is one set command of a registered Admin family (zoneflex_admin.writable)
-    framed exactly like a Core read: the echo, an empty answer, OK and the prompt. Anything else is not a written
-    change: an explicit CLI error is a refusal (rc 1), an answer without OK or with other text is unconfirmed (rc 2),
-    and a lost answer raises SessionError; the compensation reads the actual state in each case."""
-
-    def __init__(self, shell, host_key_fingerprint):
-        self.shell = shell
-        self.login = shell.login
-        # the session reached the AP only through this pinned host key (Core refuses another key)
-        self.host_key_fingerprint = host_key_fingerprint
-
-    def run(self, command):
-        from .zoneflex_admin import CLIENT_WLAN, SNMP_READ, snmp_output
-
-        is_snmp = isinstance(command, str) and " ".join(command.split()) == SNMP_READ
-        try:
-            result = self.shell.run(command, additional_read=lambda query: re.fullmatch(
-                rf"get interface {CLIENT_WLAN}", query) is not None)
-        except session.SessionError as exc:
-            if is_snmp:
-                raise session.SessionError("ZoneFlex SSH did not return SNMP contact and location", code=exc.code) from None
-            raise
-        if is_snmp:
-            result = replace(result, stdout=snmp_output(result.stdout))
-        return result
-
-    def inspect_identity(self):
-        return self.shell.inspect_identity()
-
-    def session_identity(self):
-        """The model and serial number the AP of this session announced in its login banner (parsed by Core at
-        login; no command is sent), or None when the banner named none."""
-        banner = self.shell._banner
-        return None if banner is None else (banner[0], banner[1])
-
-    def write(self, command):
-        from .zoneflex_admin import writable
-
-        return self.shell.write(command, writable)
-
-    def close(self):
-        self.shell.close()
-
-
 class DeviceAccess:
     _fortinet_shells = None
     _ssh_connections = None
@@ -460,7 +415,7 @@ class DeviceAccess:
                                                      timeout_seconds=QUERY_TIMEOUT_SECONDS)
         except (hostkey.HostKeyError, session.SessionError, ssh.SshError, OSError) as exc:
             raise AccessError("ZoneFlex pinned CLI session failed (%s)" % getattr(exc, "code", "unavailable")) from None
-        admin_shell = ZoneFlexAdminShell(shell, self.device.host_key_fingerprint)
+        admin_shell = family_ruckus.zoneflex_shell(shell, self.device.host_key_fingerprint)
         try:
             yield admin_shell
         except BaseException:
@@ -735,10 +690,9 @@ class DeviceAccess:
             return self._query(self.credential, JUNOS_SNAPSHOT)
         if self.device.platform == "ruckus":
             # the pty CLI has no exec channel and no configuration export: Admin composes the snapshot from the
-            # identity and the WLAN listing (exec_ruckus.snapshot)
-            from netops_admin import exec_ruckus
+            # identity and the WLAN listing (snapshot of the family's execution adapter)
             try:
-                return exec_ruckus.snapshot(self)
+                return family_ruckus.execution().snapshot(self)
             except Rejected:
                 raise
             except Exception as exc:
@@ -756,12 +710,12 @@ class DeviceAccess:
             except Exception as exc:
                 raise AccessError("snapshot collection failed: %s" % exc) from None
         try:
-            taken, _events = collect.collect_ssh(
-                self.device.name, self.device.platform, self.device.address, self.device.port,
+            taken, _events = ssh_collection.collect_ssh(
+                COLLECT_LAYERS, self.device.name, self.device.platform, self.device.address, self.device.port,
                 self.credential, self.device.host_key_fingerprint, legacy_ssh=self.device.legacy_ssh,
                 timeout=SNAPSHOT_TIMEOUT_SECONDS, host_key=getattr(self.device, "host_key", None),
             )
-        except collect.CollectError as exc:
+        except CollectError as exc:
             raise AccessError("snapshot collection failed: %s" % exc) from None
         return taken.text
 
@@ -825,7 +779,7 @@ class DeviceAccess:
         return self._query(credential, command, any_status=True, with_status=True)
 
     def linux_command(self, command: str, *, check: bool = False) -> tuple:
-        """Exit status, stdout and stderr of one exec request of the Linux write or check account (linux_admin);
+        """Exit status, stdout and stderr of one exec request of the Linux write or check account (family_linux);
         the caller judges the status."""
         if self.device.platform != "linux":
             raise AccessError("a Linux command exists only on a Linux device")
@@ -940,39 +894,8 @@ class DeviceAccess:
                 raise AccessError("no time left for the device read")
         return limit
 
-    def check_ruckus_user_password(self, name, password):
-        """Verify the new account in a separate pinned session without entering privileged mode."""
-        from netops_admin import exec_ruckus
-
-        address = self.device.address
-        credential = vault.Credential("ruckus-local-check", "password", password, login=name)
-        try:
-            with session.Session(address, self.device.port, None, credential, self._host_key(address),
-                                 legacy_ssh=self.device.legacy_ssh, timeout_seconds=LOGIN_TIMEOUT_SECONDS) as shell:
-                return exec_ruckus.authenticate_local_user(shell, credential, LOGIN_TIMEOUT_SECONDS)
-        except session.SessionError:
-            return False
-
-    def _ruckus_query(self, credential, address, command, with_status=False):
-        """One read in a fresh interactive session (Unleashed has no exec channel): login, enable, the command."""
-        from netops_admin import exec_ruckus
-        user_listing = command.casefold().split()[:2] == ["show", "user"]
-        seconds = QUERY_TIMEOUT_SECONDS if self.read_seconds is None else min(QUERY_TIMEOUT_SECONDS, self.read_seconds)
-        try:
-            with session.Session(address, self.device.port, None, credential, self._host_key(address),
-                                 legacy_ssh=self.device.legacy_ssh, timeout_seconds=LOGIN_TIMEOUT_SECONDS) as shell:
-                exec_ruckus.login(shell, credential, LOGIN_TIMEOUT_SECONDS)
-                shell.send(command)
-                _index, data = shell.expect([exec_ruckus.ENABLE_PROMPT], seconds)
-        except session.SessionError as exc:
-            if user_listing:
-                raise AccessError("Ruckus user listing did not return a complete answer") from None
-            raise AccessError("query failed: %s" % exc) from None
-        text = data.decode("utf-8", "replace")
-        firmware_warnings.observe_cli(self.device.name, self.device.platform, command, 0, text)
-        if user_listing:
-            text = exec_ruckus.ruckus_users.redact_passwords(text)
-        return (0, text) if with_status else text
+    check_ruckus_user_password = family_ruckus.check_ruckus_user_password
+    _ruckus_query = family_ruckus._ruckus_query
 
     def _session(self, *, check=False, keepalive=False):
         if self._is_fortinet:
@@ -1308,9 +1231,7 @@ class DeviceAccess:
 def _hide_values(text: str, values: set[str]) -> str:
     if not values:
         return text
-    from netops_admin.ruckus import strip_terminal_controls
-
-    text = strip_terminal_controls(text)
+    text = family_ruckus.planning().strip_terminal_controls(text)
     pattern = "|".join(re.escape(value) for value in sorted(values, key=len, reverse=True))
     return re.sub(pattern, "<redacted>", text)
 

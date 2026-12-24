@@ -1,0 +1,182 @@
+{
+  "system_info": {
+    "kind": "Query",
+    "values": {
+      "command": "get version",
+      "slots": [],
+      "description": "Read model, firmware, serial number (from the login banner), device name and uptime.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ethernet_info": {
+    "kind": "Query",
+    "values": {
+      "command": "get eth",
+      "slots": [],
+      "description": "Read Ethernet ports and link speeds; join the forwarding and VLAN table from get interface.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "management_ip": {
+    "kind": "Query",
+    "values": {
+      "command": "get ipaddr wan",
+      "slots": [],
+      "description": "Read WAN and management addresses with get ipaddr wan and get ipaddr mgmt where applicable.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "wlans": {
+    "kind": "Query",
+    "values": {
+      "command": "get wlanlist",
+      "slots": [],
+      "description": "Read WLAN status, SSID, VLAN, encryption and PMF using get interface, get ssid, get encryption and get pmf. WLAN credential values are masked.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "clients": {
+    "kind": "Query",
+    "values": {
+      "command": "get wlanlist",
+      "slots": [],
+      "description": "Read associated stations for each active AP WLAN using get station WLAN-ID list all. A complete station read with empty output means no associated stations on that WLAN.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "radios": {
+    "kind": "Query",
+    "values": {
+      "command": "get countrycode",
+      "slots": [],
+      "description": "Read the AP country and the channel and configured power of wifi0 and wifi1.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "syslog": {
+    "kind": "Query",
+    "values": {
+      "command": "get syslog info",
+      "slots": [],
+      "description": "Read the syslog configuration and daemon state.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "snmp": {
+    "kind": "Query",
+    "values": {
+      "command": "get snmp",
+      "slots": [],
+      "description": "Read agent state, versions, contact, location, traps and SNMPv3 users using get snmp and get snmpv3. Community and key values are masked.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "ntp": {
+    "kind": "Query",
+    "values": {
+      "command": "get ntp",
+      "slots": [],
+      "description": "Read the NTP servers, the sync interval, whether NTP is enabled and the device time. Enabled NTP does not mean that the clock is synchronized.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "management_access": {
+    "kind": "Query",
+    "values": {
+      "command": "get telnet",
+      "slots": [],
+      "description": "Read whether Telnet and HTTP management access are enabled using get telnet and get http.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  }
+}

@@ -197,8 +197,8 @@ class Command(unittest.TestCase):
         self.assertEqual(self.run_gate("")[0], 2)
 
 
-class AlpineFix(unittest.TestCase):
-    """CLI with a reduced Alpine main APKINDEX and isolated repository assessments."""
+class AlpineRelease(unittest.TestCase):
+    """A release directory with a reduced Alpine main APKINDEX and isolated repository assessments."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -233,6 +233,10 @@ class AlpineFix(unittest.TestCase):
                                                       "os": "linux", "architecture": arch}}
         data["distro"] = {"name": "alpine", "version": version}
         return data
+
+
+class AlpineFix(AlpineRelease):
+    """CLI with a local index."""
 
     def gate(self, expected, *, arch="arm64", records=None, asset=False, data=None):
         repo = self.release / "vulnerability-assessments.json"
@@ -384,6 +388,85 @@ class AlpineFix(unittest.TestCase):
         data = self.scan("arm64")
         del data["distro"]
         self.gate(1, data=data)
+
+
+class WorkflowCalls(AlpineRelease):
+    """The gate commands of cve-daily.yml and candidate.yml, run as written, with a recorded APKINDEX download."""
+
+    WORKFLOWS = Path(scan_gate.__file__).resolve().parents[1] / ".github/workflows"
+    # sitecustomize replaces only the network: apk_index reads the reduced index as its HTTPS answer.
+    OFFLINE = ("import io, os, urllib.request\n"
+               "from pathlib import Path\n"
+               "urllib.request.urlopen = lambda request, timeout=None: "
+               "io.BytesIO(Path(os.environ['APKINDEX_ANSWER']).read_bytes())\n")
+
+    def commands(self, workflow):
+        lines = [line.strip() for line in (self.WORKFLOWS / workflow).read_text(encoding="utf-8").splitlines()]
+        first, = (n for n, line in enumerate(lines) if line.startswith("python3 -B release/scan_gate.py "))
+        last, = (n for n, line in enumerate(lines) if line.startswith("python3 -B release/assessment_check.py "))
+        block = lines[first:last + 1]
+        if workflow == "cve-daily.yml":
+            self.assertEqual((lines[first - 1], lines[last + 1]), ("rc=0", 'exit "$rc"'))
+            block = lines[first - 1:last + 2]
+        return "\n".join(["set -euo pipefail", *block])
+
+    def workflow(self, workflow, expected, *, arch="arm64", data=None, tag="v1.0.25"):
+        out = self.root / "out"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir()
+        (self.release / "vulnerability-assessments.json").write_text(json.dumps([self.record]))
+        (out / f"grype-{arch}.json").write_text(json.dumps(data or self.scan(arch)))
+        site = self.root / "site"
+        site.mkdir(exist_ok=True)
+        (site / "sitecustomize.py").write_text(self.OFFLINE)
+        programs = self.root / "bin"
+        programs.mkdir(exist_ok=True)
+        if not (programs / "python3").exists():
+            (programs / "python3").symlink_to(sys.executable)
+        environment = dict(os.environ, ARCH=arch, tag=tag, version=tag[1:], PYTHONPATH=str(site),
+                           PATH=f"{programs}:{os.environ['PATH']}", APKINDEX_ANSWER=str(self.index),
+                           GITHUB_STEP_SUMMARY=str(self.root / "summary"))
+        proc = subprocess.run(["bash", "-c", self.commands(workflow)], cwd=self.root, env=environment,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+        return json.loads((out / f"gate-{arch}.json").read_text())
+
+    def test_both_workflows_apply_the_exception_of_the_scanned_platform(self):
+        for arch, index in (("arm64", "aarch64"), ("amd64", "x86_64")):
+            self.record["fix_unavailable_for"] = ["linux/" + arch]
+            self.write_index("1.37.0-r32", arch=index)
+            for workflow, name in (("candidate.yml", "linux/" + arch), ("cve-daily.yml", "v1.0.25 linux/" + arch)):
+                with self.subTest(workflow=workflow, arch=arch):
+                    result = self.workflow(workflow, 0, arch=arch)
+                    self.assertEqual((result["name"], result["status"]), (name, "pass"))
+                    self.assertEqual(len(result["fix_unavailable_assessed"]), 1)
+
+    def test_both_workflows_block_without_an_exception_for_the_platform(self):
+        self.record["fix_unavailable_for"] = ["linux/amd64"]
+        for workflow in ("candidate.yml", "cve-daily.yml"):
+            with self.subTest(workflow=workflow):
+                self.assertEqual(self.workflow(workflow, 1)["fix_unavailable_assessed"], [])
+
+    def test_both_workflows_block_when_the_scan_does_not_confirm_the_platform(self):
+        for field in ("os", "architecture", "repoDigests"):
+            data = self.scan("arm64")
+            del data["source"]["target"][field]
+            for workflow in ("candidate.yml", "cve-daily.yml"):
+                with self.subTest(workflow=workflow, field=field):
+                    self.assertEqual(self.workflow(workflow, 1, data=data)["fix_unavailable_assessed"], [])
+
+    def test_unknown_or_ambiguous_name_applies_no_exception(self):
+        (self.release / "vulnerability-assessments.json").write_text(json.dumps([self.record]))
+        (self.root / "report.json").write_text(json.dumps(self.scan("arm64")))
+        for name in ("v1.0.25", "v1.0.25 arm64", "v1.0.25 linux/arm64/v8", "v1.0.25 xlinux/arm64",
+                     "linux/amd64 linux/arm64", "linux/arm64 linux/arm64", "windows/amd64 linux/arm64",
+                     "linux/arm64 windows/amd64", "windows/arm64"):
+            with self.subTest(name=name):
+                proc = subprocess.run([sys.executable, "-B", "release/scan_gate.py", "report.json", "--name", name,
+                                       "--apk-index", self.index.name, "--output", "gate.json"],
+                                      cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertEqual(json.loads((self.root / "gate.json").read_text())["fix_unavailable_assessed"], [])
 
 
 class ImageIdentity(unittest.TestCase):

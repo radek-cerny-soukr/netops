@@ -5,7 +5,8 @@ catalogue lookup, the states, coverage and the response) and decides nothing for
 family is asked of the families the caller supplies in `s.families`, an ordered sequence of objects that implement
 the hooks below they take part in; a family without a hook is simply not asked. The Fortinet family is the plugin
 module `plugins/ft/read/fortigate_tables.py`, the other families (NX-OS, IOS, Junos, EXOS, EOS, Linux, Fabric
-Engine and the rest) are served by an adapter object of the role. The Fortinet module is listed first: where
+Engine and the rest) are served by an adapter object of the role (the Linux table parsers are in
+`plugins/lx/read/linux_tables.py`). The Fortinet module is listed first: where
 hooks are asked in turn, the first answer other than None wins. The module never imports a role, a plugin or a vendor
 module and keeps the behaviour, the refusals and the quirks of 1.0.23.
 

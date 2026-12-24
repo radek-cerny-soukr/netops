@@ -1,0 +1,38 @@
+{
+ "host-ip-brief-link.txt": {
+  "command": "ip -brief link",
+  "rc": 0,
+  "bytes": 291
+ },
+ "host-ip-s-d-j-link-show.json": {
+  "command": "ip -s -d -j link show",
+  "rc": 0,
+  "bytes": 4252
+ },
+ "ns-bridge-fdb-show.txt": {
+  "command": "/usr/sbin/bridge fdb show",
+  "captured_command": "bridge fdb show",
+  "rc": 0,
+  "bytes": 852
+ },
+ "ns-ip-brief-link.txt": {
+  "command": "ip -brief link",
+  "rc": 0,
+  "bytes": 502
+ },
+ "ns-ip-route-show.txt": {
+  "command": "ip route show",
+  "rc": 0,
+  "bytes": 355
+ },
+ "ns-ip-s-d-j-link-show.json": {
+  "command": "ip -s -d -j link show",
+  "rc": 0,
+  "bytes": 8608
+ },
+ "ns-ip-s-j-link-show.json": {
+  "command": "ip -s -j link show",
+  "rc": 0,
+  "bytes": 3036
+ }
+}

@@ -8,7 +8,7 @@ from netops_admin.errors import Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
 from netops_core import api, readiness as core
 
-from netops_admin import plugin_host
+from netops_admin import family_linux, family_ruckus, plugin_host
 from netops_core.disclosure_strict.reporting import disclosure_report
 
 fortiadc = plugin_host.exports("fortiadc", "fortiadc")
@@ -257,11 +257,9 @@ def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
     if device.platform == "fabric_engine":
         return _fabric_engine_doctor(runtime, device, report)
     if device.platform == "linux":
-        from netops_admin import linux_admin
-
-        return linux_admin.doctor(runtime, device, report)
+        return family_linux.operations().doctor(runtime, device, report)
     if device.platform == "ruckus_zoneflex":
-        return _zoneflex_doctor(runtime, device, report)
+        return family_ruckus._zoneflex_doctor(runtime, device, report)
     adapter = execute._adapter(device.platform)
     if device.schema is not None:
         schema_runtime = plugin_host.exports("schema_runtime")
@@ -310,28 +308,6 @@ def _fabric_engine_doctor(runtime, device, report):
     if not reached and device.audit_policy is not None:
         report.skip("audit policy")
     return _result(report, device, proof.identity.version if reached else None)
-
-
-def _zoneflex_doctor(runtime, device, report):
-    """Identity and the super account of the write session, an independent check session and the enrollment."""
-    from . import zoneflex_execution
-
-    def inspect():
-        try:
-            with zoneflex_execution._session(runtime, device) as shell:
-                identity, _support = zoneflex_execution._identity(shell)
-            with zoneflex_execution._session(runtime, device, check=True) as checker:
-                zoneflex_execution._identity(checker)
-        except zoneflex_execution.ERRORS:
-            raise zoneflex_execution._unavailable() from None
-        return identity
-
-    reached, identity = report.attempt("ZoneFlex identity, super account and check session", inspect)
-    if reached:
-        report.attempt("enrollment", lambda: zoneflex_execution._require_enrollment(runtime, device, identity))
-    else:
-        report.skip("enrollment")
-    return _result(report, device, identity.version if reached else None)
 
 
 def _remote_checks(runtime, device, report, adapter, access, remote, rights, preflight):

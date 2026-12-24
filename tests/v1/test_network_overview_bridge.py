@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import ssl
-import sys
 import tempfile
 import unittest
 from threading import Event
@@ -21,7 +20,7 @@ from netops import gateway, ipc, worker
 from netops.audit import Audit
 from netops_core import security_modes, ssh
 from netops_core.audit import Recorder
-from netops_helper import audit, engine, proxy, server
+from netops_helper import audit, engine, overview, proxy, server
 from test_progress_stream import Boundary, HEADERS, certificate, sse_messages
 
 
@@ -122,7 +121,7 @@ async def https_case(tmp_path, *, disconnect=False):
         stack.enter_context(patch.object(server, "Event", return_value=overview_cancelled))
         if disconnect:
             stack.enter_context(patch.object(worker, "_overview_ipc", observe_overview))
-        stack.enter_context(patch.dict(sys.modules, {"netops_helper.overview.linux": SimpleNamespace(plan=plan, assemble=assemble)}))
+        stack.enter_context(patch.dict(overview._LOADERS, {"linux": lambda: SimpleNamespace(plan=plan, assemble=assemble)}))
         task = asyncio.create_task(worker.run("helper"))
         serving = None
         try:

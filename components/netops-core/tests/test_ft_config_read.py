@@ -160,7 +160,8 @@ def test_cached_filtered():
         'command': 'show system schedule-group sg_now', 'configuration_complete': False,
         'firmware': {'model': 'FortiADC-KVM', 'version': '7.6.7', 'build': '0676'},
         'firmware_support': {'status': 'tested', 'platform': 'FortiADC', 'device_version': '7.6.7 build0676',
-                             'model': 'FortiADC-KVM', 'tested_versions': ['FortiADC-KVM 7.6.7 build0676'],
+                             'model': 'FortiADC-KVM',
+                             'tested_versions': ['FortiADC-KVM 7.6.7 build0676'],
                              'message': None},
         'untrusted_device_output': 'page', 'total_lines': 4, 'matched_lines': 1, 'filter_sha256': 'filter',
     }

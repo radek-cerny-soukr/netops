@@ -5,11 +5,13 @@ import json
 import pytest
 
 from fake_linux import Killed, copy_tree
-from fake_networkmanager import CAPTURE, FakeNetworkManager
-from netops_admin import access, enrollment, exec_linux, execute, linux_networkmanager as nm
+from fake_networkmanager import CAPTURE, FakeNetworkManager, reload_calls
+from netops_admin import access, enrollment, execute, plugin_host
 from netops_admin.errors import Rejected
 from test_linux_admin import DEVICE, approved, clean, device_writes, make_runtime, request
 
+lx_reads = plugin_host.lx_layer("adapter.reads")
+nm = plugin_host.lx_layer("plan.linux_networkmanager")
 VLAN = "eth2.30"
 PATH = nm.PREFIX + VLAN + nm.SUFFIX
 ADDRESS = VLAN + ":192.0.2.3/24"
@@ -28,7 +30,7 @@ def enrolled(tmp_path_factory):
         runtime = make_runtime(base, host)
         result = enrollment.run(runtime, DEVICE, None)
     assert result["self_test"] == "reverted"
-    assert result["firmware"] == "43"
+    assert result["firmware"] == "fedora 45"
     assert runtime.store.enrollment(DEVICE)["baseline"]["groups"]["wheel"] == ["operator"]
     assert not any("connection reload" in command for command in host.log)
     return base, host
@@ -58,8 +60,7 @@ def runtime(tmp_path, fake, enrolled):
 def create(runtime, table, key, changes=None):
     record = approved(runtime, request(table, "create", key, changes))
     assert record["result"] == "confirmed", record.get("reason_codes")
-    # NetworkManager is verified offline only: untested also on Fedora 43, a version of the measured profiles
-    assert record["plan"]["firmware_support"]["status"] == "untested"
+    assert record["plan"]["firmware_support"]["status"] == "tested"
     return record
 
 
@@ -196,7 +197,9 @@ def test_mixed_ownership_refused(runtime, fake, other):
         fake.update(services={**fake.state["services"], "systemd-networkd": "active"})
     else:
         fake.update(ifupdown="iface eth1 inet manual")
-    refused(runtime, fake, request("vlan", "create", VLAN), "linux_mixed_ownership")
+    # with networkd beside NetworkManager the network manager cannot be told: the enrollment no longer holds
+    refused(runtime, fake, request("vlan", "create", VLAN),
+            "enrollment_required" if other == "networkd" else "linux_mixed_ownership")
 
 
 @pytest.mark.parametrize(("item", "code"), [
@@ -213,6 +216,23 @@ def test_ipv6_default_route_on_the_target_vlan_is_protected(runtime, fake):
     create(runtime, "vlan", VLAN)
     fake.update(nm_ipv6_extra=[{"dst": "default", "nexthops": [{"dev": VLAN}]}])
     refused(runtime, fake, request("ip-address", "create", ADDRESS), "linux_default_route")
+
+
+@pytest.mark.parametrize("field", ["nm_ipv4_extra", "nm_ipv6_extra"])
+def test_every_next_hop_of_a_default_route_is_protected(runtime, fake, field):
+    create(runtime, "vlan", VLAN)
+    beside = request("vlan", "create", "eth2.40")
+    hops = [{"gateway": "192.0.2.1", "dev": "eth1", "weight": 1}, {"gateway": "192.0.2.17", "dev": VLAN, "weight": 1}]
+    fake.update(**{field: [{"dst": "default", "nexthops": hops}]})
+    # the other VLAN has the same parent
+    refused(runtime, fake, beside, "linux_management_interface")
+    for incomplete in ({"dst": "default"}, {"dst": "default", "nexthops": [hops[0], {"gateway": "192.0.2.17"}]}):
+        fake.update(**{field: [incomplete]})
+        refused(runtime, fake, beside, "linux_management_unknown")
+    # a route that rejects packets has no interface; next hops elsewhere do not protect this parent
+    fake.update(**{field: [{"type": "unreachable", "dst": "default", "table": "100"},
+                           {"dst": "default", "nexthops": hops[:1]}]})
+    assert execute.preview(runtime, DEVICE, beside)["result"] == "ready"
 
 
 @pytest.mark.parametrize("out", [r"eth2:connected:spare\q", "eth2:connected", ""])
@@ -266,7 +286,7 @@ def test_requires_preview_and_reboot_guard_restores_absence(tmp_path, runtime, f
     settled, = execute.recover(make_runtime(tmp_path, fake), DEVICE)
     assert settled["result"] == "reverted", settled.get("reason_codes")
     assert fake.read(PATH) is None
-    links = json.loads(fake.linux_command(exec_linux.LINKS)[1])
+    links = json.loads(fake.linux_command(lx_reads.LINKS)[1])
     assert all(link["ifname"] != VLAN for link in links)
     clean(fake)
 
@@ -290,3 +310,40 @@ def test_a_parent_joined_to_the_management_interface_is_protected(runtime, fake)
     # protection follows master and link as in the native families
     fake.update(link_masters={"eth2": "eth0"})
     refused(runtime, fake, request("vlan", "create", VLAN), "linux_management_interface")
+
+
+# --- the SELinux label of the keyfile --------------------------------------------------------------------------------
+
+def test_the_keyfile_is_labelled_before_the_reload(runtime, fake):
+    record = approved(runtime, request("vlan", "create", VLAN))
+    assert record["result"] == "confirmed", record.get("reason_codes")
+    label = "restorecon " + PATH
+    assert reload_calls(fake) == [label, "connection reload", "connection up"]
+    # the return of an address change labels the keyfile it wrote back as well
+    fake.update(ignore=["192.0.2.3/24"])
+    reverted = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert reverted["result"] == "reverted", reverted
+    assert reload_calls(fake) == [label, "connection reload", "connection up"] * 3
+    # a removed keyfile has no label
+    (fake.root / "nm-calls").unlink()
+    undo(runtime, record, VLAN)
+    assert reload_calls(fake) == ["connection reload"]
+    clean(fake)
+
+
+def test_a_host_without_selinux_labels_nothing(runtime, fake):
+    fake.path("/sys/fs/selinux/enforce").unlink()
+    create(runtime, "vlan", VLAN)
+    assert reload_calls(fake) == ["connection reload", "connection up"]
+
+
+def test_a_failed_label_stops_neither_the_change_nor_its_return(runtime, fake):
+    fake.update(restorecon_fails=True)
+    create(runtime, "vlan", VLAN)
+    before = fake.read(PATH)
+    fake.update(ignore=["192.0.2.3/24"])
+    record = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert record["result"] == "reverted" and record["reason_codes"] == ["linux_verification_failed"], record
+    assert fake.read(PATH) == before and fake.path("/sys/class/net/" + VLAN).exists()
+    assert reload_calls(fake).count("restorecon " + PATH) == 3
+    clean(fake)

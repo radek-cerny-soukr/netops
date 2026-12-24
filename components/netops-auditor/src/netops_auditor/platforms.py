@@ -11,12 +11,16 @@ from netops_core.domain import Operation, Role
 from netops_core.platforms import AUDITOR_CATALOGS, AUDITOR_IDS, AUDITOR_RULES
 from netops_core.rules import AuditContext, SnapshotMetadata, TAXONOMY
 
-from .plugin_host import plugin_call, registry, xt_layer
-from . import l1_cli, l1_junos, l1_linux, l1_ruckus
+from .plugin_host import lx_layer, plugin_call, registry, ru_layer, xt_layer
+from . import l1_cli, l1_junos
 
 # The Switch Engine (EXOS) and Fabric Engine (VOSS) parsers of the Extreme plugin, through the registry.
 l1_exos = xt_layer("audit.l1_exos")
 l1_fabric_engine = xt_layer("audit.l1_fabric_engine")
+# The Linux snapshot parser of the Linux plugin, the same way.
+l1_linux = lx_layer("audit.l1_linux")
+# The Ruckus snapshot parser of the Ruckus plugin, the same way.
+l1_ruckus = ru_layer("audit.l1_ruckus")
 
 
 class FortiosParser:

@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("netops_admin")
 pytest.importorskip("netops_helper")
 
-from netops_admin import cli as admin_cli, config, profiles, zoneflex_admin
+from netops_admin import cli as admin_cli, config, family_ruckus, profiles
 from netops_admin import mcp_server as admin_mcp
 from netops_auditor import cli as audit_cli, engine, query
 from netops_auditor import mcp_server as audit_mcp
@@ -40,21 +40,25 @@ SYSTEMS = {
     "ruckus_zoneflex": ("ru", "ruckus_zoneflex", "ruckus", "ruckus_zoneflex"),
     "linux": ("lx", "linux", "linux", "linux"),
 }
-# Declared natively by P/xt, not by the legacy map (the CLI and MCP lists below still name them).
-NATIVE_XT = ("exos", "fabric_engine")
+# Declared natively by P/xt, P/lx and P/ru, not by the legacy map (the CLI and MCP lists below still name them).
+NATIVE = ("exos", "fabric_engine", "ruckus_unleashed", "ruckus_zoneflex", "linux")
 GRAMMARS = {"cisco_nxos": formats.CommandGrammar}
 
 
-def released_operations():
+def released_operations(systems):
     # Pin only the fields used for dispatch. SHA-256 of sorted JSON rows extracted
     # from components tree add81f08d5d379300d7de7bb520c2d64d24f209c (1.0.23); the query rows name the Switch Engine
-    # profile exos since 1.0.25 (xt-id).
+    # profile exos since 1.0.25 (xt-id) and since 1.0.27 include ruckus_zoneflex ntp and management_access and linux
+    # system_support. The Admin rows include the update of ruckus_zoneflex ntp and management-access since 1.0.27.
+    # No earlier row is missing or changed.
     sources = json.loads((COMPONENTS / "netops-helper/docs/query-sources.json").read_text())
     queries = [(q["profile"], q["query"]) for q in sources["queries"].values()
                if q["profile"] not in ("fortinet", "fortiadc")]
-    catalogs = ("netops-auditor/src/netops_auditor/catalog", "netops-core/src/netops_core/plugins/xt/audit/catalog")
+    # The rule catalogues of the role and of every plugin.
+    catalogs = (COMPONENTS / "netops-auditor/src/netops_auditor/catalog",
+                *sorted((COMPONENTS / "netops-core/src/netops_core/plugins").glob("*/audit/catalog")))
     rules = [(path.stem, rule["id"])
-             for directory in catalogs for path in (COMPONENTS / directory).glob("*.json")
+             for directory in catalogs for path in directory.glob("*.json")
              if path.stem not in ("fortios", "fortiadc", "fortiswitch")
              for rule in json.loads(path.read_text())["rules"]]
     # The Admin profiles come from the role and from the P/xt plan layer, as the loader reads them.
@@ -67,16 +71,15 @@ def released_operations():
             operations.extend((profile["platform"], profile["table"], field, op)
                               for field in ("ops", "undo_ops") for op in profile.get(field, ()))
     for rows, digest in (
-        (queries, "ebc6c4b8059e89d3caac2e9904c9d66abe86b0afe748f84547eadc1ff4512c55"),
+        (queries, "095a70e4360eb55c7dc76b35f896dd5904d1a5067447e008d1de48621dfb920c"),
         (rules, "ade37fa3f638fdf04a02ab4d0a10032a8029c0a14dc4b93a09ad68c352910306"),
-        (operations, "3c3eadefffb65101c067f5a1cbb7193440475e3cc90a1eb50cdfee598cdd1357"),
+        (operations, "f2702eb716b934dadc80e17035f7284b861df927527e8817c82aca4d28551ab7"),
     ):
         assert hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest() == digest
 
     expected = {}
-    for os, (_, helper, auditor, admin) in SYSTEMS.items():
-        if os in NATIVE_XT:
-            continue
+    for os in systems:
+        _, helper, auditor, admin = SYSTEMS[os]
         for role in Role:
             if role != Role.ADMIN or admin:
                 expected[Operation(role, os, "disclosure")] = CapabilityKind.DISCLOSURE
@@ -114,7 +117,7 @@ def catalogs():
     return {
         Role.HELPER: legacy.helper(READ_QUERIES),
         Role.AUDITOR: legacy.auditor({key: engine.load_catalog(key) for key in engine.available_platforms()}),
-        Role.ADMIN: legacy.admin(profiles.load_profiles().values(), zoneflex_tables=zoneflex_admin.FAMILIES),
+        Role.ADMIN: legacy.admin(profiles.load_profiles().values()),
     }
 
 
@@ -136,7 +139,7 @@ def test_complete_map_matches_released_operations(views):
         assert families == {f for f in Family if f.adapted}
         systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id.adapted for s in p.systems}
         assert systems == {os: (family, RoleKeys(*keys)) for os, (family, *keys) in SYSTEMS.items()
-                           if os not in NATIVE_XT}
+                           if os not in NATIVE}
         for operation, variants in view.operations.items():
             if operation.os in systems:
                 cap, = variants
@@ -145,7 +148,25 @@ def test_complete_map_matches_released_operations(views):
                 if cap.kind == CapabilityKind.QUERY:
                     key = systems[operation.os][1].helper
                     assert cap.slots == tuple(READ_QUERIES[key][operation.name].slots)
-    assert actual == released_operations()
+    assert actual == released_operations([os for os in SYSTEMS if os not in NATIVE])
+
+
+@pytest.mark.parametrize("systems, count", [(("linux",), 82), (("ruckus_unleashed", "ruckus_zoneflex"), 101)])
+def test_a_native_family_matches_released_operations(views, systems, count):
+    released = released_operations(systems)
+    assert len(released) == count
+    actual = {}
+    for role, view in views.items():
+        for os in systems:
+            assert view.systems[os].role_keys == RoleKeys(*SYSTEMS[os][1:])
+        for operation, (cap,) in view.operations.items():
+            if operation.os not in systems:
+                continue
+            assert cap.variant.name == "default" and callable(cap.handler) and cap.handler is not unused
+            actual[operation] = cap.kind
+            if cap.kind == CapabilityKind.QUERY:
+                assert cap.slots == tuple(READ_QUERIES[SYSTEMS[operation.os][1]][operation.name].slots)
+    assert actual == released
 
 
 def test_internal_linux_identity_does_not_add_a_public_query(views):
@@ -177,9 +198,9 @@ def test_special_routes_and_no_implicit_admin(views, catalogs):
 
 def test_native_collision_and_duplicate_adapted_variant(monkeypatch, catalogs):
     catalog = catalogs[Role.HELPER]
-    first = catalog["linux"][0]
+    first = catalog["cisco_ios"][0]
     with pytest.raises(ValueError, match="duplicate variant"):
-        Registry(Role.HELPER, catalogs={**catalog, "linux": (*catalog["linux"], first)})
+        Registry(Role.HELPER, catalogs={**catalog, "cisco_ios": (*catalog["cisco_ios"], first)})
     adapted = legacy.declarations(Role.HELPER, catalog)[0]
     system = replace(adapted.systems[0], capabilities=tuple(
         replace(cap, handler=unused) for cap in adapted.systems[0].capabilities))
@@ -189,11 +210,13 @@ def test_native_collision_and_duplicate_adapted_variant(monkeypatch, catalogs):
         Registry(Role.HELPER, catalogs=catalog)
 
 
-def test_missing_catalog_and_special_source_refused(catalogs):
-    with pytest.raises(ValueError, match="catalogue for linux"):
-        Registry(Role.HELPER, catalogs={k: v for k, v in catalogs[Role.HELPER].items() if k != "linux"})
-    with pytest.raises(ValueError, match="ZoneFlex"):
-        legacy.admin(profiles.load_profiles().values(), zoneflex_tables=())
+def test_missing_catalog_refused_and_zoneflex_left_to_its_plugin(catalogs):
+    with pytest.raises(ValueError, match="catalogue for cisco_ios"):
+        Registry(Role.HELPER, catalogs={k: v for k, v in catalogs[Role.HELPER].items() if k != "cisco_ios"})
+    # The callers of Extreme still pass the parameter; no value of it brings ZoneFlex back to the adapter.
+    tables = family_ruckus.zoneflex_planning().FAMILIES
+    assert legacy.admin(profiles.load_profiles().values(), zoneflex_tables=tables) == catalogs[Role.ADMIN]
+    assert not {"ruckus", "ruckus_zoneflex"} & catalogs[Role.ADMIN].keys()
 
 
 @pytest.mark.parametrize("role", list(Role))

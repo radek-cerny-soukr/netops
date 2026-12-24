@@ -19,8 +19,8 @@ _LOADERS = {
     "eos": lambda: import_module(".eos", __package__),
     "junos": lambda: import_module(".junos", __package__),
     "fortiadc": lambda: import_module(".fortiadc", __package__),
-    "ruckus": lambda: import_module(".ruckus", __package__),
-    "linux": lambda: import_module(".linux", __package__),
+    "ruckus": lambda: _ru_layer("read.overview.overview_ruckus"),
+    "linux": lambda: _linux("read.overview.overview_linux"),
 }
 
 
@@ -29,6 +29,13 @@ def _xt_layer(name):
     from .. import plugin_host
 
     return plugin_host.xt_layer(name)
+
+
+def _ru_layer(name):
+    """An overview adapter of the Ruckus plugin (P/ru read layer) through the registry."""
+    from .. import plugin_host
+
+    return plugin_host.ru_layer(name)
 
 
 def _tables():
@@ -49,6 +56,19 @@ def _extreme(name):
     return SimpleNamespace(plan=module.plan, assemble=partial(
         module.assemble, normalization=normalization, triage_health=triage_health, optics=optics,
         load_tables=_tables))
+
+
+def _linux(name):
+    """The overview adapter of the Linux plugin (P/lx read layer) with the Helper's catalogue and parsers.
+
+    The catalogue is taken when the adapter runs, so the plan follows the one that is active at that time. The adapter
+    gets only the parsers it uses, not the whole Helper host, whose assembly loads the Fortinet plugin.
+    """
+    from .. import normalization, plugin_host, query_catalog
+
+    module = plugin_host.lx_layer(name)
+    return SimpleNamespace(plan=lambda scope: module.plan(scope, catalog=query_catalog.READ_QUERIES),
+                           assemble=partial(module.assemble, normalization=normalization, load_tables=_tables))
 
 
 def adapter(platform):

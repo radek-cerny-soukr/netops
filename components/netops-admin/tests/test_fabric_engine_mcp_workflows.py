@@ -739,6 +739,11 @@ def test_fabric_engine_undo_retries_a_settled_failure_with_fresh_approval(admin,
     stale = mcp_server.admin_undo(original["change_id"], "Original undo", old["plan_sha256"])
     assert stale["reason_codes"] == ["plan_changed"]
     fresh = mcp_server.admin_undo_preview(original["change_id"], "Retry undo")
+    # the first approval, late, does not use the new preview
+    writes = list(wire.writes)
+    late = mcp_server.admin_undo(original["change_id"], "Original undo", old["plan_sha256"])
+    assert late["reason_codes"] == ["plan_changed"] and wire.writes == writes
+    assert fresh["plan"]["request_id"] == "undo-" + attempted["change_id"]
     undone = mcp_server.admin_undo(original["change_id"], "Retry undo", fresh["plan_sha256"])
     assert undone["result"] == "confirmed"
     assert undone["change_id"] != attempted["change_id"]

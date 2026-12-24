@@ -51,8 +51,9 @@ HELPER = {
                               read_inventory={"managed_switches": [SW108], "config_access": ["read"]},
                               helper={"fortios_output_standard_verified": True}),
     TARGETS["kit-ha"]: dict(platform="fortios", ssh_platform="fortios",
-                            queries=["system_status", "ha_status", "extender_list", "extender_firmware",
-                                     "extender_modem_status", "wifi_ap_status", "managed_switch_port_stats"],
+                            queries=["system_status", "physical_interfaces", "ha_status", "extender_list",
+                                     "extender_firmware", "extender_modem_status", "wifi_ap_status",
+                                     "managed_switch_port_stats"],
                             read_inventory={"managed_switches": [SW224]},
                             helper={"fortios_output_standard_verified": True}),
     TARGETS["adc"]: dict(platform="fortiadc", ssh_platform="fortiadc", queries=["system_status", "interface_list"],
@@ -104,7 +105,7 @@ def recorded(group, lost=False):
             stdout, sys.stdout = sys.stdout, sink
             try:
                 case.scenario["compare"](case.config, fake, protocol, serial=serial, prompt=case.prompt,
-                                         collector=fake.collect, group=group)
+                                         collector=fake.collect, prober=case.probe, group=group)
             finally:
                 sys.stdout = stdout
         calls = []
@@ -225,13 +226,16 @@ class ScenarioCalls(unittest.TestCase):
         self.assertNotIn("unknown", {c["layer"] for c in self.calls})
 
     def test_reads_go_to_both_versions_and_changes_only_to_the_candidate(self):
-        reads = [(c["group"], c["step"], c["tool"]) for c in self.calls if c["version"] == OLD]
+        reads = [(c["group"], c["step"], c["tool"]) for c in self.calls
+                 if c["version"] == OLD and c["layer"] != "admin"]
         self.assertEqual(reads, [(g, s, t) for g, s, t, v in ((c["group"], c["step"], c["tool"], c["version"])
                                                             for c in self.calls) if v == RC
                                  and t in (*HELPER_TOOLS, "audit_collect", "auditor collect")
                                  and s.rpartition(".")[2] not in ("before", "readback", "after")])
-        self.assertFalse(any(c["tool"].startswith("admin_") or c["tool"] == "config_read"
-                             for c in self.calls if c["version"] == OLD))
+        self.assertFalse(any(c["tool"] == "config_read" for c in self.calls if c["version"] == OLD))
+        # The compared plan of the standalone FortiGate is the only Admin call of 1.0.24, and it is no write.
+        self.assertEqual([(c["step"], c["tool"]) for c in self.calls if c["version"] == OLD and c["layer"] == "admin"],
+                         [("firewall.plan", "admin_preview")])
         # The readbacks of Switch Engine and Fabric Engine are the VLAN table, FortiADC reads the named object.
         readbacks = {(c["group"], c["tool"], c["arguments"].get("table") or c["arguments"].get("section"))
                      for c in self.calls if c["step"].rpartition(".")[2] in ("before", "readback", "after")

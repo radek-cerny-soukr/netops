@@ -11,7 +11,6 @@ from netops_core.disclosure import device_logs as core
 
 from .page_metadata import json_object, strip_page_metadata
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
-from .ruckus_profile import REDACTION_VERSION as RUCKUS_REDACTION_VERSION, uses_scoped_ssh_redaction
 from .sanitize import redact_log_secrets
 
 
@@ -29,6 +28,16 @@ _OTHER_LOG_QUERIES = {
     "linux": {"service_logs_recent", "service_status"},
     "ruckus_unleashed": {"events", "events_activities", "client_detail"},
 }
+
+
+def ruckus_profile():
+    """The redaction profiles of the Ruckus reads (P/ru/read/ruckus_profile), taken on the first use."""
+    from . import plugin_host
+    return plugin_host.ru_layer("read.ruckus_profile")
+
+
+def uses_scoped_ssh_redaction(platform, query):
+    return ruckus_profile().uses_scoped_ssh_redaction(platform, query)
 
 
 @cache
@@ -71,7 +80,7 @@ def strip_log_output(result, tool, secrets):
     if not isinstance(output, str):
         return result, None
     platform, query = structured.get("platform"), structured.get("query")
-    versioned = structured.get("redaction_version") == RUCKUS_REDACTION_VERSION
+    versioned = structured.get("redaction_version") == ruckus_profile().REDACTION_VERSION
     successful = structured.get("ok") is True
     if tool in {"config_read", "config_diff", "config_drift"}:
         if versioned and successful and platform == "ruckus_unleashed":

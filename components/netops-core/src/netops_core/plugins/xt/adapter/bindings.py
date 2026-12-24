@@ -1,4 +1,4 @@
-"""Admin declaration of the Extreme plugin (Switch Engine and Fabric Engine), not wired yet.
+"""Admin declaration of the Extreme plugin (Switch Engine and Fabric Engine).
 
 `admin(os)` gives the Admin capabilities of one OS as the role catalogue declares them (legacy.admin and the OS
 entry of legacy.declarations): the Admin `disclosure` entry, `secret_syntax`, then one PROFILE `table:op` per
@@ -13,9 +13,9 @@ request types apart by class name (REQUEST_KINDS) and takes the Admin runtime fr
 binding takes it from `resources.services`. The device and journal checks of the legacy binding stay in Admin and
 run before the handler. Each handler names its targets in `target`.
 
-The plugin is outside the fixed plugin list, so nothing reads this module yet. Importing it or building the
-declaration loads no layer module and needs no host: the profiles are read as files of the plan layer, and a module
-of this plugin is imported only when a handler calls it.
+The plugin is in the fixed plugin list, and its declaration reads this module for the Admin role. Importing it or
+building the declaration loads no layer module and needs no host: the profiles are read as files of the plan layer,
+and a module of this plugin is imported only when a handler calls it.
 """
 
 from dataclasses import dataclass

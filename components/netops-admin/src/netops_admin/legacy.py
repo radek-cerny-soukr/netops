@@ -27,7 +27,6 @@ from netops_core.domain import Operation, Role
 from netops_core.registry import Registry
 
 from . import engine, execute, plugin_host
-from . import zoneflex_admin
 from netops_core.profile_request import BATCH, ProfileBatch, Request
 
 UNDO = "undo:"
@@ -268,12 +267,11 @@ def _target(os: str, key: str, kind: CapabilityKind, name: str, factory=_Target)
 
 
 def catalogs():
-    """The Admin catalogue of the adapted families, from the released profiles, batches and special paths."""
+    """The Admin catalogue of the adapted families, from the released profiles and batches."""
     from . import profiles
 
     batches = tuple(_Batch(key) for key in engine.BATCH_PLATFORMS)
-    return declared.admin((*profiles.load_profiles().values(), *batches),
-                          zoneflex_tables=zoneflex_admin.FAMILIES)
+    return declared.admin((*profiles.load_profiles().values(), *batches))
 
 
 def bindings(catalog) -> dict[tuple[Operation, str], Callable[[PluginResources, object], object]]:

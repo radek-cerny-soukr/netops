@@ -63,7 +63,7 @@ class Layer(_engine.Layer):
 
 
 # Platform grammars of the default layer (imported here: they build on the decisions above).
-from .grammars import arista_eos, cisco_ios, cisco_nxos, junos, ruckus  # noqa: E402
+from .grammars import arista_eos, cisco_ios, cisco_nxos, junos  # noqa: E402
 from .grammars import log_arista_eos, log_cisco_ios, log_cisco_nxos  # noqa: E402
 from .grammars import log_junos  # noqa: E402
 
@@ -81,7 +81,7 @@ def default_grammars() -> tuple[Grammar, ...]:
         arista_eos.GRAMMAR,
         extreme("grammar_exos"),
         junos.JUNOS,
-        ruckus.GRAMMAR,
+        layer(Family.RUCKUS, "disclosure.grammar_ruckus").GRAMMAR,
         extreme("grammar_fabric_engine"),
         log_cisco_ios.GRAMMAR,
         log_cisco_nxos.GRAMMAR,

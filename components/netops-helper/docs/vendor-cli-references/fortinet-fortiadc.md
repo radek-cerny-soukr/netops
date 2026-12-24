@@ -6,7 +6,7 @@
 - Product and document title: FortiADC 7.6.7 CLI Reference.
 - Reviewed version: FortiADC 7.6.7.
 - Verification date: 2026-10-27.
-- Catalog module: `src/netops_helper/query_catalog/fortiadc.py`.
+- Catalog module: `components/netops-core/src/netops_core/plugins/ft/read/query_catalog/fortiadc.py`.
 - Contract of the identity gate and of the first query: `docs/fortiadc-f1-contract.md` in the repository.
 
 The exact machine-checked templates and per-query source links are in the [generated query catalog](../query-catalog.md); the source-ID records are in [`query-sources.json`](../query-sources.json).

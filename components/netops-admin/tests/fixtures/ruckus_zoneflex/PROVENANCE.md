@@ -29,3 +29,12 @@ change with the WLAN still down derives from the captured list and SSID read.
 live frames of the same run with the same synthetic value substitutions as the reads; the replay answers each
 successful write with its own captured frame. Faults that tests inject on top of these frames (an answer without
 `OK`, a refusal on another command) are derived and named as such in the tests.
+
+## NTP, Telnet and HTTP
+
+The answers of `get ntp`, `get telnet`, `get http`, their `set` commands and `management_refused` were measured on the
+same model and firmware on 2026-12-22. The NTP server addresses are replaced by documentation addresses and the frames
+use the prompt of the other captures. `set ntp server` writes the active and the backup server, and a repeated
+`disable` also answers `OK`. The state with Telnet and HTTP enabled is the measured answer after `enable`.
+States that the tests derive from these frames (a host name, two different servers, `0.0.0.0`, a missing or repeated
+line, a lost answer) are named in the tests.

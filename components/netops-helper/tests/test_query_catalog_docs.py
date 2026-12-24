@@ -86,12 +86,12 @@ def test_renderer_rejects_an_adapted_slot_mismatch() -> None:
     catalog = RENDERER.load_catalog()
     from netops_helper import query_catalog
 
-    linux = dict(catalog["linux"])
-    linux["service_status"] = replace(linux["service_status"], slots={})
-    with patch.object(query_catalog, "READ_QUERIES", {**catalog, "linux": linux}):
+    cisco = dict(catalog["cisco_ios"])
+    cisco["route_lookup"] = replace(cisco["route_lookup"], slots={})
+    with patch.object(query_catalog, "READ_QUERIES", {**catalog, "cisco_ios": cisco}):
         with pytest.raises(RENDERER.RegistryError) as caught:
             RENDERER.load_catalog()
-        assert str(caught.value) == "registered slots differ: linux/service_status"
+        assert str(caught.value) == "registered slots differ: cisco_ios/route_lookup"
 
 
 def test_renderer_reports_a_missing_native_declaration() -> None:

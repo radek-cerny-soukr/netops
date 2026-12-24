@@ -134,7 +134,7 @@ def test_linux_history_and_inventory_from_static_fdb(history):
     directory = FIXTURES / "real/linux_history_20261127"
     commands = {
         "ip -brief link": "links",
-        "bridge fdb show": "fdb",
+        "/usr/sbin/bridge fdb show": "fdb",
         "ip neigh show": "neighbors",
         "ip route show": "routes",
     }

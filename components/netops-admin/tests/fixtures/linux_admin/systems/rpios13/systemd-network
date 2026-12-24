@@ -1,0 +1,3 @@
+d /etc/systemd/network
+l /etc/systemd/network/73-usb-net-by-mac.link /dev/null
+l /etc/systemd/network/99-default.link /dev/null

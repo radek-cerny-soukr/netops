@@ -45,7 +45,8 @@ def _armed(record, index):
                                         "unknown", "recovery_pending"}
     if "linux_transaction" in record:
         return record["linux_transaction"]["phase"] in {"staging", "armed", "writing", "reloaded",
-                                                        "confirming", "reverting", "awaiting_expiry"}
+                                                        "login_verified", "confirming", "reverting",
+                                                        "awaiting_expiry", "restored"}
     # ZoneFlex and host-side compensation have no on-device timer.
     guard = record.get("safeguard")
     if not guard or guard["fire_at"] == "none" or guard.get("install") in ("refused", "candidate-discarded"):

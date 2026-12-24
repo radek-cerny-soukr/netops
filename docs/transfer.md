@@ -2,8 +2,8 @@
 
 During the transition to a modular monolith, each release requires a **clean installation**. In-place upgrades and backward compatibility for MCP, the API, configuration and stored state are not guaranteed. To [transfer data](#prepare-and-stop-the-source), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
 
-Export from **NetOps 1.0.25** and import the schema 1 file into an empty
-**NetOps 1.0.26** installation. NetOps 1.0.26 refuses earlier state volumes.
+Export from **NetOps 1.0.26** and import the schema 1 file into an empty
+**NetOps 1.0.27** installation. NetOps 1.0.27 refuses earlier state volumes.
 Keep the verified release files for both versions.
 
 The export carries the server name and port, audit settings, instance CA
@@ -13,7 +13,7 @@ The new instance issues a fresh server certificate under the same CA. Clients
 can keep their CA, endpoint and tokens. Helper generates a new pseudonym root.
 
 Security modes, exceptions, accepted firmware versions and the Admin approval
-mode stay on the source. After transferring to NetOps 1.0.26, generate a new
+mode stay on the source. After transferring to NetOps 1.0.27, generate a new
 preview for each pending FortiOS change and review it before approval.
 
 **Anyone with both the export and the source `netops-key/state.key` can read
@@ -22,15 +22,20 @@ derived from the source state key by HKDF-SHA256 with a fresh salt and the
 purpose `netops-export-v1`. The export does not contain `state.key`. Keep the
 two files separate and use different transfer channels or media.
 
-## Transfer from 1.0.25 to 1.0.26
+## Transfer from 1.0.26 to 1.0.27
 
-NetOps 1.0.26 is a clean installation as well: an in-place upgrade of a 1.0.25
-state volume is not supported and not tested. Transfer the data instead:
+NetOps 1.0.27 is a clean installation as well: an in-place upgrade of a 1.0.26
+state volume is not supported and not tested. Transfer the data instead. With a
+Linux host or a ZoneFlex access point, follow
+[After the upgrade to 1.0.27](admin-linux.md#after-the-upgrade-to-1027) from its
+first step instead of the list below. It includes the steps of
+[Prepare and stop the source](#prepare-and-stop-the-source) and says when to
+export, import and start. Without such a device:
 
-1. Stop NetOps 1.0.25 with its state intact and export it as described in
+1. Stop NetOps 1.0.26 with its state intact and export it as described in
    [Prepare and stop the source](#prepare-and-stop-the-source) and
    [Export and copy the files](#export-and-copy-the-files).
-2. Prepare an empty 1.0.26 installation and run the import with `--check`, then
+2. Prepare an empty 1.0.27 installation and run the import with `--check`, then
    without it, before the first start as described in
    [Import before the first start](#import-before-the-first-start).
 3. Read the import summary. It lists the Admin devices that wait for enrollment.
@@ -45,7 +50,7 @@ release: an accepted alias becomes its canonical ID, for example `extreme_exos`
 becomes `exos` and `voss` becomes `fabric_engine`. A value that is neither a
 platform ID nor an alias of one, including an empty value, refuses the whole
 import before anything is written; the refusal names the role, the record and
-the field. The 1.0.25 schema allows no missing or empty platform value. These
+the field. The 1.0.26 schema allows no missing or empty platform value. These
 fields are mapped:
 
 | Role | Field | Canonical ID |
@@ -64,18 +69,18 @@ unchanged. Exports since 1.0.25 write the canonical IDs.
 
 No enrollment travels with the export, so Admin refuses changes on every
 imported device until it is enrolled on the new instance. No Admin profile
-fingerprint changed between 1.0.25 and 1.0.26, so the import summary lists the
+fingerprint changed between 1.0.26 and 1.0.27, so the import summary lists the
 devices but no changed profile. Nothing approves an enrollment automatically:
 review each device, then run `netops admin enroll` with the option printed by
 the import. Admin refuses its changes with `enrollment_required` until the
 enrollment succeeds.
 
-After importing from 1.0.25 into 1.0.26, re-enroll every listed Admin device with `admin enroll`, including Fabric Engine, ZoneFlex and Linux devices.
+After importing from 1.0.26 into 1.0.27, re-enroll every listed Admin device with `admin enroll`, including Fabric Engine, ZoneFlex and Linux devices.
 
 ## Prepare and stop the source
 
-1. Back up the state volume and keep a separate backup of its key directory
-   if present. For this transfer, export from NetOps 1.0.25 only.
+1. For this transfer, export from NetOps 1.0.26 only. From an older version, first
+   move to 1.0.26:
 
    - **1.0.20 or earlier** — First configure a clean 1.0.22 instance from your
      original inputs, then [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade).
@@ -84,31 +89,40 @@ After importing from 1.0.25 into 1.0.26, re-enroll every listed Admin device wit
    - **1.0.22** — [Transfer to 1.0.23](../release/notes-1.0.23.md#upgrade) first.
    - **1.0.23** — [Transfer to 1.0.24](../release/notes-1.0.24.md#upgrade) first.
    - **1.0.24** — [Transfer to 1.0.25](../release/notes-1.0.25.md#upgrade) first.
-   - **1.0.25** — Once you reach this version, stop it and export as described below.
+   - **1.0.25** — [Transfer to 1.0.26](../release/notes-1.0.26.md#upgrade) first.
+   - **1.0.26** — Once you reach this version, stop it and export as described below.
 
-2. The export commands below run on the 1.0.25 source and the import commands on
-   the 1.0.26 target. Start the source
-   with `docker compose up -d --wait` if needed. Back up `netops-key/` separately.
-   Record the output of `docker compose exec netops netops mode show` and, if
-   Admin is configured, `docker compose exec netops netops admin approval-mode`.
+2. The export commands below run on the 1.0.26 source and the import commands on
+   the 1.0.27 target. Use the original Compose project name if the source uses
+   an explicit one. Start the source with `docker compose up -d --wait` if
+   needed. Record the output of `docker compose exec netops netops mode show`
+   and, if Admin is configured,
+   `docker compose exec netops netops admin approval-mode`.
 3. Finish all Admin operations, wait for safeguards to clear and check that the
-   audit receiver has received any queued records. Then stop NetOps with the
-   first command of step 4. Resolve every interrupted operation and device
-   block, including operations in the `unknown` and `revert-failed` states.
-   Run `admin recover` and `admin unblock` with the instance stopped, before the export.
-   Review [Admin recovery and enrollment](admin-configuration.md) before using
-   them.
-4. In the source directory, stop NetOps and check readiness. Use the original
-   Compose project name if the source uses an explicit one.
+   audit receiver has received any queued records.
+4. In the source directory, stop NetOps:
 
-```sh
-docker compose stop &&
-docker compose run --rm -T netops export --check < /dev/null
-```
+   ```sh
+   docker compose stop
+   ```
+
+   Then back up the state volume, and separately the directory `netops-key/`.
+5. Check readiness:
+
+   ```sh
+   docker compose run --rm -T netops export --check < /dev/null
+   ```
+
+   If the check names an interrupted operation or a device block, including the
+   states `unknown` and `revert-failed`, resolve it with the instance stopped: run
+   `admin recover`, check the device and then run `admin unblock`. Review
+   [Admin recovery](admin-configuration.md#interrupted-or-unknown-admin-operation)
+   before using them.
 
 The check reports the number of earlier changes you will no longer be able to
 undo. That count alone does not prevent export. If the check refuses the
-transfer, resolve every reported problem and repeat the stop and check.
+transfer, resolve every reported problem and repeat the check until it prints
+`Ready to export`.
 Keep the source stopped and unchanged from here on. Later edits will be missing
 from the target.
 
@@ -154,14 +168,17 @@ transfer. The new instance's `state.key` cannot open these backups.
 
 ## Import before the first start
 
-Prepare a new directory with the verified 1.0.26 `compose.yaml`, pinned image
+Prepare a new directory with the verified 1.0.27 `compose.yaml`, pinned image
 and private `.env` as in the [quickstart](quickstart-1.0.md). Match the source
 server name and external port. Import preserves both. Make any supported
 configuration changes separately after the transfer.
 
 **Choose an unused Compose project name and use it for every target command.**
 The supplied file specifies `name: netops`, so changing directories alone can
-reuse the source volume. The examples below use `netops-new`. Start with an
+reuse the source volume. The examples below use `netops-new`. Other guides write
+their commands without `-p`. To use them in the target directory unchanged, add
+the line `COMPOSE_PROJECT_NAME=netops-new` to the target `.env` and do not set
+this variable in the shell, because the shell value wins. Start with an
 empty state volume and an empty `netops-key/`. **Do not run `netops init`.**
 
 ```sh
@@ -222,7 +239,10 @@ docker compose -p netops-new ps
 Back up the new `netops-key/` separately from the new volume. After the first
 start, check the target version in the `instance_start` audit record. Verify client
 access and audit delivery. **Return to the old instance only before the first
-change on the new one.** Stop the target before restarting the source.
+change on the new one.** Stop the target before restarting the source. If you
+already replaced the Linux account helper or changed the sudo rules of a check
+account, first restore those of NetOps 1.0.26 on that host. With the new rule
+NetOps 1.0.26 refuses every change there.
 The new instance cannot undo changes made by the old instance.
 
 - Before making changes, compare `docker compose -p netops-new exec netops netops mode show`

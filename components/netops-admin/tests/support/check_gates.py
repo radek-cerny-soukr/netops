@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import ipaddress
 import re
 import sys
@@ -15,6 +16,19 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "netops_admin"
+
+
+def _family_gates(name):
+    """A rule file beside this one; loaded by its path, as the gate also runs isolated and from a file location."""
+    spec = importlib.util.spec_from_file_location("admin_" + name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LINUX = _family_gates("gates_linux")
+RUCKUS = _family_gates("gates_ruckus")
+OTHER_ROLES = ("netops_auditor", "netops_helper")
 PLANNING_MODULES = frozenset((
     "__future__", "argparse", "dataclasses", "hashlib", "ipaddress", "json", "pathlib", "re", "sys",
 ))
@@ -29,6 +43,11 @@ ACLI_ERROR = {"netops_core.session": frozenset(("SessionError",))}
 # xt_layer("identity.fabric_engine") is "from netops_core.plugins.xt.identity import fabric_engine" and
 # xt_layer("identity.fabric_engine_ssh").Result is "from netops_core.plugins.xt.identity.fabric_engine_ssh import Result".
 XT = "netops_core.plugins.xt"
+LX = "netops_core.plugins.lx"
+RU = "netops_core.plugins.ru"
+# The accessors of plugin_host: name -> (plugin package, member of Family). lx_layer and ru_layer are checked like
+# xt_layer; their allowances are in gates_linux.py and gates_ruckus.py.
+ACCESSORS = {"xt_layer": (XT, "EXTREME"), "lx_layer": (LX, "LINUX"), "ru_layer": (RU, "RUCKUS")}
 XT_MANAGEMENT_EXOS = {XT + ".audit": frozenset(("management_exos",))}
 XT_FABRIC_ENGINE = {XT + ".identity": frozenset(("fabric_engine",))}
 XT_FABRIC_PLANNERS = {XT + ".plan": frozenset(("fabric_engine_l2", "fabric_engine_l3"))}
@@ -120,8 +139,11 @@ FILE_RULES = {
             "contextlib": frozenset(("ExitStack", "contextmanager", "nullcontext")),
             "logging": frozenset(("getLogger",)),
             "netops_core": frozenset(("firmware_warnings", "hostkey", "platforms", "prompt",
-                                      "ruckus_zoneflex_ssh", "session", "ssh", "vault", "schema", "fortios",
-                                      "session_steps", "transport_access")),
+                                      "session", "ssh", "vault", "schema", "fortios",
+                                      "session_steps", "ssh_collection", "transport_access")),
+            "netops_core.api": frozenset(("CollectError",)),
+            # the order of the commands of a collected snapshot
+            XT + ".audit": frozenset(("exos_collect",)),
             XT + ".plan.fabric_engine_l2": frozenset(("Plan",)),
             # the Fabric Engine (VOSS) SSH session of the Extreme plugin
             XT + ".identity": frozenset(("fabric_engine_ssh",)),
@@ -131,8 +153,6 @@ FILE_RULES = {
             )),
             "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH",)),
             "netops_core.vault": frozenset(("Credential",)),
-            # the validated FortiADC audit read of the Auditor's live collector
-            "netops_auditor": frozenset(("collect", "fortiadc_audit")),
             # A FortiADC reboot polls the configured SSH port before a pinned login.
             "socket": frozenset(("SOCK_STREAM", "create_connection", "getaddrinfo")),
         },
@@ -191,22 +211,6 @@ FILE_RULES = {
     "exec_eos.py": (EXECUTION_MODULES, {}),
     "exec_ios.py": (EXECUTION_MODULES, {}),
     "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
-    "exec_ruckus.py": (EXECUTION_MODULES, {}),
-    # ZoneFlex standalone: the compensating return runs on the sessions of access.py under the journal lock
-    "zoneflex_admin.py": (PLANNING_MODULES, {"functools": frozenset(("cached_property",))}),
-    "zoneflex_compensation.py": (PLANNING_MODULES, {"time": frozenset(("sleep",))}),
-    "zoneflex_execution.py": (EXECUTION_MODULES, {**ACLI_ERROR, "contextlib": frozenset(("contextmanager",))}),
-    # Operator-only Ruckus restore and upgrade preflight: reads the local backup and image files it names and waits
-    # for the return of every AP on the held access
-    # and writes the start and the outcome of a restore to the Admin audit under its own change ID
-    "ruckus_maintenance.py": (EXECUTION_MODULES, {"uuid": frozenset(("uuid4",))}),
-    # The SNMPv2 communities are bound to a plan by their HMAC tag (key of the Admin state directory)
-    "ruckus_management_profiles.py": (PLANNING_MODULES | {"hmac"}, {}),
-    # Ruckus snapshots: the shared secret-line rules of Core and the versioned public snapshot form
-    "ruckus.py": (PLANNING_MODULES, {
-        "netops_core.ruckus_redaction": frozenset(("SECRET_LINE", "SECRET_STATE")),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS",)),
-    }),
     # The NX-OS save diff masks secret values with the shared Cisco dialect rules (pure text rules).
     "exec_nxos.py": (EXECUTION_MODULES, {"netops_core.disclosure": frozenset(("secret_syntax_cisco",))}),
     # Direct pool-member operations poll HA synchronization with a bounded delay.
@@ -224,11 +228,11 @@ FILE_RULES = {
     # the FortiADC rules and their snapshot context
     "audit_gate.py": (PLANNING_MODULES, {
         "netops_core": frozenset(("domain_schema",)),
-        "netops_core.config.audit_policy": frozenset(("PORT_PROTECTION_PLATFORMS",)),
+        "netops_core.audit_management": frozenset(("ManagementRules", "fortios_checks")),
+        "netops_core.config.audit_policy": frozenset(("PORT_PROTECTION_PLATFORMS", "validate_policy")),
         "netops_core.config.policy": frozenset(("PolicyError",)),
         "netops_core.rules": frozenset(("AuditContext", "Catalog", "EVALUATED", "NOT_EVALUATED",
                                          "POLICY_NOT_CONFIGURED", "RuleEngine", "SECTION_MISSING", "signature")),
-        "netops_auditor": frozenset(("management",)),
         XT + ".audit": frozenset(("checks_exos", "checks_fabric_engine", "l1_exos", "l1_fabric_engine",
                                   "management_exos")),
     }),
@@ -259,6 +263,7 @@ FILE_RULES = {
     "config.py": (EXECUTION_MODULES, dict(INPUTS, **{
         **VALIDATION,
         "functools": frozenset(("cache",)),
+        "netops_core.audit_management": frozenset(("fortios_checks",)),
         "netops_core.config": frozenset(("audit_policy",)),
         "netops_core.platforms": frozenset(("AUDITOR_CATALOGS",)),
         "netops_core.hostkey": frozenset(("HostKeyError", "checked_public_key")),
@@ -275,21 +280,19 @@ FILE_RULES = {
     "schema_runtime.py": (PLANNING_MODULES | {"copy"}, {
         "contextlib": frozenset(("ExitStack",)),
         "netops_core": frozenset(("fortios", "schema")),
-        "netops_auditor": frozenset(("schema_checks", "scoped_fortios", "checks_fortios")),
-        "netops_auditor.engine": frozenset(("EVALUATED",)),
-        "netops_auditor.state": frozenset(("evaluation_complete",)),
     }),
     "schema_policy.py": (PLANNING_MODULES | {"copy"},
-                         dict(INPUTS, **{"netops_core": frozenset(("fortios",)),
-                                         "netops_auditor.schema_checks": frozenset(("SECRET_ATTRIBUTE",))})),
+                         dict(INPUTS, **{"netops_core": frozenset(("fortios",))})),
     "schema_plan.py": (PLANNING_MODULES | {"copy"}, {
         "netops_core": frozenset(("fortios", "schema")),
-        "netops_auditor": frozenset(("schema_checks",)),
     }),
 }
 PATH_RULES = {
     # Preview identifiers and character categories in approval reasons.
-    "src/netops_admin/approval.py": (PLANNING_MODULES | {"secrets", "unicodedata"}, {}),
+    "src/netops_admin/approval.py": (PLANNING_MODULES | {"secrets", "unicodedata"}, {
+        # secrets in the warnings and the service outage of a stored summary
+        "netops.redaction": frozenset(("redact",)),
+    }),
     # Offline journal inspection checks directory modes and supplies a store to the reader.
     "src/netops_admin/export_state.py": (PLANNING_MODULES | {"stat"}, {"types": frozenset(("SimpleNamespace",))}),
     "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {
@@ -322,17 +325,6 @@ PATH_RULES = {
         "netops_core.changeset": frozenset(("difference", "input_metadata", "matches", "preview_digest",
                                            "sha", "step_request_id", "text", "undo_digest")),
     }),
-    "src/netops_admin/exec_linux.py": (PLANNING_MODULES | {"base64", "shlex"}, {}),
-    "src/netops_admin/linux_admin.py": (EXECUTION_MODULES | {"base64"}, {"contextlib": frozenset(("contextmanager",))}),
-    "src/netops_admin/linux_account_host.py": (EXECUTION_MODULES | {"base64", "contextlib", "stat", "subprocess", "uuid"},
-                                               {"pathlib": frozenset(("Path",))}),
-    "src/netops_admin/linux_accounts.py": (PLANNING_MODULES | {"shlex"}, {}),
-    "src/netops_admin/linux_firewall.py": (PLANNING_MODULES | {"shlex"}, {}),
-    "src/netops_admin/linux_network.py": (PLANNING_MODULES | {"shlex"}, {}),
-    "src/netops_admin/linux_network_files.py": (PLANNING_MODULES, {"collections": frozenset(("defaultdict",))}),
-    "src/netops_admin/linux_networkmanager.py": (PLANNING_MODULES | {"configparser", "uuid"},
-                                                 {"collections": frozenset(("Counter",))}),
-    "src/netops_admin/linux_network_io.py": (PLANNING_MODULES | {"shlex"}, {}),
     # Cisco planners parse exact thresholds, cache profile dispatch and check protected selectors.
     "src/netops_admin/cisco_l2_guard.py": (PLANNING_MODULES, {"decimal": frozenset(("Decimal",))}),
     "src/netops_admin/cisco_routing.py": (PLANNING_MODULES, {"functools": frozenset(("lru_cache",))}),
@@ -348,7 +340,6 @@ PATH_RULES = {
     }),
     "src/netops_admin/eos_maintenance.py": (PLANNING_MODULES, {"math": frozenset(("isfinite",))}),
     "src/netops_admin/eos_snmp_user.py": (PLANNING_MODULES, {"hmac": frozenset(("compare_digest",))}),
-    "src/netops_admin/ruckus_users.py": (PLANNING_MODULES, {"hmac": frozenset(("new",))}),
     # Junos checks public-key encoding and VLAN selectors without opening a transport.
     "src/netops_admin/junos_management_profiles.py": (PLANNING_MODULES | {"base64", "binascii"}, {}),
     "src/netops_admin/junos_platform_profiles.py": (PLANNING_MODULES, {
@@ -481,6 +472,9 @@ PATH_RULES = {
         "netops.files": frozenset(("write_private",)),
     }),
 }
+for _family in (LINUX, RUCKUS):
+    FILE_RULES.update(_family.file_rules(PLANNING_MODULES, EXECUTION_MODULES, ACLI_ERROR))
+    PATH_RULES.update(_family.path_rules(PLANNING_MODULES, EXECUTION_MODULES))
 FORBIDDEN_NAMES = frozenset(("eval", "exec", "compile", "__import__", "breakpoint"))
 FORBIDDEN_ATTRIBUTES = frozenset(("system", "popen", "spawnv", "spawnve", "execv", "execve", "fork"))
 PLATFORMS = frozenset(("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
@@ -640,6 +634,14 @@ def _pem_material(lines, index: int) -> bool:
     return False
 
 
+def role_rule_errors() -> list:
+    """No import table may admit another role: the shared code of the roles belongs to Core."""
+    tables = [(name, (*sorted(modules), *allowed)) for rules in (FILE_RULES, PATH_RULES)
+              for name, (modules, allowed) in rules.items()]
+    return ["the import rule of %s admits another role: %s" % (name, module)
+            for name, admitted in tables for module in admitted if module.partition(".")[0] in OTHER_ROLES]
+
+
 def _own(module: str) -> bool:
     return module == PACKAGE or module.startswith(PACKAGE + ".")
 
@@ -653,11 +655,21 @@ def _rules(relative: str):
     for caller, layer, members in XT_WRITE_IMPORTS:
         if relative == "src/netops_admin/" + caller:
             allowed_from.setdefault(XT + "." + layer, set()).update(members)
+    for plugin, family in ((LX, LINUX), (RU, RUCKUS)):
+        for caller, layer, members in family.LAYERS:
+            if relative == "src/netops_admin/" + caller:
+                allowed_from.setdefault(plugin + "." + layer, set()).update(members)
     return modules, allowed_from
 
 
 def _xt(module: str) -> bool:
     return module == XT or module.startswith(XT + ".")
+
+
+def _accessor(module: str):
+    """The plugin_host function that serves a module of a plugin, None for any other module."""
+    return next((name for name, (plugin, _) in ACCESSORS.items()
+                 if module == plugin or module.startswith(plugin + ".")), None)
 
 
 @lru_cache
@@ -740,9 +752,9 @@ def _xt_handler_errors(relative, tree, pairs):
     bindings = {}
     for target, value in _bindings(ast.walk(tree)):
         match value:
-            case ast.Call(func=ast.Name(id="xt_layer") | ast.Attribute(attr="xt_layer"),
-                          args=[ast.Constant(value=str(name))], keywords=[]):
-                bindings[target.id] = name
+            case ast.Call(func=ast.Name(id=accessor) | ast.Attribute(attr=accessor),
+                          args=[ast.Constant(value=str(name))], keywords=[]) if accessor in ACCESSORS:
+                bindings[target.id] = accessor, name
     if not bindings:
         return
     from netops_core import api, registry
@@ -754,18 +766,24 @@ def _xt_handler_errors(relative, tree, pairs):
             if not (isinstance(item, ast.Attribute) and isinstance(item.value, ast.Name)
                     and item.value.id in bindings):
                 continue
-            name = bindings[item.value.id]
-            if name not in _registry_layers():
+            accessor, name = bindings[item.value.id]
+            extreme = accessor == "xt_layer"
+            try:
+                if extreme and name not in _registry_layers():
+                    raise KeyError(name)
+                module = registry.layer(api.Family[ACCESSORS[accessor][1]], name)
+            except KeyError:
                 yield f"{relative}:{handler.lineno} unknown registry layer {name!r}"
                 continue
-            kind = getattr(registry.layer(api.Family.EXTREME, name), item.attr, None)
-            if (name, item.attr) in pairs or (isinstance(kind, type) and issubclass(kind, api.PluginError)):
+            kind = getattr(module, item.attr, None)
+            if (extreme and (name, item.attr) in pairs) or (isinstance(kind, type) and issubclass(kind, api.PluginError)):
                 yield f"{relative}:{handler.lineno} catches converted error {ast.unparse(item)}"
 
 
-def _xt_layer_errors(relative: str, tree: ast.AST, allowed_from: dict) -> list:
+def _layer_errors(relative: str, tree: ast.AST, allowed_from: dict, accessor: str) -> list:
     """Each plugin_host.xt_layer("<layer>") call checked as the import it stands for (see XT); any other use of
-    xt_layer (a layer name that is not a string literal, a reference without a call) fails closed."""
+    xt_layer (a layer name that is not a string literal, a reference without a call, an import under another name)
+    fails closed. The same holds for the other ACCESSORS."""
     errors = []
     calls, taken = set(), {}
     for node in ast.walk(tree):
@@ -773,33 +791,36 @@ def _xt_layer_errors(relative: str, tree: ast.AST, allowed_from: dict) -> list:
             calls.add(id(node.func))
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call):
             taken[id(node.value)] = node.attr
+        elif isinstance(node, ast.ImportFrom):
+            errors.extend("%s:%d imports %s under another name" % (relative, node.lineno, accessor)
+                          for alias in node.names if alias.name == accessor and alias.asname not in (None, accessor))
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Name) and node.id == "xt_layer"
-                or isinstance(node, ast.Attribute) and node.attr == "xt_layer"):
+        if not (isinstance(node, ast.Name) and node.id == accessor
+                or isinstance(node, ast.Attribute) and node.attr == accessor):
             continue
         if id(node) not in calls:
-            errors.append("%s:%d uses xt_layer outside a call" % (relative, node.lineno))
+            errors.append("%s:%d uses %s outside a call" % (relative, node.lineno, accessor))
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "xt_layer"
-                                                or getattr(node.func, "attr", None) == "xt_layer")):
+        if not (isinstance(node, ast.Call) and (getattr(node.func, "id", None) == accessor
+                                                or getattr(node.func, "attr", None) == accessor)):
             continue
         argument = node.args[0] if len(node.args) == 1 and not node.keywords else None
         if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str) and argument.value):
-            errors.append("%s:%d calls xt_layer without one literal layer name" % (relative, node.lineno))
+            errors.append("%s:%d calls %s without one literal layer name" % (relative, node.lineno, accessor))
             continue
-        layer = XT + "." + argument.value
+        layer = ACCESSORS[accessor][0] + "." + argument.value
         module, name = (layer, taken[id(node)]) if id(node) in taken else layer.rsplit(".", 1)
         if name not in allowed_from.get(module, set()):
-            errors.append("%s:%d takes %s from %s through xt_layer(%r)"
-                          % (relative, node.lineno, name, module, argument.value))
+            errors.append("%s:%d takes %s from %s through %s(%r)"
+                          % (relative, node.lineno, name, module, accessor, argument.value))
     return errors
 
 
 def _registry_layer_errors(relative: str, tree: ast.Module) -> list:
-    """Only the two module-level host lookups may import and call the registry's layer function."""
+    """Only the module-level host lookups (ACCESSORS, _error_class) may import and call the registry's layer function."""
     errors = []
     body = {statement for node in tree.body if isinstance(node, ast.FunctionDef)
-            and node.name in ("xt_layer", "_error_class") for statement in node.body}
+            and node.name in (*ACCESSORS, "_error_class") for statement in node.body}
 
     def visit(node, inside=False):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
@@ -830,10 +851,13 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
                     errors.append("%s:%d imports %s" % (relative, node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            if not node.level and _xt(module):
-                # The allowances of XT admit xt_layer calls only; the role never imports the plugin.
-                errors.extend("%s:%d imports %s from %s (the Extreme plugin only through plugin_host.xt_layer)"
-                              % (relative, node.lineno, alias.name, module) for alias in node.names)
+            accessor = None if node.level else _accessor(module)
+            if accessor:
+                # The allowances admit calls of the accessor only; the role never imports the plugin.
+                errors.extend("%s:%d imports %s from %s (%s only through plugin_host.%s)"
+                              % (relative, node.lineno, alias.name, module,
+                                 "the Extreme plugin" if accessor == "xt_layer" else "the plugin", accessor)
+                              for alias in node.names)
                 continue
             if node.level or _own(module) or module in modules:
                 continue
@@ -847,7 +871,8 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
             errors.append("%s:%d calls %s" % (relative, node.lineno, node.attr))
     if relative == "src/netops_admin/plugin_host.py":
         errors.extend(_registry_layer_errors(relative, tree))
-    errors.extend(_xt_layer_errors(relative, tree, allowed_from))
+    for accessor in ACCESSORS:
+        errors.extend(_layer_errors(relative, tree, allowed_from, accessor))
     errors.extend(_xt_handler_errors(relative, tree, pairs))
     errors.extend(_conversion_errors(relative, tree))
     return tuple(errors)
@@ -859,7 +884,7 @@ def import_errors(root: Path = ROOT) -> list:
     package = root / "src" / PACKAGE
     host = package / "plugin_host.py"
     pairs, errors = _error_pairs(host.read_text(encoding="utf-8")) if host.exists() else (frozenset(), ())
-    return list(errors) + [error for path in sorted(package.rglob("*.py"))
+    return role_rule_errors() + list(errors) + [error for path in sorted(package.rglob("*.py"))
                            for error in _file_import_errors(path.relative_to(root).as_posix(),
                                                             path.read_text(encoding="utf-8"), pairs)]
 

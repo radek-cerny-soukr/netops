@@ -1372,10 +1372,11 @@ class Proxy:
                 require({"version", "c9800_client_detail"} <= set(section.enabled_queries), "enabled_queries")
                 return
             if profile == "ruckus_unleashed":
-                from netops_helper.triage_wifi import ruckus_client_query
+                from netops_helper.plugin_host import ru_layer
+                client_query = ru_layer("read.triage_wifi_ruckus").ruckus_client_query
                 if args.get("name") is not None:
                     raise argument_error("name", "Ruckus Unleashed requires mac or ip")
-                require({"system_info", ruckus_client_query(args.get("mac"))} <= set(section.enabled_queries),
+                require({"system_info", client_query(args.get("mac"))} <= set(section.enabled_queries),
                         "enabled_queries")
                 return
             return _costs.authorize_wifi_triage(section)

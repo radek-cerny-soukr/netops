@@ -1908,6 +1908,17 @@ Device output drops ANSI escape sequences and C0 controls except newline and tab
 
 FortiSwitch configured membership preserves `allowed-vlans-all enable`: it expands only VLANs whose interface configuration establishes the same FortiLink parent as the native VLAN. Missing parent context leaves membership unknown with `allowed_vlans_all_context_missing`. NX-OS direct and local routes have no IP next hop. Junos route detail and whole-table reads both return only the active route entry, retaining all its next hops.
 
+### Linux system and Admin evidence (`system_support`)
+
+Enroll the query `system_support` for the target, then read the table:
+
+```python
+switch_read(target="linux-lab", table="system_support")
+```
+
+It returns one record with the operating system, its exact version, the network manager and `tested_operations`. `tested` applies only
+to the listed operations; `admin doctor` gives the complete overview. The read needs no Admin access and changes nothing.
+
 ### Linux normalized network tables
 
 Linux uses the existing `switch_read` tool for `interface`, `ip_interface`,
@@ -1994,10 +2005,10 @@ Read-only CLI captures collected on 2026-11-13 cover Ubuntu 24.04.5
 transcribed records. Their replays exercise the real proxy request/response
 paths and engine, including one joined address read per host (26 tests).
 The Proxmox captures include a bridge and bridge-port metadata. No VLAN or bond
-was present there; VLAN metadata has only unit tests. The clean
-Debian VM had no `bridge` executable: its FDB capture preserves rc 127 and the
-expected `transport_error`, rather than claiming FDB coverage. No package was
-installed for the capture. These new captures do not record an iproute2 version. Bonds are covered by a 2026-12-04 capture on a
+was present there; VLAN metadata has only unit tests. On the clean Debian VM the
+bare name `bridge` was not in the PATH of the account: its FDB capture preserves
+rc 127 and the expected `transport_error`, rather than claiming FDB coverage. The
+query now names `/usr/sbin/bridge`. No package was installed for the capture. These new captures do not record an iproute2 version. Bonds are covered by a 2026-12-04 capture on a
 Debian 13 VM (kernel 6.12.111, iproute2 6.15.0) in `tests/fixtures/real/linux-bond-20261204`: an
 active-backup bond with an active and a down backup member, an 802.3ad bond and a bond without
 members, read with `ip -s -d -j link show` and `ip -details link show dev`. The Helper records

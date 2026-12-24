@@ -149,6 +149,9 @@ def test_role_function_label_does_not_affect_identity(function):
 
 # The Fortinet declaration (P/ft) read through podpora-api and the registry.
 _FORTINET_CONNECTIONS = {key: _CONNECTIONS[key] for key in ("fortios", "fortiadc")}
+_FORTIADC_READS = ("config_read", "triage_slb", *(f"fortios_diagnostics {recipe} for FortiADC" for recipe in (
+    "ping", "traceroute", "nslookup", "http_probe", "health_check_verify", "packet_capture", "disk_usage", "ntp_status",
+    "admin_sessions")))
 _FORTIADC_TABLES = ("load-balance pool", "load-balance real-server", "load-balance virtual-server/rollout",
                     "log setting global_remote", "router static", "system dns", "system health-check",
                     "system interface", "system snmp user", "system snmp user/lifecycle", "system time ntp")
@@ -170,13 +173,16 @@ def test_the_fortinet_plugin_declares_its_tested_identities():
     from netops_core.api import TestedIdentity
     from netops_core.plugins import ft
 
-    from netops_core.plugins import xt
+    from netops_core.plugins import lx, xt
     from netops_core.plugins.xt.identity.tested_builds import CONNECTION
 
     registered = registry.tested_identities()
     rows = tuple(row for row in registered if row.os in _FORTINET_CONNECTIONS)
     extreme = tuple(row for row in registered if row.os in ("exos", "fabric_engine"))
-    assert registered == rows + extreme
+    linux = tuple(row for row in registered if row.os == "linux")
+    ruckus = tuple(row for row in registered if row.os in ("ruckus_unleashed", "ruckus_zoneflex"))
+    assert registered == rows + extreme + linux + ruckus
+    assert linux == lx.identities()
     assert rows == ft.identities()
     assert CONNECTION == {os: _CONNECTIONS[os] for os in ("exos", "fabric_engine")}
     assert extreme == xt.identities() == tuple(
@@ -186,11 +192,15 @@ def test_the_fortinet_plugin_declares_its_tested_identities():
         (os, build) for os, builds in _FORTINET_CONNECTIONS.items() for build in builds]
     assert [row for row in rows if row.os == "fortiadc" and row.function] == [
         TestedIdentity("fortiadc", build, None, "admin_profile:" + table)
-        for table in _FORTIADC_TABLES for build in _CONNECTIONS["fortiadc"]]
+        for table in _FORTIADC_TABLES for build in _CONNECTIONS["fortiadc"]] + [
+        TestedIdentity("fortiadc", build, "FortiADC-KVM", function)
+        for function in _FORTIADC_READS for build in _CONNECTIONS["fortiadc"]] + [
+        TestedIdentity("fortiadc", "7.6.7 build0676", "FortiADC-KVM", "config_read:" + section)
+        for section in ("load-balance content-routing", "load-balance schedule-pool", "system schedule-group")]
     assert [row for row in rows if row.os == "fortios" and row.function] == [
         TestedIdentity("fortios", build, None, f"admin_profile:{table}:update")
         for table in _IPSEC for build in ("7.6.9 build3752", "8.0.3 build0253")]
-    assert all(row.model is None for row in rows)
+    assert all(row.model is None for row in rows if not row.function or row.function.startswith("admin_profile:"))
     # the role declaration carries the same rows, so a role-local plugin answers like the fixed list
     from netops_core.domain import Role
 

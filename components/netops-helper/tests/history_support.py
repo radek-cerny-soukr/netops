@@ -28,6 +28,7 @@ from netops_core.audit import Recorder
 from netops_helper import audit, engine, proxy, server
 from netops_helper.history import capture, changes
 from conftest import FORTIOS_STATUS, HOST_KEY_BLOB, HOST_KEY_PIN
+from support import result_schema
 from test_proxy_contracts import _device, _egress, _egress_policy, _inventory, _write
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -184,7 +185,7 @@ def history(tmp_path, monkeypatch):
     monkeypatch.setattr(audit, "_RECORDER", Recorder(audit_path, "helper"))
 
     def call(tool, args):
-        return asyncio.run(bridge.call(server.mcp, tool, args))
+        return result_schema.check(tool, asyncio.run(bridge.call(server.mcp, tool, args)))
 
     return SimpleNamespace(configure=configure, calls=calls, answers=answers, fortinet=fortinet, sessions=sessions,
                            call=call, bridge=bridge, audit=audit_path, clock=clock, store=store_dir)

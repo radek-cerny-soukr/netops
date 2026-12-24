@@ -13,7 +13,7 @@ Run the disclosure test on the current tree.
 
 ## Offline transfer check
 
-The offline transfer check uses the installed candidate and a fixed export from 1.0.22. To run it against the local 1.0.26 candidate, set `TO_IMAGE=netops-candidate:1.0.26` and `DOCKER` in a copy of `release.env` and run `bash upgrade-check.sh` with that file. The check uses isolated temporary state. It produces no acceptance report and no signed acceptance evidence. A rehearsal cannot serve as release acceptance.
+The offline transfer check uses the installed candidate and a fixed export from 1.0.22. To run it against the local 1.0.27 candidate, set `TO_IMAGE=netops-candidate:1.0.27` and `DOCKER` in a copy of `release.env` and run `bash upgrade-check.sh` with that file. The check uses isolated temporary state. It produces no acceptance report and no signed acceptance evidence. A rehearsal cannot serve as release acceptance.
 
 ## Transfer runs
 
@@ -21,9 +21,9 @@ Transfer runs default to rehearsal mode. For release acceptance, pass `--accepta
 
 ## API change declarations
 
-### Expected changes from 1.0.25 to 1.0.26
+### Expected changes from 1.0.26 to 1.0.27
 
-Use `release/acceptance/api-changes-1.0.25-1.0.26.json` as the sole declaration for API comparison, fixture replay and live checks. Append each intentional change in the same commit as the implementation and update the release changelog. Keep existing entries intact. Other readers and separate lists of exceptions fail the source check.
+Use `release/acceptance/api-changes-1.0.26-1.0.27.json` as the sole declaration for API comparison, fixture replay and live checks. Append each intentional change in the same commit as the implementation and update the release changelog. Keep existing entries intact. Other readers and separate lists of exceptions fail the source check.
 
 Use `release.api_changes.read(tree, declaration_path(old, new))` with a Git tree, or `read(None, absolute_path)` for a file. The reader validates the complete document. Check the `from` and `to` versions before comparing. Unknown fields, duplicate keys or changes, and incomplete records are errors.
 

@@ -14,9 +14,10 @@ from pathlib import Path
 import pytest
 
 from conftest import _target
-from netops_core.ruckus_redaction import SECRET_LINE
+from netops_core.plugins.ru.disclosure.ruckus_redaction import SECRET_LINE
+from netops_core.plugins.ru.read import ruckus_profile, wifi_parse_ruckus as wifi_parse
 import netops_helper.engine as engine
-from netops_helper import configuration, proxy, ruckus_profile, wifi_parse
+from netops_helper import configuration, proxy
 from netops_helper.config_buffers import ContentBuilder
 from netops_helper.query_catalog import READ_QUERIES
 
@@ -245,7 +246,7 @@ def test_secret_like_labels_in_ruckus_fixtures_are_classified():
 
 @pytest.mark.parametrize("label", ["WEP Key", "Mesh Passphrase", "Backup Secret"])
 def test_ruckus_prefixed_secret_labels_mask_only_the_value(label):
-    from netops_helper.sanitize_ruckus import redact_ruckus_secrets
+    from netops_helper.sanitize import redact_ruckus_secrets
 
     assert redact_ruckus_secrets(f"  {label}= synthetic-wlan-secret\n  Key Index= 1\n") == (
         f"  {label}= <REDACTED>\n  Key Index= 1\n")
@@ -720,7 +721,7 @@ def test_ruckus_settings_masks_classified_values_repeated_in_public_fields(snaps
 
 @pytest.mark.parametrize("community", ["10", "1", "xz"])
 def test_ruckus_classified_values_preserve_network_facts(community):
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     public = "  VLAN ID= 10\n  Address= 192.0.2.10\n  Key Index= 1\n  Description= xzone\n"
     assert ruckus_config_allowlist(f"  RO Community= {community}\n{public}") == (
@@ -730,7 +731,7 @@ def test_ruckus_classified_values_preserve_network_facts(community):
 
 @pytest.mark.parametrize("state", ["Enabled", "Disabled", "enabled"])
 def test_ruckus_configuration_keeps_the_dynamic_psk_state(state):
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     text = f"WLAN Service:\n  WLAN:\n      Dynamic PSK = {state}\n      Passphrase = <REDACTED>\n"
     assert ruckus_config_allowlist(text) == text
@@ -740,7 +741,7 @@ def test_ruckus_configuration_keeps_the_dynamic_psk_state(state):
 
 @pytest.mark.parametrize("community", ["xz", "123", "192.0.2.10", "2001:db8::10"])
 def test_ruckus_classified_values_that_require_a_whole_field(community):
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     description = f"  Description= Backup ({community})\n"
     assert ruckus_config_allowlist(
@@ -749,7 +750,7 @@ def test_ruckus_classified_values_that_require_a_whole_field(community):
 
 
 def test_ruckus_classified_values_match_whole_tokens_in_text_fields():
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     assert ruckus_config_allowlist(
         "  RO Community= xzq7\n"
@@ -775,7 +776,7 @@ def test_ruckus_classified_values_match_whole_tokens_in_text_fields():
 
 
 def test_ruckus_classified_values_mask_free_text_labels():
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     assert ruckus_config_allowlist(
         "SNMPv2 ro community       : xzq7\n"
@@ -805,7 +806,7 @@ def test_ruckus_classified_values_mask_free_text_labels():
 @pytest.mark.parametrize("community, expected", [("xz", "xz"), ("123", "123"), ("xzq7", "<REDACTED>"),
                                                   ("éz", "<REDACTED>")])
 def test_ruckus_classified_values_require_an_eligible_exact_name(community, expected):
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     assert ruckus_config_allowlist(
         f"  RO Community= {community}\n  NAME = {community}\t\n  Name= Guest {community}\n"

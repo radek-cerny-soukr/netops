@@ -29,7 +29,7 @@ from netops_helper.auth import (
     _normalize_credential,
 )
 from netops_helper import plugin_host
-from netops_helper.query_catalog.ruckus_zoneflex import QUERIES as RUCKUS_ZONEFLEX_QUERIES
+from netops_core.plugins.ru.read.query_catalog.catalog_ruckus_zoneflex import QUERIES as RUCKUS_ZONEFLEX_QUERIES
 from netops_helper.query_catalog import (
     ARISTA_EOS_QUERIES,
     FORTIADC_QUERIES,
@@ -38,10 +38,8 @@ from netops_helper.query_catalog import (
     IOS_XE_QUERIES,
     JUNIPER_JUNOS_ELS_QUERIES,
     JUNIPER_JUNOS_QUERIES,
-    LINUX_QUERIES,
     NXOS_QUERIES,
     READ_QUERIES as AUTHORITY_READ_QUERIES,
-    RUCKUS_UNLEASHED_QUERIES,
 )
 from netops_helper.query_catalog.model import Query, Slot
 from netops_helper.read_policy import (
@@ -55,6 +53,9 @@ from netops_helper.read_policy import (
     validate_inventory_item,
     validate_query_inventory,
 )
+
+LINUX_QUERIES = AUTHORITY_READ_QUERIES["linux"]
+RUCKUS_UNLEASHED_QUERIES = AUTHORITY_READ_QUERIES["ruckus_unleashed"]
 
 # Synthetic probes are split so secret scanners do not flag them.
 _PEM_BEGIN = '-----BEGIN'

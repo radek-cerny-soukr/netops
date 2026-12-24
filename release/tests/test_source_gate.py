@@ -218,6 +218,24 @@ class Privacy(unittest.TestCase):
         self.rules = gate.legacy(ROOT)
     def test_os_brand_and_official_client_documentation_are_public(self):
         self.assertEqual(gate.privacy_text(self.rules, "README.md", "Raspberry Pi OS 64; https://learn.chatgpt.com/docs/extend/mcp; ghcr.io"), [])
+    def test_the_system_name_and_the_marker_file_of_the_arm_system_are_public(self):
+        for text in ('RASPBERRY = "raspberry-pi-os"', "raspberry-pi-os 13.7", "test -e /etc/rpi-issue",
+                     'results.get("rpi_issue")'):
+            for relative in ("src/example.py", "docs/example.md"):
+                with self.subTest(text=text, relative=relative):
+                    self.assertEqual(gate.privacy_text(self.rules, relative, text), [])
+        self.assertEqual(gate.privacy_text(self.rules, "docs/example.json", '{"rpi_issue": "raspberry-pi-os"}'), [])
+    def test_other_names_with_the_same_beginning_stay_private(self):
+        board, brand = "rpi", "raspberry" + "-pi"
+        for text in (board + "5-master", board + "5-slave", board + "4-syslog", board + "4-log", board + "-master",
+                     board + "_master", board + "5master", board + "-issue", board + "4-issue", board + "_issues",
+                     board + "_issue-2", "/etc/" + board + "-issue-lab", "/etc/" + board + "5-issue", brand,
+                     brand + "-5", brand + "-os-2", brand + "-os_lab", "my-" + brand + "-os", brand + "-os.example",
+                     brand.upper() + "-OS", brand + "-os " + board + "5-master",
+                     "/etc/" + board + "-issue " + board + "4-log"):
+            for relative in ("src/example.py", "docs/example.md"):
+                with self.subTest(text=text, relative=relative):
+                    self.assertIn("private marker in " + relative, gate.privacy_text(self.rules, relative, text))
     def test_only_the_discord_webhook_hosts_are_public(self):
         for domain, accepted in (("discord.com", True), ("discordapp.com", True), ("notdiscord.com", False),
                                  ("discord-app.com", False), ("discord.com.lab.lan", False), ("discordapp.net", False)):

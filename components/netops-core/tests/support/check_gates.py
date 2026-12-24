@@ -6,6 +6,9 @@ between Core, plugins and roles, the copies of plugin modules in the roles, the 
 named removal check (rule 7, required from gate G2, with the Extreme moves of XT_PARTS), all reported under the
 roles gate; pending Extreme moves are listed as gate_xt=pending. `--removal` runs only the named removal check
 (rule 7). `--xt-complete <part>` turns every pending Extreme move of that part into a failure.
+
+The Linux and Ruckus moves (gates_linux.py, gates_ruckus.py) are checked the same way: pending ones are listed as
+gate_lx=pending and gate_ru=pending, a source beside its filled target is a failure under the roles gate.
 """
 
 from __future__ import annotations
@@ -29,6 +32,18 @@ PACKAGE = "netops_core"
 PLUGINS = PACKAGE + ".plugins"
 FIXED_LIST = PACKAGE + ".registry.PLUGINS"
 ROLES = ("helper", "auditor", "admin")
+
+
+def _family_gates(name):
+    """A list beside this file; loaded by its path, as the gate also runs isolated and from a file location."""
+    spec = importlib.util.spec_from_file_location("core_" + name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Plugin -> its moves (MOVES, SPLITS).
+FAMILY_MOVES = {"lx": _family_gates("gates_linux"), "ru": _family_gates("gates_ruckus")}
 
 
 _PARSED = None  # path -> syntax tree (or its parse error), only while check() shares the trees between the gates
@@ -246,6 +261,15 @@ def gate_roles(root: Path) -> list:
             for error in _source_errors(root.parent / ("netops-" + role), core=False)]
 
 
+def _in_stdlib(module):
+    """The file lies in the standard library directory; sys.stdlib_module_names omits some internal modules."""
+    file = getattr(module, "__file__", None)
+    stdlib = Path(os.__file__).resolve().parent
+    if not file or not (path := Path(file).resolve()).is_relative_to(stdlib):
+        return False
+    return path.relative_to(stdlib).parts[0] not in ("site-packages", "dist-packages")
+
+
 def _probe(paths, target, allowed):
     """Import one target under -I -S without other installations or previous targets."""
     sys.path.extend(paths)
@@ -267,7 +291,7 @@ def _probe(paths, target, allowed):
         if sys.modules[name] is None:
             continue
         top = name.partition(".")[0]
-        if top in sys.stdlib_module_names or name == "__main__":
+        if top in sys.stdlib_module_names or name == "__main__" or _in_stdlib(sys.modules[name]):
             continue
         if name in allowed:
             continue
@@ -291,7 +315,9 @@ def gate_runtime(root: Path, installed: Path | None = None) -> list:
     plugins = src / PACKAGE / "plugins"
     targets = [PACKAGE]
     if plugins.is_dir():
-        targets.extend(_module(path.relative_to(src)) for path in sorted(plugins.rglob("*.py")))
+        # A zero-byte module awaits its code; the probe of its package covers it.
+        targets.extend(_module(path.relative_to(src)) for path in sorted(plugins.rglob("*.py"))
+                       if path.name == "__init__.py" or path.stat().st_size)
     if (src / PACKAGE / "registry.py").is_file():
         targets.append(PACKAGE + ".registry")
     search_path = os.pathsep.join(map(str, paths))
@@ -377,18 +403,9 @@ def _exceptions():
     return tuple((file, 3, removed.removeprefix("1025-"), "V4") for file, _, removed, _ in XT_INTERIM)
 
 
-# The two cross-role exceptions remain pending the G3 decision.
-# audit_gate.py:12 uses Auditor management.validate_policy for non-Extreme port policies (:169)
-# and coverage for FortiOS and Switch Engine (EXOS, :276). Rule results do not give the same
-# per-policy coverage (N2b). management.FACTS still includes checks from xt_layer('audit.management_exos').
-# access.py:11 uses Auditor collect.collect_ssh (:759) and CollectError (:764). The plugin
-# supplies the EXOS steps, not the shared SSH collection and failure handling (N1).
-# Removing either import here would duplicate shared logic or change the contract.
-EXCEPTIONS = (
-    (_ADMIN + "audit_gate.py", 3, "X or xt-core", "V3-V4 or V3'"),
-    (_ADMIN + "access.py", 3, "X or xt-core", "V3-V4 or V3'"),
-    *_exceptions(),
-)
+# Only the interim records of a plugin may appear here. A role importing another role is never excepted
+# (gate_boundaries): the code both need belongs to Core.
+EXCEPTIONS = _exceptions()
 
 
 def _interim_import(module, line, name):
@@ -966,7 +983,8 @@ def copies(repo: Path, core: Path):
         files = sorted(base.rglob("*.py")) if base.is_dir() else [plugins_dir / (family + ".py")]
         families[family] = [(path.relative_to(repo).as_posix(),
                              path.read_text(encoding="utf-8", errors="ignore").split("\n")) for path in files]
-    by_name = {family: {Path(relative).name: (relative, lines) for relative, lines in files}
+    # An empty module of a plugin awaits its code: it neither pairs with a role module nor hides it from the search below.
+    by_name = {family: {Path(relative).name: (relative, lines) for relative, lines in files if _meaningful(lines)}
                for family, files in families.items()}
     roles = []
     for role in ROLES:
@@ -1080,6 +1098,8 @@ def gate_boundaries(core: Path, exceptions=EXCEPTIONS) -> list:
     excepted = {(file, rule) for file, rule, _, _ in wide}
     errors = [f"rule {rule}: {message}" for file, rule, message in found if (file, rule) not in excepted]
     violated = {(file, rule) for file, rule, _ in found}
+    errors.extend(f"rule 3: {file} may not be excepted: a role imports no other role"
+                  for file, rule, _, _ in wide if rule == 3 and not file.startswith(_CORE))
     if any(map(_v4, exceptions)) or any((repo / file).is_file() for file, _, _, _ in XT_INTERIM):
         errors.extend(interim_errors(core, exceptions))
     for file, rule, point, wave in wide:
@@ -1252,39 +1272,118 @@ def xt_removal(core: Path, complete=()) -> tuple:
     return errors, pending
 
 
-def _xt_probe(paths, role):
-    """Build just one Extreme declaration, including role-specific catalogue imports."""
+def _filled(path: Path) -> bool:
+    """A file with content: a module with a statement besides its docstring, any other file that is not empty."""
+    if not path.is_file():
+        return False
+    if path.suffix != ".py":
+        return path.stat().st_size > 0
+    body = _parse(path).body
+    return any(not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)) for node in body)
+
+
+def _own_symbols(path: Path) -> set:
+    """Names a module defines itself ("Class.method" included). A plain reference to a name or an attribute, such as
+    a symbol bound from a plugin layer, is no definition."""
+    def reference(value):
+        if isinstance(value, ast.Tuple):
+            return bool(value.elts) and all(map(reference, value.elts))
+        return isinstance(value, (ast.Name, ast.Attribute))
+
+    names = set()
+    for node in _parse(path).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+            if isinstance(node, ast.ClassDef):
+                names.update(f"{node.name}.{item.name}" for item in node.body
+                             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and not reference(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(item.id for target in targets for item in ast.walk(target) if isinstance(item, ast.Name))
+    return names
+
+
+def family_removal(core: Path) -> tuple:
+    """Rule 7 for the Linux and Ruckus moves: (errors, pending entries by plugin).
+
+    A move is pending while its target is missing or empty; a filled target beside its original is a failure. A split
+    keeps the original, which then must not define the moved symbols any more. Nothing to check without the package.
+    """
+    core = core.resolve()
+    repo = core.parents[1]
+    errors, pending, done = [], {}, []
+    for family, moves in FAMILY_MOVES.items():
+        if not (core / "src" / PACKAGE / "plugins" / family / "__init__.py").is_file():
+            continue
+        waiting = pending[family] = []
+        for original, target, point in moves.MOVES:
+            label = f"rule 7: {family} {point} {original} -> {target}"
+            before, after = (repo / original).is_file(), _filled(repo / target)
+            if before and after:
+                errors.append(label + ": both paths hold the module (copy instead of a move)")
+            elif before:
+                waiting.append((original, target, point))
+            elif not after:
+                errors.append(label + ": neither the original nor the target holds the module")
+            else:
+                done.append((original, target))
+        for original, target, point, symbols in moves.SPLITS:
+            label = f"rule 7: {family} {point} {original} -> {target}"
+            own = _own_symbols(repo / original) if (repo / original).is_file() else set()
+            left = [name for name in symbols if name in own]
+            if not _filled(repo / target):
+                waiting.append((original, target, point))
+                gone = [name for name in symbols if name not in own]
+                if gone:
+                    errors.append(label + ": split symbols missing while the target is empty: " + ", ".join(gone))
+            elif left:
+                errors.append(label + ": split symbols still defined in the original: " + ", ".join(left))
+    if done:
+        modules = {_dotted(file) for entry in done for file in entry} - {None}
+        errors += _reexport_errors(core, {original for original, _ in done}, (), modules, ())
+    return errors, pending
+
+
+def _declaration_probe(paths, family, role):
+    """Build just one declaration of a plugin, including role-specific catalogue imports."""
     sys.path.extend(paths)
     from netops_core.domain import Role
-    from netops_core.plugins import xt
+    plugin = importlib.import_module(f"{PLUGINS}.{family}")
 
     selected = Role(role)
-    xt.declaration(selected)
-    loaded = {name.split(".")[3] for name in sys.modules if name.startswith(xt.__name__ + ".")}
-    forbidden = loaded.difference(xt.ROLE_LAYERS[selected])
+    plugin.declaration(selected)
+    loaded = {name.split(".")[3] for name in sys.modules if name.startswith(plugin.__name__ + ".")}
+    forbidden = loaded.difference(plugin.ROLE_LAYERS[selected])
     if forbidden:
         print(f"{role} declaration loaded forbidden layers: {sorted(forbidden)}")
         return 1
     return 0
 
 
-def gate_xt_declarations(root):
-    if not (root / "src/netops_core/plugins/xt/__init__.py").is_file():
-        return []
+def _declared_families(root):
+    """The plugins with one declaration per role: Extreme, and Linux and Ruckus once their operations are bound."""
+    plugins = root / "src/netops_core/plugins"
+    return [family for family, marker in (("xt", "__init__.py"), ("lx", "read/bindings.py"), ("ru", "read/bindings.py"))
+            if (plugins / family / marker).is_file()]
+
+
+def gate_declarations(root):
     paths = os.pathsep.join(map(str, (root / "src", root.parents[1] / "src")))
     errors = []
-    for role in ROLES:
-        result = subprocess.run([sys.executable, "-I", "-S", "-B", __file__, "--xt-declaration", paths, role],
-                                capture_output=True, text=True)
-        if result.returncode:
-            errors.append(f"{role}: {result.stdout.strip() or result.stderr.strip()}")
+    for family in _declared_families(root):
+        for role in ROLES:
+            result = subprocess.run([sys.executable, "-I", "-S", "-B", __file__, "--declaration", paths, family, role],
+                                    capture_output=True, text=True)
+            if result.returncode:
+                errors.append(f"{family} {role}: {result.stdout.strip() or result.stderr.strip()}")
     return errors
 
 
 # Maximum (xt_layer calls, exact platform literals) per adapter. Count occurrences, not lines.
 # Admin access.py and audit_gate.py: X exception until G3, decision of the maintainer.
 XT_ADAPTER_PLACES = {
-    _ADMIN + "access.py": (11, 2),
+    # the collection layer that the Auditor collector supplied to the Admin (its limit is one lower)
+    _ADMIN + "access.py": (12, 2),
     _ADMIN + "audit_gate.py": (7, 18),
     _ADMIN + "changeset/model.py": (0, 2),
     _ADMIN + "cli.py": (8, 1),
@@ -1296,7 +1395,7 @@ XT_ADAPTER_PLACES = {
     _ADMIN + "import_state.py": (0, 1),
     _ADMIN + "ios_cycle.py": (1, 0),
     _ADMIN + "legacy.py": (1, 1),
-    _ADMIN + "live_admin_builds.py": (0, 35),
+    _ADMIN + "live_admin_builds.py": (0, 1),
     _ADMIN + "mcp_server.py": (3, 6),
     _ADMIN + "oneshot.py": (1, 2),
     _ADMIN + "plugin_host.py": (0, 6),
@@ -1306,11 +1405,11 @@ XT_ADAPTER_PLACES = {
     _ADMIN + "readiness.py": (4, 9),
     _ADMIN + "request.py": (2, 2),
     _AUDITOR + "cli.py": (1, 1),
-    _AUDITOR + "collect.py": (5, 2),
+    _AUDITOR + "collect.py": (4, 2),
     _AUDITOR + "disclosure.py": (0, 2),
     _AUDITOR + "engine.py": (4, 3),
     _AUDITOR + "inventory.py": (0, 1),
-    _AUDITOR + "management.py": (1, 1),
+    _AUDITOR + "management.py": (1, 0),
     _AUDITOR + "platforms.py": (2, 2),
     _HELPER + "auth.py": (1, 2),
     _HELPER + "clients/capture.py": (0, 2),
@@ -1425,10 +1524,10 @@ GATES = {
 def check(root: Path, exceptions=EXCEPTIONS, xt_complete=(), with_pending=False):
     with _shared_trees():
         results = {name: gate(root) for name, gate in GATES.items()}
-        results["runtime"].extend(gate_xt_declarations(root))
+        results["runtime"].extend(gate_declarations(root))
         xt_errors, pending = xt_removal(root, xt_complete)
         results["roles"] = (results["roles"] + gate_boundaries(root, exceptions) + removal_errors(root)
-                            + xt_errors + gate_xt_adapter_places(root))
+                            + xt_errors + family_removal(root)[0] + gate_xt_adapter_places(root))
     return (results, pending) if with_pending else results
 
 
@@ -1440,9 +1539,15 @@ def _print_pending(pending):
             print("gate_xt=pending detail=%s %s -> %s" % (point, original, target))
 
 
+def _print_family_pending(pending):
+    for family, entries in pending.items():
+        for original, target, point in entries:
+            print("gate_%s=pending detail=%s %s -> %s" % (family, point, original, target))
+
+
 def main() -> int:
-    if sys.argv[1:2] == ["--xt-declaration"]:
-        return _xt_probe(sys.argv[2].split(os.pathsep), sys.argv[3])
+    if sys.argv[1:2] == ["--declaration"]:
+        return _declaration_probe(sys.argv[2].split(os.pathsep), *sys.argv[3:5])
     if sys.argv[1:2] == ["--probe"]:
         return _probe(sys.argv[2].split(os.pathsep), sys.argv[3], set(sys.argv[4:]))
     if sys.argv[1:2] == ["--closure"]:
@@ -1470,12 +1575,14 @@ def main() -> int:
     if arguments.removal:
         with _shared_trees():
             xt_errors, pending = xt_removal(root, complete)
-            errors = removal_errors(root) + xt_errors
+            family_errors, family_pending = family_removal(root)
+            errors = removal_errors(root) + xt_errors + family_errors
             completed = {point for _, target, point in XT_WRITE if target and (root.parents[1] / target).is_file()}
             if (any(added in completed or (root.parents[1] / file).is_file() for file, added, _, _ in XT_INTERIM)
                     or any(_v4(entry) and entry not in _exceptions() for entry in EXCEPTIONS)):
                 errors.extend(interim_errors(root, EXCEPTIONS, completed))
             _print_pending(pending)
+            _print_family_pending(family_pending)
         for error in errors:
             print("gate_removal=failed detail=%s" % error)
         print("gate_removal=%s" % ("failed" if errors else "passed"))
@@ -1484,12 +1591,14 @@ def main() -> int:
         print(f"gate_exception={file} rule={rule} point={point} wave={wave}")
     results, pending = check(root, xt_complete=complete, with_pending=True)
     _print_pending(pending)
+    _print_family_pending(family_removal(root)[1])
     failed = False
     for name, errors in results.items():
         if not errors:
-            if name == "runtime" and (root / "src/netops_core/plugins/xt/__init__.py").is_file():
-                for role in ROLES:
-                    print(f"gate_xt_declaration={role} passed")
+            if name == "runtime":
+                for family in _declared_families(root):
+                    for role in ROLES:
+                        print(f"gate_{family}_declaration={role} passed")
             print("gate_%s=passed" % name)
             continue
         failed = True

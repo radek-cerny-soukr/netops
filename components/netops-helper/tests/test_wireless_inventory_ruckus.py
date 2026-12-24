@@ -15,7 +15,8 @@ import pytest
 
 from conftest import LOGIN, PASSWORD, _target
 import netops_helper.engine as engine
-from netops_helper import proxy, wifi_parse
+from netops_core.plugins.ru.read import wifi_parse_ruckus as wifi_parse
+from netops_helper import proxy
 from netops_helper.read_policy import _validate_slot, render_read_query
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ruckus_wireless_inventory"

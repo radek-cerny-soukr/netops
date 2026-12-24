@@ -1,0 +1,187 @@
+{
+ "provenance": "Written by NetOps 1.0.26 (commit bb840fac87a83dfe086cf02d529fe5a881c1cc25) with its own simulated host (tests/fake_linux.py): an update of the local account testuser, Admin killed right after the write, the safeguard returned the account 200 simulated seconds later. record: the open operation of the Admin state directory; guard: the files of its directory below /var/lib/netops-admin. The account helper of 1.0.26 reads the same state before the change (the same digest) from an /etc/shadow with ! as the password. All names and addresses are synthetic.",
+ "record": {
+  "budget_at_epoch": 1798008706.3824718,
+  "change_id": "d3ebbb67f720e659529fdb69e7892700",
+  "created_at": "2026-12-23T06:51:46Z",
+  "created_at_epoch": 1798008706.3822448,
+  "device": "lab-linux",
+  "kind": "linux-guarded",
+  "linux_change": {
+   "after": "eyJhY2NvdW50Ijp7ImV4cGlyeSI6MSwiZ2Vjb3MiOiJOZXRPcHMgQWRtaW4iLCJnaWQiOjEwMCwiZ3JvdXBzIjpbMTAwXSwiaG9tZSI6Ii9ob21lL3Rlc3R1c2VyIiwicGFzc3dvcmRsZXNzIjp0cnVlLCJzaGVsbCI6Ii91c3Ivc2Jpbi9ub2xvZ2luIiwidWlkIjoxMTAwfX0=",
+   "before": "eyJhY2NvdW50Ijp7ImV4cGlyeSI6LTEsImdlY29zIjoiTmV0T3BzIEFkbWluIiwiZ2lkIjoxMDAsImdyb3VwcyI6WzEwMF0sImhvbWUiOiIvaG9tZS90ZXN0dXNlciIsInBhc3N3b3JkbGVzcyI6dHJ1ZSwic2hlbGwiOiIvYmluL2Jhc2giLCJ1aWQiOjExMDB9fQ==",
+   "expect": {
+    "key": "-",
+    "kind": "account",
+    "name": "testuser",
+    "state": {
+     "account": {
+      "expiry": 1,
+      "gecos": "NetOps Admin",
+      "gid": 100,
+      "groups": [
+       100
+      ],
+      "home": "/home/testuser",
+      "passwordless": true,
+      "shell": "/usr/sbin/nologin",
+      "uid": 1100
+     }
+    }
+   },
+   "extra_files": {},
+   "family": "account",
+   "inverse": {
+    "changes": {},
+    "key": "testuser",
+    "op": "update",
+    "table": "local-user"
+   },
+   "links_created": [],
+   "links_removed": [],
+   "path": "/etc/passwd",
+   "reload": [],
+   "restore": {
+    "key": "-",
+    "kind": "account",
+    "name": "testuser",
+    "state": {
+     "account": {
+      "expiry": -1,
+      "gecos": "NetOps Admin",
+      "gid": 100,
+      "groups": [
+       100
+      ],
+      "home": "/home/testuser",
+      "passwordless": true,
+      "shell": "/bin/bash",
+      "uid": 1100
+     }
+    }
+   },
+   "restore_reload": []
+  },
+  "linux_transaction": {
+   "after_sha256": "979fac6b270bcffcb80ce0a117ee3d460d7f9f1a6274373ec2ef0ee3981e710c",
+   "before_sha256": "84e30f953adfee237fcd95f615e0917f780e500ac40606846f170d3283c4adac",
+   "deadline": 1796337840.0,
+   "extra_files": {},
+   "family": "account",
+   "files_sha256": null,
+   "guard_id": "d3ebbb67f720e659529fdb69e7892700",
+   "links_created": [],
+   "links_removed": [],
+   "other_paths": [],
+   "path": "/etc/passwd",
+   "phase": "writing",
+   "reason": null,
+   "reload": true,
+   "restore_reload": [],
+   "restored_proven": false,
+   "seconds": 180,
+   "warnings": []
+  },
+  "plan": {
+   "admin_version": "1.0.26",
+   "after_sha256": "979fac6b270bcffcb80ce0a117ee3d460d7f9f1a6274373ec2ef0ee3981e710c",
+   "before_sha256": "84e30f953adfee237fcd95f615e0917f780e500ac40606846f170d3283c4adac",
+   "changes": {
+    "locked": "locked",
+    "shell": "/usr/sbin/nologin"
+   },
+   "device": "lab-linux",
+   "drop_in": [],
+   "endpoint_impact": "testuser",
+   "expect": {
+    "key": "-",
+    "kind": "account",
+    "name": "testuser",
+    "state": {
+     "account": {
+      "expiry": 1,
+      "gecos": "NetOps Admin",
+      "gid": 100,
+      "groups": [
+       100
+      ],
+      "home": "/home/testuser",
+      "passwordless": true,
+      "shell": "/usr/sbin/nologin",
+      "uid": 1100
+     }
+    }
+   },
+   "family": "account",
+   "file": "/etc/passwd",
+   "firmware": "24.04.5",
+   "firmware_support": {
+    "device_version": "24.04.5",
+    "message": null,
+    "model": null,
+    "platform": "Linux",
+    "status": "untested",
+    "tested_versions": [
+     "26.04.1"
+    ]
+   },
+   "format": "netops-admin-linux-plan/1",
+   "key": "testuser",
+   "op": "update",
+   "plan_sha256": "b2fd1c25f4d0e45cb1f1aa74e52a3341205ef0b5c62f93ce7f2bcb0847135300",
+   "platform": "linux",
+   "prechecks": [
+    "protected login and UID",
+    "writer and check account independently read the account"
+   ],
+   "reload": [],
+   "safeguard": {
+    "after_restart": "the enabled timer fires on_active_seconds after the boot",
+    "on_active_seconds": 180,
+    "units": "netops-guard-<change>.service and .timer"
+   },
+   "security_modes": {
+    "admin_gate": "warn",
+    "disclosure": "strict",
+    "gate_basis": "not-applied"
+   },
+   "table": "local-user"
+  },
+  "request_id": "req-f82b5b9827e889b8",
+  "request_sha256": "23662ad59e0dc7c2e91bb50da9b6ff17f93fd1b3121231284413d0ec50d7e4ae",
+  "result": null,
+  "status": "running",
+  "steps": [
+   {
+    "at": "2026-12-23T06:51:46Z",
+    "detail": null,
+    "step": "linux_prepared"
+   },
+   {
+    "at": "2026-12-23T06:51:46Z",
+    "detail": null,
+    "step": "linux_staging"
+   },
+   {
+    "at": "2026-12-23T06:51:46Z",
+    "detail": null,
+    "step": "linux_armed"
+   },
+   {
+    "at": "2026-12-23T06:51:46Z",
+    "detail": null,
+    "step": "linux_writing"
+   }
+  ]
+ },
+ "guard": {
+  "account": "{\"after\":{\"account\":{\"expiry\":1,\"gecos\":\"NetOps Admin\",\"gid\":100,\"groups\":[100],\"home\":\"/home/testuser\",\"passwordless\":true,\"shell\":\"/usr/sbin/nologin\",\"uid\":1100}},\"before\":\"84e30f953adfee237fcd95f615e0917f780e500ac40606846f170d3283c4adac\",\"key\":\"-\",\"name\":\"testuser\"}",
+  "backup": "{\"account\":{\"expiry\":-1,\"gecos\":\"NetOps Admin\",\"gid\":100,\"groups\":[100],\"home\":\"/home/testuser\",\"passwordless\":true,\"shell\":\"/bin/bash\",\"uid\":1100}}",
+  "backup.sha256": "84e30f953adfee237fcd95f615e0917f780e500ac40606846f170d3283c4adac\n",
+  "boot_id": "f72410d9-ba54-4b33-8a7c-726e69eae03b\n",
+  "deadline": "3840\n",
+  "mode": "present\n",
+  "restore": "#!/bin/sh\ntrap \"\" HUP PIPE\nid=d3ebbb67f720e659529fdb69e7892700\nfamily=account\nd=/var/lib/netops-admin/$id\nu=/etc/systemd/system/netops-guard-$id\nmkdir -p -- /var/lib/netops-admin || exit 25; exec 9>>/var/lib/netops-admin/guard.lock || exit 25; flock -w 240 9 || exit 25; \nrc=0\ntemp() { if [ \"$family\" = ifupdown2 ]; then dir=\"${1%/*}\"; scratch=\"${dir%/*}\"; source_dev=$(stat -c %d -- \"$scratch\") && target_dev=$(stat -c %d -- \"$dir\") || return 1; [ \"$source_dev\" = \"$target_dev\" ] || return 1; mktemp -- \"$scratch/.netops-$id-XXXXXX\"; else mktemp -- \"$1.netops-XXXXXX\"; fi; }\nrestore_file() {\n  p=$1; f=$2; mode=$(cat -- \"$p/mode\")\n  case \"$mode\" in\n  present)\n    if [ \"$(sha256sum < \"$p/backup\" | cut -d\" \" -f1)\" != \"$(cat -- \"$p/backup.sha256\")\" ]; then\n      rc=21; return\n    fi\n    mkdir -p -- \"${f%/*}\" && t=$(temp \"$f\") || { rc=20; return; }\n    cp -p -- \"$p/backup\" \"$t\" && mv -fT -- \"$t\" \"$f\" || { rm -f -- \"$t\"; rc=20; };;\n  absent)\n    rm -f -- \"$f\" || rc=22\n    [ \"$3\" != remove-dir ] || rmdir -- \"${f%/*}\" 2>/dev/null || :;;\n  *) rc=23;;\n  esac\n}\nif [ -d \"$d\" ] && [ ! -e \"$d/restored\" ] && [ ! -e \"$d/confirmed\" ]; then\n  timeout -k 5 120 /bin/sh -c '/usr/local/libexec/netops-linux-account restore d3ebbb67f720e659529fdb69e7892700' >/dev/null 2>&1 9>&- || rc=24\n  echo \"$rc\" > \"$d/restored\"\nfi\nsystemctl disable --now netops-guard-d3ebbb67f720e659529fdb69e7892700.timer >/dev/null 2>&1\nrm -f -- \"$u.timer\" \"$u.service\"\nsystemctl daemon-reload\nexit \"$rc\"\n",
+  "restored": "0\n"
+ }
+}

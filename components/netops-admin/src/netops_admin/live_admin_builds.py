@@ -1,7 +1,7 @@
 """Firmware builds with live Admin evidence that the tested versions of an operation do not name.
 
 The profiles list the release (``33.7.1.6``), while an ExtremeXOS device entry may state the full build it runs
-(``33.7.1.6-patch1-11``, docs/admin-configuration.md); a Proxmox host reports its Debian point release (13.8).
+(``33.7.1.6-patch1-11``, docs/admin-configuration.md).
 A build of release/support-evidence.json with a live Admin record (``kind`` live, ``function.admin_profile``) was
 therefore ``untested`` and ``admin_gate enforce`` refused the operation on the very switch it was verified on.
 
@@ -84,8 +84,6 @@ BUILDS = {
     (_SE, "port-bounce"): (X4XX, SW4220),
     # poe-cycle-acceptance (X440-G2, X435)
     (_SE, "poe-cycle"): (X4XX,),
-    # linux.admin.ip-address-1.0.18-proxmox (Proxmox VE on Debian 13.8)
-    ("linux", "ip-address"): ("13.8",),
     # Profiles with measured false whose live Admin evidence is on record (docs/verified-support.md, profiles
     # awaiting live verification): only these builds count as tested; any other build stays untested with no
     # tested versions, as before.

@@ -40,7 +40,7 @@ def test_declaration_preserves_os_scope_and_order():
 
 
 def test_adapter_declarations_need_no_role_import_or_implicit_admin_profile():
-    assert {family.value for family in Family if family.adapted} == {"cs", "ar", "ju", "ru", "lx"}
+    assert {family.value for family in Family if family.adapted} == {"cs", "ar", "ju"}
     rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "check_ports")
     keys = RoleKeys(helper="juniper_junos_els", auditor="juniper-junos")
     els = OperatingSystem("juniper_junos_els", keys, (rule,))

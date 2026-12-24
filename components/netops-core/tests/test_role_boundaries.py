@@ -22,13 +22,8 @@ PLUGIN = "components/netops-core/src/netops_core/plugins/one/"
 
 # The frozen exception list (plan section 4 rule 6, inventory 9.2 as amended by the review of this point).
 # Extending it needs a recorded review decision; remove an entry in the commit that removes its violation.
-# audit_gate.py and access.py moved to the frozen xt list in 1.0.25 (they depend on Extreme code in the Auditor).
-XT = ("X or xt-core", "V3-V4 or V3'")
-EXPECTED_EXCEPTIONS = (
-    (ADMIN + "audit_gate.py", 3, *XT),
-    (ADMIN + "access.py", 3, *XT),
-)
-
+# No role imports another role (1.0.26).
+EXPECTED_EXCEPTIONS = ()
 
 
 def write(path, source=""):
@@ -173,22 +168,32 @@ def test_compatibility_exports_are_left_to_the_removal_check(tree):
 
 def test_named_exception_passes(tree):
     relative = ADMIN + "save.py"
-    write(tree.parents[1] / relative, "from netops_helper.secret_syntax import exos")
-    assert rules(tree, [(relative, 3, "point", "V1")]) == []
+    write(tree.parents[1] / relative, "from netops_core.plugins.one import parser")
+    assert rules(tree, [(relative, 2, "point", "V1")]) == []
     # the exception covers only its rule
-    write(tree.parents[1] / relative, "from netops_helper.secret_syntax import exos\n"
-          "from netops_core.plugins.one import parser")
-    assert rules(tree, [(relative, 3, "point", "V1")]) == [
-        f"rule 2: {relative}:2 role code imports or names netops_core.plugins.one.parser instead of using the registry"]
+    write(tree.parents[1] / relative, "from netops_core.plugins.one import parser\n"
+          "from netops_helper.secret_syntax import exos")
+    assert rules(tree, [(relative, 2, "point", "V1")]) == [
+        f"rule 3: {relative}:2 role imports or names another role: netops_helper.secret_syntax.exos"]
 
 
 def test_stale_exceptions_fail(tree):
     write(tree.parents[1] / ADMIN / "save.py", "from netops_core import rules")
-    exceptions = [(ADMIN + "save.py", 3, "point", "V1"), (ADMIN + "gone.py", 3, "point", "V1")]
+    exceptions = [(ADMIN + "save.py", 2, "point", "V1"), (ADMIN + "gone.py", 2, "point", "V1")]
     assert rules(tree, exceptions) == [
-        f"stale exception: {ADMIN}save.py rule 3 (point, V1): the file no longer violates the rule",
-        f"stale exception: {ADMIN}gone.py rule 3 (point, V1): the file does not exist",
+        f"stale exception: {ADMIN}save.py rule 2 (point, V1): the file no longer violates the rule",
+        f"stale exception: {ADMIN}gone.py rule 2 (point, V1): the file does not exist",
     ]
+
+
+@pytest.mark.parametrize("source", ["from netops_auditor import collect\n",
+                                    "def load():\n    from netops_auditor.management import coverage\n    return coverage\n",
+                                    "import importlib\nmodule = importlib.import_module('netops_auditor.collect')\n"])
+def test_a_role_importing_another_role_is_never_excepted(tree, source):
+    write(tree.parents[1] / ADMIN / "access.py", source)
+    errors = rules(tree, [(ADMIN + "access.py", 3, "point", "V1")])
+    assert errors == [f"rule 3: {ADMIN}access.py may not be excepted: a role imports no other role"]
+    assert any("imports or names another role: netops_auditor" in error for error in rules(tree))
 
 
 def test_findings_are_reported_under_roles(tree):
@@ -203,7 +208,7 @@ def test_findings_are_reported_under_roles(tree):
 
 def test_exception_list_is_frozen():
     assert gates.EXCEPTIONS == (*EXPECTED_EXCEPTIONS, *gates._exceptions())
-    assert len(gates.EXCEPTIONS) == 2 + len(gates.XT_INTERIM)
+    assert len(gates.EXCEPTIONS) == len(gates.XT_INTERIM)
 
 
 def test_tree_passes_with_exactly_the_named_exceptions():
@@ -248,8 +253,9 @@ def test_removal_mode_confirms_every_listed_file_is_gone():
     result = subprocess.run([sys.executable, "-I", "-B", str(GATE_PATH), "--removal"],
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
-    # Pending Extreme moves (rule 7 for P/xt) are listed, not failed, until --xt-complete names their part.
-    lines = [line for line in result.stdout.splitlines() if not line.startswith("gate_xt=pending ")]
+    # Pending moves (rule 7 for P/xt, P/lx and P/ru) are listed, not failed, until --xt-complete names an Extreme part.
+    lines = [line for line in result.stdout.splitlines()
+             if not line.startswith(("gate_xt=pending ", "gate_lx=pending ", "gate_ru=pending "))]
     assert lines == ["gate_removal=passed"]
     for file in REMOVAL_FILES:
         assert not (REPO / file).exists()

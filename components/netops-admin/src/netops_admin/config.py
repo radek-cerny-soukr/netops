@@ -11,6 +11,7 @@ from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
 from netops_admin import junos_maintenance, plugin_host
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORM_NAMES as PROFILE_NAMES, PLATFORMS as ADMIN_PLATFORMS
+from netops_core.audit_management import fortios_checks
 from netops_core.config import audit_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
 from netops_core.inputs import InputError, read_regular
@@ -151,10 +152,7 @@ class Config:
 def policy_facts() -> audit_policy.PolicyFacts:
     """The rule-engine facts of the audit policy check, from the Admin registry (the Fortinet plugin's FortiOS
     management rules and FortiADC certificate warning field); the Admin reads no FortiSwitch."""
-    prefix = "fortios.management."
-    engine = plugin_host.native("audit.engine", "fortios")
-    fortios = tuple(dict.fromkeys(rule.id.removeprefix(prefix) for rule in engine.load_catalog("fortios")
-                                  if rule.id.startswith(prefix)))
+    fortios = tuple(fortios_checks(plugin_host.native("audit.engine", "fortios")))
     adc = plugin_host.exports("checks_fortiadc", "fortiadc")
     return audit_policy.PolicyFacts(frozenset(AUDITOR_CATALOGS), {"fortios": fortios, "exos": audit_policy.EXOS_RULES},
                                     adc.CERTIFICATE_WARNING_FIELD, adc.MAX_CERTIFICATE_WARNING_DAYS, None)

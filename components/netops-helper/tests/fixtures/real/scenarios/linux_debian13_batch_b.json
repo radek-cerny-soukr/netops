@@ -126,7 +126,8 @@
       "firmware": "Debian 13; kernel 6.12.111+deb13-cloud-amd64",
       "query": "bridge_fdb",
       "table": "mac_entry",
-      "command": "bridge fdb show",
+      "command": "/usr/sbin/bridge fdb show",
+      "captured_command": "bridge fdb show",
       "rc": 127,
       "stdout": "",
       "expected": {

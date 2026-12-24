@@ -99,8 +99,7 @@ from .query_catalog.junos import (
 from netops_core.read.policy import normalize_platform
 from .query_catalog import READ_QUERIES
 from . import login_pseudonyms, normalization
-from .device_logs import is_log_query
-from .ruckus_profile import REDACTION_VERSION as RUCKUS_REDACTION_VERSION, uses_scoped_ssh_redaction
+from .device_logs import is_log_query, ruckus_profile, uses_scoped_ssh_redaction
 from .sanitize_cisco_mgmt import redact_access_session_redirect
 from .sanitize import (
     digest_text, eos_management_status, nxos_management_output, redact,
@@ -139,11 +138,6 @@ _SSH_TRANSPORTS = {
     "fortiadc": _TRANSPORT_EXEC,
 }
 _PLATFORM_PREAMBLE: dict[str, tuple[str, ...]] = {}
-_RUCKUS_LOGIN_PROMPT = b"Please login:"
-_RUCKUS_PASSWORD_PROMPT = b"assword"
-_RUCKUS_USER_PROMPT = b"ruckus>"
-_RUCKUS_ENABLE_PROMPT = b"ruckus#"
-_RUCKUS_ENABLE_COMMAND = "enable"
 _CONNECTION_SPACING_SECONDS: dict[str, float] = {"fortinet": 5.0, "fortiadc": 5.0}
 transport_lanes.check_transport_mapping(READ_QUERIES, _SSH_TRANSPORTS, _PLATFORM_PREAMBLE, _CONNECTION_SPACING_SECONDS)
 _SSH_READ_TIMEOUT_SECONDS = transport_lanes.SSH_READ_TIMEOUT_SECONDS
@@ -608,6 +602,10 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
         # Junos writes the trace header and diagnostics to stderr.
         stderr = result.stderr.decode("utf-8", "replace")
         text = stderr.rstrip("\r\n") + "\n" + text if text else stderr
+    if (platform == "linux" and result.stderr and (holder := _READ_SCOPE.get()) is not None
+            and plugin_host.lx_layer("read.read_policy_linux").journal_denied(
+                command, result.stderr.decode("utf-8", "replace"))):
+        holder["journal_denied"] = True
     if platform in {"cisco_ios", "cisco_xe", "cisco_nxos", "exos"} and result.stderr:
         # Keep recognized refusals for redaction and classification. Other stderr stays private.
         stderr = result.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
@@ -676,6 +674,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
 
 def _pty_read(auth: TargetAuth, platform: str, command: str) -> tuple[int | None, str]:
     """Answer a device without an exec channel, discarding every byte of the login."""
+    ruckus = _ruckus_ssh()
     address, known_hosts_line = _read_endpoint(auth, platform)
     try:
         with _paced_connection(address, auth.port, platform):
@@ -692,26 +691,26 @@ def _pty_read(auth: TargetAuth, platform: str, command: str) -> tuple[int | None
                 if _PLANNED_SOURCES.get() is not None and (budget := _active_read_budget()) is not None:
                     budget.sessions += 1
                 for prompt, answer in (
-                    (_RUCKUS_LOGIN_PROMPT, auth.login),
-                    (_RUCKUS_PASSWORD_PROMPT, auth.secret),
-                    (_RUCKUS_USER_PROMPT, _RUCKUS_ENABLE_COMMAND),
+                    (ruckus._RUCKUS_LOGIN_PROMPT, auth.login),
+                    (ruckus._RUCKUS_PASSWORD_PROMPT, auth.secret),
+                    (ruckus._RUCKUS_USER_PROMPT, ruckus._RUCKUS_ENABLE_COMMAND),
                 ):
                     _, seen = session.expect([prompt], _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS))
                     session.discard(seen)
                     _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS)
                     session.send(answer)
-                _, seen = session.expect([_RUCKUS_ENABLE_PROMPT], _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS))
+                _, seen = session.expect([ruckus._RUCKUS_ENABLE_PROMPT], _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS))
                 session.discard(seen)
                 _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
                 _charge_command()
                 session.send(command)
-                _, answered = session.expect([_RUCKUS_ENABLE_PROMPT], _read_timeout(_SSH_READ_TIMEOUT_SECONDS))
+                _, answered = session.expect([ruckus._RUCKUS_ENABLE_PROMPT], _read_timeout(_SSH_READ_TIMEOUT_SECONDS))
             finally:
                 session.close()
     except core_session.SessionError:
         _forget_host_key_line(address, auth.port)
         raise
-    return None, _pty_body(answered, command, _RUCKUS_ENABLE_PROMPT)
+    return None, _pty_body(answered, command, ruckus._RUCKUS_ENABLE_PROMPT)
 
 
 _IOS_EXEC_PROMPT = re.compile(rb"(?:\A|\n)([A-Za-z0-9_.-]{1,63}[>#])[ \t]*\Z")
@@ -948,12 +947,7 @@ _CLI_REFUSALS = {
         r"(?m)^[ \t]*(?:Syntax error while parsing '[^'\r\n]*'"
         r"|% Permission denied for the role)[ \t]*\r?$"
     ),
-    # Unleashed 200.15: an object read (ap/wlan/performance by MAC or name) of an absent object.
-    "ruckus_unleashed": wifi_parse.RUCKUS_NOT_FOUND,
 }
-
-
-_RUCKUS_CLI_UNRECOGNIZED = re.compile(r"(?mi)^[ \t]*The command is either unrecognized or incomplete\.[^\r\n]*$")
 
 
 def _cli_refused(platform: str, output: str, *, command: str | None = None) -> bool:
@@ -962,7 +956,9 @@ def _cli_refused(platform: str, output: str, *, command: str | None = None) -> b
             and command.startswith("show radius-server statistics ")
             and output.strip() == "RADIUS server not found"):
         return True
-    if platform == "ruckus_unleashed" and _RUCKUS_CLI_UNRECOGNIZED.search(output):
+    # Unleashed 200.15 also refuses an object read (ap/wlan/performance by MAC or name) of an absent object.
+    if platform == "ruckus_unleashed" and (_ruckus_ssh()._RUCKUS_CLI_UNRECOGNIZED.search(output)
+                                           or _ruckus_parse().RUCKUS_NOT_FOUND.search(output)):
         return True
     pattern = _CLI_REFUSALS.get(platform)
     return ((pattern is not None and pattern.search(output) is not None)
@@ -1232,7 +1228,6 @@ def _verified_fortiadc_interface_summary(auth: TargetAuth, commands: tuple[str, 
 
 _WTP_SEEN: dict[tuple[Any, ...], dict[str, float]] = {}
 _WTP_SEEN_LOCK = threading.Lock()
-_RUCKUS_WLAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
 
 
 def _observed_wtp_ids(auth: TargetAuth, category: str = "wtp_ids") -> frozenset[str]:
@@ -1246,7 +1241,8 @@ def _observed_wtp_ids(auth: TargetAuth, category: str = "wtp_ids") -> frozenset[
 def _remember_wtp_ids(auth: TargetAuth, serials: list[str], category: str = "wtp_ids") -> None:
     """Remember only identifiers the target itself listed."""
     observations = plugin_host.capability("scope.observations", "fortinet")
-    pattern = {"wtp_ids": observations.pattern, "wlan_names": _RUCKUS_WLAN_NAME}[category]
+    pattern = (_ruckus_ssh()._RUCKUS_WLAN_NAME if category == "wlan_names"
+               else {"wtp_ids": observations.pattern}[category])
     clean = frozenset(item for item in serials if isinstance(item, str) and pattern.fullmatch(item)
                       and not (category == "wlan_names" and item.casefold() == "all"))
     if clean:
@@ -1402,7 +1398,7 @@ def _ssh_cache_key(
         platform, query, tuple(sorted((parameters or {}).items())),
     )
     if _label_preserving_ssh_read(platform, query):
-        return (*key, RUCKUS_REDACTION_VERSION)
+        return (*key, ruckus_profile().REDACTION_VERSION)
     return key
 
 
@@ -1525,22 +1521,6 @@ def _wifi_payload(auth: TargetAuth, query: str, text: str, mac_filter: dict[str,
     if mac_literal:
         parsed["mac_filter"] = mac_filter or {"mac_literal": mac_literal, "scanned_lines": None, "matched": None,
                                               "note": "continuation page of an already filtered snapshot"}
-    return {"wifi": parsed}
-
-
-def _ruckus_wifi_payload(auth: TargetAuth, query: str, text: str) -> dict[str, Any]:
-    """Normalised records of a Ruckus Unleashed read; AP device names and WLAN names it lists become selectable.
-
-    The parser always reads the whole captured snapshot (every page carries the same `wifi`), so `complete` says
-    whether that snapshot was read completely: no counters missing (`incomplete`) and no unparsed line. It never
-    depends on the text page and is never true together with `incomplete`.
-    """
-    parsed = wifi_parse.summarize_ruckus(query, text)
-    parsed["complete"] = not parsed.get("incomplete", False) and parsed["unparsed_count"] == 0
-    if query == "access_points":
-        _remember_wtp_ids(auth, [item["name"] for item in parsed["records"] if item["name"]])
-    elif query == "wlans":
-        _remember_wtp_ids(auth, [item["name"] for item in parsed["records"] if item["name"]], "wlan_names")
     return {"wifi": parsed}
 
 
@@ -1990,6 +1970,14 @@ def _ssh_read_page(
                 return {"target": auth.alias, "platform": normalized, "query": query, "transport": transport,
                         "rc": rc, **labels, **(_page_text("", 0, max_bytes) if extender else {}), **fields}
             labels.update(fields)
+        if holder.get("journal_denied"):
+            # Exit status 0 and "-- No entries --" do not prove an empty log: the account cannot see its messages.
+            return {
+                "ok": False, "target": auth.alias, "platform": normalized,
+                "query": query, "transport": transport, "rc": rc, "status": "permission_denied", "complete": False,
+                "error_code": "permission_denied",
+                "error": plugin_host.lx_layer("read.read_policy_linux").JOURNAL_DENIED_ERROR,
+            }
         if empty_allowed and holder.get("unexpected_stderr") and (not xe_log or not output.strip()):
             stderr_failure = {
                 "ok": False, "target": auth.alias, "platform": normalized,
@@ -2006,13 +1994,13 @@ def _ssh_read_page(
             output, management_complete = plugin_host.xt_layer("read.read_exos_services").service_output(
                 output, mask_log_values=_mask_log_values)
         if normalized == "ruckus_unleashed" and not device_log:
-            from .sanitize import redact_ruckus_secrets, ruckus_config_allowlist
-            secrets = _redaction_secret_forms(auth)
             if ruckus_settings:
+                from .sanitize import ruckus_config_allowlist
                 ruckus_config_refused = _cli_refused(normalized, output, command=command)
-                output = "" if ruckus_config_refused else ruckus_config_allowlist(output, secrets)
+                output = "" if ruckus_config_refused else ruckus_config_allowlist(
+                    output, _redaction_secret_forms(auth))
             else:
-                output = redact_ruckus_secrets(output, secrets)
+                output = _redact_ruckus_read(auth, query, output)
         if normalized == "arista_eos":
             projected = eos_management_status(query, output)
             if output.strip() and not projected.strip():
@@ -2042,8 +2030,7 @@ def _ssh_read_page(
             output = wifi_parse.c9800_preserve_numeric_counters(output)
         if normalized == "linux":
             # A RADIUS clients record is Linux file syntax; network devices print facts in its shape (`show ip cef`).
-            from .sanitize import redact_linux_radius_clients
-            output = redact_linux_radius_clients(output)
+            output = plugin_host.lx_layer("disclosure.sanitize_linux").redact_linux_radius_clients(output)
         community_secrets: set[str] = set()
         if nxos_management:
             if query == "snmp_statistics":
@@ -2123,7 +2110,7 @@ def _ssh_read_page(
                 **({"status": "incomplete"} if exos_log else {}),
             }
         if ruckus_settings and not ruckus_config_refused:
-            ruckus_wifi = _ruckus_wifi_payload(auth, query, cleaned)
+            ruckus_wifi = _ruckus_ssh()._ruckus_wifi_payload(auth, query, cleaned, services=_RUCKUS)
         try:
             cleaned = _fortiswitch_configuration_output(normalized, query, parameters, cleaned, read_scope)
         except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as exc:
@@ -2247,7 +2234,7 @@ def _ssh_read_page(
                       "The requested RADIUS server is not configured on the device"
                       if nxos_management and query == "radius_statistics" and management_state == "not_applicable" else
                       "The device has no access point, WLAN or client with that MAC address or name"
-                      if normalized == "ruckus_unleashed" and wifi_parse.RUCKUS_NOT_FOUND.search(cleaned) else
+                      if normalized == "ruckus_unleashed" and _ruckus_parse().RUCKUS_NOT_FOUND.search(cleaned) else
                       "The device command exited unsuccessfully" if management_failed and not refused else
                       "The device CLI refused the command; check its supported features and account permissions"),
             **({"status": management_state, "complete": False} if nxos_management else {}),
@@ -2297,9 +2284,9 @@ def _ssh_read_page(
             **({"complete": False} if adc_interface_read or xe_probe or xe_logs_or_details or nxos_overlay or nxos_operational else {}),
         }
     if normalized == "ruckus_unleashed" and not offset:
-        model, version = (wifi_parse.ruckus_identity(cleaned) if query == "system_info"
-                          else _read_ruckus_identity(auth))
-        labels.update(_ruckus_firmware_fields(auth, model, version))
+        model, version = (_ruckus_parse().ruckus_identity(cleaned) if query == "system_info"
+                          else _ruckus_ssh()._read_ruckus_identity(auth, services=_RUCKUS))
+        labels.update(_ruckus_ssh()._ruckus_firmware_fields(auth, model, version, services=_RUCKUS))
     if not offset and normalized in normalization.IDENTITY_PROFILES and query == "version":
         identity_response = _normalized_identity(auth, normalized, rc, cleaned)
     page = _page_text(cleaned, offset, max_bytes, whole_lines=True, record_lines=bool(fortios_monitor))
@@ -2479,7 +2466,7 @@ def _ssh_read_page(
         "ok": not overlay_failed, "target": auth.alias, "platform": normalized, "query": query,
         "transport": transport, "rc": rc, **labels, **junos_labels,
         "pagination_source": pagination_source, **page, **ft_payload, **c9800_payload,
-        **({"redaction_version": RUCKUS_REDACTION_VERSION} if ruckus_settings else {}),
+        **({"redaction_version": ruckus_profile().REDACTION_VERSION} if ruckus_settings else {}),
         **qfp_payload, **chassis_payload,
         **({"status": capture_state} if ios_management else {}),
         **({"error_code": "device_cli_error", "error": "The device command exited unsuccessfully",
@@ -2499,8 +2486,8 @@ def _ssh_read_page(
                                        eos_log_metadata[1] if eos_log_metadata else 0)
            if normalized == "arista_eos" else {}),
         **plugin_host.xt_layer("read.switch_mlag_exos").payload(normalized, query, cleaned, capture_state),
-        **(_ruckus_wifi_payload(auth, query, cleaned)
-           if ruckus_wifi is None and normalized == "ruckus_unleashed" and query in wifi_parse.RUCKUS_PARSERS else {}),
+        **(_ruckus_ssh()._ruckus_wifi_payload(auth, query, cleaned, services=_RUCKUS)
+           if ruckus_wifi is None and normalized == "ruckus_unleashed" and query in _ruckus_parse().RUCKUS_PARSERS else {}),
         **_nxos_ports_read(normalized, query, cleaned, parameters, capture_state, rc, verified_device),
         **_optics_payload(normalized, query, cleaned, parameters, capture_state),
         **junos_poe.payload(normalized, query, cleaned, capture_state),
@@ -3087,171 +3074,6 @@ def _fabric_engine_table(auth, table, query, command, parameters):
             "records": rows, "unparsed": unknown, **envelope, **failure}
 
 
-def _zoneflex_capture(auth, query, command):
-    from netops_core import ruckus_zoneflex, ruckus_zoneflex_ssh, tested
-    from . import zoneflex_reads
-    from .query_catalog import ruckus_zoneflex as queries
-    from .sanitize_ruckus import redact_zoneflex_security, ruckus_config_allowlist
-
-    profile = ruckus_zoneflex.PLATFORM
-    sources, issues, chunks = [], [], []
-    firmware, identity = None, None
-    rows, attempted, capture_bytes = [], "login", 0
-    stopped = False
-
-    def evidence(cli, output, state, *, answer=None, snmp_projection=False):
-        nonlocal capture_bytes, stopped
-        security_read = queries.SECURITY_READ.fullmatch(cli) is not None
-        if security_read:
-            safe = redact_zoneflex_security(output, _redaction_secret_forms(auth))
-        elif snmp_projection:
-            safe = ruckus_config_allowlist(output, _redaction_secret_forms(auth))
-        else:
-            safe = _redact_output(output, auth)
-        body = safe if security_read else safe.rstrip()
-        chunk = f"{cli}\n{body}" + ("" if body.endswith("\n") else "\n")
-        capture_bytes += len(chunk.encode("utf-8"))
-        if capture_bytes > _SSH_CAPTURE_MAX_BYTES:
-            stopped = True
-            safe, state = "", "truncated"
-        else:
-            chunks.append(chunk)
-        source = normalization.source_record(query, safe, state)
-        source.update(command=cli, transport="pty")
-        if answer is not None:
-            source.update(started_at=answer.started_at, finished_at=answer.finished_at)
-        sources.append(source)
-        return safe
-
-    def read(cli):
-        nonlocal attempted, stopped
-        if stopped:
-            return None
-        attempted = cli
-        try:
-            timeout = _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
-            _charge_command()
-            answer = shell.run(cli, additional_read=queries.SECURITY_READ.fullmatch, timeout_seconds=timeout)
-        except _TRANSPORT_EXCEPTIONS as exc:
-            state = _transport_status(exc)
-            evidence(cli, "", state)
-            sources[-1].update(_transport_failure(_transport_error_code(exc), auth))
-            stopped = True
-            return None
-
-        output = answer.stdout.decode("utf-8", "replace")
-        if answer.refusal == "not_applicable":
-            evidence(cli, output, "not_applicable", answer=answer)
-            return None
-        if answer.refusal:
-            state = normalization.output_status(output, rc=answer.rc)
-            evidence(cli, "", "permission_denied" if state == "permission_denied" else "unsupported", answer=answer)
-            return None
-        if not answer.complete or answer.rc or normalization.output_status(output) == "truncated":
-            evidence(cli, "", "truncated", answer=answer)
-            stopped = True
-            return None
-        if cli == queries.SNMP:
-            fields, unknown = zoneflex_reads.project_snmp(output)
-            evidence(cli, "".join(f"{key}: {value}\n" for key, value in fields.items()),
-                     "unparsed" if unknown else "ok", answer=answer, snmp_projection=True)
-            return fields if not stopped else None
-        if not output.strip():
-            state = "empty" if cli.startswith("get station ") else "unparsed"
-        else:
-            state = "ok"
-        safe = evidence(cli, output, state, answer=answer)
-        return safe if not stopped else None
-
-    try:
-        address = _resolve_target_ipv4(auth)[0]
-        device = SimpleNamespace(platform=profile, host_key_fingerprint=auth.host_key_fingerprint,
-                                 host_key=auth.host_key)
-        with _paced_connection(address, auth.port, profile):
-            timeout = _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
-            with ruckus_zoneflex_ssh.open_session(
-                device, DeviceCredential(auth), address=address, port=auth.port, login=auth.login,
-                connect_timeout_seconds=min(timeout, 20.0), timeout_seconds=timeout,
-                idle_timeout_seconds=min(timeout, 15.0), capture_max_bytes=_SSH_CAPTURE_MAX_BYTES,
-            ) as shell:
-                attempted = queries.VERSION
-                _charge_command()
-                found = shell.inspect_identity()
-                if found is None:
-                    firmware_warnings.observe(auth.alias, profile)
-                    evidence(queries.VERSION, "", "unparsed")
-                    issues.append("identity_unverified")
-                else:
-                    firmware_warnings.observe(auth.alias, profile, found.version, found.model)
-                    evidence(queries.VERSION, f"Ruckus {found.model}\nVersion: {found.version}\n", "ok")
-                    firmware = tested.support(profile, found.version, tested.RUCKUS_ZONEFLEX_CORE_BUILDS, model=found.model)
-                    if query == "system_info":
-                        identity = zoneflex_reads.system_info(found, read, issues)
-                        if identity["serial_number"] is not None:
-                            identity["serial_number"] = _redact_output(identity["serial_number"], auth)
-                if found is not None and query != "system_info":
-                    rows = zoneflex_reads.PARSERS[query](command, read, issues)
-                attempted = "logout"
-    except _TRANSPORT_EXCEPTIONS as exc:
-        evidence(attempted, "", _transport_status(exc))
-        sources[-1].update(_transport_failure(_transport_error_code(exc), auth))
-
-    # A parser may have usable rows even when one supporting source failed.
-    for source in sources:
-        if source["command"] in issues and source["status"] == "ok":
-            source["status"] = "unparsed"
-    failure = next((source for source in sources if source["status"] not in {"ok", "empty", "not_applicable"}), None)
-    if failure is not None:
-        status = "incomplete" if rows or identity else failure["status"]
-    elif issues or (identity is not None and identity["serial_number"] is None):
-        status = "incomplete"
-    else:
-        status = "empty" if query == "clients" and not rows else "ok"
-    envelope = normalization.response_envelope(
-        profile, status, sources, identity=identity, identity_coverage=query == "system_info",
-        warnings=list(dict.fromkeys(issues)),
-    )
-    if query != "system_info":
-        envelope.update(table=zoneflex_reads.TABLES[query], records=rows)
-        envelope["coverage"]["complete"] = status in {"ok", "empty"}
-    if firmware is not None:
-        envelope["firmware_support"] = firmware
-    errors = {key: failure[key] for key in ("error_code", "error") if failure is not None and key in failure}
-    return "".join(chunks), envelope, errors
-
-
-def _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256):
-    profile, command, key = _ssh_read_state(auth, "ruckus_zoneflex", query, parameters)
-    scoped_redaction = _label_preserving_ssh_read(profile, query)
-    offset, max_bytes = _validate_pagination(offset, max_bytes)
-    if offset:
-        if not _named_snapshot(content_sha256):
-            raise _pagination_refused(_SSH_SNAPSHOT_UNNAMED)
-        key = (*key, content_sha256)
-        cached = _load_continuation(key, auth, known_secrets_only=scoped_redaction)
-        with _SSH_CACHE_LOCK:
-            capture = _SSH_PAGE_CACHE.get(key)
-        if cached is None or capture is None:
-            raise _pagination_refused(_SSH_SNAPSHOT_EXPIRED)
-        _, text = cached
-        envelope, errors = capture[4], capture[5] or {}
-    else:
-        text, envelope, errors = _zoneflex_capture(auth, query, command)
-
-    page = _page_text(text, offset, max_bytes, whole_lines=True)
-    status = envelope["status"]
-    ok = status in {"ok", "empty", "not_applicable"}
-    rc = 0 if ok else 1
-    if ok and page["next_offset"] is not None and not offset:
-        _store_cached_ssh_output((*key, page["content_sha256"]), rc, text, auth.redaction_secrets,
-                                 normalized=envelope, labels=errors)
-    page["complete"] = page["complete"] and envelope["coverage"]["complete"]
-    return {"ok": ok, "target": auth.alias, "platform": profile, "query": query, "rc": rc,
-            "transport": "pty", "device_output_trust": "untrusted", "status": status, "normalized": envelope,
-            **({"redaction_version": RUCKUS_REDACTION_VERSION} if scoped_redaction else {}),
-            "pagination_source": "cached" if offset else "fresh", **page, **errors}
-
-
 @_audit_device_call
 def ssh_read(
     auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None,
@@ -3263,7 +3085,8 @@ def ssh_read(
         token = _SSH_READ_DEADLINE.set(time.monotonic() + _SSH_READ_CALL_SECONDS)
         try:
             if profile == "ruckus_zoneflex":
-                return _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256)
+                return _ruckus_ssh()._zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256,
+                                                        services=_RUCKUS)
             return _fabric_engine_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256)
         finally:
             _SSH_READ_DEADLINE.reset(token)
@@ -3387,37 +3210,6 @@ def _diagnostic_transport_failure(auth, recipe, code, platform=None):
             **_transport_failure(code, auth)}
 
 
-# wireless network services: the Unleashed identity the reads were checked on (R610, wireless inventory-wireless network services live runs).
-TESTED_RUCKUS = (("r610", "%s build %s" % (wifi_parse.RUCKUS_R610_RELEASE, wifi_parse.RUCKUS_R610_BUILD)),)
-
-
-def _read_ruckus_identity(auth, *, read=None):
-    try:
-        platform = auth.require_ssh_query("ruckus_unleashed", "system_info")
-    except PolicyScopeError:
-        return None, None
-    command = READ_QUERIES[platform]["system_info"].command
-    try:
-        rc, output = (read or _verified_read)(auth, platform, command)
-        if rc in (0, None) and not _cli_refused(platform, output, command=command):
-            return wifi_parse.ruckus_identity(output if read is not None else _redact_output(output, auth))
-    except Exception:
-        if read is not None:
-            raise
-        # The optional identification read must not discard the main query response.
-        pass
-    return None, None
-
-
-def _ruckus_firmware_fields(auth, model, version):
-    from netops_core import tested
-    support = tested.support("Ruckus Unleashed", version, TESTED_RUCKUS, model=model,
-                             function="Ruckus Unleashed reads")
-    if support["status"] == tested.UNKNOWN and "system_info" not in auth.enabled_queries:
-        support["message"] = "Ruckus Unleashed identity was skipped because system_info is not enabled for this target."
-    return _firmware_fields(support)
-
-
 def _firmware_fields(support: dict[str, Any]) -> dict[str, Any]:
     """The startup result fields: firmware_support only. A version outside the tested ones adds no warning.
     The data are returned either way. See the documentation for firmware qualification."""
@@ -3504,6 +3296,18 @@ def _bind_read_context(variable, value):
     return lambda: variable.reset(token)
 
 
+def _redact_ruckus_read(auth, query, output):
+    """Ruckus Unleashed output without secret lines and without the labelled secrets inside its events.
+
+    The event texts end up in a timeline or in unparsed lines, so every path that reads them uses the same rule."""
+    from .sanitize import redact_ruckus_secrets
+    output = redact_ruckus_secrets(output, _redaction_secret_forms(auth))
+    rules = plugin_host.ru_layer("disclosure.ruckus_redaction")
+    if query == "clients":
+        return rules.redact_client_events(output)
+    return rules.redact_event_secrets(output) if is_log_query("ruckus_unleashed", query) else output
+
+
 def _triage_read(auth: TargetAuth, platform: str, query: str,
                  parameters: dict[str, str] | None = None, inventory: Any = None) -> dict[str, Any]:
     from .read_policy import is_read_sequence, render_read_sequence
@@ -3552,8 +3356,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
         return {"ok": False, "platform": normalized, "query": query,
                 "reason": "timeout" if code == "timeout" else "transport_error", **_transport_failure(code, auth)}
     if normalized == "ruckus_unleashed":
-        from .sanitize import redact_ruckus_secrets
-        output = redact_ruckus_secrets(output, _redaction_secret_forms(auth))
+        output = _redact_ruckus_read(auth, query, output)
     if fortios:
         output = _triage_plan("redact_ipsec", normalized=normalized, query=query, output=output)
     cleaned = _redact_output(output, auth)
@@ -3567,7 +3370,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
         if state in {"permission_denied", "truncated", "unsupported"}:
             return {"ok": False, "platform": normalized, "query": query, "rc": rc, "reason": state,
                     "error_code": state, **(answer_text if state == "unsupported" else {})}
-    if normalized == "ruckus_unleashed" and rc in (0, None) and wifi_parse.RUCKUS_NOT_FOUND.search(cleaned):
+    if normalized == "ruckus_unleashed" and rc in (0, None) and _ruckus_parse().RUCKUS_NOT_FOUND.search(cleaned):
         # wireless path: an object read of an absent client/AP/station is an answer for wifi_triage, not a failed read.
         return {"ok": True, "absent": True, "platform": normalized, "query": query, "rc": rc,
                 "content_sha256": digest_text(cleaned), "total_bytes": len(cleaned.encode("utf-8")), "text": cleaned}
@@ -3725,7 +3528,8 @@ def triage_health(auth: TargetAuth) -> dict[str, Any]:
             finally:
                 steps.read(query)
 
-        result = triage.run_ruckus(read_ruckus, lambda: datetime.now(timezone.utc), auth.enabled_queries)
+        result = plugin_host.ru_layer("read.triage_health_ruckus").run_ruckus(
+            read_ruckus, lambda: datetime.now(timezone.utc), auth.enabled_queries, host=plugin_host.host())
         return {"target": auth.alias, "vantage": _triage_vantage(auth, "triage_health"), **result}
     if auth.ssh_platform in {"cisco_ios", "cisco_xe", "cisco_nxos", "exos"}:
         profile = auth.ssh_platform
@@ -4003,7 +3807,7 @@ def _overview_rest_document(auth, monitor, budget):
 def _overview_identity(auth, read):
     platform = auth.ssh_platform
     if platform == "ruckus_unleashed":
-        model, version = _read_ruckus_identity(auth, read=read)
+        model, version = _ruckus_ssh()._read_ruckus_identity(auth, read=read, services=_RUCKUS)
         if not (model and version):
             raise _ProductIdentityError(platform, None)
     else:
@@ -4187,7 +3991,8 @@ def triage_wifi(auth: TargetAuth, mac: str | None = None, ip: str | None = None,
         return triage.run_c9800(lambda query, parameters: _c9800_triage_read(auth, query, parameters),
                                mac, auth.alias, summary=summary)
     if auth.ssh_platform == "ruckus_unleashed":
-        return _triage_wifi_ruckus(auth, mac, ip, summary, name, history_limit, history_offset)
+        return _ruckus_ssh()._triage_wifi_ruckus(auth, mac, ip, summary, name, history_limit, history_offset,
+                                                 services=_RUCKUS)
     if auth.ssh_platform != "fortinet":
         raise ValueError("unsupported_platform: wifi_triage supports FortiOS, Ruckus Unleashed and Catalyst 9800 targets")
     from . import plugin_host
@@ -4199,29 +4004,6 @@ def triage_wifi(auth: TargetAuth, mac: str | None = None, ip: str | None = None,
         rest_result=lambda checked, reads: _wifi_rest_result(checked, reads),
         clients_result=lambda checked, **filters: _wifi_clients_result(checked, **filters),
         station_sample=lambda checked: _wifi_station_sample(checked)))
-
-
-def _triage_wifi_ruckus(auth: TargetAuth, mac: str | None, ip: str | None, summary: bool, name: str | None,
-                        history_limit: int, history_offset: int) -> dict[str, Any]:
-    """wireless path: Ruckus Unleashed client triage over catalogue reads of this target (inside the audited call)."""
-    from datetime import datetime, timezone
-    from . import triage_wifi as triage
-    triage.validate_history(history_limit, history_offset)
-    if name is not None:
-        raise ValueError("invalid_argument: a Ruckus Unleashed target selects the client by mac or ip, not by name")
-
-    def read(query: str, parameters: dict[str, str] | None) -> dict[str, Any]:
-        try:
-            return triage_wifi_read(auth, "ruckus_unleashed", query, parameters)
-        except PolicyScopeError:
-            return {"ok": False, "reason": "permission_denied"}
-
-    result = _run_triage(auth, lambda checked: triage.run_ruckus(checked, lambda: datetime.now(timezone.utc), mac, ip,
-                                                                  auth.alias, enabled_queries=auth.enabled_queries),
-                         read, "wifi_triage", identity_query="system_info")
-    if not result.get("ok"):
-        return {"ok": False, **result}
-    return triage.ruckus_overview(result) if summary is True else triage.full_page(result, history_limit, history_offset)
 
 
 def _schema_cache_key(
@@ -4788,7 +4570,8 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
     if platform == 'ruckus_unleashed':
         if section != 'all' or include_all is not True or redaction != 'full' or include_defaults:
             raise ValueError('Unleashed requires section all, include_all true, redaction full and include_defaults false')
-        return _ruckus_config_read(auth, snapshot_id, offset, limit, view, persist=persist)
+        return _ruckus_ssh()._ruckus_config_read(auth, snapshot_id, offset, limit, view, persist=persist,
+                                                 services=_RUCKUS)
     if platform == 'exos':
         return _exos_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction,
                                  include_defaults, view, persist=persist)
@@ -4825,6 +4608,49 @@ def _fortinet_configuration(name, **request):
     return plugin_host.plugin_call("config_read." + name, "fortinet", request)
 
 
+def _ruckus_ssh():
+    """The Ruckus SSH reads (P/ru/read/ssh_ruckus), taken on the first use."""
+    return plugin_host.ru_layer("read.ssh_ruckus")
+
+
+def _ruckus_parse():
+    """The parsers of the Unleashed `show` reads (P/ru/read/wifi_parse_ruckus), taken on the first use."""
+    return plugin_host.ru_layer("read.wifi_parse_ruckus")
+
+
+class _RuckusServices:
+    """The `services` of `_ruckus_ssh()`: what those reads need of this engine, looked up at each use.
+
+    A name is the engine's own without the leading underscore; `host` is the Helper host and `configuration` is
+    H/configuration."""
+
+    _PUBLIC = frozenset({"DeviceCredential", "PolicyScopeError", "READ_QUERIES", "triage_wifi_read"})
+    _PRIVATE = frozenset({
+        "CONFIG_REDACTION_CHANGED", "SSH_CACHE_LOCK", "SSH_CAPTURE_MAX_BYTES", "SSH_PAGE_CACHE",
+        "SSH_READ_TIMEOUT_SECONDS", "SSH_SNAPSHOT_EXPIRED", "SSH_SNAPSHOT_UNNAMED", "TRANSPORT_EXCEPTIONS",
+        "charge_command", "cli_refused", "filtered_view", "firmware_fields", "label_preserving_ssh_read",
+        "load_continuation", "named_snapshot", "paced_connection", "page_text", "pagination_refused", "read_failure",
+        "read_timeout", "redact_output", "redaction_secret_forms", "remember_wtp_ids", "resolve_target_ipv4",
+        "run_triage", "ssh_read_state", "store_cached_ssh_output", "transport_error_code", "transport_failure",
+        "transport_status", "validate_pagination", "verified_read",
+    })
+
+    def __getattr__(self, name):
+        if name in self._PRIVATE:
+            return globals()["_" + name]
+        if name in self._PUBLIC:
+            return globals()[name]
+        if name == "host":
+            return plugin_host.host()
+        if name == "configuration":
+            from . import configuration
+            return configuration
+        raise AttributeError(name)
+
+
+_RUCKUS = _RuckusServices()
+
+
 def _raise_transport(exc: BaseException) -> None:
     raise_transport(exc, _transport_cause)
 
@@ -4835,83 +4661,6 @@ def _filtered_view(configuration, identity, view, offset, limit, lookup, secrets
                                   profile=profile)
     except RedactionChanged:
         raise _pagination_refused(_CONFIG_REDACTION_CHANGED) from None
-
-
-def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False):
-    from . import configuration
-    from .config_buffers import ContentBuilder, ContentLimitError
-    from .sanitize import ruckus_config_allowlist
-
-    platform, section = 'ruckus_unleashed', 'all'
-    profile = configuration.RUCKUS_PROFILE
-    command = READ_QUERIES[platform]["config_settings"].command
-    configuration.page_arguments(offset, limit)
-    if offset and not snapshot_id:
-        raise ValueError('configuration continuation requires snapshot_id')
-    response = {'target': auth.alias, 'platform': platform, 'section': section, 'command': command}
-    limits = auth.configuration_limits
-    forbidden = _redaction_secret_forms(auth)
-    with configuration.capture(limits, target=configuration.scope(auth, platform)):
-        fresh = not snapshot_id
-        if snapshot_id:
-            snapshot = configuration.get_full_snapshot(auth, snapshot_id, section, platform=platform,
-                                                       include_defaults=False)
-            if not configuration.snapshot_redaction_current(snapshot, forbidden):
-                raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
-            model, version = snapshot.firmware
-            text = snapshot.text
-        else:
-            try:
-                rc, output = _verified_read(auth, platform, command)
-            except Exception as exc:
-                return {**response, 'ok': False, 'complete': False, **_read_failure(exc, auth)}
-            if rc not in (0, None) or _cli_refused(platform, output, command=command):
-                return {**response, 'ok': False, 'complete': False, 'error_code': 'device_cli_error',
-                        'error': 'The device CLI refused the configuration read'}
-            byte_limit = min(_SSH_CAPTURE_MAX_BYTES, limits.all_bytes)
-            if len(output.encode('utf-8')) > byte_limit:
-                return {**response, 'ok': False, 'complete': False, 'error_code': 'incomplete_output',
-                        'error': 'The configuration output exceeds its capture limit'}
-            cleaned = ruckus_config_allowlist(output, forbidden)
-            parsed = wifi_parse.parse_ruckus_config(cleaned)
-            model, version = _read_ruckus_identity(auth)
-            if parsed["incomplete"] or parsed["unparsed_count"]:
-                return {**response, 'ok': False, 'complete': False, 'error_code': 'incomplete_output',
-                        'error': 'The device did not return all recognized configuration sections',
-                        'missing_sections': parsed["missing_sections"], 'unparsed_count': parsed["unparsed_count"],
-                        **_ruckus_firmware_fields(auth, model, version)}
-            if persist and (not model or not version):
-                return {**response, 'ok': False, 'error_code': 'configuration_identity_unverifiable'}
-            builder = ContentBuilder(byte_limit, forbidden, serialized_markers=False)
-            try:
-                builder.add(cleaned.encode('ascii', 'backslashreplace'))
-                text = builder.finish()
-            except ContentLimitError:
-                return {**response, 'ok': False, 'complete': False, 'error_code': 'incomplete_output',
-                        'error': 'The redacted configuration exceeds its capture limit'}
-            finally:
-                builder.close()
-            metadata = {'config_scope': 'device-account-visible', 'configuration_complete': False,
-                        'visibility_limitations': ['account-rights-not-verified']}
-            snapshot_id = configuration.store(
-                auth, text, configuration.HiddenRecords(), 0, section, (model, version),
-                platform=platform, profile=profile, metadata=metadata, response_secrets=forbidden)
-            snapshot = configuration.get_snapshot(auth, snapshot_id, section, platform=platform, profile=profile)
-        try:
-            if persist:
-                return configuration.retain_backup(auth, snapshot_id, section, platform=platform)
-            page = _filtered_view(configuration, snapshot_id, view, offset, limit, lambda: snapshot, forbidden,
-                                  current=not fresh, profile=snapshot.profile)
-            return {**response, 'ok': True, 'complete': True, 'capture_complete': True, 'view': 'running',
-                    'snapshot_id': snapshot_id, 'snapshot_sha256': configuration.content_digest(text),
-                    'redaction': 'full', 'redaction_profile': snapshot.profile,
-                    'redaction_version': snapshot.redaction_version,
-                    'include_defaults': False,
-                    **configuration.snapshot_metadata(snapshot), **_ruckus_firmware_fields(auth, model, version), **page}
-        except BaseException:
-            if fresh:
-                configuration.discard_snapshot(snapshot_id)
-            raise
 
 
 def _exos_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
@@ -4928,7 +4677,7 @@ def _exos_config_read(auth, section, include_all, snapshot_id, offset, limit, re
 
 
 
-def _config_firmware_fields(adapter, firmware, *, backup=False):
+def _config_firmware_fields(adapter, firmware, *, backup=False, function=None):
     """Return firmware fields based on the identity and the adapter's tested builds.
 
     A tested identity adds nothing, so its reply stays as before.  Another model, version or build is no
@@ -4940,9 +4689,12 @@ def _config_firmware_fields(adapter, firmware, *, backup=False):
     The config_backup reply itself carries no firmware fields: _exos_capture returns retain_backup before this
     function and backup.capture publishes only the archive fields, so the firmware identity and firmware_support
     of a backup appear when it is read (config_read with its snapshot_id).
+
+    ``function`` names a FortiADC read other than the configuration read; only that adapter accepts it.
     """
     from netops_core import tested
-    support = adapter.firmware_support(firmware, backup=True) if backup else adapter.firmware_support(firmware)
+    options = {**({'backup': True} if backup else {}), **({'function': function} if function else {})}
+    support = adapter.firmware_support(firmware, **options)
     if tested.is_tested(support):
         return {}
     return {'firmware_support': support}
@@ -5577,7 +5329,8 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
                 'secrets_changed_count': len(changed), **metadata, **configuration.payload(text, offset, limit)}
         if stored == 'ruckus_unleashed':
             identity = metadata['base_capture']['firmware']
-            response.update(_ruckus_firmware_fields(auth, identity['model'], identity['version']))
+            response.update(_ruckus_ssh()._ruckus_firmware_fields(auth, identity['model'], identity['version'],
+                                                                  services=_RUCKUS))
         if marked:
             # Hidden (MARKER) lines are constants in both snapshots: identical means only that the visible
             # redacted text is equal; a change confined to hidden lines is not visible (no hidden-line hashes).
@@ -5659,7 +5412,7 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
         derived_visibility.record("fortiadc", "system_status", status)
         try:
             found, identity = plugin_host.plugin_call("config.verify_identity", "fortiadc", dict(status=status))
-            # Another model or build is triaged with firmware_support "untested" and a warning.
+            # Another model or build is triaged with firmware_support "untested".
             with plugin_host.converting():
                 support = plugin_host.read_catalogue().adc_firmware_support(found, "triage_slb")
         except configuration.UnsupportedConfigurationFirmware:
@@ -5762,6 +5515,10 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
         "triage_slb", "fortiadc", dict(chain=chain, sources=sources, target=auth.alias))
     next_steps = [step for step in next_steps if _adc_step_permitted(auth, step["arguments"])]
     checked = sorted(executed)
+    function = plugin_host.capability("triage_slb.support_function", "fortiadc")(chain)
+    if function != "triage_slb":
+        with plugin_host.converting():
+            support = plugin_host.read_catalogue().adc_firmware_support(found, function)
     return {
         "ok": True, "target": auth.alias, "platform": "fortiadc", "identity": identity,
         "vantage": _triage_vantage(auth, "triage_slb"), "started_at": started, "finished_at": _triage_now(),
@@ -6401,7 +6158,6 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
     def ruckus_read(auth, platform, query, table, parameters):
         """wireless path: one counted, audited Ruckus Unleashed catalogue read, redacted and parsed like ssh_read."""
         from datetime import datetime, timezone
-        from .sanitize import redact_ruckus_secrets
         profile, command, _ = _ssh_read_state(auth, platform, query, parameters)
         captured = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
         try:
@@ -6410,11 +6166,11 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
             raise
         except Exception as exc:
             return {'ok': False, 'error_code': _transport_cause(exc) or 'ssh_unavailable', 'failed_step': query}
-        cleaned = _redact_output(redact_ruckus_secrets(output, _redaction_secret_forms(auth)), auth)
+        cleaned = _redact_output(_redact_ruckus_read(auth, query, output), auth)
         source = {'query': query, 'command': command, 'content_sha256': digest_text(cleaned), 'captured_at': captured}
         if rc not in (0, None) or _cli_refused(profile, cleaned, command=command):
             return {'ok': False, 'error_code': 'device_cli_error', 'failed_step': query, 'sources': [source]}
-        parsed = wifi_parse.summarize_ruckus(query, cleaned)
+        parsed = _ruckus_parse().summarize_ruckus(query, cleaned)
         if parsed['unparsed_count']:
             return {'ok': False, 'error_code': 'unparsed', 'failed_step': query, 'sources': [source]}
         if parsed.get('incomplete'):

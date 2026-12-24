@@ -7,7 +7,6 @@ to release it.
 
 import asyncio
 import os
-import sys
 import tempfile
 import threading
 import time
@@ -22,7 +21,7 @@ from fastmcp.tools import FunctionTool
 from netops import gateway, ipc, worker
 from netops_core import ssh
 from netops_core.audit import Recorder
-from netops_helper import audit, engine, proxy, server
+from netops_helper import audit, engine, overview, proxy, server
 from test_network_overview_bridge import inventory
 
 SLOW, FAST, THIRD = "192.0.2.10", "192.0.2.11", "192.0.2.12"
@@ -88,7 +87,7 @@ class QueueDeadline(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(engine.core_hostkey, "scan", return_value="test-pinned-key"))
         self.enterContext(patch.object(engine.core_ssh, "run_command", at_ssh))
         self.enterContext(patch.object(audit, "_RECORDER", Recorder(directory / "operations.jsonl", "helper")))
-        self.enterContext(patch.dict(sys.modules, {"netops_helper.overview.linux": SimpleNamespace(plan=plan, assemble=assemble)}))
+        self.enterContext(patch.dict(overview._LOADERS, {"linux": lambda: SimpleNamespace(plan=plan, assemble=assemble)}))
         self.wait = self.enterContext(patch.object(worker, "QUEUE_WAIT_SECONDS", WAIT, create=True))
         self.serving = asyncio.create_task(worker.run("helper"))
         self.addAsyncCleanup(self.stop)

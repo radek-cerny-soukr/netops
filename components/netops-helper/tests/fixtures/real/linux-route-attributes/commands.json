@@ -1,0 +1,22 @@
+{
+ "nexthops.txt": {
+  "command": "ip nexthop",
+  "rc": null,
+  "bytes": 42
+ },
+ "routes-ipv4-all.txt": {
+  "command": "ip route show table all",
+  "rc": null,
+  "bytes": 667
+ },
+ "routes-ipv4.txt": {
+  "command": "ip route show",
+  "rc": null,
+  "bytes": 209
+ },
+ "routes-ipv6.txt": {
+  "command": "ip -6 route show table all",
+  "rc": null,
+  "bytes": 226
+ }
+}

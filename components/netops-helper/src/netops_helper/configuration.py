@@ -20,7 +20,6 @@ from netops_core.disclosure import config_text, config_history
 from netops_core.secret_classes import (SECRET_CLASS_REDACTION_VERSION,
                                        mask_labeled_secret_values, mask_url_userinfo, mask_webhook_path_secrets)
 from .config_limits import ConfigurationLimits, BASELINE_FILE_BYTES
-from .ruckus_profile import LEGACY_PROFILE as LEGACY_RUCKUS_PROFILE, RUCKUS_PROFILE
 import threading
 import time
 
@@ -325,8 +324,8 @@ def response_content(content, secrets, *, profile=None):
     from .sanitize import redact_response
     secrets = tuple(secrets)
     original = content.page(0, content.total)[0]
-    if profile == RUCKUS_PROFILE:
-        from .sanitize_ruckus import ruckus_config_allowlist
+    if profile is not None and profile == _version_module('ruckus_profile').RUCKUS_PROFILE:
+        from .sanitize import ruckus_config_allowlist
         text = ruckus_config_allowlist(original, secrets)
     else:
         text = redact_response(original, secrets)
@@ -368,7 +367,8 @@ def _snapshot_profile(profile, platform):
             raise ValueError('invalid configuration profile')
         return
     if platform == 'ruckus_unleashed':
-        if profile not in (RUCKUS_PROFILE, LEGACY_RUCKUS_PROFILE):
+        ruckus = _version_module('ruckus_profile')
+        if profile not in (ruckus.RUCKUS_PROFILE, ruckus.LEGACY_PROFILE):
             raise ValueError('invalid configuration profile')
         return
     if platform in ('juniper_junos', 'juniper_junos_els'):
@@ -428,8 +428,8 @@ def _version_module(name):
         import netops_helper.config_junos_adapter as config_junos_adapter
         return config_junos_adapter
     if name == 'ruckus_profile':
-        import netops_helper.ruckus_profile as ruckus_profile
-        return ruckus_profile
+        from . import plugin_host
+        return plugin_host.ru_layer('read.ruckus_profile')
     return None
 
 
@@ -442,7 +442,7 @@ def profile_redaction_version(platform, profile):
     """
     if platform in ('fortios', 'fortiadc'):
         return _ft.profile_redaction_version(platform, profile)
-    if platform == 'ruckus_unleashed' and profile == LEGACY_RUCKUS_PROFILE:
+    if platform == 'ruckus_unleashed' and profile == _version_module('ruckus_profile').LEGACY_PROFILE:
         return 1
     for name in _VERSION_MODULES.get(platform, ()):
         try:

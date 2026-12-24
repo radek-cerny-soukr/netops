@@ -396,6 +396,33 @@ def test_member_known_only_to_one_side_is_a_mismatch():
     assert result["verdict"] == "fault_found"
 
 
+STATUS_0711 = STATUS.replace("v7.6.7,build0676", "v7.6.8,build0711")
+
+
+@pytest.mark.parametrize("extra,configs,status", [
+    ("", {}, "tested"),
+    ("    set waf-profile WAF_APP\n", {"security waf profile WAF_APP": "config security waf profile\n  edit WAF_APP\n  next\nend\n"},
+     "untested"),
+    ("    set dos-profile DOS_APP\n", {}, "untested"),
+])
+def test_the_support_of_a_build_covers_only_the_chain_measured_on_it(extra, configs, status):
+    def result(device_status):
+        return run(Device(configs={"load-balance virtual-server " + VS: vs_config(extra=extra), **configs},
+                          queries={"dos_access_limit": DOS_ACCESS, "dos_conn_limit": DOS_ALLOC, "dos_req_limit": DOS_ALLOC,
+                                   "waf_signature_status": "Signature version: 1.00042\nLast update: never\n"},
+                          status=device_status))
+    assert result(STATUS_0711)["firmware_support"]["status"] == status
+    assert result(STATUS)["firmware_support"]["status"] == "tested"
+
+
+def test_the_support_of_a_schedule_or_content_routing_chain_is_separate():
+    for field in ("schedule_list", "content_routing"):
+        config = {"schedule_list": "disable", "content_routing": "disable", "waf_profile": None, "dos_profile": None}
+        assert rules.support_function({"vs": {"config": config}}) == "triage_slb"
+        assert rules.support_function({"vs": {"config": {**config, field: "enable"}}}) != "triage_slb"
+    assert rules.support_function({"vs": {"config": None}}) == "triage_slb"
+
+
 def test_tls_dos_and_waf_steps_run_only_when_the_vs_references_them():
     extra = "    set client-ssl-profile SSL_APP\n    set waf-profile WAF_APP\n    set dos-profile DOS_APP\n"
     device = Device(configs={"load-balance virtual-server " + VS: vs_config(extra=extra),

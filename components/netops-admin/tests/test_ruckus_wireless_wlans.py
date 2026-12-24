@@ -15,13 +15,15 @@ import pytest
 from conftest import request_bytes
 from fake_ruckus import GROUP_CONFIG, FakeRuckus, measured
 
-from netops_admin import engine, enrollment, exec_ruckus, execute, ruckus
+from netops_admin import engine, enrollment, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.config import DEFAULT_LIMITS, Config, Device, load_config
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.profiles import find_profile, load_profiles
 from netops_admin.request import parse_request
 
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+ruckus = plugin_host.ru_layer("plan.ruckus")
 TEST = "netops-wireless-wlans-test"
 TABLE = "wlan"
 
@@ -594,6 +596,22 @@ def test_delete_refuses_unrestorable_group_membership(tmp_path, group_change):
     assert target.applied == before and TEST in target.wlans
 
 
+def test_a_failed_group_read_leaves_a_snapshot_without_groups(monkeypatch):
+    """The access raises the Admin AccessError; the adapter in the plugin must recognize it as its own."""
+    target = FakeRuckus()
+    query = target.query
+
+    def failing(command):
+        if command == "show config":
+            raise AccessError("query failed: the session ended")
+        return query(command)
+
+    monkeypatch.setattr(target, "query", failing)
+    text = exec_ruckus.snapshot(target)
+    assert ruckus.GROUPS_HEADER not in text
+    assert ruckus.load(text, None).group_memberships is None
+
+
 def test_compensation_refuses_to_delete_a_wlan_with_a_new_group_override(tmp_path):
     target = FakeRuckus()
     runtime = make_runtime(tmp_path, target)
@@ -922,7 +940,9 @@ def test_device_access_redacts_passphrase_before_storing_pty_answer(monkeypatch,
     command = "open %s passphrase %s%s" % ("wpa3" if use_wpa3 else "wpa2",
                                            ruckus.PASSPHRASE_TOKEN if form == "generated" else fictitious,
                                            "" if use_wpa3 else " algorithm aes")
-    monkeypatch.setattr(exec_ruckus, "_generated", lambda: fictitious)
+    from netops_core.plugins.ru.adapter import exec_ruckus as plugin
+
+    monkeypatch.setattr(plugin, "_generated", lambda: fictitious)
     measured_echo, measured_ok, _prompt = measured("cli_wpa2.out").splitlines()[6:9]
     echo = measured_echo.replace("wpa2 passphrase <GENERATED> algorithm aes", command[5:])
     echo = echo.replace(ruckus.PASSPHRASE_TOKEN, fictitious)

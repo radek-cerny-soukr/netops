@@ -363,6 +363,12 @@ pytest_runtest_call = _sandbox.pytest_runtest_call
 pytest_runtest_teardown = _sandbox.pytest_runtest_teardown
 
 
+def pytest_make_parametrize_id(config, val, argname):
+    # Test IDs are printed in every log: a synthetic key there looks like a leaked one.
+    text = val.decode("latin-1") if isinstance(val, bytes) else val
+    return f"{argname}-pem" if isinstance(text, str) and "PRIVATE KEY" in text else None
+
+
 @pytest.fixture
 def read_target():
     """Target for the recorded engine responses, independent of the wire fixtures."""

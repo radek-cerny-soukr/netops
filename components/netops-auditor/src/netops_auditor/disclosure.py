@@ -32,11 +32,13 @@ from netops_core.disclosure_channels import (
     CLASSES, CONFIG, COVERAGE_ORDER, FACTS, LOG, MODES, OPAQUE, STANDARD, STRICT, UNCLASSIFIED,
     Scope, annotate, opaque as _opaque, replaced as _replaced, requested_mode, same as _same, weakest as _weakest,
 )
-from netops_core.disclosure_strict import Projection, Provenance, markers, project
+from netops_core.disclosure_strict import Projection, markers, project
 from netops_core.disclosure_strict.projection import default_layer, split_lines
 from netops_core.platforms import MANIFEST
 
-from . import l1_linux, l1_ruckus
+from .plugin_host import lx_layer, ru_layer
+
+l1_linux = lx_layer("audit.l1_linux")
 
 NO_DEVICE_TEXT_TOOLS = frozenset({"audit_status", "list_rules", "rule_detail", "findings_summary"})
 STRICT_TOOLS = NO_DEVICE_TEXT_TOOLS | {"audit_collect", "list_findings", "finding_detail", "compare", "schema_report"}
@@ -199,27 +201,6 @@ def _forti_value(platform: str, section: Any, field: str | None, value: str) -> 
     return _same(value, "allowlist", "allowlist")
 
 
-def _ruckus_value(finding: Mapping[str, Any], value: str) -> Projection:
-    heading = l1_ruckus.evidence_heading(finding.get("section"), finding.get("rule_id"))
-    if heading is None or any(not char.isprintable() for char in value):
-        return _opaque(value, UNCLASSIFIED)
-    if value == markers.withheld_line(heading):
-        return _same(value, "allowlist", "section-not-allowlisted")
-    # The parser stores typed sections. Frame this scalar with its CLI heading so the same grammar
-    # decides it as a configuration read. The empty Identity section lets the grammar read an excerpt.
-    anchor = "Identity:\n"
-    block = f"{heading}:\n  {value}"
-    projected = project(CORE_PLATFORMS["ruckus"], CONFIG, anchor + block)
-    shown = projected.text.removeprefix(anchor)
-    if shown == block:
-        return _same(value, "allowlist", "allowlist")
-    if shown == markers.withheld_line(heading):
-        item = projected.provenance[-1]
-        return Projection(shown, (Provenance(item.kind, (0, 2), item.reason),), (), projected.strict_layer,
-                          projected.coverage)
-    return _opaque(value, OPAQUE)
-
-
 def project_value(platform: str, finding: Mapping[str, Any], field: str, value: str) -> Projection:
     """The strict view of one string evidence value of a finding (with its provenance)."""
     if value == "":
@@ -229,7 +210,7 @@ def project_value(platform: str, finding: Mapping[str, Any], field: str, value: 
         return _same(value, FACTS, FACTS)
     if visibility == CONFIG:
         if platform == "ruckus":
-            return _ruckus_value(finding, value)
+            return ru_layer("audit.disclosure_ruckus")._ruckus_value(finding, value, CORE_PLATFORMS)
         if platform in FORTI_FIRMWARE:
             rule = finding.get("rule_id", "")
             source = ("evidence", "attribute") if rule == SCHEMA_REFERENCE else FORTI_FIELDS.get(rule, {}).get(field)

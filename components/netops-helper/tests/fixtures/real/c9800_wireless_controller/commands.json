@@ -1,0 +1,146 @@
+{
+ "ap_joins.out": {
+  "command": "show wireless stats ap join summary",
+  "rc": null,
+  "bytes": 297,
+  "source": "tests/test_c9800_wireless_controller.py::test_documented_controller_variants"
+ },
+ "ap_joins_not_joined.out": {
+  "command": "show wireless stats ap join summary",
+  "rc": null,
+  "bytes": 417,
+  "source": "tests/test_c9800_wireless_controller.py::test_documented_controller_variants"
+ },
+ "ap_load.out": {
+  "command": "show ap summary load-info",
+  "rc": null,
+  "bytes": 588,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "ap_tag_detail.out": {
+  "command": "show ap name AP2802-01 tag detail",
+  "rc": null,
+  "bytes": 1071,
+  "source": "tests/test_c9800_wireless_controller.py::test_ap_policy_vlan_mapping"
+ },
+ "ap_tags.out": {
+  "command": "show ap tag summary",
+  "rc": null,
+  "bytes": 613,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "aps.out": {
+  "command": "show ap summary",
+  "rc": null,
+  "bytes": 347,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "aps_extended.out": {
+  "command": "show ap summary",
+  "rc": null,
+  "bytes": 372,
+  "source": "tests/test_c9800_wireless_controller.py::test_documented_controller_variants"
+ },
+ "chassis_rmi.out": {
+  "command": "show chassis rmi",
+  "rc": null,
+  "bytes": 577,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "client_deletes.out": {
+  "command": "show wireless stats client delete reasons",
+  "rc": null,
+  "bytes": 20769,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "client_detail.out": {
+  "command": "show wireless client mac-address 0000.5e00.5303 detail",
+  "rc": null,
+  "bytes": 689,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_wifi_triage_preserves_client_on_missing_ap"
+ },
+ "client_detail_rf.out": {
+  "command": "show wireless client mac-address 0000.5e00.5308 detail",
+  "rc": null,
+  "bytes": 1787,
+  "source": "tests/test_c9800_wireless_controller.py::test_client_resultant_vlan_and_reported_rf"
+ },
+ "client_stats.out": {
+  "command": "show wireless stats client detail",
+  "rc": null,
+  "bytes": 398,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "clients.out": {
+  "command": "show wireless client summary",
+  "rc": null,
+  "bytes": 322,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "clients_exclusions.out": {
+  "command": "show wireless client summary",
+  "rc": null,
+  "bytes": 296,
+  "source": "tests/test_c9800_wireless_controller.py::test_documented_controller_variants"
+ },
+ "clients_paired.out": {
+  "command": "show wireless client summary",
+  "rc": null,
+  "bytes": 285,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_locate_decodes_c9800_and_correlates_ap"
+ },
+ "exclusions.out": {
+  "command": "show wireless exclusionlist",
+  "rc": null,
+  "bytes": 267,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "policy_profiles.out": {
+  "command": "show wireless profile policy summary",
+  "rc": null,
+  "bytes": 687,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "radio_24.out": {
+  "command": "show ap dot11 24ghz summary",
+  "rc": null,
+  "bytes": 376,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "radio_5.out": {
+  "command": "show ap dot11 5ghz summary",
+  "rc": null,
+  "bytes": 274,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "radio_5_extended.out": {
+  "command": "show ap dot11 5ghz summary",
+  "rc": null,
+  "bytes": 367,
+  "source": "tests/test_c9800_wireless_controller.py::test_documented_controller_variants"
+ },
+ "redundancy.out": {
+  "command": "show redundancy",
+  "rc": null,
+  "bytes": 1740,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "rogue_aps.out": {
+  "command": "show wireless wps rogue ap summary",
+  "rc": null,
+  "bytes": 994,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ },
+ "version.out": {
+  "command": "show version",
+  "rc": null,
+  "bytes": 283,
+  "source": "PROVENANCE.md"
+ },
+ "wlans.out": {
+  "command": "show wlan summary",
+  "rc": null,
+  "bytes": 496,
+  "source": "tests/test_c9800_wireless_controller.py::test_public_catalogue_reads"
+ }
+}

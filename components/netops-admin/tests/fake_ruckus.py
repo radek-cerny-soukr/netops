@@ -13,8 +13,11 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
-from netops_admin import exec_ruckus, ruckus
+from netops_admin import plugin_host
 from netops_admin.access import AccessError
+
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+ruckus = plugin_host.ru_layer("plan.ruckus")
 
 FIXTURES = Path(__file__).with_name("fixtures") / "ruckus_wireless_wlans"
 GROUP_CONFIG = (FIXTURES.parents[3] / "netops-helper" / "tests" / "fixtures" / "ruckus_wireless_network_services" / "show_config.out")
@@ -180,7 +183,8 @@ class FakeRuckus:
                 raise AccessError("interactive session failed after %d lines: the session ended" % accepted, accepted)
             text = spec.typed(step) if spec.typed else step
             if getattr(spec, "resolve", None):
-                text = spec.resolve(text, self)
+                with plugin_host.converting():  # like DeviceAccess.apply
+                    text = spec.resolve(text, self)
             self.sent.append(text)
             if getattr(self, "line_sent", None) is not None:
                 self.line_sent(number)  # like DeviceAccess: after the send, before the answer

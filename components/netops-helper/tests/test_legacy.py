@@ -1,10 +1,12 @@
 """Exercise the role bindings through Core, using the existing Helper policy corpus."""
 
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
@@ -12,14 +14,23 @@ from netops_core import legacy as core
 from netops_core.api import CapabilityKind, MissingOperation, PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.read.query import slot_contract
+from netops_core.plugins import ru
+from netops_core.plugins.ru.identity.ruckus_zoneflex import Identity
+from netops_core.plugins.ru.read import wifi_parse_ruckus as wifi_parse, zoneflex_reads
+from netops_core.plugins.ru.read.bindings import ParseUnleashed, ParseZoneFlex
+from netops_core.plugins.ru.read.query_catalog import catalog_ruckus_zoneflex as ruckus_zoneflex
 from netops_core.registry import Registry
-from netops_core.ruckus_zoneflex import Identity
-from netops_helper import legacy, plugin_host, read_policy, read_visibility, tables, wifi_parse, zoneflex_reads
+from netops_helper import engine, legacy, plugin_host, read_policy, read_visibility, tables
 from netops_helper.overview import model
 from netops_helper.proxy import Proxy
 from netops_helper.query_catalog import READ_QUERIES
-from netops_helper.query_catalog import ruckus_zoneflex
+from conftest import _target
 from test_policy_parity import REPRESENTATIVE_SLOT_VALUES, unchecked_section
+
+
+# The systems declared by a plugin instead of the adapter, with their query catalogue.
+NATIVE = {"exos": "exos", "fabric_engine": "fabric_engine", "linux": "linux",
+          "ruckus_unleashed": "ruckus_unleashed", "ruckus_zoneflex": "ruckus_zoneflex"}
 
 
 @pytest.fixture(scope="module")
@@ -32,22 +43,30 @@ def invoke(view, op, request, **resources):
         return call(request)
 
 
-def invoke_observed(view, op, request, function, *names):
-    """Observe one real call and its unchanged return without replacing the implementation."""
+def observed(run, function, *names):
+    """Observe one real call of the function inside run() without replacing the implementation."""
     calls = []
 
     def observe(frame, event, value):
         if event == "return" and frame.f_code is function.__code__:
-            calls.append((tuple(frame.f_locals[name] for name in names), value))
+            # A copy too: a caller may add its own fields to the result it got.
+            calls.append((tuple(frame.f_locals[name] for name in names), value, deepcopy(value)))
 
     previous = sys.getprofile()
     sys.setprofile(observe)
     try:
-        actual = invoke(view, op, request)
+        actual = run()
     finally:
         sys.setprofile(previous)
-    assert len(calls) == 1 and actual is calls[0][1]
-    return actual, calls[0][0]
+    (arguments, returned, unchanged), = calls
+    return actual, returned, unchanged, arguments
+
+
+def invoke_observed(view, op, request, function, *names, **resources):
+    """One real call of the function behind a binding, which returns its result unchanged."""
+    actual, returned, unchanged, arguments = observed(lambda: invoke(view, op, request, **resources), function, *names)
+    assert actual is returned and actual == unchanged
+    return actual, arguments
 
 
 def test_exact_helper_bindings_and_order(view):
@@ -58,17 +77,21 @@ def test_exact_helper_bindings_and_order(view):
     actual = [(op, cap.variant.name) for op, caps in view.operations.items()
               if op.os in systems for cap in caps if callable(cap.handler)]
     assert actual == expected
-    native = [op for op in view.operations if op.os in ("exos", "fabric_engine")]
-    assert not {"extreme_exos", "fabric_engine"} & core.helper(READ_QUERIES).keys()
-    assert len(native) == 218 and len(actual) + len(native) == 1098 + 11
-    for os, profile in (("exos", "exos"), ("fabric_engine", "fabric_engine")):
+    native = [op for op in view.operations if op.os in NATIVE]
+    assert not NATIVE.keys() & core.helper(READ_QUERIES).keys()
+    assert len(native) == 218 + 19 + 36 and len(actual) + len(native) == 1100 + 12
+    for os, profile in NATIVE.items():
         assert [op.name for op in native if op.os == os] == ["disclosure", *READ_QUERIES[profile]]
         for name, entry in READ_QUERIES[profile].items():
             op = Operation(Role.HELPER, os, name)
             assert view.select(op).slots == tuple(entry.slots)
             assert invoke(view, op, None) is entry
             assert invoke(view, op, legacy.Slots()) == slot_contract(entry)
-    assert invoke(view, core.LINUX_VERSION, legacy.Render(None, {})) == ("linux", "uname -a")
+    # Native: the handler renders nothing, the role renders the same query from the same catalogue.
+    assert invoke(view, core.LINUX_VERSION, None).command == "uname -a"
+    assert read_policy.render_read_query("linux", core.LINUX_VERSION.name, None, {}) == ("linux", "uname -a")
+    with pytest.raises(TypeError):
+        invoke(view, core.LINUX_VERSION, legacy.Render(None, {}))
     with pytest.raises(MissingOperation):
         view.select(Operation(Role.HELPER, "linux", "version"))
 
@@ -159,7 +182,6 @@ def test_rate_cost_rejects_mismatched_binding(view, field, value):
     ("cisco_ios", "bgp_peer", "docs/cisco_ios/bgp_summary.txt"),
     ("arista_eos", "lag", "docs/arista_eos/lag_summary.txt"),
     ("juniper_junos_els", "mac_entry", "docs/juniper_junos_els/mac_table.txt"),
-    ("linux", "interface", "real/linux-links-routes-20261125/ns-ip-brief-link.txt"),
 ])
 def test_one_table_call_preserves_the_whole_envelope(view, os, table, filename):
     text = (Path(__file__).parent / "fixtures" / filename).read_text()
@@ -167,8 +189,8 @@ def test_one_table_call_preserves_the_whole_envelope(view, os, table, filename):
     op = Operation(Role.HELPER, os, query)
     for output, options in ((text, {}), (text + "\nNEW UNRECOGNIZED OUTPUT\n", {}),
                             (text, {"status": "truncated"}), ("", {"rc": 1, "refused": True})):
-        actual, _ = invoke_observed(view, op, legacy.ParseTable(table, output, **options), tables.parse)
         expected = tables.parse(os, table, query, output, **options)
+        actual, _ = invoke_observed(view, op, legacy.ParseTable(table, output, **options), tables.parse)
         assert actual == {**expected, "captured_at": actual["captured_at"]}
         if options or output != text:
             assert not actual["coverage"]["complete"]
@@ -180,17 +202,70 @@ def test_one_table_call_preserves_the_whole_envelope(view, os, table, filename):
             assert actual["coverage"]["complete"]
 
 
+IDENTITY = "Linux host01 6.8.0-1-generic #1 SMP x86_64 GNU/Linux\n"
+# The whole results of three native parsers, kept apart from the code that produces them.
+EXPECTED = json.loads((Path(__file__).parent / "fixtures" / "native_parsers.json").read_text())
+
+
+@pytest.mark.parametrize("change", ["", "\nNEW UNRECOGNIZED OUTPUT\n", None])
+def test_linux_table_through_the_engine_keeps_the_whole_envelope(view, monkeypatch, change):
+    text = (Path(__file__).parent / "fixtures/real/linux-links-routes-20261125/ns-ip-brief-link.txt").read_text()
+    query = tables.BINDINGS["linux"]["interface"]
+    # The handler takes no table request, the role parses the output it read itself.
+    with pytest.raises(TypeError):
+        invoke(view, Operation(Role.HELPER, "linux", query), legacy.ParseTable("interface", text))
+    answer = (1, "") if change is None else (0, text + change)
+    monkeypatch.setattr(engine, "read_from_device",
+                        lambda auth, profile, command: (0, IDENTITY) if command == "uname -a" else answer)
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    result, _, parsed, call = observed(lambda: engine.switch_read(_target("linux", query), "interface"), tables.parse,
+                                    "profile", "table", "query", "text", "rc")
+    assert call == ("linux", "interface", query, answer[1], answer[0])
+    expected = EXPECTED["linux"][str(change)]
+    assert "captured_at" in parsed
+    assert {key: value for key, value in parsed.items() if key != "captured_at"} == expected
+    assert result["records"] == expected["records"] and result["status"] == expected["status"]
+    assert result["unparsed"] == expected["unparsed"]
+
+
+# The engine never asks for these two with such an output, so the table parser is called itself.
+@pytest.mark.parametrize("case, options", [("truncated", {"status": "truncated"}), ("refused", {"rc": 1, "refused": True})])
+def test_linux_table_of_an_incomplete_read_keeps_the_whole_envelope(case, options):
+    path = Path(__file__).parent / "fixtures/real/linux-links-routes-20261125/ns-ip-brief-link.txt"
+    text = path.read_text() if case == "truncated" else ""
+    parsed = tables.parse("linux", "interface", tables.BINDINGS["linux"]["interface"], text, **options)
+    assert "captured_at" in parsed
+    assert {key: value for key, value in parsed.items() if key != "captured_at"} == EXPECTED["linux"][case]
+    assert not parsed["coverage"]["complete"]
+
+
 def test_unleashed_public_parser_and_identity(view):
     fixtures = Path(__file__).parent / "fixtures" / "ruckus_wireless_inventory"
     op = Operation(Role.HELPER, "ruckus_unleashed", "access_points")
     text = (fixtures / "show_ap_all.out").read_text().split("\n", 1)[1]
     expected = wifi_parse.summarize_ruckus(op.name, text)
     assert expected["records"] and not expected["incomplete"]
-    actual, _ = invoke_observed(view, op, legacy.ParseUnleashed(text), wifi_parse.summarize_ruckus)
-    assert actual == expected
+    actual, _ = invoke_observed(view, op, ParseUnleashed(text), wifi_parse.summarize_ruckus)
+    assert actual == expected == EXPECTED["ruckus_unleashed"]
     op = Operation(Role.HELPER, "ruckus_unleashed", "system_info")
     text = (fixtures / "show_sysinfo.out").read_text().split("\n", 1)[1]
-    assert invoke(view, op, legacy.ParseUnleashed(text)) == wifi_parse.ruckus_identity(text)
+    assert invoke(view, op, ParseUnleashed(text)) == wifi_parse.ruckus_identity(text)
+
+
+def test_zoneflex_parser_through_its_binding(view):
+    core = Path(__file__).parents[2] / "netops-core/tests/fixtures/ruckus-zoneflex/pty.json"
+    frames = json.loads(core.read_text())["commands"]
+    issues, calls = [], []
+
+    def read(command):
+        calls.append(command)
+        # The answer without the echoed command and the closing prompt.
+        return frames[command].partition("\n")[2].partition("\nOK\n")[0]
+
+    op = Operation(Role.HELPER, "ruckus_zoneflex", "ethernet_info")
+    services = SimpleNamespace(host=plugin_host.host())
+    rows, _ = invoke_observed(view, op, ParseZoneFlex(issues, read), zoneflex_reads._ethernet, services=services)
+    assert {"rows": rows, "issues": issues, "calls": calls} == EXPECTED["ruckus_zoneflex"]
 
 
 def test_special_parsers(view):
@@ -200,18 +275,19 @@ def test_special_parsers(view):
         invoke(view, op, legacy.ParseTable("version", ""))
     op = Operation(Role.HELPER, "ruckus_unleashed", "access_points")
     assert READ_QUERIES[op.os][op.name].empty_allowed
-    empty = invoke(view, op, legacy.ParseUnleashed(""))
+    empty = invoke(view, op, ParseUnleashed(""))
     assert empty == wifi_parse.summarize_ruckus(op.name, "")
     assert not empty["records"] and not empty["incomplete"]
     op = Operation(Role.HELPER, "ruckus_zoneflex", "system_info")
     identity = Identity("AP", "1.0", None)
     calls, issues = [], []
-    actual = invoke(view, op, legacy.ParseZoneFlex(issues), device=identity, services=calls.append)
+    actual = invoke(view, op, ParseZoneFlex(issues, calls.append), device=identity)
     assert calls == [ruckus_zoneflex.UPTIME, ruckus_zoneflex.DEVICE_NAME]
     assert issues == calls and actual["model"] == identity.model
     op = Operation(Role.HELPER, "ruckus_zoneflex", "syslog")
     calls.clear()
-    rows = invoke(view, op, legacy.ParseZoneFlex([]), services=calls.append)
+    services = SimpleNamespace(host=plugin_host.host())
+    rows = invoke(view, op, ParseZoneFlex([], calls.append), services=services)
     assert calls == [READ_QUERIES[op.os][op.name].command] and rows == []
 
 
@@ -229,8 +305,9 @@ def test_missing_parser_stops_startup(monkeypatch, parsers, key):
         with pytest.raises(TypeError):
             invoke(view, op, legacy.ParseTable("mac_entry", ""))
         return
+    # The declarations are built once per process, so a missing Ruckus parser stops a fresh one.
     with pytest.raises(ValueError, match=key):
-        legacy.build_registry()
+        ru.declaration(Role.HELPER)
 
 
 def test_table_entry_is_bound_at_startup(view, monkeypatch):
@@ -243,7 +320,7 @@ def test_table_entry_is_bound_at_startup(view, monkeypatch):
     result = invoke(view, op, legacy.ParseTable("mac_entry", "", status="truncated"))
     assert result["profile"] == "cisco_ios" and result["status"] == "truncated"
     with pytest.raises(TypeError):
-        invoke(view, op, legacy.ParseUnleashed(""))
+        invoke(view, op, ParseUnleashed(""))
 
 
 def test_missing_projection_stops_startup(monkeypatch):
@@ -256,7 +333,7 @@ def test_disclosure_requires_a_binding_at_start_and_at_use(view):
     catalogs = core.helper(READ_QUERIES)
     for op, (cap,) in view.operations.items():
         profile = view.systems[op.os].role_keys.helper
-        if cap.kind == CapabilityKind.DISCLOSURE and (profile in catalogs or op.os in ("exos", "fabric_engine")):
+        if cap.kind == CapabilityKind.DISCLOSURE and (profile in catalogs or op.os in NATIVE):
             request = legacy.Disclosure("unknown", "unclassified text")
             projection = invoke(view, op, request)
             assert projection == read_visibility.project(profile, request.query, request.text)

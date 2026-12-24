@@ -1,0 +1,530 @@
+{
+  "system_info": {
+    "kind": "Query",
+    "values": {
+      "command": "show sysinfo",
+      "slots": [],
+      "description": "Show controller identity, model, version, and uptime.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "ethernet_info": {
+    "kind": "Query",
+    "values": {
+      "command": "show ethinfo",
+      "slots": [],
+      "description": "Show the Ethernet port state of the access point.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "access_points": {
+    "kind": "Query",
+    "values": {
+      "command": "show ap all",
+      "slots": [],
+      "description": "Summarize every access point of the Unleashed network. A successful empty output means no AP entries were reported.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "wlans": {
+    "kind": "Query",
+    "values": {
+      "command": "show wlan all",
+      "slots": [],
+      "description": "Summarize every configured WLAN service.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "clients": {
+    "kind": "Query",
+    "values": {
+      "command": "show current-active-clients all",
+      "slots": [],
+      "description": "List connected Wi-Fi clients with IP, host name, AP, BSSID, WLAN, VLAN, channel, radio and signal.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "client_detail": {
+    "kind": "Query",
+    "values": {
+      "command": "show current-active-clients mac {mac}",
+      "slots": [
+        [
+          "mac",
+          "literal",
+          "wifi_mac_literal",
+          false
+        ]
+      ],
+      "description": "Show one connected client with its traffic and retry-drop counters and recent events; no client record means the client is not connected now.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "mac": {
+        "inventory": "literal",
+        "kind": "wifi_mac_literal"
+      }
+    }
+  },
+  "client_performance": {
+    "kind": "Query",
+    "values": {
+      "command": "show performance station mac {mac}",
+      "slots": [
+        [
+          "mac",
+          "literal",
+          "wifi_mac_literal",
+          false
+        ]
+      ],
+      "description": "Show the estimated capacity, downlink and uplink the controller reports for one client.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "mac": {
+        "inventory": "literal",
+        "kind": "wifi_mac_literal"
+      }
+    }
+  },
+  "radio_performance_24": {
+    "kind": "Query",
+    "values": {
+      "command": "show performance ap-radio2-4 mac {ap_mac}",
+      "slots": [
+        [
+          "ap_mac",
+          "literal",
+          "wifi_mac_literal",
+          false
+        ]
+      ],
+      "description": "Show 2.4 GHz radio capacity, throughput, RF pollution, authorized clients and other APs of one AP.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "ap_mac": {
+        "inventory": "literal",
+        "kind": "wifi_mac_literal"
+      }
+    }
+  },
+  "radio_performance_5": {
+    "kind": "Query",
+    "values": {
+      "command": "show performance ap-radio5 mac {ap_mac}",
+      "slots": [
+        [
+          "ap_mac",
+          "literal",
+          "wifi_mac_literal",
+          false
+        ]
+      ],
+      "description": "Show 5 GHz radio capacity, throughput, RF pollution, authorized clients and other APs of one AP.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {
+      "ap_mac": {
+        "inventory": "literal",
+        "kind": "wifi_mac_literal"
+      }
+    }
+  },
+  "rogue_devices": {
+    "kind": "Query",
+    "values": {
+      "command": "show rogue-devices",
+      "slots": [],
+      "description": "List active, known and blocked rogue devices with channel, radio, encryption, SSID and last detection.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "events": {
+    "kind": "Query",
+    "values": {
+      "command": "show events",
+      "slots": [],
+      "description": "Show the most recent controller events and activities the device keeps.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "events_activities": {
+    "kind": "Query",
+    "values": {
+      "command": "show events-activities",
+      "slots": [],
+      "description": "List up to 300 controller events and activities, including any recorded client, radio and authentication events.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "log"
+    },
+    "contract": {}
+  },
+  "mesh_topology": {
+    "kind": "Query",
+    "values": {
+      "command": "show mesh topology",
+      "slots": [],
+      "description": "Show current mesh root and member APs, channel and uplink and downlink signal as reported by Unleashed.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "access_point": {
+    "kind": "Query",
+    "values": {
+      "command": "show ap mac {ap_mac}",
+      "slots": [
+        [
+          "ap_mac",
+          "literal",
+          "wifi_mac_literal",
+          false
+        ]
+      ],
+      "description": "Show one access point (radios, channel, width, power, LAN ports) selected by its MAC address.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "ap_mac": {
+        "inventory": "literal",
+        "kind": "wifi_mac_literal"
+      }
+    }
+  },
+  "access_point_by_name": {
+    "kind": "Query",
+    "values": {
+      "command": "show ap devname {wtp_id}",
+      "slots": [
+        [
+          "wtp_id",
+          "wtp_ids",
+          "fortios_wtp_id",
+          false
+        ]
+      ],
+      "description": "Show one access point selected by a device name that is enrolled or was listed by access_points.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "wtp_id": {
+        "inventory": "wtp_ids",
+        "kind": "fortios_wtp_id"
+      }
+    }
+  },
+  "wlan": {
+    "kind": "Query",
+    "values": {
+      "command": "show wlan name {wlan}",
+      "slots": [
+        [
+          "wlan",
+          "wlan_names",
+          "ruckus_wlan_name",
+          false
+        ]
+      ],
+      "description": "Show one WLAN service selected by a name that is enrolled or was listed by wlans.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "wlan": {
+        "inventory": "wlan_names",
+        "kind": "ruckus_wlan_name"
+      }
+    }
+  },
+  "ping": {
+    "kind": "Query",
+    "values": {
+      "command": "ping {address}",
+      "slots": [
+        [
+          "address",
+          "addresses",
+          "ipv4_address",
+          false
+        ]
+      ],
+      "description": "Send the three ICMP echo requests of the Unleashed CLI from the master AP management plane to one enrolled IPv4 address; it says nothing about a client's data path.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {
+      "address": {
+        "inventory": "addresses",
+        "kind": "ipv4_address"
+      }
+    }
+  },
+  "l2_acls": {
+    "kind": "Query",
+    "values": {
+      "command": "show l2acl all",
+      "slots": [],
+      "description": "List the L2/MAC access control lists (name, allow or deny restriction, listed station MAC addresses). An empty output means none is configured.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "mgmt_acls": {
+    "kind": "Query",
+    "values": {
+      "command": "show mgmt-acl all",
+      "slots": [],
+      "description": "List the management access control entries that restrict who may reach the controller management interface. A heading without entries or an empty output means none is configured.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "l3_acls": {
+    "kind": "Query",
+    "values": {
+      "command": "show l3acl all",
+      "slots": [],
+      "description": "List the L3/L4/IP access control lists the model provides. An empty output means none is configured.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "aaa_servers": {
+    "kind": "Query",
+    "values": {
+      "command": "show aaa all",
+      "slots": [],
+      "description": "List the AAA server settings (local database, guest, RADIUS, Active Directory, LDAP) with shared secret and password values masked. An empty output means none is configured.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "opaque"
+    },
+    "contract": {}
+  },
+  "dhcp_relays": {
+    "kind": "Query",
+    "values": {
+      "command": "show dhcp all",
+      "slots": [],
+      "description": "List the DHCP servers defined as relay targets for WLANs (not leases or reservations). An empty output means none is configured.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "static_routes": {
+    "kind": "Query",
+    "values": {
+      "command": "show static-route all",
+      "slots": [],
+      "description": "List the configured static routes of the controller management plane. An empty output means none is configured.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": true,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "config_settings": {
+    "kind": "Query",
+    "values": {
+      "command": "show config",
+      "slots": [],
+      "description": "Show the controller configuration. Standard returns the redacted configuration sections, including WLANs, VLAN pools, APs, groups, DHCP and ACLs, with credential values masked (passphrases, shared secrets, passwords, SNMP communities and the network token). Strict keeps the allowlisted sections and replaces every other section with one marker; a section whose heading carries a secret value or control characters is hidden with its block line by line.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "config"
+    },
+    "contract": {}
+  }
+}

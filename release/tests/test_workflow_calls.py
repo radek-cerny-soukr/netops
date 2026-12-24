@@ -289,7 +289,7 @@ sudo() { return 0; }
                   "print('\\n'.join(ids(suite)))\n")
         directory = os.path.join(ROOT, "release", "sign", "tests")
         modules = sorted(os.path.basename(path) for path in glob.glob(os.path.join(directory, "test_*.py")))
-        self.assertEqual(modules, ["test_sign_token_output.py", "test_sign_tool.py"])
+        self.assertEqual(modules, ["test_sign_interrupt.py", "test_sign_token_output.py", "test_sign_tool.py"])
         parts = re.findall(r"(?m)^            part: (\S+)$", workflow_jobs("ci.yml")["tooling"])
         for module in modules:
             with self.subTest(module=module):

@@ -33,6 +33,7 @@ from netops_helper import proxy as proxy_module
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_helper.config_indented import EOS_MARKER, NXOS_MARKER
 from conftest import HOST_KEY_BLOB, HOST_KEY_PIN
+from support import result_schema
 from test_proxy import DEVICE_PIN, _section
 import test_config_arista_eos_public as eos_fixture
 import test_config_cisco_ios_public as ios_fixture
@@ -243,7 +244,7 @@ def env(request, tmp_path, monkeypatch):
 
 
 def _call(env, name, arguments):
-    return asyncio.run(env['bridge'].call(server.mcp, name, dict(arguments)))
+    return result_schema.check(name, asyncio.run(env['bridge'].call(server.mcp, name, dict(arguments))))
 
 
 def _read_arguments(env, **options):

@@ -31,10 +31,7 @@ UNKNOWN = "unknown"
 STATUSES = (TESTED, UNTESTED, UNKNOWN)
 UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versions: %s."
 
-RUCKUS_ZONEFLEX_CORE_BUILDS = (("7055", "104.0.0.0.1347"),)
-
-# Exact firmware identities of the adapted families. ZoneFlex uses the qualified Core capture pending
-# its live rows in release/support-evidence.json. Native plugins declare theirs (PluginV1.identities).
+# Exact firmware identities of the adapted families. Native plugins declare theirs (PluginV1.identities).
 _ADAPTED_FIRMWARE = {
     "cisco_ios": ("15.9(3)M12", "15.2(20200924:215240)"),
     "cisco_xe": ("17.18.2",),
@@ -42,9 +39,15 @@ _ADAPTED_FIRMWARE = {
     "arista_eos": (("cEOSLab", "4.36.1F"), ("cEOSLab", "4.36.1F-48405728.4361F")),
     "juniper_junos": ("26.2R1.7",),
     "juniper_junos_els": ("26.2R1.7",),
-    "ruckus_unleashed": ("200.15.6.212 build 27",),
-    "ruckus_zoneflex": RUCKUS_ZONEFLEX_CORE_BUILDS,
 }
+# Systems of the families that became native after 1.0.25: they keep their released place behind the adapted ones.
+_NATIVE_LATER = ("ruckus_unleashed", "ruckus_zoneflex")
+
+
+def _release_order(declared: dict) -> dict:
+    """The native and the adapted connection evidence in release order, whatever order the plugins are read in."""
+    first = {os: builds for os, builds in declared.items() if os not in _NATIVE_LATER}
+    return {**first, **_ADAPTED_FIRMWARE, **{os: declared[os] for os in _NATIVE_LATER if os in declared}}
 
 
 def _connection_firmware(rows) -> dict:
@@ -63,8 +66,7 @@ def _declared() -> tuple:
     return tested_identities()
 
 
-# VERIFIED_FIRMWARE: the connection evidence of every OS, the native plugin declarations first (release order),
-# then the adapted families.
+# VERIFIED_FIRMWARE: the connection evidence of every OS in release order (_release_order).
 if __package__:
     def __getattr__(name: str):
         if name == "VERIFIED_FIRMWARE":
@@ -80,10 +82,10 @@ else:
     import runpy as _runpy
     from pathlib import Path as _Path
 
-    VERIFIED_FIRMWARE = {}
+    _connections: dict = {}
     for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/tested_builds.py")):
-        VERIFIED_FIRMWARE.update(_runpy.run_path(str(_path))["CONNECTION"])
-    VERIFIED_FIRMWARE.update(_ADAPTED_FIRMWARE)
+        _connections.update(_runpy.run_path(str(_path))["CONNECTION"])
+    VERIFIED_FIRMWARE = _release_order(_connections)
 
 
 def _model_builds(os: str) -> tuple:
@@ -94,7 +96,7 @@ def _verified() -> dict:
     """One dict per process, built on first use (callers and tests may change it in place)."""
     found = globals().get("VERIFIED_FIRMWARE")
     if found is None:
-        found = globals()["VERIFIED_FIRMWARE"] = {**_connection_firmware(_declared()), **_ADAPTED_FIRMWARE}
+        found = globals()["VERIFIED_FIRMWARE"] = _release_order(_connection_firmware(_declared()))
     return found
 
 

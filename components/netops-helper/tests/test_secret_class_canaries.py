@@ -31,8 +31,10 @@ import pytest
 from conftest import _plain_query, _target
 from netops_core.audit import Recorder
 from netops_core.secret_classes import BY_ID, CLASSES, PLATFORMS
+from netops_core.plugins.lx.disclosure import sanitize_linux
+from netops_core.plugins.ru.disclosure import sanitize_ruckus
 import netops_helper.audit as audit
-from netops_helper import configuration, engine, plugin_host, sanitize, sanitize_ruckus
+from netops_helper import configuration, engine, plugin_host, sanitize
 from test_config_diff_ios_family import _call, env  # noqa: F401 (pytest fixture)
 from test_config_history_fortios import fortios_spec  # noqa: F401 (pytest fixture)
 from test_secret_canaries import canary_forms
@@ -197,13 +199,13 @@ READ_STEPS = (
     ("fortiadc", r"^GET ", lambda text: text),
     # ZoneFlex `get encryption <wlan>` lines (security-live.json): the ZoneFlex security read step of engine.ssh_read.
     ("ruckus", r"^(?:WPA PassPhrase|(?:Auth|Acct)\(P\) Secret|Key [1-4]:(?:64|128)-bit)",
-     lambda text: sanitize_ruckus.redact_zoneflex_security(text, ())),
+     lambda text: sanitize_ruckus.redact_zoneflex_security(text, (), host=plugin_host.host())),
     ("ruckus", r"", lambda text: sanitize.redact_ruckus_secrets(text, ())),
     # engine._ssh_read: a Linux read masks a RADIUS clients record (`<prefix> <secret>`) before the response chain.
-    ("linux", r"", sanitize.redact_linux_radius_clients),
+    ("linux", r"", sanitize_linux.redact_linux_radius_clients),
 )
 # The step engine._ssh_read applies to every read of the platform, whatever the query.
-EVERY_READ_STEP = {"linux": sanitize.redact_linux_radius_clients}
+EVERY_READ_STEP = {"linux": sanitize_linux.redact_linux_radius_clients}
 
 
 def read_steps(platform: str, form: str):

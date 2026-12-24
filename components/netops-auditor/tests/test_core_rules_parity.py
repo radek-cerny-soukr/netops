@@ -37,8 +37,11 @@ CATALOGS = {
                      "cbac3574def922338ad2d3e965e70aaf0cb83b6a1e742717ea91bcdbccff300a"),
     "juniper-junos": ("845b4874d456ba5ab1acee4c83275426a67478505f6763906a5d17c22e3bb2b5",
                        "41828d2cef5fe4afd737d1e8f19369c95fe76d944287231e84f41131de61e947"),
-    "linux": ("1ce28731d288a165d1cb051f563be11b7ce081f12c75929f5f2a23a2322ba778",
-               "957acb7317d3fc0234496f3d8bb964967557ab4996770697bf4ce07725caf8e4"),
+    # Before the Fedora texts (remediation, known_false_positives) of three services rules in 1.0.27, raw and decoded:
+    # 1ce28731d288a165d1cb051f563be11b7ce081f12c75929f5f2a23a2322ba778
+    # 957acb7317d3fc0234496f3d8bb964967557ab4996770697bf4ce07725caf8e4
+    "linux": ("8c42b3f379ac88fb2c529d4a242d35438f799745543b98c99ee8f2c31f473236",
+               "b2193f5e5c638e4e06f149da1b69f0f07d68031bf5ed6508c6bb6d781a90c9ea"),
     "ruckus": ("42f11eab11ca6c6439d36cb900492cd362503b53be628f75de3d458326ab2ce1",
                 "27aa9ef6c8e74d761b7d40b322a1d8dff3ec79e6e444f9163a640c0b05c25505"),
 }

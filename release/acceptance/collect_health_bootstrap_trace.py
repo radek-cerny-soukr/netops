@@ -1,4 +1,6 @@
+import contextlib
 import errno
+import gc
 import hashlib
 import json
 import os
@@ -12,7 +14,7 @@ import time
 
 from health_bootstrap_profile import assess_trace, HEALTH, SERVE, WORKER, runtime_exec_argv, InvalidProfile, verified_exit, observed_permissions, runtime_permissions
 
-PREDICATE_SHA = "df044aefdf42a641be47904b7a361b309ff888663db074b8756cc8c2fcc884e8"
+PREDICATE_SHA = "05bc52295a54a7182391b1201d6d9ddcd4376a215f72e24c7472eaf6087728eb"
 IDENTITY_MAP = [0, 0, 4294967295]
 REFERENCE = {}
 DOCKER_FORMAT = ('{"id":{{json .Id}},"image":{{json .Image}},'
@@ -250,6 +252,40 @@ def await_reap(handles, timeout):
             "hangup": sorted(pids[fd] for fd, event in events if event & select.POLLHUP)}
 
 
+def await_parent_exit(pid):
+    """Let an exiting runc finish. Its command line empties before its child is handed to the shim, so an immediate
+    re-read only meets the same half-exited parent. The pidfd reports the exit after the hand-over; at most 10 ms."""
+    try:
+        pidfd = os.pidfd_open(pid, 0)
+    except OSError:
+        return
+    try:
+        poller = select.poll()
+        poller.register(pidfd, select.POLLIN)
+        poller.poll(10)
+    finally:
+        os.close(pidfd)
+
+
+def await_first_command(pid, handle):
+    """A process first seen inside execve has no command line yet. Read it at most three more times within 7 ms;
+    one that exits or stays without a command remains a failure, and the profile checks the recorded wait."""
+    started = clock()
+    poller = select.poll()
+    poller.register(handle["pidfd"], select.POLLIN)
+    for reads, delay in enumerate((1, 2, 4), 1):
+        if poller.poll(delay):
+            break
+        try:
+            argv = command(pid)
+        except EvidenceError as error:
+            if error.args != ("empty-process-command",):
+                raise
+        else:
+            return argv, {"reads": reads, "read_started_at": started, "read_finished_at": clock()}
+    raise EvidenceError("empty-process-command")
+
+
 def runtime_parent(pid, child, shim_pid, cid, runtime):
     started = clock()
     directory = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -358,7 +394,7 @@ def runtime_parent_after_enoent(handle, child, shim_pid, cid, runtime, expected_
         check_binding(handle)
         first, parent_pid = stat_at(handle["directory"], child[0])
         before = exe_identity(os.stat("exe", dir_fd=handle["directory"]))
-        argv = command(child[0])
+        argv = exec_command(child[0], child, expected_cgroup, True)
         group = cgroup_at(handle["directory"])
         identity_maps(child[0])
         origin = shim(shim_pid, cid)
@@ -381,6 +417,11 @@ def runtime_parent_after_enoent(handle, child, shim_pid, cid, runtime, expected_
             if error.args != ("empty-process-command",) or argv != ("runc", "init"):
                 raise
             require(group == after_group == expected_cgroup, "runtime-parent-retry-cgroup-changed")
+            if first == after == child and before == executable and (
+                    after_exe != executable or parent_pid != after_parent_pid == origin["key"][0]):
+                # The exec or the hand-over to the shim happened between the two reads: read the process again in full.
+                exec_transition(child[0], child, expected_cgroup, "runtime-exec-transition-empty-command",
+                                first_argv=["runc", "init"], empty=True)
             stable({"key_before": first == child, "key_after": after == child,
                     "executable_before": before == executable, "executable_after": after_exe == executable,
                     "parent": parent_pid == after_parent_pid}, "empty-command")
@@ -421,11 +462,14 @@ def runtime_parent_after_enoent(handle, child, shim_pid, cid, runtime, expected_
                     read["initial_exe_identity"] = executable
                 facts["retry_read"] = read
             raise RuntimeExecTransition("runtime-exec-transition-during-retry", facts)
-        stable({"key_before": first == child, "key_after": after == child,
-                "executable_before": before == executable, "executable_after": after_exe == executable,
-                "argv_before": argv == ("runc", "init"), "argv_after": after_argv == ("runc", "init"),
-                "cgroup_before": group == expected_cgroup, "cgroup_after": after_group == expected_cgroup,
-                "parent": parent_pid == after_parent_pid}, "runc")
+        checks = {"key_before": first == child, "key_after": after == child,
+                  "executable_before": before == executable, "executable_after": after_exe == executable,
+                  "argv_before": argv == ("runc", "init"), "argv_after": after_argv == ("runc", "init"),
+                  "cgroup_before": group == expected_cgroup, "cgroup_after": after_group == expected_cgroup,
+                  "parent": parent_pid == after_parent_pid}
+        if [name for name, passed in checks.items() if not passed] == ["parent"] and after_parent_pid == origin["key"][0]:
+            continue  # handed over to the shim during this read, which therefore proves nothing; the next one starts over
+        stable(checks, "runc")
         reads.append({"key_before": list(first), "key_after": list(after), "argv": list(argv),
                       "exe_identity_before": before, "exe_identity_after": after_exe,
                       "cgroup_before": group, "cgroup_after": after_group, "time": clock()})
@@ -434,6 +478,8 @@ def runtime_parent_after_enoent(handle, child, shim_pid, cid, runtime, expected_
         if parent is not None:
             return parent_pid, parent, proof, {"reason": reason, "reads": reads,
                                               "read_started_at": started, "read_finished_at": finished}
+        if attempt < 2:
+            await_parent_exit(parent_pid)
     raise EvidenceError("runtime-parent-retry-exhausted")
 
 
@@ -461,8 +507,17 @@ def process(pid, expected_cgroup, shim_pid, cid, runtime, handle, previous_row=N
         require(first == handle["key"], "process-binding-identity-race")
         if partial is not None:
             partial.update(key=list(first))
-        argv = exec_command(pid, first, expected_cgroup,
-                            previous_row is not None and tuple(previous_row["argv"]) == ("runc", "init"))
+        command_wait = None
+        try:
+            argv = exec_command(pid, first, expected_cgroup,
+                                previous_row is not None and tuple(previous_row["argv"]) == ("runc", "init"))
+        except EvidenceError as error:
+            if previous_row is not None or error.args != ("empty-process-command",):
+                raise
+            argv, command_wait = await_first_command(pid, handle)
+            check_binding(handle)
+            current, parent_pid = proc_stat(pid)
+            require(current == first, "process-binding-identity-race")
         known = argv == ("runc", "init") or product_command(argv)
         require(known, "unknown-process-command-suppressed")
         is_runtime = argv == ("runc", "init")
@@ -534,6 +589,8 @@ def process(pid, expected_cgroup, shim_pid, cid, runtime, handle, previous_row=N
             result["runtime_parent"] = proof
         if retry is not None:
             result["parent_retry"] = retry
+        if command_wait is not None:
+            result["command_wait"] = command_wait
         if is_runtime:
             result["runtime_executable"] = {
                 "pin": "opened-current-exe", "key_before": list(first), "key_after": list(second),
@@ -651,7 +708,7 @@ def proc_operation(path):
 
 
 def process_profile(row):
-    profile = {key: value for key, value in row.items() if key not in ("read_started_at", "read_finished_at")}
+    profile = {key: value for key, value in row.items() if key not in ("read_started_at", "read_finished_at", "command_wait")}
     if "runtime_parent" in profile:
         profile["runtime_parent"] = {key: value for key, value in profile["runtime_parent"].items()
                                      if key not in ("read_started_at", "read_finished_at")}
@@ -1247,6 +1304,18 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
              scoped_inventory(scope, directory, failures, inventories))
     vanished_reads, exiting_health = set(), {}
     previous_pids = {key[0] for key in previous}
+
+    def known_health(prior):
+        """The previous snapshot's finished health process under the binding it was observed with."""
+        key = tuple(prior["key"])
+        if tuple(prior["argv"]) != HEALTH or prior["uids"] != [51000] * 4:
+            return False
+        try:
+            observed_permissions(prior, HEALTH, prior)
+        except InvalidProfile:
+            return False
+        return key in handles and handles[key]["key"] == key and handles[key]["evidence"] == prior["binding"]
+
     def capture(pids):
         for pid in sorted(pids, key=lambda value: (value in previous_pids, value)):
             partial, attempts = {"pid": pid}, []
@@ -1268,6 +1337,8 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
                         partial = {"pid": pid}
                         if len(attempts) > EXEC_RETRIES:
                             raise ExecTransitionLimit("runtime-exec-transition-limit") from None
+                        if transition.args[0] == "runtime-exec-transition-parent-exited":
+                            await_parent_exit(transition.args[1]["first_parent"])
                 if attempts:
                     row["exec_transitions"] = attempts
                 rows[tuple(row["key"])] = row
@@ -1310,6 +1381,7 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
             all_inside.update(last)
             zombies = {tuple(item["key"]) for item in inventories[-1].get("vanished", []) if "zombie" in item}
             pending = {pid: key for pid, key in exiting_health.items() if key in current_keys or key in zombies}
+            pending.update({key[0]: key for key in zombies if key in previous and known_health(previous[key])})
             if not added_keys and inventories[-1].get("stable") is True and not pending:
                 break
             if capture_passes == 3:
@@ -1385,8 +1457,9 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
             gone = process_gone(handles[key])
         except (OSError, ValueError, KeyError, EvidenceError):
             gone = False
-        if not (gone and pid in removed and key in exit_proofs and
-                {"kind": "verified-known-exit-during-snapshot", "key": list(key)} in races):
+        # A zombie since the first inventory was never read in this snapshot, so only its exit proof applies.
+        if not (gone and key in exit_proofs and (pid not in all_inside or pid in removed and
+                {"kind": "verified-known-exit-during-snapshot", "key": list(key)} in races)):
             failures.append({"pid": pid, "reason": "known-health-exit-unproven"})
     observed_shim = None
     try:
@@ -1414,6 +1487,30 @@ def sample(directory, path, init, shim_pid, cid, previous, runtime, handles, pre
         if reap_waits:
             result["scope"]["reap_waits"] = reap_waits
     return result
+
+
+@contextlib.contextmanager
+def undisturbed():
+    """Keep waiting for a CPU and Python's own pauses out of the timed snapshots; what a snapshot checks stays the same.
+
+    On a busy host most of a slow snapshot was spent runnable but not running. A real-time policy is needed for that:
+    niceness does not reach across the cgroups of the containers. The growing trace also made each full garbage
+    collection longer, up to half of the limit. A host that refuses the policy is measured as it is.
+    """
+    policy, parameters, collecting = os.sched_getscheduler(0), os.sched_getparam(0), gc.isenabled()
+    try:
+        os.sched_setscheduler(0, os.SCHED_RR | os.SCHED_RESET_ON_FORK, os.sched_param(1))
+        changed = True
+    except OSError:
+        changed = False
+    gc.disable()
+    try:
+        yield
+    finally:
+        if collecting:
+            gc.enable()
+        if changed:
+            os.sched_setscheduler(0, policy, parameters)
 
 
 def collect(cid, explicit_runtime=None):
@@ -1447,28 +1544,30 @@ def collect(cid, explicit_runtime=None):
                  "collector_schema": "health-bootstrap-trace-v5", "scope": scope.header, "runtime": runtime, "rootless_supported": False,
                  "predicate_sha256": PREDICATE_SHA, "initial_metadata": before}
         previous, previous_time, next_tick, deadline, settling = {}, started, started, started + 85, None
-        while True:
-            delay = min(next_tick, deadline) - clock()
-            if delay > 0:
-                time.sleep(delay)
-            row = sample(directory, path, init, shim_pid, cid, previous, runtime, handles, previous_time, scope=scope)
-            previous_time = row["time"]
-            if row["shim"] != initial_shim:
-                row["complete"] = False
-                row["failures"].append({"reason": "shim-identity-changed"})
-            trace["samples"].append(row)
-            previous = {tuple(item["key"]): item for item in row["processes"]}
-            now = row["time"]
-            if settling is None and now >= started + 85:
-                settling = {key for key, item in previous.items() if item["uids"] == [0] * 4}
-                deadline = max([started + 85] + [key[1] / trace["ticks_per_second"] + 10 for key in settling])
-            if settling is not None:
-                unresolved = [key for key in settling if key in previous and
-                              (previous[key]["uids"] != [51000] * 4 or any(previous[key]["caps"].values()))]
-                if not unresolved or now >= deadline:
-                    break
-            next_tick += .05
-        trace["end"] = clock()
+        with undisturbed():
+            while True:
+                delay = min(next_tick, deadline) - clock()
+                if delay > 0:
+                    time.sleep(delay)
+                row = sample(directory, path, init, shim_pid, cid, previous, runtime, handles, previous_time, scope=scope)
+                previous_time = row["time"]
+                if row["shim"] != initial_shim:
+                    row["complete"] = False
+                    row["failures"].append({"reason": "shim-identity-changed"})
+                trace["samples"].append(row)
+                previous = {tuple(item["key"]): item for item in row["processes"]}
+                now = row["time"]
+                if settling is None and now >= started + 85:
+                    settling = {key for key, item in previous.items() if item["uids"] == [0] * 4}
+                    deadline = max([started + 85] + [key[1] / trace["ticks_per_second"] + 10 for key in settling])
+                if settling is not None:
+                    unresolved = [key for key in settling if key in previous and
+                                  (previous[key]["uids"] != [51000] * 4 or any(previous[key]["caps"].values()))]
+                    if not unresolved or now >= deadline:
+                        break
+                next_tick += .05
+            # Still undisturbed: the postponed garbage collection must not separate the last snapshot from the end.
+            trace["end"] = clock()
         after = inspect(cid)
         require(before == after and proc_stat(init[0])[0] == init and
                 runtime_metadata(after["runtime"], explicit_runtime) == {key: value for key, value in runtime.items() if key != "binary"},

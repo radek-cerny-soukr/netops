@@ -20,16 +20,19 @@ pytest.importorskip("fastmcp")
 
 from netops_core.disclosure_strict import Projection, SubsetError, assert_subset, markers, strict_layer
 
-from netops_auditor import cli, disclosure, l1_linux, l1_ruckus, management, mcp_server
+from netops_auditor import cli, disclosure, management, mcp_server
 from netops_auditor.engine import load_catalog
 from netops_auditor.findings import fingerprint_of
 from netops_auditor import platforms
 from netops_auditor.platforms import PLATFORMS
+from netops_auditor.plugin_host import lx_layer, ru_layer
 from netops_auditor.store import Store
 from test_schema_checks import document as schema_document
 from test_schema_checks import invoke as schema_check
 from test_store import INSERT_FINDING, LEGACY_SCHEMA
 
+l1_linux = lx_layer("audit.l1_linux")
+l1_ruckus = ru_layer("audit.l1_ruckus")
 RULE_FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 TENANT = "tenant-example"
 STANDARD = {"disclosure": "standard"}

@@ -7,6 +7,7 @@ to the plugin). The cases run through the real engine (`engine.fortios_diagnosti
 plugin, its redaction, pseudonyms and firmware fields); only the SSH operation is replaced by the recorded wire.
 """
 from contextlib import nullcontext
+import copy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -96,7 +97,13 @@ def test_engine_diagnostic_matches_the_reference(key, wire_for):
             count=3 if recipe in ("admin_sessions", "disk_usage", "ping") else 1)
     except ValueError as exc:
         result = (type(exc).__name__, str(exc))
-    assert plain((result, wire.commands)) == REFERENCE["expected"][key]
+    expected = copy.deepcopy(REFERENCE["expected"][key])
+    if platform == "fortiadc" and recipe in ("ping", "packet_capture"):
+        # The one declared difference: these recipes were also run on 7.6.8 build0711.
+        support = expected[0]["firmware_support"]
+        assert support["tested_versions"] == ["FortiADC-KVM 7.6.7 build0676"]
+        support["tested_versions"].append("FortiADC-KVM 7.6.8 build0711")
+    assert plain((result, wire.commands)) == expected
 
 
 STATS = """vdom name is root

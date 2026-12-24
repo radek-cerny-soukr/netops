@@ -6,10 +6,12 @@ import secrets
 
 import pytest
 
-from netops_admin import execute, ruckus
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
 from test_ruckus_wireless_wlans import TEST, Interrupted, request
 from test_ruckus_wireless_dhcp import RELAY, apply_approved, fixture, lab, personal, relay_request
+
+ruckus = plugin_host.ru_layer("plan.ruckus")
 
 
 @pytest.mark.parametrize("changes", [

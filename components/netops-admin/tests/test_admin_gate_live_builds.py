@@ -219,12 +219,14 @@ def test_a_build_without_live_evidence_stays_refused(monkeypatch, tmp_path):
 # --- every listed build against the real profiles -----------------------------------------------------------------
 
 def _declared_admin_evidence():
-    """Live Admin builds that the native plugins declare through podpora-api (function admin_profile:...)."""
+    """Live Admin builds that the native plugins declare through podpora-api (function admin_profile:...). Linux decides
+    in its own support.firmware_support by the system and the network manager; profiles.firmware_support never calls
+    its operations tested (test_linux_support.py)."""
     from netops_core import registry
 
     tables, operations = [], {}
     for row in registry.tested_identities():
-        if not (row.function or "").startswith("admin_profile:"):
+        if row.os == "linux" or not (row.function or "").startswith("admin_profile:"):
             continue
         entry = row.build if row.model is None else (row.model, row.build)
         table, _, operation = row.function.removeprefix("admin_profile:").partition(":")

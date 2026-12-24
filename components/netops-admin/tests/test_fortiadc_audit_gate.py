@@ -11,7 +11,7 @@ import pytest
 
 import fortiadc_audit_fixture as fx
 from fake_fortiadc_admin import FakeADC
-from netops_admin import audit_gate, enrollment, execute, exec_ruckus, prediction, readiness
+from netops_admin import audit_gate, enrollment, execute, plugin_host, prediction, readiness
 from netops_admin.fortinet_execution import exec_fortiadc
 from netops_admin.access import AuditSessionLost, fortiadc_audit_rejected
 from netops_admin.errors import Rejected
@@ -19,6 +19,7 @@ from netops_admin.audit_gate import checks_fortiadc
 from approved_apply import approved_apply
 from test_fortiadc_admin_runtime import make_runtime, request, steps
 
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
 LOGIN = "netops-rw"
 FACTORY = "fortiadc.tls.factory-certificate"
 TRUSTED = "fortiadc.mgmt.trusted-hosts-open"
@@ -79,7 +80,7 @@ def test_baseline_keeps_findings_and_only_the_inherent_gap():
 
 def test_evaluate_reads_no_management_coverage(monkeypatch):
     audited = read()
-    monkeypatch.setattr(audit_gate.management, "coverage", lambda *_a, **_k: pytest.fail("management coverage"))
+    monkeypatch.setattr(audit_gate.ManagementRules, "coverage", lambda *_a, **_k: pytest.fail("management coverage"))
     audit_gate.evaluate("fortiadc", audited.text, None, "load-balance pool/pool_member", None,
                         context=audited.context)
 

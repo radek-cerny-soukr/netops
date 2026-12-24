@@ -29,3 +29,7 @@ Published Cisco CLI output. Prompt and trailing whitespace removed. MAC and IP a
 | ap_joins_not_joined.out | IOS XE 17.3.x | [Cisco](https://www.cisco.com/c/en/us/td/docs/wireless/controller/9800/17-3/config-guide/b_wl_17_3_cg/m_ap_convert-autonomousaps_cg.pdf) | Cisco redacted both MACs. Screenshot layout transcribed. |
 | radio_5_extended.out | C9800 IRCM guide, sample version unspecified | [Cisco](https://www.cisco.com/c/en/us/td/docs/wireless/controller/9800/config-guide/ConfiguringIRCM/b-configuring-inter-release-controller-mobility-in-wireless-deployments-supporting-aireos-and-catalyst-9800-controllers/m-troubleshooting-ircm-configuration.html) |  |
 | client_detail_rf.out | C9800-CL IOS XE 17.9.3 | [Cisco](https://www.cisco.com/c/en/us/support/docs/wireless/catalyst-9166-series-access-points/220526-configure-and-verify-wi-fi-6e-band-opera.html) | Pixel 6a example. Gaps marked by Cisco, client session ID redacted. |
+
+## Commands
+
+`commands.json` names the command of a capture and, in `source`, where the pair comes from. The command and file pairs are taken from the tests of `tests/test_c9800_wireless_controller.py` named there; `version.out` is not paired there, it is the `show version` block noted above. The command of `clients_alt.out` is not recorded, so the file is not listed. `rc` is null: published output has no exit status.

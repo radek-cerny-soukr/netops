@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "d52a5953d1e95de80dde6fde39b685783aae2a25",
+  "controller": null,
+  "date": "2026-12-23",
+  "device": {
+    "build": null,
+    "model": "7055",
+    "os": "ruckus_zoneflex",
+    "version": "104.0.0.0.1347"
+  },
+  "digest": null,
+  "function": "management-access",
+  "id": "ruckus-zoneflex.admin.management-access.update.return",
+  "kind": "return",
+  "limits": null,
+  "operation": "update",
+  "origin": "device",
+  "release": "1.0.27",
+  "result": "success",
+  "role": "Admin",
+  "run": "zoneflex-20261223",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

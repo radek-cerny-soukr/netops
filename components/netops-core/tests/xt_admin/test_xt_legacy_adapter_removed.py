@@ -36,8 +36,9 @@ COUNTS = {"helper": {"exos": 120, "fabric_engine": 98}, "auditor": {"exos": 28, 
 FROZEN = {
     "helper": "add95e2de02bb409da9b11ae632d23ac552e4dfa361673e0da19766a72dd4983",
     "auditor": "cebcfbc9a02a9a4154ceb9888db9f3cea75bb166c56e03b92cbc5c7c5d2c8245",
-    # The offline plan includes the Admin version and the EXOS-VM profile evidence.
-    "admin": "92c10a1d73f3a944198cabf987500a22570bf0c45a3465f6d203b7b9412048ff",
+    # The offline plan includes the Admin version and the EXOS-VM profile evidence. The Admin process no longer loads
+    # the Auditor (other_roles); the rest of the summary is unchanged.
+    "admin": "c49d3305ce49a4f96c09dc62f2f633ed8c49ca33a6c033883212166d402c37f2",
 }
 
 

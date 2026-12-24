@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "d52a5953d1e95de80dde6fde39b685783aae2a25",
+  "controller": null,
+  "date": "2026-12-23",
+  "device": {
+    "build": null,
+    "model": "netplan",
+    "os": "linux",
+    "version": "ubuntu 24.04.5"
+  },
+  "digest": null,
+  "function": "linux.l3.rp-filter",
+  "id": "linux.auditor.ubuntu-24.04.5.netplan.l3.rp-filter",
+  "kind": "read",
+  "limits": "Virtual machine, evaluated without an independent comparison",
+  "operation": "linux_rp_filter",
+  "origin": "device",
+  "release": "1.0.27",
+  "result": "limited",
+  "role": "Auditor",
+  "run": "linux-20261223",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "read-only",
+    "vdom": "none"
+  }
+}

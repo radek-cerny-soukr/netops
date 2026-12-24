@@ -9,11 +9,15 @@ import sys
 
 import pytest
 
-from netops_auditor import cli, collect, l1_ruckus, l1_ruckus_zoneflex, mcp_server
-from netops_core import hostkey, ruckus_zoneflex_ssh, session, transport_session
+from netops_auditor import cli, collect, mcp_server
+from netops_auditor.plugin_host import ru_layer
+from netops_core import hostkey, session, transport_session
+from netops_core.plugins.ru.identity import ruckus_zoneflex_ssh
 
 from test_ruckus_auditor import CREDENTIAL, _collect_args, _inputs
 
+l1_ruckus = ru_layer("audit.l1_ruckus")
+l1_ruckus_zoneflex = ru_layer("audit.l1_ruckus_zoneflex")
 HERE = Path(__file__).parent
 FIXTURE = HERE / "fixtures" / "ruckus-zoneflex" / "baseline.json"
 MARKER = "AUDIT_TEST_ZONEFLEX_SECRET"

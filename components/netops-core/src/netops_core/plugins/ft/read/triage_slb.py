@@ -622,6 +622,15 @@ def _content_routing_findings(chain: dict[str, Any], sources: dict[str, dict[str
                     [sources["slb_vs_stat"], sources["vs_config"], *read]))
 
 
+def support_function(chain: dict[str, Any]) -> str:
+    """The name of the run in identity/tested_builds.py. A chain with a schedule, content routing, a WAF profile or a DoS
+    profile reads objects that the basic chain does not, so it has its own name."""
+    config = chain["vs"]["config"] or {}
+    extended = (config.get("schedule_list") == "enable" or config.get("content_routing") == "enable"
+                or config.get("waf_profile") or config.get("dos_profile"))
+    return "triage_slb with an extended chain" if extended else "triage_slb"
+
+
 def verdict(findings: list[dict[str, Any]], missing: list[dict[str, Any]], executed: set[str],
             required: tuple[str, ...] = REQUIRED_STEPS) -> str:
     if missing or any(step not in executed for step in required):

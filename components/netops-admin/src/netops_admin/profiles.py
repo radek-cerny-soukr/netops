@@ -5,9 +5,8 @@ import json
 import re
 from dataclasses import dataclass
 
-from netops_admin import plugin_host
+from netops_admin import family_ruckus, plugin_host
 from netops_admin import cisco_accounts, cisco_identity, cisco_port_settings, cisco_snmp_profile
-from netops_admin import ruckus_management_profiles, ruckus_radio_profiles, ruckus_users
 from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
 
@@ -96,19 +95,6 @@ MAINTENANCE_EVIDENCE = {
 }
 ACTIONS = {"poe-cycle": ("exos", "eos", "fortios", "junos", "ios", "iosxe"), "port-bounce": ("exos", "eos", "fortios", "junos", "nxos", "ios", "iosxe")}
 CISCO_EXEC_ACTIONS = {"checkpoint": "cisco-checkpoint", "upgrade": "cisco-upgrade"}
-
-
-# E23 Ruckus Unleashed tables and the attributes their modules read and write
-E23_ATTRIBUTES = {
-    ruckus_radio_profiles.TABLE: frozenset(ruckus_radio_profiles.FIELDS),
-    ruckus_management_profiles.SNMP_TABLE: frozenset(("status", "contact", "location", "ro-community-ref")),
-    ruckus_management_profiles.AAA_TABLE: frozenset(("type", "ip-addr", "port")),
-}
-RUCKUS_PROFILE_CONTRACTS = {
-    ruckus_radio_profiles.ROAMING_TABLE: (("update",), (), frozenset(ruckus_radio_profiles.ROAMING_FIELDS)),
-    ruckus_users.TABLE: (("create", "update"), ("delete",), frozenset(("full-name", "role", "password-ref"))),
-    ruckus_management_profiles.TRAP_TABLE: (("create",), ("delete",), frozenset(("ip-addr", "community-ref"))),
-}
 
 
 class ProfileError(Exception):
@@ -570,12 +556,12 @@ def load_profiles() -> dict:
         if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_identity.TABLES:
             _require(cisco_identity.supports(profile.platform, profile.table) and profile.table_scoped_key,
                      "%s: Cisco identity profile and adapter disagree" % entry.name)
-        if profile.platform == "ruckus" and profile.table in E23_ATTRIBUTES:
+        if profile.platform == "ruckus" and profile.table in family_ruckus.E23_ATTRIBUTES:
             _require(profile.ops == ("update",) and profile.table_scoped_key and not profile.measured
-                     and set(profile.attributes) == E23_ATTRIBUTES[profile.table],
+                     and set(profile.attributes) == family_ruckus.E23_ATTRIBUTES[profile.table],
                      "%s: Ruckus E23 profile and adapter disagree" % entry.name)
-        if profile.platform == "ruckus" and profile.table in RUCKUS_PROFILE_CONTRACTS:
-            ops, undo_ops, attributes = RUCKUS_PROFILE_CONTRACTS[profile.table]
+        if profile.platform == "ruckus" and profile.table in family_ruckus.RUCKUS_PROFILE_CONTRACTS:
+            ops, undo_ops, attributes = family_ruckus.RUCKUS_PROFILE_CONTRACTS[profile.table]
             _require((profile.ops, profile.undo_ops, set(profile.attributes)) == (ops, undo_ops, attributes)
                      and profile.table_scoped_key, "%s: Ruckus profile and adapter disagree" % entry.name)
         identity = (profile.platform, profile.table)

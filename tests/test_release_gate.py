@@ -53,7 +53,7 @@ def test_except_branch_coverage_baseline_follows_the_source() -> None:
         recorded = baseline["components"][component]
         assert sorted(recorded["modules"]) == sorted(modules), component
         for module in modules:
-            source = (ROOT / "components" / component / "src" / module).read_text(encoding="utf-8")
+            source = gate.module_path(component, module).read_text(encoding="utf-8")
             found = len(gate.branches_of(source))
             assert recorded["modules"][module]["branches_in_source"] == found, (
                 "%s/%s has %d except/else branches; measure them and record the floor with "
@@ -128,6 +128,43 @@ def test_except_branch_coverage_discovers_nested_plugins() -> None:
         assert not path.exists()
 
 
+def test_except_branch_coverage_guards_the_ssh_collection_of_the_auditor() -> None:
+    gate = _load_except_coverage()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        core = root / "components/netops-core/src/netops_core"
+        auditor = root / "components/netops-auditor"
+        tests = auditor / "tests"
+        for folder in (core, auditor / "src/netops_auditor", tests):
+            folder.mkdir(parents=True)
+        for name in ("__init__", "collect", "store", "cli"):
+            (auditor / "src/netops_auditor" / (name + ".py")).write_text("LOADED = True\n", encoding="utf-8")
+        (core / "__init__.py").touch()
+        collection = core / "ssh_collection.py"
+        collection.write_text(
+            "def number(text):\n    try: return int(text)\n    except ValueError: return None\n", encoding="utf-8")
+        (auditor / "pytest.ini").write_text("[pytest]\npythonpath = src ../netops-core/src\n", encoding="utf-8")
+        test = tests / "test_collection.py"
+        kept = ("from netops_auditor import cli, collect, store\nfrom netops_core.ssh_collection import number\n"
+                "def test_valid(): assert number('1') == 1\n")
+        test.write_text(kept + "def test_invalid(): assert number('x') is None\n", encoding="utf-8")
+        gate.ROOT = root
+        baseline = root / "baseline.json"
+        check = ["netops-auditor", "--baseline", str(baseline)]
+        assert gate.main([*check, "--write-baseline"]) == 0
+        assert gate.main(check) == 0
+
+        # The test of the handler is gone.
+        complete = test.read_text(encoding="utf-8")
+        test.write_text(kept, encoding="utf-8")
+        assert gate.main(check) == 1, "a removed test of the SSH collection went unnoticed"
+        # A new handler has no test.
+        test.write_text(complete, encoding="utf-8")
+        collection.write_text(collection.read_text(encoding="utf-8") + "    except TypeError: return -1\n",
+                              encoding="utf-8")
+        assert gate.main(check) == 1, "a new untested handler of the SSH collection went unnoticed"
+
+
 def test_except_branch_coverage_assembles_saved_plugin_shards():
     gate = _load_except_coverage()
     with tempfile.TemporaryDirectory() as directory:
@@ -187,6 +224,25 @@ def _demo_gate(root):
     tests = component / "tests"
     tests.mkdir()
     return gate, tests
+
+
+def test_except_branch_coverage_measures_the_sources_in_subprocesses() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        gate, tests = _demo_gate(root)
+        # Another copy of the package, like the product installed in the engine image.
+        installed = root / "installed/demo_pkg"
+        installed.mkdir(parents=True)
+        (installed / "__init__.py").touch()
+        (installed / "state.py").write_text("handled = True\n", encoding="utf-8")
+        (tests / "test_child.py").write_text(
+            "import subprocess, sys\nimport demo_pkg\n"
+            "def test_child():\n"
+            "    subprocess.run([sys.executable, '-B', '-c', 'import demo_pkg.state'], check=True)\n", encoding="utf-8")
+        with patch.dict(os.environ, {"PYTHONPATH": str(installed.parent)}):
+            [result], status, failures = gate.measure("demo", [], None)
+        assert status == 0, failures
+        assert [branch.line for branch in result.covered] == [3], "the subprocess ran another copy of the package"
 
 
 def _check_empty_selection(jobs, include_passing):
@@ -433,7 +489,9 @@ def main(argv: list[str] | None = None) -> int:
     checks = (
         test_except_branch_coverage_baseline_follows_the_source,
         test_except_branch_coverage_discovers_nested_plugins,
+        test_except_branch_coverage_guards_the_ssh_collection_of_the_auditor,
         test_except_branch_coverage_assembles_saved_plugin_shards,
+        test_except_branch_coverage_measures_the_sources_in_subprocesses,
         test_except_branch_coverage_rejects_empty_selection,
         test_except_branch_coverage_rejects_one_empty_worker,
         test_except_branch_coverage_rejects_missing_data,

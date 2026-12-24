@@ -52,10 +52,10 @@ FACTS = {
         interface_counters ipv6_neighbors slb_load slb_vs_stat slb_sessions persistence_sessions ha_standby_status
         ha_status""",
     "linux": "hostname kernel uptime memory links overview_link_statistics addresses routes interface_link neighbors "
-             "bridge_fdb",
+             "bridge_fdb system_support",
     "ruckus_unleashed": """system_info ethernet_info access_points client_performance radio_performance_24 radio_performance_5 rogue_devices mesh_topology l2_acls
         l3_acls mgmt_acls dhcp_relays static_routes""",
-    "ruckus_zoneflex": "ethernet_info management_ip radios clients",
+    "ruckus_zoneflex": "ethernet_info management_ip radios clients management_access",
 }
 CONFIG = {"ruckus_unleashed": "config_settings"}
 LOG = {

@@ -1,0 +1,12 @@
+{
+ "clients.out": {
+  "command": "show current-active-clients all",
+  "rc": null,
+  "bytes": 3168
+ },
+ "ethinfo.out": {
+  "command": "show ethinfo",
+  "rc": null,
+  "bytes": 257
+ }
+}

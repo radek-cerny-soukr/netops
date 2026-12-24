@@ -35,7 +35,7 @@ The root CI `unittest discover` run excludes the separate maintainer coverage ch
 
 The canonical candidate check measures all four suites directly with `NETOPS_REQUIRE_RUNTIME_TESTS=1 NETOPS_EXCEPT_COVERAGE=1 python3 -B tests/test_release_gate.py` without `--quick`. See [the testing guide](../docs/testing-1.0.md#retained-source-and-branch-coverage-checks) for environment requirements.
 
-For saved runs, keep the `.coverage.*` shards from successful full suites in `RAW/netops-core/`, `RAW/netops-helper/`, `RAW/netops-admin/` and `RAW/netops-auditor/`. Preserve the measured source paths. Helper and Admin must each measure their own package and limit Core measurement to `netops_core/plugins/`.
+For saved runs, keep the `.coverage.*` shards from successful full suites in `RAW/netops-core/`, `RAW/netops-helper/`, `RAW/netops-admin/` and `RAW/netops-auditor/`. Preserve the measured source paths. Helper and Admin must each measure their own package and limit Core measurement to `netops_core/plugins/`. The Auditor must also measure `netops_core` for `netops_core/ssh_collection.py`. Set `PYTHONPATH` to the measured source directories so that subprocesses of the tests are counted.
 
 Assemble the shards before checking the recorded floors. The parent of `DIR` must exist, and `DIR` itself must not exist, even as an empty directory.
 

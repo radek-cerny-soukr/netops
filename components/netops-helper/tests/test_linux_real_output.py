@@ -510,7 +510,7 @@ def test_unknown_next_hop_shape_is_unparsed(line):
 def test_fdb_entries_with_vxlan_destination_are_parsed(monkeypatch):
     """Live `bridge fdb show` with VXLAN flood entries `dst <address>`."""
     body = (LINKS_ROUTES / 'ns-bridge-fdb-show.txt').read_text()
-    capture = {'query': 'bridge_fdb', 'command': 'bridge fdb show', 'table': 'mac_entry', 'rc': 0, 'stdout': body}
+    capture = {'query': 'bridge_fdb', 'command': '/usr/sbin/bridge fdb show', 'table': 'mac_entry', 'rc': 0, 'stdout': body}
     fake_transport(monkeypatch, capture)
     result = read_capture(capture)
     assert result['coverage']['complete'] and result['unparsed'] == []

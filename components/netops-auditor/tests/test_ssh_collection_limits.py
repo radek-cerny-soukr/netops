@@ -17,8 +17,8 @@ import pytest
 
 from netops_core.plugins.ft.audit import collect_ssh as fortios_ssh
 
-from netops_auditor import cli, collect, engine
-from netops_core import session, ssh
+from netops_auditor import cli, collect, engine, plugin_host
+from netops_core import session, ssh, ssh_collection
 from test_channel_events_on_failure import (
     CONSOLE, DEVICE, DUMP, HOST, KEY_PIN, SHOW, TENANT, Credential, write_inventory, write_vault,
 )
@@ -44,7 +44,7 @@ def test_default_ssh_limits_keep_a_margin_over_the_measured_fortios_dump():
     assert collect.SSH_MAX_RESPONSE_BYTES >= 10 * MEASURED["collection"]["bytes"]
     assert collect.SSH_MAX_RESPONSE_BYTES >= 5 * MEASURED["show_full_configuration"]["bytes"]
     # The idle limit counts from the command and from every received chunk.
-    assert collect.SSH_IDLE_TIMEOUT_SECONDS >= 20 * max(item["max_gap_s"] for item in commands)
+    assert ssh_collection.SSH_IDLE_TIMEOUT_SECONDS >= 20 * max(item["max_gap_s"] for item in commands)
     assert collect.SSH_TIMEOUT_SECONDS >= 10 * max(item["seconds"] for item in commands)
 
 
@@ -61,7 +61,7 @@ def test_fortios_session_is_opened_with_the_ssh_limits(tmp_path, monkeypatch):
     snapshot, _ = collect.collect_ssh(DEVICE, "fortios", HOST, 22, Credential(), KEY_PIN, host_key=PUBLIC_KEY)
     assert snapshot.text == DUMP
     assert [(item["idle_timeout_seconds"], item["capture_max_bytes"], item["timeout_seconds"]) for item in opened] == [
-        (collect.SSH_IDLE_TIMEOUT_SECONDS, collect.SSH_MAX_RESPONSE_BYTES, collect.SSH_TIMEOUT_SECONDS)]
+        (ssh_collection.SSH_IDLE_TIMEOUT_SECONDS, collect.SSH_MAX_RESPONSE_BYTES, collect.SSH_TIMEOUT_SECONDS)]
 
 
 def _collect_cli(tmp_path, *options):
@@ -83,7 +83,7 @@ def test_cli_reports_an_incomplete_fortios_snapshot(tmp_path, monkeypatch, capsy
     _fake_client(tmp_path, monkeypatch, CONSOLE, snapshot)
     options = ("--max-response-bytes", str(len(snapshot) // 2))
     if failure == "timeout":
-        monkeypatch.setattr(collect, "SSH_IDLE_TIMEOUT_SECONDS", 0.4)
+        monkeypatch.setattr(plugin_host.host().collect, "SSH_IDLE_TIMEOUT_SECONDS", 0.4)
         for name in ("ssh", "ssh-keyscan"):
             client = tmp_path / name
             client.write_text(client.read_text().replace(
@@ -143,7 +143,7 @@ def test_fortios_transport_shares_the_collection_budget(tmp_path, monkeypatch, b
     assert len(reads) == 3
     remaining = budget
     for idle, cap, received in reads:
-        assert idle == (1.0 if borrowed else collect.SSH_IDLE_TIMEOUT_SECONDS)
+        assert idle == (1.0 if borrowed else ssh_collection.SSH_IDLE_TIMEOUT_SECONDS)
         assert cap == remaining
         assert received <= cap
         remaining -= received

@@ -368,6 +368,13 @@ class ExtremeRehearsal(unittest.TestCase):
                 self.assertIn(name.removesuffix(".json"), report["steps"]["xt-import"][field])
                 self.assertNotIn("exos-pending", path.read_text())
 
+    def test_an_unreported_change_does_not_pass_for_an_empty_declaration(self):
+        values = xt_values([])
+        self.assertEqual(rehearsal.xt_verdict(values, False, []), [])
+        values["xt-import"].update(self.measure_profiles(dict.fromkeys(self.declared, "b" * 64), []))
+        self.assertEqual(rehearsal.xt_verdict(values, False, []),
+                         ["changed fingerprints differ from the declaration"])
+
     def test_a_fingerprint_change_outside_the_declaration_fails(self):
         result = self.launch("extra")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

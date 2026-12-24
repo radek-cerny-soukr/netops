@@ -1,6 +1,6 @@
 FROM python:3.15.3-alpine3.24@sha256:6947c3eacf26112c4cfe9197abade4e09c985bf27213f8be46a86e0c7a51a71e AS base
 LABEL org.opencontainers.image.title="netops" \
-      org.opencontainers.image.version="1.0.26" \
+      org.opencontainers.image.version="1.0.27" \
       org.opencontainers.image.licenses="MIT"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
@@ -71,7 +71,7 @@ COPY --from=builder /dist /dist
 # the installed files; every RECORD is then aligned with the final image (replaced netops script, removed library
 # commands, product bytecode). release/image_bytecode.py check verifies both.
 RUN --mount=type=bind,source=release/image_bytecode.py,target=/tmp/netops-build/image_bytecode.py \
-    umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.26-py3-none-any.whl \
+    umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.27-py3-none-any.whl \
     && test -x /usr/bin/ssh \
     && python -m pip check \
     && askpass="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib") + "/netops_core/askpass.py")')" \

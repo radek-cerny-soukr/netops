@@ -8,6 +8,7 @@ Check: python3 -B release/acceptance/live-1.0.25/scenario.py check-report --conf
 """
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime
 import hashlib
 import ipaddress
 import json
@@ -33,10 +34,11 @@ HEX = r"[0-9a-f]{64}"
 # fortiswitch and kit-fortiswitch are FortiLink switches read through their FortiGate (via).
 DEVICES = {
     "firewall": dict(family="fortios", platform="fortinet", query="system_status",
-                     identity=r"Version: FortiGate-60F v7\.6\.9,build3752\b"),
+                     identity=r"Version: FortiGate-60F v7\.6\.9,build3752\b", mode="standalone",
+                     plan=dict(platform="fortios", firmware="7.6.9 build3752")),
     "fortiswitch": dict(family="fortiswitch", via="firewall"),
     "kit-ha": dict(family="fortios", platform="fortinet", query="system_status",
-                   identity=r"Version: FortiGate-80F v8\.0\.3,build0253\b"),
+                   identity=r"Version: FortiGate-80F v8\.0\.3,build0253\b", mode="a-p, primary"),
     "kit-fortiswitch": dict(family="fortiswitch", via="kit-ha"),
     "adc": dict(family="fortiadc", platform="fortiadc", query="system_status",
                 identity=r"Version:\s+FortiADC-\S+ v7\.6\.8,build0711\b"),
@@ -64,6 +66,28 @@ GROUPS = {
     "fortiadc": ("adc",),
     "switch-engine": ("switch-engine", "switch-engine-vm"),
     "fabric-engine": ("fabric-engine", "fabric-4220", "fabric-engine-vm", "fabric-engine-vm-b"),
+}
+# The steps of each role. A run passes only when every step of its roles passed, in this order.
+READ_STEPS = {
+    "firewall": ("identity", "interfaces", "dhcp_reservations", "collect"),
+    "fortiswitch": ("fortilink", "collect"),
+    "kit-ha": ("identity", "interfaces", "ha", "extender_list", "extender_firmware.1", "extender_modem_status.1",
+               "extender_firmware.2", "extender_modem_status.2", "ap", "collect"),
+    "kit-fortiswitch": ("ports",),
+    "adc": ("identity", "interfaces", "collect"),
+    "switch-engine": ("identity", "interface_errors", "history", "collect"),
+    "fabric-engine": ("identity", "interfaces", "collect"),
+    "fabric-4220": ("identity", "interfaces"),
+}
+# The Admin plan of the standalone FortiGate is compared between the versions, so 1.0.24 makes it too (preview only).
+BASELINE_STEPS = {"firewall": ("plan",)}
+UNDO_STEPS = ("before", "plan", "approval", "apply", "readback", "undo-plan", "undo", "after")
+ACTION_STEPS = ("before", "plan", "approval", "apply", "after")
+CANDIDATE_STEPS = {
+    "firewall": UNDO_STEPS, "adc": UNDO_STEPS, "switch-engine": UNDO_STEPS,
+    "fabric-engine": ("before", "plan", "approval", "apply", "readback", "save-plan", "save-approval", "save",
+                      "undo-plan", "undo", "undo-save-plan", "undo-save-approval", "undo-save", "after"),
+    "fortiswitch": ACTION_STEPS, "kit-fortiswitch": ACTION_STEPS, "fabric-4220": ("plan",),
 }
 # Switched off for this release: never configured, never read.
 FORBIDDEN = re.compile(r"X670|\b7720\b|7720-", re.I)
@@ -124,12 +148,31 @@ INVALID_PARAMS = -32602
 ONE_SHOT = {"fortiswitch": ("port-bounce", "port2"), "kit-fortiswitch": ("poe-cycle", "port3")}
 SWITCH_PORT = re.compile(r"port[1-9][0-9]{0,2}")
 APPROVE = "docker compose exec netops netops admin approve "
+# FortiOS prints no trunk and no VLAN in its interface tables, so the product names exactly these fields as missing.
+FORTIOS_MISSING = ["trunk", "vlan_id"]
+# switch_read exposes the parsed rows but not the selected function. Resolve the registered parser of the physical
+# interfaces for the verified identity in the pinned image of each version, offline (as the 1.0.24 scenario).
+PROBED = {"firewall": ("FortiGate-60F", "7.6.9", "3752"), "kit-ha": ("FortiGate-80F", "8.0.3", "0253")}
+PROBE = """
+import json, sys
+from netops import __version__
+from netops_core import platforms, tested
+from netops_helper import tables
+model, version, build = sys.argv[1:]
+parser = tables.QUERY_PARSERS["fortinet", "interface", "physical_interfaces"]
+if hasattr(parser, "select"):
+    parser = parser.select(platforms.device_identity("fortios", version, model, build=build))
+support = tested.device_firmware("fortios", version + " build" + build, model)
+print(json.dumps(dict(version=__version__, parser=parser.__name__, support=support["status"])))
+"""
 # Volatile values. Everything else, including field presence and order of arrays, stays significant.
 VOLATILE_KEYS = ("captured_at", "run_id", "content_sha256", "total_bytes", "returned_bytes", "elapsed_ms",
                  "preview_id", "approve_command", "change_id", "request_id")
 # Times of one device read, volatile only in the source records (sources[*]) of a Helper reply, for example the
 # normalized identity and the switch_read tables of Fabric Engine in the standard disclosure mode.
 SOURCE_TIMES = ("started_at", "finished_at")
+# Sources without counters or times: the digest of the device text stays significant (as in the 1.0.24 scenario).
+STABLE_SOURCES = ("physical_interfaces",)
 # Load measurements that `get extender sys-info` prints with the firmware (fortiextender_firmware.fields).
 EXTENDER_LOAD = ("cpu_usage", "mem_usage", "temperature")
 VOLATILE_TEXT = (
@@ -139,8 +182,14 @@ VOLATILE_TEXT = (
     (r"\bsessions=\d+, average-cpu-user/nice/system/idle=(?:\d+%/){3}\d+%, memory=\d+%", "usage=*"),
     (r"(rx-bytes/packets/dropped/errors=)\d+/\d+/(\d+/\d+), tx=\d+/\d+/(\d+/\d+)", r"\1*/*/\2, tx=*/*/\3"),
     (r"(?m)^(\s*Command Execution Time:) [^\r\n]+", r"\1 *"),
-    (r"(?m)^(System Time:|Uptime:|System Up Time:)\s*[^\r\n]+", r"\1 *"),
+    (r"(?m)^(System Time:|Uptime:|System Up Time:|Last Reboot:)\s*[^\r\n]+", r"\1 *"),
 )
+# FortiADC derives the time of its last reboot from the uptime, so it moves by a second between two reads without a
+# restart. The text is volatile (above); verify compares the times, so a restart between the versions still fails.
+LAST_REBOOT = re.compile(r"(?m)^Last Reboot:\s*([^\r\n]*?)\s*$")
+REBOOT_TIME = re.compile(r"\w{3} (\w{3})\s+(\d{1,2}) (\d\d:\d\d:\d\d) (\S+) (\d{4})")
+REBOOT_SHIFT = 2
+CHANGE_ID = re.compile(r"[0-9a-f]{32}")
 SENSITIVE = re.compile(r"\bENC\s+\S|\bBearer\s+\S|-----BEGIN [^-]*PRIVATE KEY|"
                        r"\bset\s+(?:login-password|password|psk(?:secret)?|community|secret|token|api[_-]?key)\s+\S|"
                        r'"(?:login-password|password|psk(?:secret)?|community|secret|token|api[_-]?key)"\s*:', re.I)
@@ -162,6 +211,23 @@ def read_declaration(path=DECLARATION):
     return doc
 
 
+def field(data, name):
+    """A mandatory field of a reply. Its absence is an error, never a default value."""
+    require(isinstance(data, dict) and name in data, "missing field " + name)
+    return data[name]
+
+
+def probe(image, version, role, run=subprocess.run):
+    """The parser and the firmware support that the image of version selects for the FortiGate of role."""
+    done = run(["docker", "run", "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL",
+                "--user=51000:51000", "--entrypoint=python", image, "-IBc", PROBE, *PROBED[role]],
+               capture_output=True, text=True, timeout=90)
+    require(done.returncode == 0, "parser probe")
+    evidence = {"parser": "physical", "support": "tested"}
+    require(json.loads(done.stdout) == dict(evidence, version=version), "parser probe")
+    return evidence
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -172,6 +238,8 @@ def normalized(data):
     def walk(node, source=False):
         if isinstance(node, dict):
             for key in list(node):
+                if source and key == "content_sha256" and node.get("query") in STABLE_SOURCES:
+                    continue
                 if key in VOLATILE_KEYS or source and key in SOURCE_TIMES:
                     node[key] = "*"
                 elif key == "sources" and isinstance(node[key], list):
@@ -194,6 +262,31 @@ def normalized(data):
                 walk(item)
     walk(value)
     return value
+
+
+def last_reboot(data):
+    """The time of every Last Reboot line of a reply, in order; each of them is masked in the compared text."""
+    text = data.get("untrusted_device_output")
+    return LAST_REBOOT.findall(text) if isinstance(text, str) else []
+
+
+def same_reboot(old, new):
+    """Two printed reboot times name one reboot: equal, or at most REBOOT_SHIFT seconds apart in one time zone."""
+    if old == new:
+        return True
+    times = [REBOOT_TIME.fullmatch(value or "") for value in (old, new)]
+    if None in times or times[0][4] != times[1][4]:
+        return False
+    try:
+        first, second = (datetime.strptime(" ".join(m.group(1, 2, 3, 5)), "%b %d %H:%M:%S %Y") for m in times)
+    except ValueError:
+        return False
+    return abs((first - second).total_seconds()) <= REBOOT_SHIFT
+
+
+def same_reboots(old, new):
+    """Every printed reboot time has its counterpart in the other reply."""
+    return len(old) == len(new) and all(map(same_reboot, old, new))
 
 
 def _drop(value, pointer):
@@ -331,27 +424,102 @@ class Serial:
             self.last[role] = self.clock()
 
 
+def field_values(text, name):
+    """The values of every line `name: value` of a FortiOS status text."""
+    return [line.partition(":")[2].strip() for line in text.splitlines() if line.partition(":")[0].strip() == name]
+
+
 def check_identity(role, text):
     spec = DEVICES.get(role) or OPTIONAL[role]
     if FORBIDDEN.search(text):
         raise Refused("device switched off for this release")
     require(re.search(spec["identity"], text), "identity")
+    if "mode" in spec:
+        # A FortiGate names itself once, in the expected HA mode.
+        require(len(field_values(text, "Version")) == 1 and field_values(text, "Current HA mode") == [spec["mode"]]
+                and re.search(r"(?m)^Serial-Number: \S+", text), "identity")
 
 
 def check_ha(text):
-    lines = [line.strip() for line in text.splitlines()]
+    """One healthy A-P cluster: two members, both in sync, holding the two different roles."""
+    for name, value in (("HA Health Status", "OK"), ("Model", "FortiGate-80F"), ("Mode", "HA A-P"),
+                        ("number of member", "2")):
+        require(field_values(text, name) == [value], "ha")
+    roles, members, synced = {}, set(), []
+    for line in map(str.strip, text.splitlines()):
+        name, _, value = line.partition(":")
+        name = name.strip()
+        if name in ("Primary", "Secondary") and re.fullmatch(r"\s*\w+,\s*HA operating index = \d+", value):
+            require(name not in roles, "ha roles")
+            roles[name] = value.partition(",")[0].strip()
+        # Usage and link statistics repeat the member headers without a sync state.
+        if "(updated " in line:
+            match = re.fullmatch(r"(\w+)\(updated [^)]+\):\s*(.*)", line)
+            require(match and match[2] in ("", "in-sync"), "ha sync")
+            members.add(match[1])
+            if match[2]:
+                synced.append(match[1])
+    require(len(synced) == len(members) == 2 and set(synced) == members, "ha sync")
+    require(set(roles.values()) == members, "ha roles")
 
-    def field(name):
-        return [line.partition(":")[2].strip() for line in lines if line.partition(":")[0].strip() == name]
-    require(field("HA Health Status") == ["OK"] and field("Mode") == ["HA A-P"], "ha")
-    synced = {m[1] for m in (re.fullmatch(r"(\w+)\(updated [^)]+\):\s*in-sync", line) for line in lines) if m}
-    states = [m[2] for m in (re.fullmatch(r"(\w+)\(updated [^)]+\):\s*(\S+)", line) for line in lines) if m]
-    require(len(synced) == 2 and all(state == "in-sync" for state in states), "ha sync")
+
+def check_coverage(data):
+    """The coverage of an Auditor collection agrees with itself and with evaluation_complete.
+
+    The product counts a rule that the audit intent does not request, or that does not apply, in
+    counts.not_evaluated also when the evaluation is complete; only a required rule is a gap. So a complete
+    evaluation has no gap, and the number of rules without a result is kept in the protocol."""
+    complete, coverage = data.get("evaluation_complete"), data.get("coverage")
+    require(type(complete) is bool and isinstance(coverage, dict) and coverage.get("complete") is complete, "coverage")
+    counts, rules = coverage.get("counts"), coverage.get("rule_outcomes")
+    outcomes = coverage.get("outcomes")
+    require(all(isinstance(value, dict) and value for value in (counts, rules, outcomes)), "coverage")
+    require(counts.keys() == {"evaluated", "not_evaluated", "unsupported"}, "coverage")
+    require(all(type(value) is int and value >= 0 for group in (counts, outcomes) for value in group.values()),
+            "coverage")
+    results = list(rules.values())
+    require(all(result in ("pass", "fail", "not_evaluated", "not_applicable") for result in results), "coverage")
+    require(set(results) <= outcomes.keys() and all(results.count(name) == n for name, n in outcomes.items()),
+            "coverage")
+    require(counts["evaluated"] == results.count("pass") + results.count("fail")
+            and sum(counts.values()) == len(results), "coverage")
+    gaps = [coverage.get(name) for name in ("inherent_gaps", "actionable_gaps")]
+    require(all(isinstance(group, list) for group in gaps), "coverage")
+    for gap in (*gaps[0], *gaps[1]):
+        # An incomplete snapshot is a gap of its marker, which is no rule of the catalogue or a failed one.
+        require(isinstance(gap, dict) and (rules.get(gap.get("rule_id")) == "not_evaluated"
+                                           or gap.get("reason") == "snapshot-incomplete"), "coverage")
+    require(complete is not any(gaps), "coverage")
+    # The sum above also fits when a rule without a result moves between not_evaluated and unsupported. A scope gate
+    # (VDOMs, an unsupported version) that fails stops every other rule: all of them are unsupported and the gaps name
+    # the gate, itself a failed rule, as their reason. Without such a gate no rule is unsupported (netops_core.rules
+    # evaluate).
+    gated = any(rules.get(gap.get("reason")) == "fail" for gap in (*gaps[0], *gaps[1]))
+    require(counts["not_evaluated" if gated else "unsupported"] == 0, "coverage")
+    return {"evaluation": "complete" if complete else "partial", "evaluation_complete": complete,
+            "not_evaluated": results.count("not_evaluated")}
+
+
+def check_extender_list(data, serials):
+    require(field(data, "status") == "ok" and field(data, "untrusted_device_output") == ""
+            and field(field(data, "firmware_support"), "status") == "tested"
+            and sorted(field(data, "fortiextender_serials")) == serials, "extenders")
+
+
+def check_extender_firmware(data, serial):
+    unit = data.get("fortiextender_firmware")
+    require(field(data, "status") == "ok" and field(data, "untrusted_device_output") == ""
+            and field(field(data, "firmware_support"), "status") == "tested"
+            and isinstance(unit, dict), "extender firmware")
+    image = re.fullmatch(r"FXTE11F-v(\d+\.\d+\.\d+)-build(\d+)", str(unit.get("image")))
+    require(unit.get("serial") == serial and unit.get("model_code") == "E11F"
+            and unit.get("identity_check") == "model-matched" and image and image[1] == unit.get("version")
+            and int(image[2]) == unit.get("build") and unit.get("hardware_version"), "extender firmware")
 
 
 def rule_outcomes(data):
     """Outcome of each required port-role rule (None when the reply does not name it)."""
-    rules = data.get("coverage", {}).get("rule_outcomes", {})
+    rules = field(field(data, "coverage"), "rule_outcomes")
     require(isinstance(rules, dict), "rule outcomes")
     outcomes = {}
     for rule in PORT_ROLE_RULES:
@@ -369,7 +537,7 @@ def check_rules(data):
 
 
 def port_row(data, port):
-    rows = [row for row in data.get("records", []) if str(row.get("name", "")).strip() == port]
+    rows = [row for row in field(data, "records") if str(row.get("name", "")).strip() == port]
     require(len(rows) == 1, "port row")
     return rows[0]
 
@@ -378,13 +546,39 @@ def table_rows(data):
     """A switch_read table answers its records, or in the strict disclosure mode an opaque view: no records, only
     the full list counts of page.counts (strict_coverage opaque, measured on Fabric Engine). Either form is compared
     between the versions as answered; an empty or uncounted table fails."""
-    require(data.get("status", "ok") == "ok" and data.get("has_more", False) is False, "table")
+    require(field(data, "status") == "ok" and field(data, "has_more") is False, "table")
+    parsed = field(field(data, "coverage"), "parsed_records")
     if "records" not in data and data.get("strict_coverage") == "opaque":
-        counts = data.get("page", {}).get("counts")
-        require(isinstance(counts, dict) and any(type(v) is int and v > 0 for v in counts.values()), "rows")
+        counts = field(field(data, "page"), "counts")
+        require(isinstance(counts, dict) and type(counts.get("records")) is int and counts["records"] > 0
+                and type(parsed) is int and parsed == counts["records"], "rows")
         return None
     require(isinstance(data.get("records"), list) and data["records"], "rows")
+    require(type(parsed) is int and parsed == len(data["records"]), "rows")
     return data["records"]
+
+
+def check_table(data, target, table, query=None):
+    """One switch_read table of target: its scope, its rows and unique port names. query is the only source of an
+    interface table of a FortiGate or a managed switch, whose rows all hold a link state."""
+    require(data.get("ok") is True and data.get("target") == target and data.get("table") == table, "table scope")
+    rows = table_rows(data)
+    if table == "interface":
+        # An opaque table (rows None) has no unparsed lines, only their count.
+        coverage = data["coverage"]
+        unparsed = field(data, "unparsed") if rows is not None else field(data["page"]["counts"], "unparsed")
+        require(unparsed == ([] if rows is not None else 0) and field(coverage, "unparsed_lines") == 0
+                and (field(coverage, "complete") is True or query and coverage["complete"] is False
+                     and field(coverage, "missing_fields") == FORTIOS_MISSING), "table coverage")
+    if query:
+        sources = [(field(source, "query"), field(source, "status")) for source in field(data, "sources")]
+        require(data.get("profile") == "fortinet" and sources == [(query, "ok")], "table sources")
+        require(all(row.get("oper_status") in ("up", "down") for row in rows), "port state")
+    if rows is not None and table in ("interface", "interface_errors"):
+        names = [row.get("name" if table == "interface" else "port") for row in rows]
+        require(all(isinstance(name, str) and name.strip() for name in names)
+                and len({name.strip() for name in names}) == len(names), "port names")
+    return rows
 
 
 def plan_fields(data):
@@ -421,31 +615,32 @@ def tool_error(result):
 
 
 def object_block(text, key):
-    """The lines of the edit block of key in a FortiOS/FortiADC configuration text, or None."""
-    block, inside = [], False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not inside and stripped in (f'edit "{key}"', f"edit {key}"):
-            inside = True
-        elif inside and stripped in ("next", "end"):
-            return block
-        elif inside:
-            block.append(stripped)
-    return None
+    """The lines of the edit block of key in a FortiOS/FortiADC configuration text, or None. A repeated object or
+    one that next does not close proves nothing."""
+    lines = [line.strip() for line in text.splitlines()]
+    starts = [index for index, line in enumerate(lines) if line in (f'edit "{key}"', f"edit {key}")]
+    if not starts:
+        return None
+    require(len(starts) == 1 and "next" in lines[starts[0]:], "readback object")
+    block = lines[starts[0] + 1:lines.index("next", starts[0])]
+    require(not any(line.split()[:1] in (["edit"], ["end"]) for line in block), "readback object")
+    return block
 
 
 def has_values(block, changes):
-    """Every requested attribute of changes is set to its value in the edit block (quoted or not); None = unset."""
+    """Every requested attribute of changes has its value as the only one in the edit block (quoted or not);
+    None = unset."""
     for name, value in changes.items():
-        lines = [line for line in block if line == f"set {name}" or line.startswith(f"set {name} ")]
+        # Every command on the attribute counts, also unset or append after the right set.
+        lines = [line for line in block if line.split()[1:2] == [name]]
         if value is None:
-            if lines:
+            if any(line.split()[0] != "unset" for line in lines):
                 return False
             continue
         values = value if isinstance(value, list) else [value]
         words = " ".join(str(v) for v in values)
         quoted = " ".join(f'"{v}"' for v in values)
-        if f"set {name} {words}" not in lines and f"set {name} {quoted}" not in lines:
+        if len(lines) != 1 or lines[0] not in (f"set {name} {words}", f"set {name} {quoted}"):
             return False
     return True
 
@@ -468,16 +663,18 @@ def saved_line(request, sign):
 
 class Scenario:
     def __init__(self, config, gateway, protocol, *, declaration=DECLARATION, prompt=input,
-                 serial=None, group=None, collector=None):
+                 serial=None, group=None, collector=None, prober=None):
         self.config = config
         self.group = group
         self.collector = collector or instance_collect
+        self.prober = prober or probe
         self.factory = gateway
         self.protocol = protocol
         self.prompt = prompt
         self.serial = serial or Serial()
         self.doc = read_declaration(declaration)
         self.baseline = {}
+        self.reboots = {}
         self.version = None
         protocol.setdefault("steps", [])
         protocol.setdefault("differences", [])
@@ -607,8 +804,9 @@ class Scenario:
         blocks = result["content"]
         require(len(blocks) == 1 and blocks[0]["type"] == "text", "text block")
         require(canonical(json.loads(blocks[0]["text"])) == canonical(data), "text contradicts structuredContent")
+        # Admin answers no ok; each read that has one requires it (read, check_table, config_reply, collect).
         require(data.get("ok", True) is True and not data.get("error_code"), "error reply")
-        require(data.get("next_offset") is None, "paged reply")
+        require(data.get("next_offset") is None and data.get("offset", 0) == 0, "paged reply")
         return data
 
     def verify(self, record, step, data):
@@ -618,10 +816,13 @@ class Scenario:
         name = record["step"]
         if self.version == OLD:
             self.baseline[name] = value
+            self.reboots[name] = last_reboot(data)
             return
-        if name not in self.baseline or canonical(self.baseline[name]) == canonical(value):
+        require(name in self.baseline, "no result of " + OLD)
+        restarted = not same_reboots(self.reboots[name], last_reboot(data))
+        if not restarted and canonical(self.baseline[name]) == canonical(value):
             return
-        references = declared(self.doc, step, self.baseline[name], value)
+        references = [] if restarted else declared(self.doc, step, self.baseline[name], value)
         if not references:
             self.protocol["differences"].append(name)
             raise ValueError("undeclared difference")
@@ -640,8 +841,16 @@ class Scenario:
             data = self.call(role, tool, args)
             if tool == "ssh_read":
                 require(data.get("target") == args["target"] and data.get("query") == args["query"], "ssh target")
-                require(data.get("complete") is True and data.get("status", "ok") == "ok", "ssh incomplete")
-                require("--More--" not in data.get("untrusted_device_output", ""), "pager")
+                # status is optional: FortiOS answers it only for some queries.
+                require(field(data, "ok") is True and data.get("complete") is True and data.get("status", "ok") == "ok",
+                        "ssh incomplete")
+                require("--More--" not in field(data, "untrusted_device_output"), "pager")
+                if spec["family"] != "exos":  # the declared rename of Switch Engine
+                    require(data.get("platform") == args["platform"], "ssh platform")
+                if spec["family"] == "fortios":
+                    require(field(data, "rc") in (0, None), "ssh exit status")
+                    require(not any(isinstance(warning, dict) and warning.get("code") == "firmware_untested"
+                                    for warning in data.get("warnings") or ()), "firmware support")
             if check:
                 extra = check(data)
                 if extra:
@@ -661,9 +870,14 @@ class Scenario:
         spec = DEVICES[role]
         via = spec.get("via", role)
         args = dict(target=self.device(via)["target"], table=table, **extra)
+        query = None
+        if DEVICES[via]["family"] == "fortios":
+            query = "managed_switch_port_stats" if "managed_switch" in extra else "physical_interfaces"
 
         def check(data):
-            table_rows(data)
+            rows = check_table(data, args["target"], table, query)
+            if query == "physical_interfaces":
+                return dict(self.prober(self.config[self.version]["image"], self.version, role), rows=len(rows))
         return args, check
 
     def collect(self, role, rules=False):
@@ -674,9 +888,9 @@ class Scenario:
         device = self.device(role)["target"]
 
         def check(data):
-            require(data.get("device") == device and type(data.get("run_id")) is int, "collect")
-            require(type(data.get("evaluation_complete")) is bool, "evaluation")
-            return {"evaluation_complete": data["evaluation_complete"]}
+            require(data.get("ok") is True and data.get("device") == device and type(data.get("run_id")) is int
+                    and data["run_id"] > 0, "collect")
+            return check_coverage(data)
         return self.read(role, "collect", "audit_collect", dict(device=device), check)
 
     def audit_target(self, role):
@@ -705,8 +919,7 @@ class Scenario:
             require(not SENSITIVE.search(raw), "secret in reply")
             receipt = {key: report.get(key) for key in RECEIPT}
             require(receipt["device"] == device and isinstance(receipt["coverage"], dict), "collect")
-            require(type(receipt["evaluation_complete"]) is bool, "evaluation")
-            record["evaluation_complete"] = receipt["evaluation_complete"]
+            record.update(check_coverage(receipt))
             if rules:
                 record["port_role_rules"] = check_rules(receipt) if self.version == RC else rule_outcomes(receipt)
             self.verify(record, step, receipt)
@@ -741,18 +954,21 @@ class Scenario:
         """IT kit: FortiGate HA pair, extenders, AP and FortiSwitch 224E."""
         kit, sw224 = self.device("kit-ha"), self.device("kit-fortiswitch")
         self.identity("kit-ha")
+        args, check = self.switch("kit-ha", "interface")
+        self.read("kit-ha", "interfaces", "switch_read", args, check, points=("interface",))
         self.read("kit-ha", "ha", "ssh_read", dict(target=kit["target"], platform="fortinet", query="ha_status"),
                   lambda d: check_ha(d["untrusted_device_output"]), points=("ha_status",))
         serials = sorted(kit["extender_serials"])
         listed = self.read("kit-ha", "extender_list", "ssh_read",
                            dict(target=kit["target"], platform="fortinet", query="extender_list"),
-                           lambda d: require(sorted(d.get("fortiextender_serials", [])) == serials, "extenders"),
+                           lambda d: check_extender_list(d, serials),
                            points=("extender_list",))
         for index, serial in enumerate(sorted(listed["fortiextender_serials"]), 1):
-            for query, parameters in (("extender_firmware", {"serial": serial}),
-                                      ("extender_modem_status", {"serial": serial, "modem": "1"})):
+            for query, parameters, check in (
+                    ("extender_firmware", {"serial": serial}, lambda d, s=serial: check_extender_firmware(d, s)),
+                    ("extender_modem_status", {"serial": serial, "modem": "1"}, None)):
                 args = dict(target=kit["target"], platform="fortinet", query=query, parameters=parameters)
-                self.read("kit-ha", f"{query}.{index}", "ssh_read", args, points=(query,))
+                self.read("kit-ha", f"{query}.{index}", "ssh_read", args, check, points=(query,))
         self.read("kit-ha", "ap", "ssh_read", dict(target=kit["target"], platform="fortinet", query="wifi_ap_status"),
                   points=("wifi_ap_status",))
         port = self.one_shot_port("kit-fortiswitch")
@@ -774,7 +990,8 @@ class Scenario:
         args, check = self.switch("switch-engine", "interface_errors")
         self.read("switch-engine", "interface_errors", "switch_read", args, check, points=("interface_errors",))
         self.read("switch-engine", "history", "history_capture", dict(targets=[self.device("switch-engine")["target"]]),
-                  lambda d: require(d.get("status") == "complete", "history"), points=("counters",))
+                  lambda d: require(d.get("ok") is True and d.get("status") == "complete", "history"),
+                  points=("counters",))
         self.collect("switch-engine")
 
     def reads_fabric_engine(self):
@@ -791,7 +1008,8 @@ class Scenario:
         print(text)
         require(self.prompt(f"Type {word} to continue: ") == word, "operator declined")
 
-    def preview(self, role, tool, request, op):
+    def preview(self, role, tool, request, op, subject=None):
+        """A ready plan of op for the object of subject (default: the request itself)."""
         data, error = self.call_result(role, tool, request)
         self.refused(data, error)
         require(data.get("result") == "ready" and re.fullmatch(HEX, str(data.get("plan_sha256"))), "plan")
@@ -801,23 +1019,45 @@ class Scenario:
         require(fields.get("op") == op and (device is None and fields is not data
                                             or device is not None and device == request.get("device", device)),
                 "plan object")
+        subject = request if subject is None else subject
+        require(all(field(fields, k) == subject[k] for k in ("table", "key"))
+                and (device is None or device == subject.get("device", device)), "plan object")
         require(fields.get("firmware_support", {}).get("status") == "tested", "firmware support")
         if role in PROTECTED_PORTS and port_refs(canonical(data)) & set(PROTECTED_PORTS[role]):
             raise Refused("protected port in plan")
         return data
 
-    def confirmed(self, data, op):
+    def confirmed(self, data, op, request, request_id):
+        """The finished operation request_id with op on the object of request."""
+        require(self.names(data, request, request_id), "apply object")
         require(data.get("op") == op and data.get("result") == "confirmed" and data.get("status") == "finished", "apply")
         require(data.get("differences_total") == 0 and data.get("differences") == [], "apply differences")
-        require(re.fullmatch("[0-9a-f]{32}", str(data.get("change_id"))), "change id")
+        require(CHANGE_ID.fullmatch(str(data.get("change_id"))), "change id")
+
+    @staticmethod
+    def names(data, request, request_id):
+        """An Admin result names the object of request and the operation request_id."""
+        return (all(k in data and data[k] == request[k] for k in ("device", "table", "key"))
+                and data.get("request_id") == request_id)
+
+    def firmware_plan(self, role, plan):
+        """The plan was made for the platform and build that the identity read proved."""
+        require(all(plan.get(k) == v for k, v in DEVICES[role].get("plan", {}).items()), "plan object")
+
+    @staticmethod
+    def config_reply(data, args):
+        """A complete config_read of exactly the requested scope."""
+        require(data.get("ok") is True and all(data.get(k) == args[k] for k in ("target", "platform", "section",
+                                                                                "redaction")), "readback scope")
+        require(data.get("capture_complete") is True, "readback incomplete")
 
     def config_text(self, role):
         spec = self.device(role)["readback"]
         require(spec.get("redaction") == "full", "readback redaction")
         args = dict(target=self.device(role)["target"], **spec)
         data = self.call(role, "config_read", args)
-        require(data.get("capture_complete") is True, "readback incomplete")
-        text = data.get("untrusted_device_output", "")
+        self.config_reply(data, args)
+        text = field(data, "untrusted_device_output")
         # Without the header of the section the text proves neither presence nor absence of an object. The reply has
         # no matched_lines: the product counts them only for a read with the filter contains.
         require(f"config {spec['section']}" in map(str.strip, text.splitlines()), "readback section")
@@ -848,16 +1088,16 @@ class Scenario:
                 require(error.get("code") == -32602 and reason == OBJECT_NOT_FOUND, "readback error")
                 require(not present, "readback")
                 return {"object": "absent"}
-            require(data.get("capture_complete") is True, "readback incomplete")
+            self.config_reply(data, args)
             require(expect != "absent", "object present")
             if not present:
                 return {"object": "present"}
-            block = object_block(data.get("untrusted_device_output", ""), request["key"])
+            block = object_block(field(data, "untrusted_device_output"), request["key"])
             require(block is not None and has_values(block, request.get("changes", {})), "readback")
             return {"object": "present"}
         args = dict(target=self.device(role)["target"], table="vlan")
         data = self.call(role, "switch_read", args)
-        rows = table_rows(data)
+        rows = check_table(data, args["target"], "vlan")
         require(rows is not None, "readback opaque")
         if role == "fabric-engine":
             rows = [row for row in rows if row.get("vlan_id") == int(request["key"])]
@@ -871,9 +1111,36 @@ class Scenario:
         require(len(rows) == 1 and all(rows[0].get(k) == v for k, v in expected.items()), "readback")
         return normalized(data)
 
+    def admin_plan(self, role, request, record):
+        """The checked plan of the reversible request. The plan of the standalone FortiGate equals the 1.0.24 plan."""
+        plan = self.preview(role, "admin_preview", request, "create")
+        self.firmware_plan(role, plan)
+        self.approvable(plan)
+        if role in BASELINE_STEPS:
+            self.verify(record, dict(tool="admin_preview", family=DEVICES[role]["family"]), plan)
+        record["plan_sha256"] = plan["plan_sha256"]
+        return plan
+
+    def baseline_plans(self):
+        """The 1.0.24 side of the compared plans: a preview, never an approval or a write."""
+        for role in BASELINE_STEPS:
+            if self.in_group(role):
+                with self.step(f"{role}.plan") as record:
+                    self.admin_plan(role, dict(self.device(role)["request"]), record)
+
+    @staticmethod
+    def attempt(problem, action, *args):
+        """Run one step of the restoration also after an earlier problem; the first problem is kept."""
+        try:
+            action(*args)
+        except BaseException as exc:  # an interrupt must not leave the object behind either
+            return problem or exc
+        return problem
+
     def reversible(self, role):
         """plan -> approval -> apply -> read -> undo; PASS only when the configuration before equals after. Fabric
-        Engine saves between the read and the undo and again after the undo, also when the read failed."""
+        Engine saves between the read and the undo and again after the undo. A failed read or save never skips the
+        undo; the run then fails with the first problem."""
         request = dict(self.device(role)["request"])
         require(request.get("op") == "create" and request.get("key"), "reversible create")
         if role == "fabric-engine":
@@ -884,36 +1151,43 @@ class Scenario:
             before = self.restoration_state(role, request, "absent")
             record["sha256"] = hashlib.sha256(canonical(before).encode()).hexdigest()
         with self.step(f"{role}.plan") as record:
-            plan = self.preview(role, "admin_preview", request, "create")
+            plan = self.admin_plan(role, request, record)
             if role == "switch-engine":
                 require(plan_fields(plan).get("exos_save_mode"), "exos_save_mode")
                 record["exos_save_mode"] = plan_fields(plan)["exos_save_mode"]
-            self.approvable(plan)
-            record["plan_sha256"] = plan["plan_sha256"]
         with self.step(f"{role}.approval"):
             self.approve("approved", f"Approve with {APPROVE}<preview id> on the Admin host ({role}).")
-        change = None
+        change = failure = None
         try:
             with self.step(f"{role}.apply"):
                 restoration[role] = "unverified"
                 applied, problem = self.write(role, "admin_apply", dict(request, expected_plan_sha256=plan["plan_sha256"]),
                                               request["request_id"])
-                if applied.get("result") == "confirmed":  # Admin undoes only a confirmed operation
-                    change = applied.get("change_id")
+                # Admin undoes only a confirmed operation; a reply about another one names nothing to undo.
+                if (applied.get("result") == "confirmed" and applied.get("op") == "create"
+                        and self.names(applied, request, request["request_id"])
+                        and CHANGE_ID.fullmatch(str(applied.get("change_id")))):
+                    change = applied["change_id"]
                 if problem is not None:
                     raise problem
-                self.confirmed(applied, "create")
+                self.confirmed(applied, "create", request, request["request_id"])
             with self.step(f"{role}.readback"):
                 self.restoration_state(role, request, "present")
-        finally:
-            if change:
-                if role == "fabric-engine":
-                    self.save(role, request, "save", "+")
-                self.undo(role, change, before, request)
+        except BaseException as exc:
+            failure = exc
+        if change:
+            if role == "fabric-engine":
+                # Admin refuses the undo itself while the VLAN is not saved; that refusal is the proof, not our guess.
+                failure = self.attempt(failure, self.save, role, request, "save", "+")
+            failure = self.attempt(failure, self.undo, role, change, before, request)
+        if failure is not None:
+            raise failure
 
     def approvable(self, plan):
         approval = plan.get("approval", {})
-        require(approval.get("approve_command") == APPROVE + str(approval.get("preview_id")), "approval command")
+        preview_id = str(approval.get("preview_id"))
+        require(approval.get("status") == "required" and CHANGE_ID.fullmatch(preview_id)
+                and approval.get("approve_command") == APPROVE + preview_id, "approval command")
 
     def save(self, role, request, name, sign):
         """Save the running configuration of Fabric Engine through Admin: an own plan, approval and request_id. The
@@ -934,31 +1208,51 @@ class Scenario:
                                         save["request_id"])
             if problem is not None:
                 raise problem
-            self.confirmed(saved, "save")
+            self.confirmed(saved, "save", save, save["request_id"])
 
     def undo(self, role, change, before, request):
+        """Undo the change and compare the state with before. config_match needs a confirmed undo, on Fabric Engine also
+        a confirmed save after it; without them an equal state stays unverified and a different one is a mismatch."""
         restoration = self.protocol["restoration"]
         args = dict(change_id=change, reason="Remove the acceptance object")
         with self.step(f"{role}.undo-plan") as record:
-            inverse = self.preview(role, "admin_undo_preview", args, "delete")
+            inverse = self.preview(role, "admin_undo_preview", args, "delete", request)
+            self.firmware_plan(role, inverse)
             record["plan_sha256"] = inverse["plan_sha256"]
-        with self.step(f"{role}.undo"):
-            self.approve("undo", f"Undo {role} with plan SHA-256 {inverse['plan_sha256']}.")
-            undone, problem = self.write(role, "admin_undo", dict(args, expected_plan_sha256=inverse["plan_sha256"]),
-                                         "undo-" + change)
-            if problem is not None:
-                raise problem
-            self.confirmed(undone, "delete")
-            restoration[role] = "service_confirmed"
+
+        def send():
+            with self.step(f"{role}.undo"):
+                self.approve("undo", f"Undo {role} with plan SHA-256 {inverse['plan_sha256']}.")
+                undone, problem = self.write(
+                    role, "admin_undo", dict(args, expected_plan_sha256=inverse["plan_sha256"]), "undo-" + change)
+                if problem is not None:
+                    raise problem
+                self.confirmed(undone, "delete", request, "undo-" + change)
+                require(undone["change_id"] != change, "undo change")
+                restoration[role] = "service_confirmed"
+
+        def compare_after():
+            with self.step(f"{role}.after") as record:
+                after = self.restoration_state(role, request, "any")
+                record["sha256"] = hashlib.sha256(canonical(after).encode()).hexdigest()
+                if canonical(after) != canonical(before):
+                    restoration[role] = "mismatch"
+                    raise ValueError("configuration after undo differs")
+                if failure is None:
+                    restoration[role] = "config_match"
+        failure = None
         if role == "fabric-engine":
-            self.save(role, request, "undo-save", "-")
-        with self.step(f"{role}.after") as record:
-            after = self.restoration_state(role, request, "any")
-            record["sha256"] = hashlib.sha256(canonical(after).encode()).hexdigest()
-            if canonical(after) != canonical(before):
-                restoration[role] = "mismatch"
-                raise ValueError("configuration after undo differs")
-            restoration[role] = "config_match"
+            # An undo without a usable result may be done: its save and the read are tried too. The plan of the save
+            # accepts only the removal of the VLAN.
+            failure = self.attempt(failure, send)
+            failure = self.attempt(failure, self.save, role, request, "undo-save", "-")
+            if failure is not None:
+                restoration[role] = "unverified"
+        else:
+            send()
+        failure = self.attempt(failure, compare_after)
+        if failure is not None:
+            raise failure
 
     def one_shot_port(self, role):
         """The port of the one-shot action of role: devices.<role>.port or the default, never a protected port,
@@ -991,7 +1285,7 @@ class Scenario:
 
         def names_port(reply):
             """The Admin reply is about the requested action on the requested port of the requested switch."""
-            return all(reply.get(k) == request.get(k) for k in ("table", "op", "key"))
+            return all(k in reply and reply[k] == request[k] for k in ("table", "op", "key"))
         gateway_role = DEVICES[role]["via"]
         with self.step(f"{role}.before") as record:
             before = state()
@@ -1062,12 +1356,16 @@ class Scenario:
             require(isinstance(devices[role], dict), "device " + role)
             if "via" not in DEVICES.get(role, {}):
                 require(isinstance(devices[role].get("target"), str) and devices[role]["target"], "target " + role)
+        targets = [device["target"] for device in devices.values() if "target" in device]
+        require(len(targets) == len(set(targets)), "one device in two roles")
         for role in ONE_SHOT:
             if self.in_group(role):
                 require(re.fullmatch(r"S[A-Z0-9]{11,15}", str(devices[role].get("serial"))), "switch serial " + role)
                 self.one_shot_port(role)
         if self.in_group("kit-ha"):
-            require(len(set(devices["kit-ha"].get("extender_serials", []))) == 2, "two extenders")
+            serials = devices["kit-ha"].get("extender_serials", [])
+            require(len(serials) == len(set(serials)) == 2
+                    and all(re.fullmatch("FXE11F[A-Z0-9]{8,10}", str(serial)) for serial in serials), "two extenders")
         if self.in_group("fortiswitch"):
             audit = devices["fortiswitch"].get("audit")
             require(isinstance(audit, dict) and set(audit) == {"device", "policy"}
@@ -1142,17 +1440,30 @@ class Scenario:
             for name, route in endpoint.get("routes", {}).items():
                 self.gateways[name] = self.factory(version, dict(endpoint, **route))
             self.reads()
-            if version == RC:
+            if version == OLD:
+                self.baseline_plans()
+            else:
                 self.candidate()
         self.complete()
         return identity
 
     def complete(self):
-        """Every required device has passed steps on both versions and no difference is undeclared."""
-        passed = {(r["version"], r["step"].partition(".")[0]) for r in self.protocol["steps"] if r["status"] == "PASS"}
+        """Every device has passed all its steps on both versions and no difference is undeclared."""
+        passed = {}
+        for record in self.protocol["steps"]:
+            if record["status"] == "PASS":
+                role, _, name = record["step"].partition(".")
+                passed.setdefault((record["version"], role), []).append(name)
         required = REQUIRED if getattr(self, "group", None) is None else GROUPS[self.group]
         required = [role for role in REQUIRED if role in required]
-        missing = [role for role in required for version in (OLD, RC) if (version, role) not in passed]
+        configured = getattr(self, "config", {}).get("devices", {})
+        missing = []
+        for role in (*required, *(role for role in OPTIONAL if role in configured)):
+            steps = READ_STEPS.get(role, ("identity",))
+            for version, more in ((OLD, BASELINE_STEPS), (RC, CANDIDATE_STEPS)):
+                expected = steps + more.get(role, ())
+                if tuple(passed.get((version, role), ())) != expected:
+                    missing.append(role)
         if missing:
             self.protocol["missing"] = sorted(set(missing))
             raise ValueError("required device without result")

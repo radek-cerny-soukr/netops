@@ -28,6 +28,7 @@ from . import (
 )
 from .auth import TargetAuth
 from .registry import PACKAGES
+from .result_types import ConfigBackupResult, HistoryCaptureResult
 from .engine import (
     dns_probe as engine_dns_probe,
     ftp_list as engine_ftp_list,
@@ -248,7 +249,7 @@ class ClientInventoryResult(TypedDict, total=False):
     returned: int
     clients: list[ClientInventoryRow]
     device_output_trust: str
-    strict_layer: str
+    strict_layer: str | None  # the gateway adds null when no strict layer applies
     strict_coverage: str
 
 
@@ -321,7 +322,7 @@ async def history_capture(
     timeout_seconds: OverviewTimeout = tools.DEFAULT_TIMEOUT_SECONDS,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
     ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
-) -> dict[str, Any]:
+) -> HistoryCaptureResult:
     """Store one snapshot per selected target, table kind and managed switch for later change reports. Reads at most 16 tables per target; unfinished units are listed in pending."""
     arguments = {"kinds": kinds, "managed_switches": managed_switches}
     return await _planned(ctx, overview_plan, timeout_seconds, _unpublished("history_capture"), arguments)
@@ -353,7 +354,7 @@ async def history_changes(
 @mcp.tool
 @_refusals
 async def config_backup(target: str, platform: str, auth_context: str = "",
-                        redaction_context: list[str] | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
+                        redaction_context: list[str] | None = None, disclosure: Disclosure = "strict") -> ConfigBackupResult:
     """Store one complete redacted configuration capture of an enrolled target as a backup; returns its snapshot ID, not the text."""
     from .engine import config_backup as capture
 

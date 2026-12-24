@@ -90,8 +90,11 @@ ALTERNATIVE_SUFFIX = re.compile(r"[-.+][0-9][0-9A-Za-z.]*")
 # The live role release check (--check-live-roles) reuses recorded evidence for these platform/build pairs
 # without requiring a fresh live run. FortiOS 7.6.9 and 8.0.3 and FortiSwitchOS 8.0.2 replaced the corresponding
 # Fortinet builds in the lab.
-LIVE_ROLE_EXCEPTIONS = (("x440-g2", "33.7.1.6"), ("proxmox-ve", "13.7"), ("fortigate-60f", "7.6.8 build3744"),
+LIVE_ROLE_EXCEPTIONS = (("x440-g2", "33.7.1.6"), ("fortigate-60f", "7.6.8 build3744"),
                         ("fortigate-80f", "8.0.2 build0251"), ("fortiswitch-224e-poe", "8.0.1 build0069"))
+# Historical records whose product version was not recorded, compared as the whole build string (system and version):
+# 13.7 is the Debian version of that Proxmox VE host, so it is evidence of no Proxmox VE version.
+UNRECORDED_VERSION_BUILDS = ("proxmox-ve 13.7",)
 # Tool names of the Auditor server (TOOL_NAMES and its delegated collection tool): their evidence counts for Auditor.
 AUDITOR_TOOLS = frozenset(("audit_collect", "audit_status", "list_rules", "rule_detail", "list_findings",
                            "finding_detail", "compare", "schema_report", "findings_summary"))
@@ -510,12 +513,11 @@ def live_role_gaps(data, release):
     """(row, role, platform, build) of every listed build and shown role without the live evidence it needs.
 
     Each platform of a listed build is required on its own (evidence of X440-G2 does not stand for X435); the exact
-    platform/build pairs of LIVE_ROLE_EXCEPTIONS are not required. An exception covers its exact build string
+    platform/build pairs of LIVE_ROLE_EXCEPTIONS and UNRECORDED_VERSION_BUILDS are not required. An exception covers its exact build string
     only: the other strings of the item are still required (check_device_roles keeps them alternative notations).
     A release with a live_role_scope needs its own live evidence only on the builds of the scope and the evidence
     of its baseline release (or a later one) elsewhere, see live_role_required()."""
     found = role_evidence(data)
-    exceptions = set(LIVE_ROLE_EXCEPTIONS)
     scope = live_role_scope(data, release)
     gaps = []
     for row in data["devices"]["rows"]:
@@ -526,7 +528,7 @@ def live_role_gaps(data, release):
                 listed = item.get("builds") if isinstance(item, dict) else None
                 for platform, builds in (listed if isinstance(listed, dict) else {}).items():
                     builds = [build for build in builds if isinstance(build, str)] if isinstance(builds, list) else []
-                    builds = [build for build in builds if (platform, build) not in exceptions]
+                    builds = [build for build in builds if not is_excepted(platform, build)]
                     if not builds:
                         continue
                     recorded = found.get((role, platform), {})
@@ -540,6 +542,10 @@ def live_role_gaps(data, release):
     return gaps
 
 
+def is_excepted(platform, build):
+    return (platform, build) in LIVE_ROLE_EXCEPTIONS or f"{platform} {build}" in UNRECORDED_VERSION_BUILDS
+
+
 def firmware_name(item):
     if not isinstance(item, dict):
         return str(item)
@@ -551,7 +557,7 @@ def is_historical_firmware(item):
     if not isinstance(item, dict) or item.get("historical") is not True:
         return False
     pairs = build_pairs(item.get("builds"))
-    return bool(pairs) and pairs.issubset(LIVE_ROLE_EXCEPTIONS)
+    return bool(pairs) and all(is_excepted(*pair) for pair in pairs)
 
 
 def current_firmware(row):
@@ -1234,6 +1240,10 @@ def check_device_roles(root, data, findings, helper=None):
     for platform, build in LIVE_ROLE_EXCEPTIONS:
         if (platform, build) not in listed_pairs:
             findings.add("devices", f"live role exception {platform} {build} is not a listed tested firmware build")
+    listed_names = {f"{platform} {build}" for platform, build in listed_pairs}
+    for name in UNRECORDED_VERSION_BUILDS:
+        if name not in listed_names:
+            findings.add("devices", f"unrecorded version build {name} is not a listed tested firmware build")
     for release, scope in (data.get("live_role_scope") or {}).items():
         pairs = build_pairs(scope.get("builds")) if isinstance(scope, dict) else set()
         if not RELEASE.match(str(release)) or not pairs or not RELEASE.match(str(scope.get("baseline_release"))) \
@@ -1248,7 +1258,7 @@ def check_device_roles(root, data, findings, helper=None):
             listed = item.get("builds") if isinstance(item, dict) else None
             for platform, builds in (listed if isinstance(listed, dict) else {}).items():
                 for build in builds if isinstance(builds, list) else ():
-                    if (platform, build) in LIVE_ROLE_EXCEPTIONS:
+                    if is_excepted(platform, build):
                         for other in builds:
                             if other != build and not (isinstance(other, str) and other.startswith(build)
                                                        and ALTERNATIVE_SUFFIX.fullmatch(other[len(build):])):
@@ -1421,8 +1431,9 @@ def main(argv=None):
                 inside += exact
                 wanted = needed if exact else f"{needed} or later (outside the {args.release} scope)"
                 print(f"MISSING live {wanted}: {row} / {role} / {platform} {build}{mark}")
-            for platform, build in LIVE_ROLE_EXCEPTIONS:
-                print(f"EXCEPTION {platform} {build}: existing evidence kept, not required")
+            for name in (*(f"{platform} {build}" for platform, build in LIVE_ROLE_EXCEPTIONS),
+                         *UNRECORDED_VERSION_BUILDS):
+                print(f"EXCEPTION {name}: existing evidence kept, not required")
             if scope is not None:
                 print(f"SCOPE {args.release}: live evidence of {args.release} required on "
                       f"{len(build_pairs(scope.get('builds')))} platform build(s); elsewhere live evidence of "

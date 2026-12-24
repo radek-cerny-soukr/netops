@@ -1,4 +1,5 @@
 import argparse
+import atexit
 import concurrent.futures
 import contextlib
 from datetime import datetime, timedelta, timezone
@@ -16,11 +17,13 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
 import threading
 import unittest
+import uuid
 from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -190,10 +193,47 @@ class Registry:
         self.server.server_close()
 
 
+# The PowerShell container of a killed run ends by itself after this many seconds; longer than any run of the suite.
+CONTAINER_SECONDS = 7200
+# A suite marks its directory and labels its container; nothing without the mark or the label is ever removed.
+MARKER, MARKER_TEXT = ".netops-sign-suite", "temporary directory of test_sign_tool.py\n"
+LABEL = "netops.sign-suite"
+
+
+def stop_on_signals():
+    """End on SIGTERM and SIGHUP like on Ctrl-C, so that the cleanup runs. Returns the previous handlers."""
+    return [(number, signal.signal(number, signal.default_int_handler)) for number in (signal.SIGTERM, signal.SIGHUP)
+            if signal.getsignal(number) != signal.SIG_IGN]  # nohup keeps its meaning
+
+
+def remove_abandoned():
+    """Remove the marked directories of runs that were killed; their containers have ended by now."""
+    for path in Path(tempfile.gettempdir()).glob("sign-suite-*"):
+        with contextlib.suppress(OSError):
+            info = path.lstat()
+            if info.st_uid == os.getuid() and time.time() - info.st_mtime > 2 * CONTAINER_SECONDS \
+                    and (path / MARKER).read_text() == MARKER_TEXT:
+                shutil.rmtree(path)
+
+
+def remove_containers(label):
+    """Remove the containers with this label of one run by their IDs; a name can belong to another container."""
+    found = subprocess.run(["docker", "ps", "-aq", "--no-trunc", "--filter", "label=" + label],
+                           check=True, capture_output=True, text=True, timeout=30).stdout.split()
+    if found:
+        subprocess.run(["docker", "rm", "-f", *found], check=True, capture_output=True, timeout=30)
+
+
 class SignTool(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # unittest skips the class cleanup after an interrupt; at exit it does whatever is still left to do.
+        atexit.register(cls.doClassCleanups)
+        for number, previous in stop_on_signals():
+            cls.addClassCleanup(signal.signal, number, previous)
+        remove_abandoned()
         root = Path(cls.enterClassContext(tempfile.TemporaryDirectory(prefix="sign-suite-")))
+        (root / MARKER).write_text(MARKER_TEXT)
         cls.data = root / "data"
         cls.tools = root / "tools"
         cls.data.mkdir()
@@ -205,14 +245,15 @@ class SignTool(unittest.TestCase):
         if cls.container is None:
             # Only per-suite fixtures are shared. The script and mock cosign
             # are on a separate read-only mount, with no writable alias.
+            # The cleanup is registered first, for an interrupt while the container starts.
+            label = f"{LABEL}={uuid.uuid4().hex}"
+            cls.addClassCleanup(remove_containers, label)
             cls.container = subprocess.check_output(
-                ["docker", "run", "--rm", "-d", "--network", "host",
+                ["docker", "run", "--rm", "-d", "--name", cls.data.parent.name, "--label", label, "--network", "host",
                  "--user", "%d:%d" % (os.getuid(), os.getgid()), "-e", "HOME=/tmp",
                  "-v", f"{cls.data}:{cls.data}:Z", "-v", f"{cls.tools}:{cls.tools}:ro,Z",
-                 "--entrypoint", "/bin/sleep", PWSH, "infinity"],
+                 "--entrypoint", "/bin/sleep", PWSH, str(CONTAINER_SECONDS)],
                 text=True, timeout=240).strip()
-            cls.addClassCleanup(subprocess.run, ["docker", "rm", "-f", cls.container],
-                                check=True, capture_output=True, timeout=30)
         return cls.container
 
     def setUp(self):
@@ -378,7 +419,7 @@ class SignTool(unittest.TestCase):
         return proc.returncode, proc.stdout + proc.stderr
 
     def run_function(self, body, user=None, fixture=None):
-        snapdir = tempfile.mkdtemp(prefix="signfn-")
+        snapdir = tempfile.mkdtemp(prefix="signfn-", dir=self.data.parent)
         if fixture is not None:
             shutil.copytree(fixture, snapdir, dirs_exist_ok=True)
         script = ("$ErrorActionPreference = 'Stop'\n"
@@ -386,7 +427,7 @@ class SignTool(unittest.TestCase):
                   "foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }\n"
                   + body)
         # Same owned, exact-byte tool copy as run_tool(): never relabel the real TOOL file.
-        tooldir = tempfile.mkdtemp(prefix="signtoolfn-")
+        tooldir = tempfile.mkdtemp(prefix="signtoolfn-", dir=self.data.parent)
         toolcopy = os.path.join(tooldir, "tool.ps1")
         shutil.copyfile(TOOL, toolcopy)
         os.chmod(toolcopy, 0o644)
@@ -2215,23 +2256,29 @@ def _parallel_main(workers):
     if len(names) != len(set(names)):
         raise SystemExit("Parallel signing test discovery contains duplicate test IDs")
     seen, counts = [], [0] * 6
+    stop_on_signals()
     with concurrent.futures.ProcessPoolExecutor(
             max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
         pending = {pool.submit(_run_parallel_tests, names[index::workers]): index + 1
                    for index in range(min(workers, len(names)))}
-        for future in concurrent.futures.as_completed(pending):
-            worker = pending[future]
-            try:
-                actual, measured, log = future.result()
-            except Exception:
-                counts[2] += 1
-                for line in traceback.format_exc().splitlines():
+        try:
+            for future in concurrent.futures.as_completed(pending):
+                worker = pending[future]
+                try:
+                    actual, measured, log = future.result()
+                except Exception:
+                    counts[2] += 1
+                    for line in traceback.format_exc().splitlines():
+                        print("[worker %s] %s" % (worker, line), flush=True)
+                    continue
+                seen.extend(actual)
+                counts = [a + b for a, b in zip(counts, measured)]
+                for line in log.splitlines():
                     print("[worker %s] %s" % (worker, line), flush=True)
-                continue
-            seen.extend(actual)
-            counts = [a + b for a, b in zip(counts, measured)]
-            for line in log.splitlines():
-                print("[worker %s] %s" % (worker, line), flush=True)
+        except KeyboardInterrupt:
+            for child in multiprocessing.active_children():
+                child.terminate()  # each worker removes its own container and directory
+            raise
     complete = bool(names) and sorted(seen) == sorted(names) and counts[0] == len(names)
     failed = not complete or any(counts[i] for i in (1, 2, 3, 5))
     if not complete:

@@ -54,11 +54,11 @@ def test_foreign_api_is_rejected_at_startup(package, api):
 
 @pytest.mark.parametrize(("family", "other"), [
     (Family.FORTINET, replace(OS, name="second", aliases=())),
-    (Family.LINUX, replace(OS, aliases=())),
-    (Family.LINUX, replace(OS, name="main", aliases=())),
-    (Family.LINUX, replace(OS, name="second", aliases=("primary",))),
-    (Family.LINUX, replace(OS, name="second", aliases=("MAIN",))),
-    (Family.LINUX, replace(OS, name="second", aliases=("two", "two"))),
+    (Family.CISCO, replace(OS, aliases=())),
+    (Family.CISCO, replace(OS, name="main", aliases=())),
+    (Family.CISCO, replace(OS, name="second", aliases=("primary",))),
+    (Family.CISCO, replace(OS, name="second", aliases=("MAIN",))),
+    (Family.CISCO, replace(OS, name="second", aliases=("two", "two"))),
 ])
 def test_family_name_and_alias_collisions_are_atomic(package, family, other):
     package(PLUGIN, PluginV1(family, "1", "Other", (other,)))
@@ -124,7 +124,7 @@ def test_bindings_are_exact_complete_and_copied_at_startup(package):
     unbound = replace(BASE, handler=None)
     other = replace(unbound, variant=Variant("special", model="M"))
     system = replace(OS, capabilities=(unbound, other))
-    package(PluginV1(Family.LINUX, "1", "Example", (system,)))
+    package(PluginV1(Family.CISCO, "1", "Example", (system,)))
     bindings = {(READ, "default"): echo}
     with pytest.raises(ValueError):
         Registry(READ.role, bindings)

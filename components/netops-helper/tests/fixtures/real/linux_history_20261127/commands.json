@@ -1,0 +1,23 @@
+{
+ "fdb.out": {
+  "command": "/usr/sbin/bridge fdb show",
+  "captured_command": "bridge fdb show",
+  "rc": null,
+  "bytes": 123
+ },
+ "links.out": {
+  "command": "ip -brief link",
+  "rc": null,
+  "bytes": 154
+ },
+ "neighbors.out": {
+  "command": "ip neigh show",
+  "rc": null,
+  "bytes": 55
+ },
+ "routes.out": {
+  "command": "ip route show",
+  "rc": null,
+  "bytes": 138
+ }
+}

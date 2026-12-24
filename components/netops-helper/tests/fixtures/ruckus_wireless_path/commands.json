@@ -1,0 +1,32 @@
+{
+ "ruckus-ping_reachable.out": {
+  "command": "ping 198.51.100.1",
+  "rc": null,
+  "bytes": 376
+ },
+ "ruckus-ping_unanswered.out": {
+  "command": "ping 192.0.2.1",
+  "rc": null,
+  "bytes": 152
+ },
+ "ruckus-show_ap_all.out": {
+  "command": "show ap all",
+  "rc": null,
+  "bytes": 1822
+ },
+ "ruckus-show_current_active_clients_all.out": {
+  "command": "show current-active-clients all",
+  "rc": null,
+  "bytes": 5400
+ },
+ "ruckus-show_ethinfo.out": {
+  "command": "show ethinfo",
+  "rc": null,
+  "bytes": 258
+ },
+ "ruckus-show_sysinfo.out": {
+  "command": "show sysinfo",
+  "rc": null,
+  "bytes": 652
+ }
+}

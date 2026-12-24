@@ -428,6 +428,24 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn(("devices", "evidence misclassified: counted for Admin, but the code registers "
                        "switch_read for Helper"), findings)
 
+    def test_the_linux_admin_registry_and_the_measurements_name_the_same_operations(self):
+        source = json.loads((ROOT / "release/support-records.json").read_text(encoding="utf-8"))
+        declared = runpy.run_path(str(ROOT / "components/netops-core/src/netops_core/plugins/lx/identity/tested_builds.py"))
+        services = {"systemd-timesyncd": "@timesyncd", "chrony": "@chrony"}
+        measured = {}
+        for m in source["measurements"]:
+            if (m["role"], m["device"]["os"]) != ("Admin", "linux"):
+                continue
+            # every system was measured on a virtual machine; an NTP record also names the time service
+            machine, _, service = m["limits"].partition(", ")
+            self.assertEqual((machine, m["result"], m["release"]), ("Virtual machine", "limited", "1.0.27"), m["id"])
+            self.assertEqual(bool(service), m["function"] == "ntp-server", m["id"])
+            operation = f"{m['function']}:{m['operation']}{services[service] if service else ''}"
+            measured.setdefault((m["device"]["version"], m["device"]["model"], operation), []).append(m["kind"])
+        self.assertEqual(set(measured), {(build, manager, operation) for (build, manager), operations
+                                         in declared["ADMIN"].items() for operation in operations})
+        self.assertEqual(set(map(tuple, measured.values())), {("write", "readback", "return")})
+
     def test_readme_summary_shows_every_role_column(self):
         summary = sm.render_readme_summary(self.data, ACCEPTED_RELEASE)
         self.assertIn("| Platform | Helper | Auditor | Admin | Tested firmware |", summary)
@@ -439,7 +457,7 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn("| FortiOS | ✓ | ✓ | ✓ | FortiGate 60F 7.6.9 build3752, FortiGate 80F 8.0.3 build0253 |",
                       summary)
         self.assertIn("| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, "
-                      "Proxmox VE 9.3.1 on Debian 13.8 |", summary)
+                      "Proxmox VE 9.3.1 |", summary)
         self.assertEqual([name for name, line in lines.items() if sm.ROLE_NOT_LIVE in line], ["FortiADC"])
         self.assertTrue(lines["FortiADC"].startswith(f"| FortiADC | ✓ | ✓ | {sm.ROLE_NOT_LIVE}"), lines["FortiADC"])
         notes = [line for line in summary.splitlines() if line[:1] in "¹²³⁴⁵⁶⁷⁸⁹"]
@@ -450,7 +468,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertTrue(auditor.endswith("(2026-12-21: two pass, four report findings)."), auditor)
         self.assertIn(sm.ROLE_LEGEND, summary)
         self.assertIn("Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0251, "
-                      "224E-POE 8.0.1 build0069, X440-G2 33.7.1.6 and Proxmox VE on Debian 13.7 is listed in "
+                      "224E-POE 8.0.1 build0069, X440-G2 33.7.1.6 and Proxmox VE (version not recorded) on "
+                      "Debian 13.7 is listed in "
                       "[Role evidence by build]"
                       "(docs/verified-support.md#role-evidence-by-build).", summary)
         self.assertNotIn("Roles with recorded evidence", summary)
@@ -498,19 +517,21 @@ class SupportMatrixTest(unittest.TestCase):
             if platform == "fortiadc" and build in builds})
         # The HA mode and the VDOM were read from both devices. A device with VDOMs disabled is recorded as
         # root, the VDOM that the product reports for it. A managed switch carries the scope of its controller.
-        for m in source["measurements"]:
+        fortinet = [m for m in source["measurements"] if m["device"]["os"] in ("fortiadc", "fortios", "fortiswitch")]
+        for m in fortinet:
             self.assertEqual((m["scope"]["vdom"], m["scope"]["ha"]), ("root", "standalone"), m["id"])
         # A measurement belongs to the release that contains the measured code. The 1.0.26 commits carry the FortiADC
         # corrections, so 1.0.25 must not claim the pool or the certificate rule.
         commits = {"2f4ac409902c78bd6ce1213bc750a1b569306131": ("1.0.25", 11),
                    "022b8e78c5e12df9fd93651ff5376a087b30817f": ("1.0.25", 9),
+                   "0676752e7fe454e46f667858c7a5a6d38d1edda7": ("1.0.27", 25),
                    "63edb3b73b5abd87ebeaba5e62d204580b390e53": ("1.0.26", 30),
                    "80701f2ff0b2e757cbe146f5336f135acfe0871d": ("1.0.26", 1)}
         counts = {}
-        for m in source["measurements"]:
+        for m in fortinet:
             counts[m["commit"], m["release"]] = counts.get((m["commit"], m["release"]), 0) + 1
         self.assertEqual(counts, {(commit, release): count for commit, (release, count) in commits.items()})
-        released = {(m["function"], m["operation"]) for m in source["measurements"] if m["release"] == "1.0.25"}
+        released = {(m["function"], m["operation"]) for m in fortinet if m["release"] == "1.0.25"}
         self.assertNotIn(("load-balance pool", "update"), released)
         self.assertNotIn("fortiadc.tls.certificate-expiry", {function for function, _ in released})
         self.assertEqual({table for table, _ in kinds if (table, "create") in released or (table, "update") in released},
@@ -556,7 +577,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn(table, sm.section(verified, sm.ROLE_HEADING)[0])
         self.assertIn("| Cisco IOS / IOS XE | Auditor | IOL-L2 XE 17.18.2 | live | 2 | 2026-12-07 to 2026-12-09 | 1.0.18, "
                       "1.0.19 | current |", verified)
-        self.assertIn("Proxmox VE on Debian 13.7 is listed in [Role evidence by build](#role-evidence-by-build).", verified)
+        self.assertIn("Proxmox VE (version not recorded) on Debian 13.7 is listed in "
+                      "[Role evidence by build](#role-evidence-by-build).", verified)
         self.assertEqual(self.copies(root), [])
         # An edited cell in one copy only is a finding, and so is a missing guide section.
         data = {**self.data, **small_overview()}
@@ -1095,9 +1117,30 @@ class LiveRoleTest(unittest.TestCase):
         data = small_overview()
         self.assertEqual(sm.render_historical_firmware(data, "x.md"), "")
         full = sm.load_evidence()
-        self.assertEqual({pair for row in full["devices"]["rows"] for item in row["firmware"]
-                          if item.get("historical") for pair in sm.build_pairs(item["builds"])},
-                         set(sm.LIVE_ROLE_EXCEPTIONS))
+        historical = {pair for row in full["devices"]["rows"] for item in row["firmware"]
+                      if item.get("historical") for pair in sm.build_pairs(item["builds"])}
+        self.assertEqual(historical, {*sm.LIVE_ROLE_EXCEPTIONS, ("proxmox-ve", "13.7")})
+
+    def test_proxmox_evidence_names_the_proxmox_version(self):
+        # The whole build string decides: 13.7 is the Debian version of a host whose Proxmox VE version is not recorded.
+        self.assertEqual(sm.UNRECORDED_VERSION_BUILDS, ("proxmox-ve 13.7",))
+        self.assertTrue(sm.is_excepted("proxmox-ve", "13.7"))
+        for platform, build in (("debian", "13.7"), ("proxmox-ve", "13.7.1"), ("proxmox-ve", "9.3.1")):
+            self.assertFalse(sm.is_excepted(platform, build), (platform, build))
+        full = sm.load_evidence()
+        live = {row["id"]: row["build"]["proxmox-ve"] for row in full["evidence"]
+                if "proxmox-ve" in row["build"] and "live" in row["kind"]}
+        self.assertEqual(live, dict.fromkeys(("linux.helper.links-routes-1.0.18-proxmox-ve",
+                                              "linux.auditor.live-reading-1.0.18-proxmox-ve",
+                                              "linux.admin.ip-address-1.0.18-proxmox"), ["9.3.1"]))
+        # the host of the 1.0.17 reading is only described: its Proxmox VE version was not recorded
+        older = next(row for row in full["evidence"] if row["id"] == "linux.auditor.live-reading")
+        self.assertNotIn("proxmox-ve", older["platforms"])
+        self.assertIn("Proxmox VE host (its version was not recorded)", older["limits"])
+        item = next(item for row in full["devices"]["rows"] for item in row["firmware"]
+                    if item["builds"] == {"proxmox-ve": ["9.3.1"]})
+        item["historical"] = True
+        self.assertFalse(sm.is_historical_firmware(item))
 
     def test_builds_awaiting_the_live_matrix(self):
         # A build installed in the lab for the 1.0.18 live role matrix is listed with awaiting_live before any evidence
@@ -1226,7 +1269,8 @@ class LiveRoleScopeTest(unittest.TestCase):
         data["evidence"] += self.records({"x435": ["33.7.1.6-patch1-11"]}, "1.0.19")
         self.assertEqual(sm.live_role_gaps(data, "1.0.19"), [])
         self.assertIn(("x440-g2", "33.7.1.6"), sm.LIVE_ROLE_EXCEPTIONS)
-        self.assertEqual(len(sm.LIVE_ROLE_EXCEPTIONS), 5)
+        self.assertEqual(len(sm.LIVE_ROLE_EXCEPTIONS), 4)
+        self.assertNotIn("proxmox-ve", {platform for platform, _ in sm.LIVE_ROLE_EXCEPTIONS})
 
     def test_command_line_reports_inside_and_outside(self):
         directory = Path(tempfile.mkdtemp())

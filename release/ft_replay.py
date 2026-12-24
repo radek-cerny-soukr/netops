@@ -24,6 +24,19 @@ and Auditor collectors (using the test transports of each tree). The named Switc
 Core copies without a vendor token. --list always follows the disjoint path buckets. Other families use the
 same inventory and report any inputs without bindings by name.
 
+With --family lx, ru or c9800 (only the Catalyst 9800 capture set, not the rest of Cisco), replay:
+* Helper answers whose command is recorded: the scenario files (`captures`), the ZoneFlex transcripts and the files
+  listed in a `commands.json` ({file: {command, rc, bytes}}; rc null: the capture has no exit status, as in a PTY;
+  the Catalyst 9800 list also names the `source` of each pair). The Catalyst 9800 captures are published samples of
+  several documents; their read path starts with the published `show version` of the set, as in the Helper tests.
+  They run through the read rules and the read path in the standard and the strict disclosure mode, each also with
+  appended synthetic secrets, so that a change of the masking shows on captures that hold no secret themselves. A
+  ZoneFlex answer runs in a session of the query that asks for it, with the other captured answers of its WLAN; the
+  complete captured WLAN list runs once more in a session of each query that reads it (`wlans`, `clients`).
+* Auditor rule cases (with the intent of `linux/variants.json`, or the fixed Ruckus policy below), complete Linux
+  snapshots under all rules, and the Unleashed and ZoneFlex collections through `auditor collect --json` with a
+  scripted ssh client.
+
 Aspects (plan 6.1): command, parser, state, completeness, rejection, masking, audit, firmware_support. An aspect
 the read path of a kind does not produce is recorded as not evaluated (with the reason) in both trees; the report
 lists it as a gap ("aspects not compared"), never as a match. A Helper capture gets audit and firmware_support when
@@ -42,8 +55,9 @@ their keys that the aspect also has (at least one) must hold the observed values
 observed one. Anything else is an undeclared difference.
 
 Results per input: match, declared, undeclared, incomplete (a tree produced no complete record: worker error,
-missing result or a missing aspect; never counted as a match) and unreplayable (with the reason, from the plan or
-from the worker when no catalogue query renders the command in either tree).
+missing result or a missing aspect; or the manifest entry of the identity that the input needs is not valid; never
+counted as a match) and unreplayable (with the reason, from the plan or from the worker when no catalogue query
+renders the command in either tree).
 
 Usage:
   ft_replay.py run --old TREE --new TREE --pair OLD NEW --out DIR [--python PY] [--family FAMILY]
@@ -135,8 +149,14 @@ def tree_files(root):
     return sorted(f for f in files if f.startswith(PRODUCT_ROOTS))
 
 
+C9800_DIR = "components/netops-helper/tests/fixtures/real/c9800_wireless_controller/"
+C9800 = "c9800"  # a part of the cs family, selected by its directory
+
+
 def inventory(root, selected="ft", *, evidence=False):
     def include(path):
+        if selected == C9800:
+            return path.startswith(C9800_DIR)
         if selected == "ft":
             return is_fortinet(path)
         # Core copies of the named Switch Engine captures do not have a vendor token.
@@ -200,9 +220,13 @@ REASONS = {
     "query_not_in_catalogue": "No catalogue query of either tree renders the manifest command (also anonymized "
                               "placeholders such as <serial>).",
     "query_ambiguous": "Several catalogue queries render the manifest command; the query would be guessed.",
+    "command_not_recorded": "Capture whose command neither its first line nor its PROVENANCE states for this file (the "
+                            "file name is not evidence).",
+    "foreign_device": "Capture of a neighbouring switch of another family, kept with the wireless path captures; its "
+                      "command is only in the file name.",
     "query_sequence": "The query is a fixed sequence of commands and the capture is one of its answers.",
 }
-RULE_CASE = re.compile(r"components/netops-auditor/tests/fixtures/rules/(?P<rule>(?P<os>fortios|fortiadc|fortiswitch|exos|fabric-engine)"
+RULE_CASE = re.compile(r"components/netops-auditor/tests/fixtures/rules/(?P<rule>(?P<os>fortios|fortiadc|fortiswitch|exos|fabric-engine|linux|ruckus)"
                        r"\.[^/]+)/(?P<case>[^/]+?)(?P<policy>\.policy\.json|\.conf)$")
 HELPER_REAL = re.compile(r"components/netops-helper/tests/fixtures/real/(?P<dir>fortinet|fortiadc|fortios|exos|extreme_exos)/")
 PROFILE = {"fortinet": "fortinet", "fortios": "fortinet", "fortiadc": "fortiadc",
@@ -274,6 +298,8 @@ def rule_bindings(files):
         entry["files"] = [path] + ([policy] if entry["policy"] else [])
         if entry["os"] == "fabric-engine":
             entry.update(os="fabric_engine", family="fabric_engine")
+        elif entry["os"] in ("linux", "ruckus"):
+            entry["family"] = fixture_family(path)
         inputs[path] = entry
         used.update(entry["files"])
     return list(inputs.values()), used
@@ -568,6 +594,117 @@ def xt_bindings(root, files, reasons):
     return inputs
 
 
+# Linux, Ruckus and Catalyst 9800: what the scenario files, transcripts, manifests and rule cases record.
+HELPER_FIXTURES = "components/netops-helper/tests/fixtures/"
+AUDITOR_FIXTURES = "components/netops-auditor/tests/fixtures/"
+DEVICE_OS = ("linux", "ruckus", "ruckus_unleashed", "ruckus_zoneflex", "cisco_xe")
+LINUX_VARIANTS = AUDITOR_FIXTURES + "linux/variants.json"
+UNLEASHED_LIVE = AUDITOR_FIXTURES + "ruckus-unleashed-live/"
+UNLEASHED_COMMANDS = {"show sysinfo": "show_sysinfo.out", "show wlan all": "show_wlan_all.out",
+                      "show config": "show_config.out", "show mgmt-acl all": "show_mgmt_acl_all.out"}
+ZONEFLEX_AUDIT = AUDITOR_FIXTURES + "ruckus-zoneflex/baseline.json"
+ZONEFLEX_CORE = "components/netops-core/tests/fixtures/ruckus-zoneflex/pty.json"
+ZONEFLEX_HELPER = HELPER_FIXTURES + "ruckus-zoneflex/pty.json"
+ZONEFLEX_SECURITY = HELPER_FIXTURES + "ruckus-zoneflex/security-live.json"
+# The Helper query that asks for a ZoneFlex answer; `wlan` narrows the captured WLAN list to that one WLAN.
+ZONEFLEX_QUERY = ((re.compile(r"get (?:ssid|encryption|pmf) (?P<wlan>wlan\d+)"), "wlans"),
+                  (re.compile(r"get station (?P<wlan>wlan\d+) list all"), "clients"),
+                  (re.compile(r"get snmp(?:v3)?"), "snmp"))
+ZONEFLEX_LIST = "get wlanlist"
+ZONEFLEX_LIST_QUERIES = ("wlans", "clients")  # each is replayed over the complete captured list, too
+# Directories with a commands.json manifest and the Helper profile of their captures
+MANIFESTS = (
+    (re.compile(re.escape(HELPER_FIXTURES) + r"real/linux[^/]*/commands\.json"), "linux"),
+    (re.compile(re.escape(HELPER_FIXTURES) + r"(?:real/ruckus_history_\d+|ruckus_wireless_\w+)/commands\.json"),
+     "ruckus_unleashed"),
+    (re.compile(re.escape(C9800_DIR) + r"commands\.json"), "cisco_xe"),
+)
+
+
+def device_bindings(root, files, rules):
+    """(inputs, reasons) of the lx and ru families and the Catalyst 9800 set; adds the intent to Linux rule cases."""
+    root = Path(root)
+    inputs, reasons = [], {}
+
+    def add(kind, os_id, paths, suffix="", **fields):
+        if files.issuperset(paths):
+            inputs.append(dict(id=paths[0] + suffix, kind=kind, os=os_id, family=fixture_family(paths[0]),
+                               path=paths[0], files=list(dict.fromkeys(paths)), **fields))
+
+    for path in sorted(files):
+        if re.fullmatch(re.escape(HELPER_FIXTURES) + r"real/scenarios/linux_[^/]*\.json", path):
+            scenario = _json(root / path) or {}
+            version = ((scenario.get("environment") or {}).get("version") or {}).get("stdout")
+            for index, item in enumerate(scenario.get("captures") or ()):
+                add("helper_read", item["platform"], [path], f"#{index}/{item['command']}", profile=item["platform"],
+                    keys=["captures", index], field="stdout", command=item["command"], rc=item["rc"],
+                    identity_keys=["environment", "version", "stdout"] if version else None)
+        profile = next((name for rx, name in MANIFESTS if rx.fullmatch(path)), None)
+        if profile:
+            directory = path.rsplit("/", 1)[0] + "/"
+            listed = _json(root / path) or {}
+            identity_command = {"ruckus_unleashed": "show sysinfo", "cisco_xe": "show version"}.get(profile)
+            broken = {}  # {file: reason}: only an entry that agrees with its file may bind or serve as the identity
+            for name, item in sorted(listed.items()):
+                answer = directory + name
+                if not isinstance(item.get("command"), str) or "rc" not in item:
+                    broken[answer] = "binding_incomplete"
+                elif answer not in files or item.get("bytes") != (root / answer).stat().st_size:
+                    broken[answer] = "binding_unreliable"
+            identities = [directory + name for name, item in sorted(listed.items())
+                          if identity_command and item.get("command") == identity_command]
+            shared = next((answer for answer in identities if answer not in broken), None)
+            lost = identities[0] if identities and shared is None else None
+            for name, item in sorted(listed.items()):
+                answer = directory + name
+                if lost and (answer == lost or answer not in broken):
+                    # The recorded identity is not usable: neither it nor the reads that need it can be replayed.
+                    add("helper_read", profile, [path] if answer not in files else [answer, path], profile=profile,
+                        command=item["command"], rc=item.get("rc"),
+                        incomplete={"reason": broken[lost], "identity": lost})
+                    inputs[-1].update(id=answer, path=answer)
+                elif answer in broken:
+                    reasons[answer] = broken[answer]
+                else:
+                    add("helper_read", profile, [answer, path] + ([shared] if shared else []), profile=profile,
+                        command=item["command"], rc=item["rc"], identity=shared)
+        if re.fullmatch(re.escape(AUDITOR_FIXTURES) + r"linux/live/[^/]+\.snapshot", path):
+            add("auditor_run", "linux", [path], rule="snapshot", policy=None)
+    transcript = [ZONEFLEX_HELPER, ZONEFLEX_CORE, ZONEFLEX_AUDIT]
+    captured = {(): _json(root / ZONEFLEX_HELPER) or {}} if ZONEFLEX_HELPER in files else {}
+    if ZONEFLEX_SECURITY in files:
+        captured.update({("shapes", shape): answers for shape, answers in
+                         ((_json(root / ZONEFLEX_SECURITY) or {}).get("shapes") or {}).items()})
+    for keys, answers in captured.items():
+        path = ZONEFLEX_SECURITY if keys else ZONEFLEX_HELPER
+        for command in sorted(answers):
+            match, query = next(((m, q) for rx, q in ZONEFLEX_QUERY if (m := rx.fullmatch(command))), (None, None))
+            if match:
+                add("helper_read", "ruckus_zoneflex", [path, *transcript], "#" + "/".join((*keys, command)),
+                    profile="ruckus_zoneflex", shape=list(keys), command=command, query=query,
+                    wlan=match.groupdict().get("wlan"))
+    if () in captured:
+        for query in ZONEFLEX_LIST_QUERIES:
+            add("helper_read", "ruckus_zoneflex", transcript, f"#{query}/{ZONEFLEX_LIST}", profile="ruckus_zoneflex",
+                shape=[], command=ZONEFLEX_LIST, query=query, wlan=None)
+    add("collector", "ruckus_unleashed", [UNLEASHED_LIVE + name for name in UNLEASHED_COMMANDS.values()], "#collect")
+    add("collector", "ruckus_zoneflex", [ZONEFLEX_AUDIT, ZONEFLEX_CORE], "#collect")
+    variants = (_json(root / LINUX_VARIANTS) or {}) if LINUX_VARIANTS in files else {}
+    for entry in rules:
+        if entry["os"] == "linux" and (variants.get(entry["rule"].removeprefix("linux.")) or {}).get("intent"):
+            entry["intent"] = LINUX_VARIANTS
+            entry["files"].append(LINUX_VARIANTS)
+    for path in files:
+        if path.startswith(HELPER_FIXTURES + "ruckus_wireless_path/switch-"):
+            reasons[path] = "foreign_device"
+        elif path.startswith(HELPER_FIXTURES + "real/linux-") and path.endswith("/rc.txt"):
+            reasons[path] = "manifest"  # the exit statuses of the captures of its directory
+        elif path.startswith(HELPER_FIXTURES) and path.endswith((".out", ".txt")) and (
+                path.startswith(C9800_DIR) or fixture_family(path) in ("lx", "ru")):
+            reasons.setdefault(path, "command_not_recorded")
+    return inputs, reasons
+
+
 def make_plan(root, selected="ft"):
     files = inventory(root, selected, evidence=True)
     present = set(files)
@@ -590,6 +727,11 @@ def make_plan(root, selected="ft"):
     if selected in ("xt", "all"):
         extra = xt_bindings(root, present, reasons)
         used.update(f for e in extra for f in e["files"])
+        identities.extend(extra)
+    if selected not in ("ft", "xt"):
+        extra, extra_reasons = device_bindings(root, present, rules)
+        used.update(f for e in extra + rules for f in e["files"])
+        reasons.update(extra_reasons)
         identities.extend(extra)
     used |= {entry["path"] for entry in identities}
     unreplayable = {}
@@ -681,7 +823,7 @@ def _text(inputs_root, entry):
         item = json.loads(data)
         for key in entry["keys"]:
             item = item[key]
-        return item["text"]
+        return item[entry.get("field", "text")]
     if entry.get("key"):
         return json.loads(data)[entry["key"]]
     return data.decode("utf-8", "replace")
@@ -730,6 +872,7 @@ def identity_support(os_id, status):
 
 
 IDENTITY_COMMAND = "get system status"
+PAGE_LENGTHS = ("total_bytes", "returned_bytes")  # reported by the product with every page, next to content_sha256
 
 
 def query_path(pr, entry, query, parameters, text, identity):
@@ -772,6 +915,7 @@ def query_path(pr, entry, query, parameters, text, identity):
         setattr(engine, boundary, saved[0])
         engine.record = saved[1]
     first = pr.normalizuj(json.loads(json.dumps(page, default=str)))
+    entry["read_page"] = page
     if entry["os"] == "exos":
         entry["read_state"] = {"result_platform": first.get("platform"), "read_status": first.get("status"),
                                "read_complete": first.get("complete")}
@@ -829,27 +973,346 @@ def replay_helper(pr, entry, text, inputs_root):
     else:
         audit, read_support = query_path(pr, entry, query, parameters, text, identity)
         support = dict(identity_support(entry["os"], identity), read=stable(read_support))
+    completeness, masking = {"complete": [p.get("complete") for p in out["parse"]]}, out["masking"]
+    if "read_page" in entry:
+        completeness.update({k: entry["read_page"].get(k) for k in PAGE_LENGTHS})
+        masking = dict(masking, content_sha256=entry["read_page"].get("content_sha256"))
     return {"point": query, "aspects": {
         "command": {"query": query, "parameters": parameters, "policy": out["policy"]},
         "parser": [{k: v for k, v in item.items() if k != "complete"} for item in out["parse"]],
         "state": state,
-        "completeness": {"complete": [p.get("complete") for p in out["parse"]]},
+        "completeness": completeness,
         "rejection": out["refusal"],
-        "masking": out["masking"],
+        "masking": masking,
         "audit": audit,
         "firmware_support": support,
     }}
 
 
-def replay_rule(entry, text, inputs_root):
+# --- Linux, Ruckus and Catalyst 9800
+
+# The operator policy under which the Ruckus rule cases are written (an input of the audit, not a device answer).
+RUCKUS_POLICY = {"version": 1, "platform": "ruckus", "wpa3_required": True, "pmf_required": True,
+                 "minimum_firmware": "200.15.6.212.27", "management_prefixes": ["192.0.2.0/25"]}
+
+
+# Synthetic secrets in the Unleashed layout (the value is one of parity_record.ZNAME_TAJEMSTVI).
+RUCKUS_PROBE = ("  Password= synthetic-canary\n  Passphrase = synthetic-canary\n"
+                "  RW Community= synthetic-canary\n  Shared Secret= synthetic-canary\n")
+
+
+def rule_policy(entry, inputs_root, work):
+    """The policy file of a rule case: next to the case, the recorded Linux intent or the fixed Ruckus policy."""
+    if entry.get("policy"):
+        return Path(inputs_root) / entry["policy"]
+    if entry["kind"] != "auditor_rule" or entry["os"] == "linux" and not entry.get("intent"):
+        return None
+    if entry["os"] == "ruckus":
+        document = RUCKUS_POLICY
+    elif entry["os"] == "linux":
+        variants = json.loads((Path(inputs_root) / entry["intent"]).read_text())
+        document = {"audit_intent": variants[entry["rule"].removeprefix("linux.")]["intent"]}
+    else:
+        return None
+    path = Path(tempfile.mkdtemp(prefix="policy-", dir=work)) / "policy.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
+def disclosed_reads(pr, target, profile, query, parameters):
+    """`read_visibility.ssh_read` in both disclosure modes: {mode: page or refusal}, audit events, warnings."""
+    from netops_core import firmware_warnings, security_modes
+    from netops_helper import disclosure, engine, read_visibility
+    events, pages, warnings = [], {}, {}
+
+    def record(event, **fields):
+        events.append({"event": event, "keys": sorted(fields),
+                       "fields_sha256": pr.sha_obj(_scrub_times(json.loads(json.dumps(fields, default=str))))})
+
+    saved, engine.record = engine.record, record
+    try:
+        for mode in ("standard", "strict"):
+            engine._SSH_PAGE_CACHE.clear()
+            try:
+                with firmware_warnings.firmware_result() as finish, disclosure.use(
+                        disclosure.Input({"schema": security_modes.SCHEMA, "disclosure": mode})):
+                    page = read_visibility.ssh_read(target, target.alias, profile, query, parameters or None, 0,
+                                                    pr.STRANKA_BAJTU, None)
+                    warnings[mode] = stable(finish({}).get("warnings", []))
+                pages[mode] = _scrub_times(json.loads(json.dumps(page, default=str)))
+            except Exception as exc:
+                pages[mode] = {"refused": refusal(exc)}
+    finally:
+        engine.record = saved
+    return pages, events, warnings
+
+
+def _scrub_times(value):
+    """Without the clock readings of this run (the snapshot digest names the text and stays)."""
+    if isinstance(value, dict):
+        return {k: _scrub_times(v) for k, v in value.items()
+                if k not in ("captured_at", "operation_id", "started_at", "finished_at", "duration_ms")}
+    return [_scrub_times(v) for v in value] if isinstance(value, list) else value
+
+
+def _read_aspects(pr, pages, events, warnings, asked):
+    """The aspects of a read in both modes. The returned text and its digest belong to masking, the page lengths to
+    completeness, everything else to the parser."""
+    text = {mode: page.get("untrusted_device_output") for mode, page in pages.items()}
+    apart = (*PAGE_LENGTHS, "content_sha256", "untrusted_device_output", "firmware_support", "refused")
+    parsed = {mode: {k: v for k, v in page.items() if k not in apart} for mode, page in pages.items()}
+    return {
+        "command": {"sent": asked},
+        "parser": {mode: sha(page) for mode, page in parsed.items()},
+        "state": {mode: {k: page.get(k) for k in ("ok", "status", "error_code", "rc")} for mode, page in pages.items()},
+        "completeness": {mode: {k: page.get(k) for k in ("complete", *PAGE_LENGTHS)} for mode, page in pages.items()},
+        "rejection": {mode: page.get("refused") for mode, page in pages.items()},
+        "masking": {mode: {"text_sha256": sha(body), "content_sha256": pages[mode].get("content_sha256"),
+                           "secret": bool(pr.TAJEMSTVI.search(body or "")),
+                           "marks": sorted(Counter(MASK_MARK.findall(body or "")).items())}
+                    for mode, body in text.items()},
+        "audit": {"events": events},
+        "firmware_support": {mode: {"read": page.get("firmware_support"), "warnings": warnings.get(mode)}
+                             for mode, page in pages.items()},
+    }
+
+
+def replay_device_read(pr, entry, inputs_root):
+    """A captured answer through the read rules and, when the read path can start, through `ssh_read`."""
+    from dataclasses import replace
+    from netops_helper import engine
+    text = _text(inputs_root, entry)
+    found, reason = _query_for(pr, entry["profile"], entry["command"])
+    if found is None:
+        return {"unreplayable": reason}
+    query, parameters, _ = found
+    profile = entry["profile"]
+    # BINDINGS also lists the selectors of a query; the parser takes the public table name.
+    tables = sorted({{"route_all": "route"}.get(table, table) for table in pr.tabulky_dotazu(profile, query)})
+    probe = text.rstrip("\n") + "\n" + (RUCKUS_PROBE if profile == "ruckus_unleashed" else pr.SYNTETICKE_RADKY)
+    rules = {name: pr.zpracuj(profile, query, parameters, entry["command"], entry["rc"], tables, body)
+             for name, body in (("capture", text), ("probe", probe))}
+    for out in rules.values():
+        _harness_in(out["parse"])
+    out = rules["capture"]
+    aspects = {
+        "command": {"query": query, "parameters": parameters, "policy": out["policy"]},
+        "parser": {"tables": [{k: v for k, v in item.items() if k != "complete"} for item in out["parse"]]},
+        "state": {"status": out["status"], "parse_status": [p.get("status") for p in out["parse"]]},
+        "completeness": {"tables": [p.get("complete") for p in out["parse"]]},
+        "rejection": out["refusal"],
+        "masking": {name: item["masking"] for name, item in rules.items()},
+    }
+    identity = None
+    if entry.get("identity"):
+        identity = (Path(inputs_root) / entry["identity"]).read_text()
+    elif entry.get("identity_keys"):
+        identity = json.loads((Path(inputs_root) / entry["path"]).read_bytes())
+        for key in entry["identity_keys"]:
+            identity = identity[key]
+    if identity is None and profile != "ruckus_unleashed":
+        gap = {NOT_EVALUATED: "no identity capture of the same session: the read path stops before the query"}
+        return {"point": query, "aspects": dict(aspects, audit=gap, firmware_support=gap)}
+    # An Unleashed read has no identity gate; it only labels its result from `show sysinfo`.
+    identity_command = {"linux": "uname -a", "cisco_xe": "show version", "ruckus_unleashed": "show sysinfo"}[profile]
+    target = pr._cil(profile, query, parameters)
+    if profile == "ruckus_unleashed":
+        target = replace(target, enabled_queries=tuple(dict.fromkeys((query, "system_info"))))
+    saved = engine.read_from_device
+    try:
+        for name, body in (("capture", text), ("probe", probe)):
+            replies = {} if identity is None else {identity_command: (None if profile == "ruckus_unleashed" else 0,
+                                                                      identity)}
+            replies[entry["command"]] = (entry["rc"], body)
+            asked = []
+
+            def transport(_auth, _profile, command, **_kwargs):
+                asked.append(command)
+                if command not in replies:
+                    raise TimeoutError("replay: the session has no capture of this command")
+                return replies[command]
+
+            engine.read_from_device = transport
+            read = _read_aspects(pr, *disclosed_reads(pr, target, profile, query, parameters), asked)
+            for aspect, value in read.items():
+                aspects.setdefault(aspect, {})["read_" + name] = value
+    finally:
+        engine.read_from_device = saved
+    return {"point": query, "aspects": aspects}
+
+
+DIALOG_SSH = r"""
+import base64, json, os, sys, tty
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DATA = json.loads((HERE / "session.json").read_text())
+
+
+def record(value):
+    with open(HERE / "client.log", "a") as log:
+        log.write(value + "\n")
+
+
+def write(data):
+    data = base64.b64decode(data)
+    while data:
+        data = data[os.write(1, data):]
+
+
+name = Path(sys.argv[0]).name
+record(name)
+if name == "ssh-keyscan":
+    sys.exit(99)
+record("strict_host_key_checking=%s" % ("StrictHostKeyChecking=yes" in sys.argv))
+tty.setraw(0)
+for step in DATA["login"][:-1]:
+    write(step)
+    sys.stdin.buffer.readline()
+write(DATA["login"][-1])
+while line := sys.stdin.buffer.readline():
+    text = line.decode("utf-8", "replace").rstrip("\n")
+    record("command: " + text)
+    if text not in DATA["answers"]:
+        record("unanswered: " + text)
+        if not DATA["refusal"]:
+            sys.exit(3)
+        write(base64.b64encode(text.encode() + b"\r\n" + base64.b64decode(DATA["refusal"])))
+        continue
+    write(DATA["answers"][text])
+    if text == "exit":
+        break
+"""
+
+
+def dialog_client(place, login, answers, refusal=b""):
+    """The scripted ssh of one CLI login dialog on a private PATH directory; an answer not captured is refused."""
+    import base64
+
+    def coded(data):
+        return base64.b64encode(data).decode()
+
+    bin_dir = Path(place) / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "session.json").write_text(json.dumps({
+        "login": [coded(step) for step in login], "refusal": coded(refusal),
+        "answers": {command: coded(frame) for command, frame in answers.items()}}))
+    for name in ("ssh", "ssh-keyscan"):
+        client = bin_dir / name
+        client.write_text("#!%s\n%s" % (sys.executable, DIALOG_SSH))
+        client.chmod(0o700)
+    return bin_dir
+
+
+def _client_lines(bin_dir, prefix):
+    log = bin_dir / "client.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    return [line[len(prefix):] for line in lines if line.startswith(prefix)]
+
+
+def _crlf(text):
+    return text.replace("\n", "\r\n").encode()
+
+
+def zoneflex_session(inputs_root):
+    core = json.loads((Path(inputs_root) / ZONEFLEX_CORE).read_text())
+    return [_crlf(core[step]) for step in ("login", "password", "banner")], core
+
+
+def zoneflex_group(entry):
+    """Answers of one WLAN (and security shape) that the same session reads."""
+    return (entry["query"], entry["wlan"], *entry["shape"])
+
+
+def replay_zoneflex_read(pr, entry, inputs_root, work, sessions):
+    """The query that asks for the answer, over the real PTY session, with the captured answers of its WLAN (or, for
+    the complete WLAN list, of all of them)."""
+    group = zoneflex_group(entry)
+    if group not in sessions:
+        sessions[group] = zoneflex_read(pr, entry, inputs_root, work)
+    if entry["command"] not in sessions[group]["aspects"]["command"]["sent"]:
+        raise HarnessError("the session did not ask for the captured answer")
+    return sessions[group]
+
+
+def zoneflex_read(pr, entry, inputs_root, work):
+    from dataclasses import replace
+    root = Path(inputs_root)
+    login, core = zoneflex_session(root)
+    audit = json.loads((root / ZONEFLEX_AUDIT).read_text())
+    frames = {**{k: v for k, v in audit.items() if k.startswith("get pmf ")}, **core["commands"],
+              **json.loads((root / ZONEFLEX_HELPER).read_text())}
+    shape = json.loads((root / entry["path"]).read_text())
+    for key in entry["shape"]:
+        shape = shape[key]
+    if entry["shape"]:
+        frames.update(shape)
+    if entry["wlan"]:
+        # The captured list without the rows of the other WLANs, so that the session reads only this one.
+        frames[ZONEFLEX_LIST] = "".join(
+            line for line in frames[ZONEFLEX_LIST].splitlines(keepends=True)
+            if not re.search(r"\bwlan\d+\s+\d+\s+(?:[0-9a-f]{2}:){5}", line)
+            or re.search(r"\s%s\s+\d+\s+(?:[0-9a-f]{2}:){5}" % entry["wlan"], line))
+    frames = {command: _crlf(frame) for command, frame in frames.items()}
+    place = Path(tempfile.mkdtemp(prefix="zoneflex-", dir=work))
+    bin_dir = dialog_client(place, login, dict(frames, exit=_crlf(core["logout"])),
+                            b"Command is not recognized: \r\nrkscli: ")
+    target = pr._cil("ruckus_zoneflex", entry["query"], {})
+    target = replace(target, host_key="ssh-ed25519 " + REPLAY_KEY_BLOB,
+                     egress=replace(target.egress, tcp_ports=(target.port,)))
+    saved_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(bin_dir)
+    try:
+        pages, events, warnings = disclosed_reads(pr, target, "ruckus_zoneflex", entry["query"], {})
+    finally:
+        os.environ["PATH"] = saved_path
+    sent = _client_lines(bin_dir, "command: ")
+    aspects = _read_aspects(pr, pages, events, warnings, sent)
+    aspects["command"].update(query=entry["query"], unanswered=_client_lines(bin_dir, "unanswered: "),
+                              strict_host_key_checking=sorted(set(_client_lines(bin_dir, "strict_"))))
+    return {"point": entry["query"], "aspects": aspects}
+
+
+def replay_ruckus_collector(entry, inputs_root, work):
+    """`auditor collect --json` of an Unleashed or ZoneFlex AP over the scripted login dialog."""
+    from netops_core.hostkey import fingerprint_of
+    place = Path(tempfile.mkdtemp(prefix="collect-", dir=work))
+    if entry["os"] == "ruckus_zoneflex":
+        login, core = zoneflex_session(inputs_root)
+        frames = json.loads((Path(inputs_root) / ZONEFLEX_AUDIT).read_text())
+        answers = {command: _crlf(frame) for command, frame in frames.items()}
+        answers["exit"] = _crlf(core["logout"])
+    else:
+        # The framing the PROVENANCE describes: CR LF after the echo, CR CR LF after every line of the answer and
+        # the device's own spelling of the build.
+        login = [b"\r\nPlease login: ", b"\r\nPassword: ", b"\r\nruckus> "]
+        answers = {"enable": b"enable\r\nruckus# "}
+        for command, name in UNLEASHED_COMMANDS.items():
+            text = (Path(inputs_root) / UNLEASHED_LIVE / name).read_text()
+            if command == "show sysinfo":
+                text = re.sub(r"(Version= \d+(?:\.\d+){3})\.(\d+)", r"\1 build \2", text, count=1)
+            echo, _, body = text.partition("\n")
+            answers[command] = (echo + "\r\n" + body.replace("\n", "\r\r\n")).encode() + b"\r\nruckus# "
+    bin_dir = dialog_client(place, login, answers)
+    device = {"name": "ap", "platform": entry["os"], "address": REPLAY_HOST, "port": 22, "role": "lab",
+              "credential": "ap-audit", "host_key_fingerprint": fingerprint_of(REPLAY_KEY_BLOB),
+              "host_key": "ssh-ed25519 " + REPLAY_KEY_BLOB, "legacy_ssh": None, "helper": None,
+              "auditor": {"channel": "ssh", "source": None, "required_sections": ["identity"],
+                          "tls_fingerprint": None}}
+    credentials = {"ap-audit": {"kind": "password", "login": "auditor", "value": "replay-not-a-password"}}
+    return collect_report(entry, place, bin_dir, [device], credentials, "ap")
+
+
+def replay_rule(entry, text, inputs_root, work=None):
     from netops_auditor import cli, management, platforms
     platform = "fabric-engine" if entry["os"] == "fabric_engine" else entry["os"]
     rules, version = cli._load_rules(platform)
     policy, intent = (None, {})
     rejection = {"refused": False}
-    if entry.get("policy"):
+    policy_path = rule_policy(entry, inputs_root, work)
+    if policy_path:
         try:
-            policy, intent = management.load_audit_policy(Path(inputs_root) / entry["policy"], platform)
+            policy, intent = management.load_audit_policy(policy_path, platform)
         except Exception as exc:  # the product refusal of the policy is the observed rejection
             rejection = {"refused": True, "policy": refusal(exc)}
     try:
@@ -1074,9 +1537,6 @@ def session_answers(inputs_root, entry):
 
 def replay_collector(entry, inputs_root, work):
     import base64
-    import contextlib
-    import io
-    from netops_auditor import cli
     from netops_core.hostkey import fingerprint_of
     answers, login, prompt = session_answers(inputs_root, entry)
     place = Path(tempfile.mkdtemp(prefix="collect-", dir=work))
@@ -1102,12 +1562,21 @@ def replay_collector(entry, inputs_root, work):
                         "auditor": {"channel": "ssh", "source": None,
                                     "required_sections": ["switch-controller managed-switch"],
                                     "tls_fingerprint": None, "fortilink": {"controller": "fgt", "serial": serial}}})
+    credentials = {name: {"kind": "ssh-key", "login": "audit-ro", "value": REPLAY_KEY}
+                   for name in ("fgt-audit", "fsw-audit")}
+    return collect_report(entry, place, bin_dir, devices, credentials, "fsw-0")
+
+
+def collect_report(entry, place, bin_dir, devices, credentials, device):
+    """The aspects of `auditor collect --json` for one device with the scripted ssh client of `bin_dir`."""
+    import contextlib
+    import io
+    from netops_auditor import cli
     (place / "inventory.json").write_text(json.dumps({"version": 2, "devices": devices}))
     vault = place / "vault.json"
-    vault.write_text(json.dumps({"version": 2, "credentials": {
-        name: {"kind": "ssh-key", "login": "audit-ro", "value": REPLAY_KEY} for name in ("fgt-audit", "fsw-audit")}}))
+    vault.write_text(json.dumps({"version": 2, "credentials": credentials}))
     os.chmod(vault, 0o600)
-    argv = ["collect", "--inventory", str(place / "inventory.json"), "--vault", str(vault), "--device", "fsw-0",
+    argv = ["collect", "--inventory", str(place / "inventory.json"), "--vault", str(vault), "--device", device,
             "--tenant", "replay", "--store", str(place / "audit.sqlite"), "--json"]
     out, err = io.StringIO(), io.StringIO()
     saved_path = os.environ.get("PATH", "")
@@ -1264,12 +1733,22 @@ def worker(root, plan, inputs_root):
     sys.path.insert(0, str(SUPPORT))
     _PRODUCT_ROOTS[:] = product_roots(root)
     import parity_record as pr
-    results = {}
+    results, sessions = {}, {}
     with tempfile.TemporaryDirectory(prefix="ft-replay-") as work:
         for entry in plan["inputs"]:
+            if "incomplete" in entry:
+                continue
             try:
                 if entry["os"] in ("exos", "fabric_engine") and entry["kind"] != "auditor_rule":
                     results[entry["id"]] = replay_xt(pr, entry, inputs_root, root)
+                    continue
+                if entry["os"] in DEVICE_OS and entry["kind"] in ("collector", "helper_read"):
+                    if entry["kind"] == "collector":
+                        results[entry["id"]] = replay_ruckus_collector(entry, inputs_root, work)
+                    elif entry["os"] == "ruckus_zoneflex":
+                        results[entry["id"]] = replay_zoneflex_read(pr, entry, inputs_root, work, sessions)
+                    else:
+                        results[entry["id"]] = replay_device_read(pr, entry, inputs_root)
                     continue
                 if entry["kind"] == "collector":
                     results[entry["id"]] = replay_collector(entry, inputs_root, work)
@@ -1280,7 +1759,7 @@ def worker(root, plan, inputs_root):
                 elif entry["kind"] == "identity":
                     results[entry["id"]] = replay_identity(entry, text)
                 else:
-                    results[entry["id"]] = replay_rule(entry, text, inputs_root)
+                    results[entry["id"]] = replay_rule(entry, text, inputs_root, work)
             except HarnessError as exc:
                 cause = exc.__cause__ if exc.__cause__ is not None else exc
                 results[entry["id"]] = {"harness_error": dict(_error(cause), detail=str(exc))}
@@ -1358,6 +1837,8 @@ def not_compared(value):
 def compare_input(entry, old, new, declared):
     """-> (status, details, gaps): match | declared | undeclared | incomplete | unreplayable; gaps are the aspects
     that neither tree evaluated ({aspect: reason}); a match covers only the compared aspects."""
+    if "incomplete" in entry:
+        return "incomplete", entry["incomplete"], {}
     for side, result in (("previous", old), ("candidate", new)):
         if result is None:
             return "incomplete", {"reason": f"no result from {side}"}, {}
@@ -1606,20 +2087,66 @@ def commit_sha(value):
     return value
 
 
-def run_worker(python, tree, plan_path, inputs_root, out_path, state=None):
+def worker_parts(inputs, jobs):
+    """The inputs in at most `jobs` parts; the ZoneFlex answers of one session stay together and come first."""
+    groups = defaultdict(list)
+    for entry in inputs:
+        slow = entry["os"] == "ruckus_zoneflex"
+        key = (0, *map(str, zoneflex_group(entry))) if slow and entry["kind"] == "helper_read" else \
+            (0 if slow else 1, entry["id"])
+        groups[key].append(entry)
+    ordered = [groups[key] for key in sorted(groups)]
+    return [part for i in range(jobs) if (part := [entry for group in ordered[i::jobs] for entry in group])]
+
+
+def worker_count(inputs):
+    """One worker per CPU up to 8, but no more than one per 12 inputs: a worker spends seconds on loading the product."""
+    return max(1, min(len(os.sched_getaffinity(0)), 8, inputs // 12))
+
+
+def run_workers(python, tree, plan, inputs_root, out_path, state, jobs):
+    """Parallel workers of one tree; each has its own temporary directory, where the Helper keeps its device locks."""
+    with tempfile.TemporaryDirectory(prefix="replay-parts-") as work:
+        running = []
+        for i, part in enumerate(worker_parts(plan["inputs"], jobs)):
+            place = Path(work, str(i))
+            place.mkdir()
+            (place / "plan.json").write_text(json.dumps({"inputs": part}))
+            running.append((place / "out.json", subprocess.Popen(
+                worker_command(python, tree, place / "plan.json", inputs_root, place / "out.json"),
+                cwd=str(tree), env=dict(worker_environment(tree, state), TMPDIR=str(place)))))
+        codes = [process.wait() for _, process in running]
+        if any(codes):
+            return next(code for code in codes if code)
+        results = {}
+        for out, _ in running:
+            results.update(json.loads(out.read_text())["results"])
+        Path(out_path).write_text(json.dumps({"root": str(tree), "results": results}, indent=1, sort_keys=True) + "\n")
+    return 0
+
+
+def worker_environment(tree, state=None):
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
     env["PYTHONPATH"] = os.pathsep.join(str(Path(tree) / r) for r in SOURCE_ROOTS)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if state is not None:
         env["NETOPS_STATE_DIR"] = state
-    command = [python, "-B", str(TOOL), "worker", "--root", str(tree), "--plan", str(plan_path),
-               "--inputs", str(inputs_root), "--out", str(out_path)]
-    return subprocess.run(command, cwd=str(tree), env=env).returncode
+    return env
+
+
+def worker_command(python, tree, plan_path, inputs_root, out_path):
+    return [python, "-B", str(TOOL), "worker", "--root", str(tree), "--plan", str(plan_path),
+            "--inputs", str(inputs_root), "--out", str(out_path)]
+
+
+def run_worker(python, tree, plan_path, inputs_root, out_path, state=None):
+    return subprocess.run(worker_command(python, tree, plan_path, inputs_root, out_path), cwd=str(tree),
+                          env=worker_environment(tree, state)).returncode
 
 
 def main(argv=None):
     selection = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    selection.add_argument("--family", choices=(*FAMILY_TOKENS, "all"), default="ft")
+    selection.add_argument("--family", choices=(*FAMILY_TOKENS, C9800, "all"), default="ft")
     selection.add_argument("--list", action="store_true")
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0], parents=[selection])
     options, argv = selection.parse_known_args(argv)
@@ -1679,11 +2206,15 @@ def main(argv=None):
         (out / "plan.json").write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n")
         with tempfile.TemporaryDirectory(prefix="replay-state-") as work:
             # Both workers must use the same ephemeral pseudonym root for failed-login log entries.
-            state = work if options.family in ("xt", "all") else None
+            state = work if options.family != "ft" else None
             if state:
                 (Path(state) / "helper").mkdir(mode=0o700)
             for name, tree in (("old", args.old), ("new", args.new)):
-                rc = run_worker(args.python, tree, out / "plan.json", args.new, out / f"{name}.json", state)
+                if options.family in ("ft", "xt"):
+                    rc = run_worker(args.python, tree, out / "plan.json", args.new, out / f"{name}.json", state)
+                else:
+                    rc = run_workers(args.python, tree, plan, args.new, out / f"{name}.json", state,
+                                     worker_count(len(plan["inputs"])))
                 if rc:
                     print(f"worker {name} failed rc={rc}", file=sys.stderr)
                     return 2

@@ -1,4 +1,4 @@
-"""Admin bindings for native Extreme and the adapted families through the Core registry.
+"""Admin bindings for native Extreme, Linux and Ruckus and the adapted families through the Core registry.
 
 Every case runs the released Admin entry point behind the registry handler with the fake transports and captured
 fixtures of the existing Admin tests. Spies wrap the real entry points and record each call with its positional and
@@ -14,15 +14,18 @@ import json
 import subprocess
 import sys
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import test_fabric_engine_mcp_workflows as fe
 import test_fabric_engine_pair as fe_pair
+import test_linux_admin as lx
 from test_fabric_engine_mcp_workflows import admin  # noqa: F401 (fixture)
 import test_nxos_nxos_interface_ownership as nx_batch
 import test_plan_required_every_table as every_table
+import test_ruckus_e23 as e23
 import test_zoneflex_admin as zf
 from conftest import request_bytes
 from netops_admin import engine, exec_nxos, execute, plugin_host
@@ -44,6 +47,8 @@ fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
 ADMIN = Role.ADMIN
 NATIVE = ("fortios-firewall-address", "fortiadc-pool-member")
 ADAPTED_CASES = {name: case for name, case in every_table.CASES.items() if name not in NATIVE}
+# Declared by a plugin, not by the adapter (FortiOS and FortiADC have their own tests)
+NATIVE_OS = ("exos", "fabric_engine", "linux", "ruckus_unleashed", "ruckus_zoneflex")
 # The adapted OS whose Admin platform plans profile batches (engine.BATCH_PLATFORMS without the native FortiOS)
 BATCH_OS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos")
 
@@ -119,6 +124,13 @@ def invoke(view, operation, target, runtime, call):
         plugin_host.host.cache_clear()
         assert plugin_host.registry().select(operation).handler is view.select(operation).handler
         return plugin_host.plugin_call(operation.name, operation.os, call, target=target, runtime=runtime)
+    if operation.os in ("linux", "ruckus_unleashed", "ruckus_zoneflex"):
+        # The Linux and Ruckus handlers take the runtime from the request and check device and journal themselves.
+        plugin_host.host.cache_clear()
+        assert plugin_host.registry().select(operation).handler is view.select(operation).handler
+        if hasattr(call, "runtime"):
+            call = replace(call, runtime=runtime)
+        return plugin_host.plugin_call(operation.name, operation.os, call, target=target)
     with view.pin(operation, nullcontext(PluginResources(target, services=runtime))) as run:
         return run(call)
 
@@ -137,10 +149,11 @@ def test_every_declared_admin_binding_has_exactly_one_handler_and_startup_binds_
     catalog = legacy.catalogs()
     expected = declared_admin(catalog)
     handlers = legacy.bindings(catalog)
-    # 854 profile operations of 1.0.23, the profile batch on five OS, one disclosure per Admin OS and three grammars
-    native = {op for op in view.operations if op.os in ("exos", "fabric_engine")}
-    assert len(native) == 139 and not native.intersection(op for op, _ in handlers)
-    assert handlers.keys() == expected.keys() and len(expected) + len(native) == 854 + 5 + 10 + 3
+    # 854 profile operations of 1.0.23, two ZoneFlex families of 1.0.27, the profile batch on five OS, one disclosure
+    # per Admin OS and three grammars
+    native = {op for op in view.operations if op.os in NATIVE_OS}
+    assert len(native) == 139 + 34 + 25 and not native.intersection(op for op, _ in handlers)
+    assert handlers.keys() == expected.keys() and len(expected) + len(native) == 854 + 2 + 5 + 10 + 3
     assert {op for op, _ in expected if op.name == "batch:update"} == {
         Operation(ADMIN, os, "batch:update") for os in BATCH_OS}
     assert len({id(handler) for handler in handlers.values()}) == len(handlers)
@@ -164,7 +177,7 @@ def test_a_missing_or_extra_binding_fails_the_start(monkeypatch):
                       Operation(ADMIN, "ruckus_zoneflex", "radio:update"), Operation(ADMIN, "linux", "disclosure"),
                       Operation(ADMIN, "cisco_nxos", "secret_syntax")):
         partial = dict(handlers)
-        if operation.os in ("exos", "fabric_engine"):
+        if operation.os in NATIVE_OS:
             assert (operation, "default") not in partial
             partial[operation, "default"] = next(iter(handlers.values()))
             with pytest.raises(ValueError, match="unexpected"):
@@ -410,7 +423,160 @@ def test_zoneflex_through_its_own_binding_and_return(zoneflex, monkeypatch, view
     assert names(calls) == ["preview", "apply", "apply", "preview_undo", "preview_undo", "undo"]
 
 
+def refused_before_admin(view, monkeypatch, runtime, name, item, operation, other):
+    """Every call that does not belong to the binding, its device or its journal record is refused unread."""
+    os, undo = operation.os, "undo:" + operation.name
+    calls = spy(monkeypatch, execute, "preview", "apply", "undo", "preview_undo")
+    spy(monkeypatch, engine, "build_plan_with_operation", calls=calls)
+    for bound, target, call in (
+        (Operation(ADMIN, os, other), name, legacy.Preview(item)),
+        (Operation(ADMIN, os, other), name, legacy.Apply(item, "0" * 64)),
+        (Operation(ADMIN, os, "disclosure"), name, legacy.Preview(item)),
+        (operation, "unknown", legacy.Preview(item)),
+        (operation, name, legacy.Plan(b"", item, {"platform": "eos"})),
+        (operation, name, legacy.Undo("0" * 32, "no such change")),
+        (operation, name, legacy.Pair((item, item))),
+        (operation, name, legacy.Grammar()),
+        (operation, name, legacy.Disclosure({})),
+        (operation, name, item),
+    ):
+        with pytest.raises(MissingOperation) as refused:
+            invoke(view, bound, target, runtime, call)
+        assert refused.value.operation == bound and item.request_id not in str(refused.value)
+    for call in (legacy.Preview(item), legacy.Apply(item, "0" * 64), legacy.Undo("0" * 32, "no such change")):
+        with pytest.raises(MissingOperation):
+            invoke(view, operation, name, None, call)
+    # The same target under another platform.
+    with monkeypatch.context() as patch:
+        patch.setitem(runtime.config.devices, name, replace(runtime.config.devices[name], platform="eos"))
+        with pytest.raises(MissingOperation):
+            invoke(view, operation, name, runtime, legacy.Preview(item))
+    with pytest.raises(MissingOperation):
+        view.select(Operation(ADMIN, os, undo))
+    assert calls == []
+
+
+def test_zoneflex_refuses_foreign_calls_before_admin_runs(zoneflex, monkeypatch, view):
+    runtime, ap, _clock = zf.enrolled(zoneflex)
+    refused_before_admin(view, monkeypatch, runtime, "ap", zf.request(),
+                         Operation(ADMIN, "ruckus_zoneflex", "device-name:update"), "radio:update")
+    assert ap.name == zf.BEFORE
+
+
+def test_unleashed_through_its_own_binding_and_return(tmp_path, monkeypatch, view):
+    runtime, target = e23.lab(tmp_path)
+    name, item = "ap", e23.change("wlan-tuning", e23.WLAN, band_balancing="enabled", directed_threshold=10)
+    operation = Operation(ADMIN, "ruckus_unleashed", "wlan-tuning:update")
+    assert view.select(operation).kind is CapabilityKind.PROFILE
+    refused_before_admin(view, monkeypatch, runtime, name, item, operation, "wlan-roaming:update")
+    before = e23.tuning(target)
+    calls = spy(monkeypatch, execute, "preview", "apply", "undo", "preview_undo")
+    preview = invoke(view, operation, name, runtime, legacy.Preview(item))
+    assert preview["result"] == "ready", preview
+    passed(calls, execute.preview, runtime, name, item, allow_lab=False)
+    with pytest.raises(Rejected) as refused:
+        invoke(view, operation, name, runtime, legacy.Apply(item))
+    assert refused.value.reason_codes == ["plan_changed"] and e23.tuning(target) == before
+    record = invoke(view, operation, name, runtime, legacy.Apply(item, preview["plan_sha256"]))
+    assert record["result"] == "confirmed" and e23.tuning(target) != before
+    passed(calls, execute.apply, runtime, name, item, expected_plan_sha256=preview["plan_sha256"], allow_lab=False)
+    calls.clear()
+    # The journal names the operation of the change.
+    with pytest.raises(MissingOperation):
+        invoke(view, Operation(ADMIN, "ruckus_unleashed", "wlan:update"), name, runtime,
+               legacy.Undo(record["change_id"], "return it"))
+    assert calls == []
+    inverse = invoke(view, operation, name, runtime, legacy.Undo(record["change_id"], "return it", issue=True))
+    assert inverse["result"] == "ready", inverse
+    passed(calls, execute.preview_undo, runtime, record["change_id"], "return it", issue=True, allow_lab=False,
+           endpoint_impact=None)
+    restored = invoke(view, operation, name, runtime, legacy.Undo(
+        record["change_id"], "return it", apply=True, expected_plan_sha256=inverse["plan_sha256"]))
+    assert restored["result"] == "confirmed" and e23.tuning(target) == before
+    passed(calls, execute.undo, runtime, record["change_id"], "return it",
+           expected_plan_sha256=inverse["plan_sha256"], allow_lab=False, endpoint_impact=None)
+
+
 zoneflex = zf.zoneflex
+enrolled, fake, runtime = lx.enrolled, lx.fake, lx.runtime
+
+
+@pytest.mark.parametrize("os, platform, count", [
+    ("linux", "linux", 34), ("ruckus_unleashed", "ruckus", 16), ("ruckus_zoneflex", "ruckus_zoneflex", 9)])
+def test_the_declaration_names_the_operations_of_the_admin_profiles(view, os, platform, count):
+    from netops_admin.profiles import load_profiles
+
+    expected = ["disclosure"]
+    for profile in load_profiles().values():
+        if profile.platform == platform:
+            expected += [f"{profile.table}:{op}" for op in profile.ops]
+            expected += [f"undo:{profile.table}:{op}" for op in profile.undo_ops]
+    assert [op.name for op in view.operations if op.os == os] == expected and len(expected) == count
+
+
+def test_linux_through_its_own_binding_and_return(runtime, fake, monkeypatch, view):
+    key, name = "eth1:192.0.2.20/24", lx.DEVICE
+    item = lx.request("ip-address", "create", key)
+    operation = Operation(ADMIN, "linux", "ip-address:create")
+    assert view.select(operation).kind is CapabilityKind.STEP_ADAPTER
+    calls = spy(monkeypatch, execute, "preview", "apply", "undo", "preview_undo")
+    spy(monkeypatch, engine, "build_plan_with_operation", calls=calls)
+    before = lx.addresses(fake)
+    for bound, target, call in (
+        (Operation(ADMIN, "linux", "ip-address:delete"), name, legacy.Preview(item)),
+        (Operation(ADMIN, "linux", "vlan:create"), name, legacy.Apply(item, "0" * 64)),
+        (Operation(ADMIN, "linux", "undo:ip-address:create"), name, legacy.Preview(item)),
+        (Operation(ADMIN, "linux", "undo:ip-address:create"), name, legacy.Undo("0" * 32, "no such change")),
+        (Operation(ADMIN, "linux", "undo:ip-address:create"), name, legacy.Plan(b"", item, {})),
+        (Operation(ADMIN, "linux", "disclosure"), name, legacy.Preview(item)),
+        (operation, "unknown", legacy.Preview(item)),
+        (operation, name, legacy.Plan(b"", item, {"platform": "eos"})),
+        (operation, name, legacy.Undo("0" * 32, "no such change")),
+        (operation, name, legacy.Pair((item, item))),
+        (operation, name, legacy.Grammar()),
+        (operation, name, legacy.Disclosure({})),
+        (operation, name, item),
+    ):
+        with pytest.raises(MissingOperation) as refused:
+            invoke(view, bound, target, runtime, call)
+        assert refused.value.operation == bound and item.request_id not in str(refused.value)
+    # Without a runtime there is no device and no journal to check.
+    for call in (legacy.Preview(item), legacy.Apply(item, "0" * 64), legacy.Undo("0" * 32, "no such change")):
+        with pytest.raises(MissingOperation):
+            invoke(view, operation, name, None, call)
+    # The same target under another platform.
+    device = runtime.config.devices[name]
+    with monkeypatch.context() as patch:
+        patch.setitem(runtime.config.devices, name, replace(device, platform="eos"))
+        with pytest.raises(MissingOperation):
+            invoke(view, operation, name, runtime, legacy.Preview(item))
+    assert calls == [] and lx.addresses(fake) == before
+
+    preview = invoke(view, operation, name, runtime, legacy.Preview(item))
+    assert preview["result"] == "ready", preview
+    passed(calls, execute.preview, runtime, name, item, allow_lab=False)
+    with pytest.raises(Rejected) as refused:
+        invoke(view, operation, name, runtime, legacy.Apply(item))
+    assert refused.value.reason_codes == ["linux_preview_required"] and lx.addresses(fake) == before
+    record = invoke(view, operation, name, runtime, legacy.Apply(item, preview["plan_sha256"]))
+    assert record["result"] == "confirmed", record
+    passed(calls, execute.apply, runtime, name, item, expected_plan_sha256=preview["plan_sha256"], allow_lab=False)
+    calls.clear()
+    # The journal names the operation and the device of the change.
+    for bound, target in ((Operation(ADMIN, "linux", "vlan:create"), name), (operation, "unknown")):
+        with pytest.raises(MissingOperation):
+            invoke(view, bound, target, runtime, legacy.Undo(record["change_id"], "return it", endpoint_impact=key))
+    assert calls == []
+    inverse = invoke(view, operation, name, runtime,
+                     legacy.Undo(record["change_id"], "return it", issue=True, endpoint_impact=key))
+    assert inverse["result"] == "ready", inverse
+    passed(calls, execute.preview_undo, runtime, record["change_id"], "return it", issue=True, allow_lab=False,
+           endpoint_impact=key)
+    restored = invoke(view, operation, name, runtime, legacy.Undo(
+        record["change_id"], "return it", apply=True, expected_plan_sha256=inverse["plan_sha256"], endpoint_impact=key))
+    assert restored["result"] == "confirmed" and lx.addresses(fake) == before
+    passed(calls, execute.undo, runtime, record["change_id"], "return it",
+           expected_plan_sha256=inverse["plan_sha256"], allow_lab=False, endpoint_impact=key)
 
 
 # ---------------------------------------------------------------------------------------------------------------

@@ -40,3 +40,6 @@ The multipath replay also derives headers with an expanded `nhid` and paths with
 `via inet6` from this same route capture. These forms follow the
 [Linux nexthop compatibility mode](https://github.com/torvalds/linux/blob/v6.12/Documentation/networking/ip-sysctl.rst#L1975-L1985)
 and the [iproute2 next-hop printer](https://github.com/iproute2/iproute2/blob/v6.15.0/ip/iproute.c#L673-L697).
+
+The forwarding database was captured with `bridge fdb show`. `commands.json` names the catalogue command
+`/usr/sbin/bridge fdb show`, which runs the same program by its path; `captured_command` keeps the recorded one.

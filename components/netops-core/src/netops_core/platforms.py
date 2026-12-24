@@ -169,8 +169,10 @@ def require_identity(platform, status_output) -> str:
             raise PlatformError("the device did not return one Fabric Engine SysDescr record")
         return selected
     if selected == "ruckus_zoneflex":
-        from .ruckus_zoneflex import identity
+        from .api import Family
+        from .registry import layer
 
+        identity = layer(Family.RUCKUS, "identity.ruckus_zoneflex").identity
         if identity(status_output) is None:
             raise PlatformError("the device did not return a Ruckus ZoneFlex AP model and Version")
         return selected

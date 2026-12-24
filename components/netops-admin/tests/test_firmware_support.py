@@ -252,7 +252,7 @@ def test_profile_operation_uses_the_snapshot_and_keeps_identity_out_of_the_plan(
     expected = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus",
                 "fabric_engine", "ruckus_zoneflex", "linux")
     assert tuple(platforms.ADMIN_PROFILES) == profiles.PLATFORMS == config.ADMIN_PLATFORMS == expected
-    assert (len(catalog), sum(len(p.ops) for p in catalog.values())) == (459, 947)
+    assert (len(catalog), sum(len(p.ops) for p in catalog.values())) == (461, 949)
     change = parse_request(request_bytes())
     plan, selected = engine.build_plan_with_operation("fortios", fortios_snapshot, change, device="lab")
     assert selected.profile.table == change.table and selected.operation == change.op
@@ -285,3 +285,33 @@ def test_profile_operation_unreadable_version_text(platform, firmware):
     assert support["status"] == "untested" and support["device_version"] == firmware
     assert selected.identity.version == firmware
     assert selected.identity.build is None or selected.identity.build.value == "not_applicable"
+
+
+# -- the Ruckus gate: only a measured profile passes it without an accepted version ------------------------------------
+@pytest.mark.parametrize(("platform", "firmware", "table", "status"), [
+    ("ruckus_zoneflex", "104.0.0.0.1347", "ntp", "tested"),
+    ("ruckus_zoneflex", "104.0.0.0.1347", "management-access", "tested"),
+    ("ruckus", "200.15.6.212 build 27", "wlan-tuning", "untested")])
+def test_the_ruckus_gate_passes_only_measured_tables(platform, firmware, table, status):
+    from netops_core import admin_gate
+
+    support = readiness._firmware_support(platform, firmware)[table]
+    assert (support["status"], support["device_version"]) == (status, firmware)
+    enforce = {"admin_gate": "enforce", "admin_gate_source": "default"}
+    answer = admin_gate.check(admin_gate.CHANGE, support, enforce, None, platform=platform)
+    if status == "tested":
+        assert answer == {"gate": "allowed", "gate_basis": "tested"}
+    else:
+        assert answer["gate"] == "refused (firmware_not_verified)" and answer["gate_basis"] is None
+
+
+def test_wlan_tuning_of_the_r610_is_refused_without_an_accepted_version(tmp_path):
+    from netops_admin import gate
+    from test_ruckus_e23 import WLAN, change, lab
+
+    runtime, device = lab(tmp_path)
+    with gate.use(gate.Input(document={"schema": "netops-security-modes-1", "admin_gate": "enforce"})):
+        answer = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, bss_minrate="12"))
+    assert answer["result"] == "refused" and answer["reason_codes"] == ["firmware_not_verified"]
+    assert "plan_sha256" not in answer and answer["firmware_support"]["status"] == "untested"
+    assert device.sent == []

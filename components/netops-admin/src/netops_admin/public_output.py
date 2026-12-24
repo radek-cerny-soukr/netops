@@ -5,7 +5,7 @@ Always apply the current redaction rules to stored values before publication. Th
 change journal contents or the inputs of plan verification."""
 from __future__ import annotations
 
-from netops_admin import plugin_host
+from netops_admin import family_linux, plugin_host
 from netops.redaction import SECRET_CLASS_FIELDS, VAULT_REFERENCE, redact_secret_class_values
 from netops_admin import junos_aaa
 SECRET = plugin_host.exports("fortios_redact").SECRET
@@ -29,10 +29,11 @@ def _secret_member(name, value) -> bool:
 
 
 def project(value):
-    """Every string of ``value`` (dicts, lists and tuples at any depth) through public_text; a member named
-    routing_key, service_key or activation-code holds the placeholder. Keys and other values stay."""
+    """Every string of ``value`` (dicts, lists and tuples at any depth) through public_text, a stored syntax check of
+    ifupdown2 without the values of its warnings; a member named routing_key, service_key or activation-code holds the
+    placeholder. Keys and other values stay."""
     if isinstance(value, str):
-        return public_text(value)
+        return public_text(family_linux.network().public_command(value))
     if isinstance(value, dict):
         return {name: SECRET if _secret_member(name, item) else project(item) for name, item in value.items()}
     if isinstance(value, list):

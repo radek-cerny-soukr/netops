@@ -3,5 +3,6 @@
  {"version": "1.0.23", "manifest_sha256": "5d215b2a3a0bf0f966e74c6df610dc3498b680e1903d650703f92e28cab4c05a"},
  {"version": "1.0.24", "manifest_sha256": "9c138a518b682d3bbed06c6f28b4d7c8618250f82ff1a3d2038ddfd4ae0ab4e0"},
  {"version": "1.0.25", "manifest_sha256": "8756d962381aa19c9141ccc975a8ed17e6ec305e649f54b2250ffba24bbbe163"},
- {"version": "1.0.26"}
+ {"version": "1.0.26", "manifest_sha256": "c06ba903b69144872b3d7a3060a2db04182bf9a5e4278b4fb78c2ef1a5110280"},
+ {"version": "1.0.27"}
 ]

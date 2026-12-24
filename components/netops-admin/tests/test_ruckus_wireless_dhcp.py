@@ -14,12 +14,14 @@ from conftest import request_bytes
 from fake_ruckus import FIXTURES, FakeRuckus
 from test_ruckus_wireless_wlans import TEST, Interrupted, Shell, created, make_runtime, names, request, steps
 
-from netops_admin import exec_ruckus, execute, ruckus
+from netops_admin import execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile
 from netops_admin.request import parse_request
 
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+ruckus = plugin_host.ru_layer("plan.ruckus")
 WIRELESS_DHCP = FIXTURES.parent / "ruckus_wireless_dhcp"
 REF = "WLAN_PSK_LAB"
 SECRET = "Fictitious-Passphrase-WIRELESS-DHCP"

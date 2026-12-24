@@ -7,12 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import execute, zoneflex_admin as profile, zoneflex_compensation as compensation
+from netops_admin import execute, gate
 from netops_admin.errors import Rejected
+from netops_core.plugins.ru.adapter import zoneflex_compensation as compensation
+from netops_core.plugins.ru.plan import zoneflex_admin as profile
+from test_admin_gate import accept
 from test_zoneflex_admin import (  # noqa: F401 (fixture)
-    OTHER_KEY, OTHER_SERIAL, Crash, enrolled, next_session, request, zoneflex)
+    FIXTURE as PTY, OTHER_KEY, OTHER_SERIAL, Crash, enrolled, next_session, request, zoneflex)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ruckus_zoneflex" / "families.json"
+TESTED_BUILD = "104.0.0.0.1347"
+UNVERIFIED_BUILD = "104.0.0.0.1348"
 
 
 @pytest.fixture
@@ -20,14 +25,28 @@ def captures():
     return json.loads(FIXTURE.read_text())
 
 
-@pytest.fixture
-def lab(zoneflex, captures):
+def replaying(zoneflex, captures, **version):
+    """The enrolled AP that replays the captured families; version replaces its get version answer from the start."""
+    zoneflex[1].update(replies=version)
     runtime, ap, _ = enrolled(zoneflex)
     # every successful write answers with its own frame captured in the live run (write_frames, PROVENANCE.md)
     writes = {command: (captures["write_frames"][command], replies)
               for command, replies in captures["writes"].items()}
-    ap.update(replies=captures["before"], writes=writes)
+    ap.update(replies={**captures["before"], **version}, writes=writes)
     return runtime, ap
+
+
+@pytest.fixture
+def lab(zoneflex, captures):
+    return replaying(zoneflex, captures)
+
+
+@pytest.fixture
+def unverified_lab(zoneflex, captures):
+    """The lab on a build without live evidence (derived: only the build number of the captured answer differs)."""
+    frame = PTY["captured_commands"]["get version"]
+    assert frame.count(TESTED_BUILD) == 1
+    return replaying(zoneflex, captures, **{"get version": frame.replace(TESTED_BUILD, UNVERIFIED_BUILD)})
 
 
 CASES = (
@@ -43,6 +62,9 @@ CASES = (
     ("syslog", "syslog", {"ip": "192.0.2.2", "port": 5514},
      ["set syslog port 5514", "set syslog ip 192.0.2.2"],
      ["set syslog ip 0.0.0.0", "set syslog port 514"]),
+    ("ntp", "ntp", {"server": "192.0.2.20"}, ["set ntp server 192.0.2.20"], ["set ntp server 192.0.2.10"]),
+    ("management-access", "management-access", {"telnet": "disable", "http": "disable"},
+     ["set telnet disable", "set http disable"], ["set http enable", "set telnet enable"]),
     ("snmp", "snmp", {"contact": "operator@example.invalid", "location": "example-location"},
      ["set snmp system contact operator@example.invalid", "set snmp system location example-location"],
      ["set snmp system location original-location", "set snmp system contact https://support.example.invalid"]),
@@ -71,6 +93,26 @@ def test_each_family_applies_approved_steps_and_undoes_in_reverse(lab, captures,
     assert ap.state["replies"] == captures["before"]
 
 
+@pytest.mark.parametrize(("table", "changes"), [
+    ("ntp", {"server": "192.0.2.20"}),
+    ("management-access", {"telnet": "disable", "http": "disable"}),
+])
+def test_an_unverified_build_is_refused_until_the_operator_accepts_it(unverified_lab, table, changes):
+    runtime, ap = unverified_lab
+    submission = request(table=table, key=table, changes=changes)
+    with gate.use(gate.Input(document={})):
+        preview = execute.preview(runtime, "ap", submission)
+    assert preview["result"] == "refused" and "plan_sha256" not in preview
+    assert preview["reason_codes"] == ["firmware_not_verified"]
+    assert preview["firmware_support"]["status"] == "untested"
+    with gate.use(accept(UNVERIFIED_BUILD, ["ap"], platform="ruckus_zoneflex")):
+        preview = execute.preview(runtime, "ap", submission)
+    assert preview["result"] == "ready", preview
+    assert preview["gate_basis"] == "operator-accepted"
+    assert preview["identity"]["version"] == UNVERIFIED_BUILD
+    assert ap.writes() == []
+
+
 @pytest.mark.parametrize(("table", "key", "changes"), [
     ("wlan", "wlan102", {"ssid": "sample-ssid-after"}),
     ("wlan", "wlan103", {"state": "down"}),
@@ -81,6 +123,14 @@ def test_each_family_applies_approved_steps_and_undoes_in_reverse(lab, captures,
     ("syslog", "syslog", {"ip": "192.0.2.256"}),
     ("syslog", "syslog", {"port": 65536}),
     ("snmp", "snmp", {"community": "example"}),
+    ("ntp", "ntp", {"server": "ntp.example"}),
+    ("ntp", "ntp", {"server": "0.0.0.0"}),
+    ("ntp", "ntp", {"server": "192.0.2.256"}),
+    ("ntp", "ntp", {"enabled": "disable"}),
+    ("management-access", "management-access", {"telnet": "enable"}),
+    ("management-access", "management-access", {"http": "enable"}),
+    ("management-access", "management-access", {"telnet": "disable", "http": "enable"}),
+    ("management-access", "telnet", {"telnet": "disable"}),
     ("snmp", "snmp", {"location": "a;set syslog port 123"}),
 ])
 def test_invalid_requests_are_refused_before_opening_a_session(lab, table, key, changes):
@@ -230,6 +280,9 @@ def test_admin_snmp_read_excludes_other_fields_even_when_the_ap_returns_them(lab
     ("wlan-vlan", "wlan1", b"Name Forwarding Port-Type Untag Vlans\n---\nwlan1 WAN ACCESS 1 1,2\n"),
     ("syslog-ip", "syslog", b"Server IP: <not specified>\nServer Port: 514\n"),
     ("snmp-contact", "snmp", b"SNMPv2 sys contact : example\n"),
+    ("telnet", "management-access", b"Telnet Service is unknown\n"),
+    ("http", "management-access", b"HTTPs access is enabled\n"),
+    ("ntp-server", "ntp", b"Active NTP Server : 192.0.2.10\nBackup NTP Server : 192.0.2.10\n"),
 ])
 def test_other_or_incomplete_readback_shapes_are_unusable(setting, target, stdout):
     assert profile.SETTINGS[setting].parse(stdout, target) is None
@@ -248,6 +301,15 @@ def test_other_or_incomplete_readback_shapes_are_unusable(setting, target, stdou
     "set snmp system ro public",
     "set snmpv3 system contact example",
     "set state wlan102 down",
+    "set https disable",
+    "set https enable",
+    "set http disabled",
+    "set telnet off",
+    "set ntp server ntp.example",
+    "set ntp server 0.0.0.0",
+    "set ntp disable",
+    "set ntp update",
+    "set ntp sync_interval 60",
     "set ssid wlan1 sample-ssid-after\nset state wlan0 down",
 ])
 def test_write_boundary_rejects_unregistered_commands(command):
@@ -515,7 +577,7 @@ def test_a_refused_radio_write_is_returned_without_an_inverse(lab, captures, mon
 
 
 def test_the_command_limit_is_the_limit_of_the_core_session():
-    from netops_core import ruckus_zoneflex_ssh
+    from netops_core.plugins.ru.identity import ruckus_zoneflex_ssh
 
     assert profile.MAX_COMMAND == ruckus_zoneflex_ssh._MAX_COMMAND
     # the longest value of every family fits the limit

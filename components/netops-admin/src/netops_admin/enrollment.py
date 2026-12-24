@@ -7,7 +7,7 @@ import secrets
 from dataclasses import asdict
 from importlib import resources
 from netops_core import readiness as core
-from netops_admin import plugin_host, profiles
+from netops_admin import family_linux, family_ruckus, plugin_host, profiles
 
 from netops_admin import admin_accounts, audit, cisco_accounts, engine
 from netops_admin.errors import Rejected
@@ -70,7 +70,7 @@ def profile_manifest():
 
 
 def _bound_profiles(manifest):
-    # Fabric Engine and ZoneFlex bind their profiles separately (fabric_engine_evidence, zoneflex_execution).
+    # Fabric Engine and ZoneFlex bind their profiles separately (fabric_engine_evidence, family_ruckus).
     return {name: digest for name, digest in manifest.items()
             if not name.startswith(("fabric-engine-", "ruckus-zoneflex-"))}
 
@@ -250,14 +250,11 @@ def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
     if device.platform == "linux":
         if probe is not None or oneshot or fabric_engine:
             raise Rejected(["Linux enrollment runs its own safeguard self-test without a probe"])
-        from netops_admin import linux_admin
-
-        return linux_admin.enroll(runtime, device)
+        return family_linux.operations().enroll(runtime, device)
     if device.platform == "ruckus_zoneflex":
         if probe is not None or oneshot or fabric_engine:
             raise Rejected(["ZoneFlex enrollment records the account and identity evidence only"])
-        from netops_admin import zoneflex_execution
-        return zoneflex_execution.enroll(runtime, device)
+        return family_ruckus.zoneflex_execution().enroll(runtime, device)
     if device.platform == "fabric_engine" or fabric_engine:
         if device.platform != "fabric_engine" or probe is not None or oneshot:
             raise Rejected(["Fabric Engine enrollment requires its own read-only scope"])

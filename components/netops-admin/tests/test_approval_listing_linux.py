@@ -7,8 +7,8 @@ import pytest
 
 pytest.importorskip("fastmcp")
 
-from fake_linux import native_reload  # noqa: E402
-from netops_admin import execute, linux_network, mcp_server  # noqa: E402
+from fake_linux_network import native_reload  # noqa: E402
+from netops_admin import execute, mcp_server, plugin_host, public_output  # noqa: E402
 from netops_admin.errors import Rejected  # noqa: E402
 from netops_admin.request import parse_request  # noqa: E402
 
@@ -17,6 +17,8 @@ from test_approval_listing import SECRET, listed, request_body, stored_previews 
 from test_linux_native_network import (  # noqa: E402,F401
     ADDRESS, DEVICE, PVE_SYNTAX_WARNING, VLAN, enrolled, native, request)
 from test_mcp_server import call  # noqa: E402
+
+linux_network = plugin_host.lx_layer("plan.linux_network")
 
 # derived from the measured form of NEW_WARNING: ifupdown2 quotes the value of any interface of the host
 SECRET_WARNING = 'warning: wlan0: wpa-psk: invalid value "%s": valid attribute value: text\n' % SECRET
@@ -29,6 +31,8 @@ def test_a_tolerated_ifupdown2_warning_lists_no_value(native, listed, tmp_path):
     body = request_body(DEVICE, request("ip-address", "create", ADDRESS))
     answer, summary = listed(runtime, "admin_preview", body)
     assert SECRET not in json.dumps(answer) and SECRET not in stored_previews(runtime)
+    assert summary["firmware"] == answer["plan"]["firmware"] == "proxmox-ve 9.3.1"
+    assert summary["firmware_support"]["model"] == answer["plan"]["network_manager"] == "ifupdown2"
     shown = [PVE_SYNTAX_WARNING.strip(), "warning: wlan0: wpa-psk: <REDACTED>"]
     assert summary["reload"][0] == summary["restore_reload"][0] == linux_network.ifupdown_syntax(shown)
     assert [line.removeprefix(linux_network.TOLERATED) for line in summary["prechecks"][-2:]] == shown
@@ -40,6 +44,13 @@ def test_a_tolerated_ifupdown2_warning_lists_no_value(native, listed, tmp_path):
     assert [step["detail"] for step in record["steps"] if step["step"] == "linux_reload_warnings"] == shown
     assert record["linux_transaction"]["warnings"] == shown
     assert SECRET not in json.dumps(record["plan"])
+    # the journal keeps the exact commands for the return; the operator output of apply and status masks them
+    assert SECRET in json.dumps(record["linux_change"]) and SECRET in json.dumps(record["linux_transaction"])
+    for document in (record, [record], runtime.store.operation(record["change_id"])):
+        assert SECRET not in json.dumps(public_output.response(document))
+    printed = public_output.response(record)
+    assert printed["linux_change"]["reload"] == printed["plan"]["reload"] == answer["plan"]["reload"]
+    assert printed["linux_transaction"]["restore_reload"] == answer["plan"]["restore_reload"]
     assert SECRET not in (tmp_path / "audit" / "audit.jsonl").read_text()
 
 
@@ -48,6 +59,16 @@ def test_a_tolerated_ifupdown2_warning_lists_no_value(native, listed, tmp_path):
     'warning: wlan0: wpa-psk: value of out range "%s": valid attribute range: 8-63' % SECRET])
 def test_another_warning_form_shows_no_value(line):
     assert SECRET not in linux_network.public_warning(line)
+
+
+def test_only_the_values_of_a_syntax_check_are_masked():
+    exact = linux_network.ifupdown_syntax([SECRET_WARNING.strip(), PVE_SYNTAX_WARNING.strip()])
+    shown = linux_network.ifupdown_syntax(["warning: wlan0: wpa-psk: <REDACTED>", PVE_SYNTAX_WARNING.strip()])
+    assert linux_network.public_command(exact) == linux_network.public_command(shown) == shown
+    for command in (linux_network.ifupdown_syntax(), "ifreload -a -X '^(?!(?:vmbr0)$)'", "networkctl reload"):
+        assert linux_network.public_command(command) == command
+    # a syntax check in another form is not shown at all
+    assert SECRET not in linux_network.public_command(exact + " # changed")
 
 
 def numeric_warning(value):

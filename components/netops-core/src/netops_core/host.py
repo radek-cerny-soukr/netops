@@ -88,6 +88,19 @@ class HelperTriageRouting(Protocol):
 
 
 @runtime_checkable
+class HelperTriageWifi(Protocol):
+    """H/triage_wifi: the rules of the wireless triage that every wireless system shares."""
+
+    LOCATE_NOT_CORRELATED: str
+
+    def full_page(self, result, history_limit=100, history_offset=0): ...
+    def source(self, query, answer, moment): ...
+    def valid_ip(self, value) -> bool: ...
+    def valid_mac(self, value) -> bool: ...
+    def validate_history(self, history_limit=100, history_offset=0): ...
+
+
+@runtime_checkable
 class HelperTables(Protocol):
     """H/tables: the table registry, record shape and line scanners."""
 
@@ -192,8 +205,11 @@ class HelperSanitize(Protocol):
     LOG_CLI_VALUE: str
     LOG_QUOTED: str
     LOG_VALUE: str
+    DYNAMIC_PSK_STATE: re.Pattern[str]
 
     def mask_log_values(self, text, *patterns) -> str: ...
+    def redact_device_log(self, output, secrets=(), *, platform="") -> str: ...
+    def redact_log_secrets(self, output, secrets=()) -> str: ...
     def redact(self, text, secrets=(), limit=None, cut_bytes=None) -> str: ...
 
 
@@ -216,7 +232,13 @@ class HelperWifiCommon(Protocol):
 class HelperNormalization(Protocol):
     """H/normalization."""
 
+    def normalize_mac(self, value: str) -> str: ...
     def normalize_port(self, value) -> dict: ...
+    def output_status(self, output: str, *, rc: int | None = 0, truncated: bool = False, profile: str | None = None,
+                      command: str | None = None) -> str: ...
+    def parse_identity(self, profile: str, output: str, warnings: list[str] | None = None) -> dict: ...
+    def response_envelope(self, profile: str, status: str, sources: list[dict], *, identity: dict | None = None,
+                          warnings: list[str] | None = None, identity_coverage: bool = True) -> dict: ...
 
 
 @runtime_checkable
@@ -264,6 +286,7 @@ class HelperHost(Protocol):
     tables: HelperTables
     triage_health: HelperTriageHealth
     triage_routing: HelperTriageRouting
+    triage_wifi: HelperTriageWifi
     wifi_common: HelperWifiCommon
     wifi_parse: HelperWifiParse
 
@@ -345,6 +368,8 @@ class AdminExecution(Protocol):
     EXPIRY_WAIT_LIMIT_SECONDS: float
     FABRIC_ENGINE_PAIR_KIND: str
     PLAN_CHANGED: str
+    REUSED_REQUEST: str
+    UNDO_DONE: str
     Deadline: type[Any]
 
     def preview(self, runtime, device_name, request, *, allow_lab=False) -> dict: ...
@@ -377,8 +402,11 @@ class AdminExecution(Protocol):
                verified_clear_config=False, reason_codes=None, reason_details=None, block=False,
                verified_measurement=False): ...
     def fire_at(self, record): ...
+    def gate_plan(self, device, plan, kind, *, preview, digest, support=None, operation=None): ...
+    def gate_refused(self, device, exc) -> dict: ...
     def generation(self, runtime, device_name: str) -> str: ...
     def issue_preview(self, runtime, device_name, kind, subject, sha256) -> None: ...
+    def known(self, runtime, device, request, action=None): ...
     def note_notification(self, runtime, record, value) -> None: ...
     def persist(self, runtime, adapter, access, record) -> bool: ...
     # execute._preview, renamed because the public execute.preview is another function
@@ -390,6 +418,7 @@ class AdminExecution(Protocol):
                             failure=None): ...
     def spec(self, record, *, compensation=False): ...
     def step(self, runtime, record, name, detail=None): ...
+    def target(self, runtime, device_name: str, request): ...
     # execute._target_lock, renamed because execute.target_lock is the Core lock itself
     def device_lock(self, device): ...
     def write_preflight(self, runtime, device, changes=1, *, ios_enrolling=False): ...
@@ -405,6 +434,13 @@ class AdminAccess(Protocol):
     def fortiadc_audit_rejected(self, failure: str) -> Rejected: ...
     def fortios_version_record(self, status): ...
     def operation(self, access): ...
+
+
+@runtime_checkable
+class AdminAudit(Protocol):
+    """A/audit."""
+
+    def now_utc(self) -> str: ...
 
 
 @runtime_checkable
@@ -548,6 +584,15 @@ class AdminPublicOutput(Protocol):
 
 
 @runtime_checkable
+class AdminReadiness(Protocol):
+    """A/readiness: the report of the doctor."""
+
+    OK: str
+
+    def result(self, report, device, firmware, *, junos_model="") -> dict: ...
+
+
+@runtime_checkable
 class AdminRequests(Protocol):
     """A/request: profile_request.parse_request bound to Admin's decoder, operations and refusal."""
 
@@ -588,6 +633,7 @@ class AdminHost(Protocol):
 
     access: AdminAccess
     admin_accounts: AdminAccounts
+    audit: AdminAudit
     audit_gate: AdminAuditGate
     backup: AdminBackup
     configuration: HelperConfiguration
@@ -603,6 +649,7 @@ class AdminHost(Protocol):
     prediction: AdminPrediction
     profiles: AdminProfiles
     public_output: AdminPublicOutput
+    readiness: AdminReadiness
     request: AdminRequests
     state: AdminState
 

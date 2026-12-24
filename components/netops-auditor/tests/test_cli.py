@@ -15,7 +15,8 @@ from netops_core import transport_rest
 
 from netops_auditor import cli
 from netops_auditor import sarif
-from netops_auditor.collect import ChannelEvent, CollectError, Snapshot
+from netops_auditor.collect import CollectError, Snapshot
+from netops_core.audit_events import ChannelEvent
 from netops_auditor import platforms
 from netops_auditor.plugin_host import xt_layer
 from netops_core.plugins.ft.identity import fortios as l1_fortios

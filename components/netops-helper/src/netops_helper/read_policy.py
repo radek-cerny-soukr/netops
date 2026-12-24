@@ -487,25 +487,6 @@ _INVENTORY_KINDS = {
 }
 
 _EXPECTED_PLATFORMS = frozenset(PLATFORM_MAP.values())
-_LINUX_COMMANDS = frozenset({
-    "hostname",
-    "uname -a",
-    "uptime",
-    "df -h",
-    "free -m",
-    "ip -brief link",
-    "ip -s -d -j link show",
-    "ip -brief address",
-    "ip route show",
-    "ss -lntup",
-    "systemctl --no-pager --state=running --type=service",
-    "ip -brief address show dev {interface}",
-    "ip -details link show dev {interface}",
-    "systemctl --no-pager --full status {service}",
-    "journalctl --no-pager -u {service} --since -1h",
-    "ip neigh show",
-    "bridge fdb show",
-})
 _FORBIDDEN_SHOW_SECOND = re.compile(
     r"(?:run(?:ning-config)?|start(?:up-config)?|full-configuration|"
     r"conf(?:ig(?:uration)?)?|tech(?:-support)?|file|key-chain|"
@@ -777,11 +758,6 @@ _FABRIC_ENGINE_COMMANDS = frozenset(
 )
 
 
-_ZONEFLEX_COMMANDS = frozenset({
-    "get version", "get eth", "get ipaddr wan", "get wlanlist", "get countrycode", "get syslog info", "get snmp",
-})
-
-
 def _validate_query_command(platform: str, command: object) -> None:
     if not isinstance(command, str) or not command:
         raise RuntimeError("query command must be a non-empty string")
@@ -791,7 +767,7 @@ def _validate_query_command(platform: str, command: object) -> None:
         raise RuntimeError("query command contains a control character")
 
     if platform == "ruckus_zoneflex":
-        if command not in _ZONEFLEX_COMMANDS:
+        if command not in plugin_host.ru_layer("read.read_policy_ruckus")._ZONEFLEX_COMMANDS:
             raise RuntimeError("ZoneFlex query is outside the reviewed read commands")
         return
     if platform == "fabric_engine":
@@ -800,6 +776,11 @@ def _validate_query_command(platform: str, command: object) -> None:
         return
     if platform == "arista_eos" and command == EOS_LOGGING_STATUS_COMMAND:
         # Fixed, slotless EOS CLI filter over operational logging headers.
+        return
+    if platform == "linux":
+        # Exact membership; the fixed shell text of system_support is one whole reviewed command.
+        if command not in plugin_host.lx_layer("read.read_policy_linux")._LINUX_COMMANDS:
+            raise RuntimeError("Linux query is outside the reviewed templates")
         return
     inspected = command
     if platform in _JUNOS_PLATFORMS:
@@ -815,10 +796,6 @@ def _validate_query_command(platform: str, command: object) -> None:
     if _SHELL_METACHARACTERS.intersection(inspected):
         raise RuntimeError("query command contains a shell metacharacter")
 
-    if platform == "linux":
-        if inspected not in _LINUX_COMMANDS:
-            raise RuntimeError("Linux query is outside the reviewed templates")
-        return
     if _ft.validate_command(platform, inspected):
         return
 

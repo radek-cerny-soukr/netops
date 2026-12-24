@@ -286,7 +286,8 @@
       "firmware": "Ubuntu 24.04.5; kernel 6.8.0-147-generic; iproute2 6.1.0",
       "query": "bridge_fdb",
       "table": "mac_entry",
-      "command": "bridge fdb show",
+      "command": "/usr/sbin/bridge fdb show",
+      "captured_command": "bridge fdb show",
       "rc": 0,
       "expected": {
         "status": "ok",

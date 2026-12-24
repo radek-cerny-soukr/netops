@@ -51,13 +51,15 @@ ROLE_MODULES = {
     (HelperHost, "tables"): "netops_helper.tables",
     (HelperHost, "triage_health"): "netops_helper.triage_health",
     (HelperHost, "triage_routing"): "netops_helper.triage_routing",
+    (HelperHost, "triage_wifi"): "netops_helper.triage_wifi",
     (HelperHost, "wifi_common"): "netops_helper.wifi_common",
     (HelperHost, "wifi_parse"): "netops_helper.wifi_parse",
-    (AuditorHost, "collect"): "netops_auditor.collect",
+    (AuditorHost, "collect"): "netops_core.ssh_collection",
     (AuditorHost, "disclosure"): "netops_auditor.disclosure",
     (AuditorHost, "platforms"): "netops_auditor.platforms",
     (AdminHost, "access"): "netops_admin.access",
     (AdminHost, "admin_accounts"): "netops_admin.admin_accounts",
+    (AdminHost, "audit"): "netops_admin.audit",
     (AdminHost, "backup"): "netops_admin.backup",
     (AdminHost, "configuration"): "netops_helper.configuration",
     (AdminHost, "endpoint_neighbors"): "netops_admin.endpoint_neighbors",
@@ -73,6 +75,7 @@ ROLE_MODULES = {
     (AdminHost, "audit_gate"): "netops_admin.audit_gate",
     (AdminHost, "profiles"): "netops_admin.profiles",
     (AdminHost, "public_output"): "netops_admin.public_output",
+    (AdminHost, "readiness"): "netops_admin.readiness",
     (AdminHost, "request"): "netops_admin.request",
     (AdminHost, "state"): "netops_admin.state",
 }
@@ -367,6 +370,40 @@ def test_members_can_bind_the_role_function_directly(interface, group):
         for parameter in wanted:
             assert parameter.name in offered, (group, member, parameter.name)
             assert parameter.kind == offered[parameter.name].kind, (group, member, parameter.name)
+
+
+def test_admin_host_offers_the_services_of_operations_with_their_own_journal():
+    """The Linux and ZoneFlex operations run their own preview, apply, undo and doctor outside execute's pipeline."""
+    for group, members in (
+            ("execute", {"known", "target", "gate_plan", "gate_refused", "REUSED_REQUEST", "UNDO_DONE"}),
+            ("audit", {"now_utc"}), ("readiness", {"OK", "result"})):
+        assert members <= get_protocol_members(groups(AdminHost)[group]), group
+
+
+def test_helper_host_offers_the_normalization_that_the_linux_reads_use():
+    """The Linux tables and overview take the MAC spelling and the identity record from the role."""
+    from netops_helper import normalization, plugin_host
+
+    assert {"normalize_mac", "normalize_port", "output_status", "parse_identity",
+            "response_envelope"} == get_protocol_members(groups(HelperHost)["normalization"])
+    group = plugin_host.host().normalization
+    assert group.normalize_mac is normalization.normalize_mac and group.parse_identity is normalization.parse_identity
+
+
+def test_helper_host_offers_the_services_that_the_ruckus_reads_use():
+    """The Ruckus reads take the response envelope, the log rules and the shared wireless triage rules from the role."""
+    from netops_helper import normalization, plugin_host, sanitize, triage_wifi
+
+    helper = plugin_host.host()
+    for group, module, members in (
+            ("normalization", normalization, {"normalize_mac", "output_status", "response_envelope"}),
+            ("sanitize", sanitize, {"DYNAMIC_PSK_STATE", "redact_device_log", "redact_log_secrets"}),
+            ("triage_wifi", triage_wifi, {"LOCATE_NOT_CORRELATED", "full_page", "source", "valid_ip", "valid_mac",
+                                          "validate_history"})):
+        assert members <= get_protocol_members(groups(HelperHost)[group]), group
+        for member in members:
+            role = getattr(module, member, None) or getattr(module, "_" + member)
+            assert getattr(getattr(helper, group), member) is role, (group, member)
 
 
 def test_context_carries_one_complete_role_host():

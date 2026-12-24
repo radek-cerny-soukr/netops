@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from netops_core import domain_schema
-from netops_core.config.audit_policy import PORT_PROTECTION_PLATFORMS
+from netops_core.audit_management import ManagementRules, fortios_checks
+from netops_core.config.audit_policy import PORT_PROTECTION_PLATFORMS, validate_policy
 from netops_core.config.policy import PolicyError
 from netops_core.rules import (AuditContext, Catalog, EVALUATED, NOT_EVALUATED, POLICY_NOT_CONFIGURED,
                                RuleEngine, SECTION_MISSING, signature)
-from netops_auditor import management
-from netops_admin import plugin_host
+from netops_admin import config, plugin_host
 from netops_admin.errors import Rejected
 
 checks_fortiadc = plugin_host.exports("checks_fortiadc", "fortiadc")
@@ -18,6 +18,7 @@ checks_fortiadc = plugin_host.exports("checks_fortiadc", "fortiadc")
 # the registry.
 checks_exos = plugin_host.xt_layer("audit.checks_exos")
 checks_fabric_engine = plugin_host.xt_layer("audit.checks_fabric_engine")
+management_exos = plugin_host.xt_layer("audit.management_exos")
 l1_exos = plugin_host.xt_layer("audit.l1_exos")
 l1_fabric_engine = plugin_host.xt_layer("audit.l1_fabric_engine")
 checks_fortios = plugin_host.exports("checks_fortios")
@@ -29,8 +30,10 @@ for platform, key, module in (("exos", "exos", checks_exos), ("fabric_engine", "
     catalog = Catalog(Path(module.__file__).with_name("catalog") / f"{key}.json", legacy=key == "exos")
     checks = module.checks()
     if platform == "exos":
-        checks = (*plugin_host.xt_layer("audit.management_exos").declarations(), *checks)
+        checks = (*management_exos.declarations(), *checks)
     ENGINES[platform] = RuleEngine({key: catalog}, checks, domain_schema)
+# The coverage of the policy rules: the checks come from this registry, the evaluation from Core.
+MANAGEMENT = ManagementRules(fortios_checks(plugin_host.native("audit.engine", "fortios")), management_exos)
 PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios, "fabric_engine": l1_fabric_engine}
 # These platforms use the port protection policy in Admin prechecks and have no Auditor rule catalog.
 WITHOUT_RULES = PORT_PROTECTION_PLATFORMS
@@ -166,7 +169,7 @@ def _without_rules(platform, policy) -> bool:
         return False
     if policy:
         try:
-            management.validate_policy(policy, platform)
+            validate_policy(policy, platform, config.policy_facts())
         except PolicyError as exc:
             raise Rejected(["invalid port protection policy for %s: %s" % (platform, exc)]) from None
     return True
@@ -273,7 +276,7 @@ def evaluate(platform, text, policy, table, before=None, context=None):
         _found, statuses = rule_status(platform, text, TENANT, policy, table, before, context=context)
         return {rule: item["status"] for rule, item in statuses.items()}
     tree = PARSERS[platform].parse(text)
-    coverage = management.coverage(platform, tree, policy)
+    coverage = MANAGEMENT.coverage(platform, tree, policy)
     missing = sorted(name for name in _required(policy, table) if coverage.get(name) != "evaluated")
     if missing:
         raise Incomplete(["mandatory audit rules were not evaluated: " + ", ".join(missing)],

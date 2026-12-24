@@ -204,8 +204,12 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
             assert (warning["code"], warning["device_version"], warning["model"]) == (
                 "firmware_untested", version, "FortiADC-KVM",
             )
+            assert result["firmware_support"]["status"] == "untested"
+            assert result["firmware_support"]["tested_versions"] == [
+                "FortiADC-KVM 7.6.7 build0676", "FortiADC-KVM 7.6.8 build0711"]
         else:
             assert "warnings" not in result
+            assert "firmware_support" not in result
     if scenario == "empty":
         assert result["ok"] and result["complete"] and result["status"] == "empty", result
         assert result["certificates"] == [] and result["observed_count"] == 0

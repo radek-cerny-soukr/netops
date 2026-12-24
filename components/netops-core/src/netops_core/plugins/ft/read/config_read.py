@@ -248,7 +248,8 @@ def _full_config_read(configuration: FortinetConfiguration, auth, platform, sect
                     'include_defaults': include_defaults, 'capture_complete': True,
                     'section': section, 'command': command, **metadata,
                     'firmware': dict(zip(('model', 'version', 'build'), firmware)), **view_fields}
-            support = adapter.firmware_support(firmware)
+            support = (adapter.firmware_support(firmware, section=section) if platform == 'fortiadc'
+                       else adapter.firmware_support(firmware))
             if support['status'] != 'tested':
                 # The field policy of the nearest tested version redacted this snapshot: its secret fields and
                 # secret names; fields it does not list are published.

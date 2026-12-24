@@ -375,6 +375,35 @@ class SupportRecordsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.schema_two(source)
 
+    def test_fortiadc_reads_outside_the_query_catalog(self):
+        device = dict(os="fortiadc", model="FortiADC-KVM", version="7.6.8", build="0711")
+        for function, operation, expected in (
+                ("config_read", "full export", self.s.SUPPORTED), ("config_read", "load-balance pool", self.s.SUPPORTED),
+                ("config_read", "load-balance absent", self.s.UNKNOWN), ("triage_slb", "virtual server", self.s.SUPPORTED),
+                ("fortios_diagnostics", "ping", self.s.SUPPORTED),
+                ("fortios_diagnostics", "system_event_logs", self.s.UNKNOWN), ("absent", "ping", self.s.UNKNOWN)):
+            with self.subTest(function=function, operation=operation):
+                row = sample(function=function, operation=operation, device=device)
+                self.assertEqual(self.evaluate(row)[0][row["id"]], expected)
+
+    def test_every_declared_fortiadc_read_of_build_0711_has_a_measurement(self):
+        declared = runpy.run_path(str(
+            ROOT / "components/netops-core/src/netops_core/plugins/ft/identity/tested_builds.py"))["FUNCTIONS"]
+        build = ("FortiADC-KVM", "7.6.8 build0711")
+        measured = {(row["function"], row["operation"]) for row in self.s.load()["measurements"]
+                    if row["role"] == "Helper" and row["result"] == "success" and not row.get("invalidated")
+                    and (row["device"]["model"], f"{row['device']['version']} build{row['device']['build']}") == build}
+        excluded = {key[1].partition(":")[2] for key, builds in declared.items()
+                    if key[0] == "fortiadc" and key[1].startswith("config_read:") and build not in builds}
+        needed = {("ssh_read", "certificate_inventory")} | {
+            read for read in self.s.fortiadc_reads() if read[0] == "config_read" and read[1] not in excluded}
+        for (os, function), builds in declared.items():
+            if os == "fortiadc" and build in builds and function != "config_read":
+                recipe = re.fullmatch(r"fortios_diagnostics (\w+) for FortiADC", function)
+                needed.add(("fortios_diagnostics", recipe[1]) if recipe else (function, "virtual server"))
+        self.assertLessEqual(needed, measured)
+        self.assertFalse(excluded & {operation for function, operation in measured if function == "config_read"})
+
     def test_unknown_helper_manifest_entry_is_not_implemented(self):
         key = self.s.support_key(sample())
         device = (key[1][0], "absent", *key[1][2:])

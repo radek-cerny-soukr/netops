@@ -60,7 +60,7 @@ class InstalledImage(unittest.TestCase):
         self.assertIn("catalog order or slots differ", result.stderr)
 
     def test_same_queries_in_different_order(self):
-        path = self.helper / "query_catalog/linux.py"
+        path = self.installed / "netops_core/plugins/lx/read/query_catalog/catalog_linux.py"
         self.addCleanup(path.write_bytes, path.read_bytes())
         lines = path.read_text().splitlines(keepends=True)
         index = next(i for i, line in enumerate(lines) if line.startswith('    "hostname": Query('))

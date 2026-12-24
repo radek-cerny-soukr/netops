@@ -225,7 +225,8 @@ def test_the_result_metadata_and_pages_match_the_helper():
     for result in results:
         assert read_visibility._metadata(result) == channels.metadata(result)
     values = [None, SECRET, "core", "", 2, 2.5, True, False, [1, "core", {"a": SECRET}], ("core",),
-              {"identity": {"hostname": "core", "secret": SECRET}, "count": 2, "flags": [True, SECRET]}]
+              {"identity": {"hostname": "core", "secret": SECRET}, "count": 2, "flags": [True, SECRET]},
+              {"records": [{"name": "core", "up": False, "note": SECRET}, {"name": SECRET, "up": True}], "ok": False}]
     for value, text in itertools.product(values, ["", "hostname core count 2 true 2.5", f"x {SECRET}"]):
         assert read_visibility._normalized_page(value, text) == channels.normalized_page(value, text)
     for text in ("", "a", "a\n", "a\nb", "a\nb\n", "é\né\n"):

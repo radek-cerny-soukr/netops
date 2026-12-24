@@ -16,7 +16,7 @@ from netops_core.session import SessionError
 from netops_core.target_lock import target_lock, TargetBusy, TargetLockError
 
 import netops_admin
-from netops_admin import plugin_host
+from netops_admin import family_linux, family_ruckus, plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import (
     cisco_bgp_profiles, cisco_capture_profiles, cisco_routing, cisco_tracking_profiles, iosxe_wlc_profiles,
@@ -53,12 +53,12 @@ UNDELIVERED = ("pending", "failed", "sending")
 
 @cache
 def _adapters():
-    from netops_admin import exec_eos, exec_ios, exec_junos, exec_nxos, exec_ruckus
+    from netops_admin import exec_eos, exec_ios, exec_junos, exec_nxos
 
     ft = _ft_adapters()
     return plugin_host.Adapters(
         {"eos": exec_eos, "ios": exec_ios, "iosxe": exec_ios, "nxos": exec_nxos,
-         "junos": exec_junos, "ruckus": exec_ruckus,
+         "junos": exec_junos, "ruckus": family_ruckus.execution(),
          **{platform: ft[platform] for platform in plugin_host.exports("meta").FORTIOS_PLATFORMS}},
         exos=lambda: plugin_host.xt_layer("adapter.exec_exos"),
     )
@@ -160,6 +160,7 @@ class Runtime:
         self.simulate_trust_check_login_failure = simulate_trust_check_login_failure
         self.config = config
         self.submitted_request_id = None
+        self.undoing = False
         self.access_factory = access_factory
         self.notifier = notifier
         self.sleep = sleep
@@ -221,8 +222,8 @@ def _adapter(platform: str, schema=False, table=None):
 
 
 def _snapshot(access, adapter, table):
-    from netops_admin import exec_ruckus
     from netops_admin.fortinet_execution import exec_fortiadc
+    exec_ruckus = family_ruckus.execution()
     exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
     meta = plugin_host.exports("meta")
 
@@ -246,7 +247,7 @@ def _exos_prompt_spec(**fields):
 
 
 def _spec(record, *, compensation=False):
-    from netops_admin import exec_ruckus
+    exec_ruckus = family_ruckus.execution()
     schema_runtime = plugin_host.exports("schema_runtime")
 
     adapter = _adapter(record["plan"]["platform"], schema_runtime.is_plan(record["plan"]), record["plan"]["table"])
@@ -820,32 +821,15 @@ AUDIT_CLEAR = ("fortiadc.session-clear", "not-evaluated",
                " masked")
 
 
-def _ruckus_relay_update(adapter, plan):
-    from netops_admin import exec_ruckus
-
-    return adapter is exec_ruckus and plan["table"] == engine.ruckus.RELAY_TABLE and plan["op"] == "update"
-
-
-def _ruckus_relay_missing(plan, text):
-    relays = engine.ruckus.load(text, plan["firmware"]).relays
-    return relays is not None and all(name.casefold() != plan["key"].casefold() for name in relays)
-
-
-def _defer_ruckus_relay_compensation(runtime, record):
-    reason = "The DHCP relay profile may be missing. Run recover when its state can be read and restored."
-    _step(runtime, record, "relay_recovery_pending", reason)
-    return _finish(runtime, record, "unknown", reason)
-
-
 def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=False, adc_postwrite=None,
                 adc_snmp_create_checked=False):
     """Return an unverified change of a platform without an on-device timer: the inverse is written in this run.
 
     The inverse is written only when the planned object is not in its state before; the result is then judged by a
     fresh snapshot against the side before, as after an on-device return."""
-    from netops_admin import exec_ruckus
     from netops_admin.access import AccessError, fresh_ssh_readback
     from netops_admin.fortinet_execution import adc_step, exec_fortiadc
+    exec_ruckus = family_ruckus.execution()
     exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
     compensation = plugin_host.exports("compensation", "fortiadc")
 
@@ -863,7 +847,7 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
     wlan_plan = adapter is exec_ruckus and plan["table"] == engine.ruckus.TABLE
     if wlan_plan and engine.ruckus.passphrase_only(plan):
         return _finish(runtime, record, "unknown", "%s. %s" % (reason, engine.ruckus.UNVERIFIED_PASSPHRASE))
-    relay_update = _ruckus_relay_update(adapter, plan)
+    relay_update = family_ruckus._ruckus_relay_update(adapter, plan)
     snapshot_text = None
     restore_wlan = wlan_plan and plan["op"] == "delete"
     ruckus_reference = adapter is exec_ruckus and plan["table"] in engine.ruckus.management.CREATED_WITH_REFERENCE
@@ -874,7 +858,7 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
     except Exception as exc:
         _step(runtime, record, "compensation_state_unreadable", type(exc).__name__)
         if relay_update:
-            return _defer_ruckus_relay_compensation(runtime, record)
+            return family_ruckus._defer_ruckus_relay_compensation(runtime, record)
         if recovering or compensation.adc_write_session_lost(adapter is exec_fortiadc, as_api(access)):
             return compensation.defer_adc_compensation(plugin_host.host(), runtime, record, reason)
         verdict = None
@@ -928,7 +912,7 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
                     adapter.resolve(command, access)
             except AccessError:
                 return _finish(runtime, record, "unknown", "compensation could not resolve the original vault reference")
-        if relay_update and _ruckus_relay_missing(plan, snapshot_text):
+        if relay_update and family_ruckus._ruckus_relay_missing(plan, snapshot_text):
             inverse = engine.ruckus.render_relay_state(plan["key"], plan["predicted"]["before"], replace=False)
         if wlan_plan and plan["op"] == "create":
             # The inverse of a create deletes the WLAN. Preserve memberships added since the create.
@@ -980,7 +964,7 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
                 return _finish(runtime, record, "unknown", "WLAN recreation is unverified. If present, it has a new"
                                " passphrase to set in the Unleashed web interface.")
             if relay_update:
-                return _defer_ruckus_relay_compensation(runtime, record)
+                return family_ruckus._defer_ruckus_relay_compensation(runtime, record)
             if recovering or compensation.adc_write_session_lost(adapter is exec_fortiadc, as_api(access)):
                 return compensation.defer_adc_compensation(plugin_host.host(), runtime, record, reason)
             return _finish(runtime, record, "unknown", reason)
@@ -1011,8 +995,8 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
     if verdict["object_matches"]:
         kept = reason if reason in BLOCKING_REASONS else "foreign change"
         return _finish(runtime, record, "reverted", kept, verdict["differences"])
-    if relay_update and _ruckus_relay_missing(plan, snapshot_text):
-        return _defer_ruckus_relay_compensation(runtime, record)
+    if relay_update and family_ruckus._ruckus_relay_missing(plan, snapshot_text):
+        return family_ruckus._defer_ruckus_relay_compensation(runtime, record)
     return _finish(runtime, record, "revert-failed", reason, verdict["differences"])
 
 
@@ -1299,6 +1283,17 @@ def _block_accounts(runtime, device) -> None:
                         reason_characters=0, change_id=None)
 
 
+@contextmanager
+def _undoing(runtime):
+    """The runtime of one call while it runs undo or preview_undo: refused requests of an hour must not keep a confirmed
+    change on the device. The other limits, a blocked device and the approval apply to an undo like to every change."""
+    before, runtime.undoing = runtime.undoing, True
+    try:
+        yield
+    finally:
+        runtime.undoing = before
+
+
 def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> None:
     from netops_admin.fortinet_execution import certificates
     fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
@@ -1308,16 +1303,16 @@ def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> N
     if type(changes) is not int or not 1 <= changes <= 32:
         raise Rejected(["the transaction change count must be in 1..32"])
     limits, now = runtime.config.limits, runtime.store.budget_now()
-    if runtime.store.rejections_since(now - HOUR) >= limits["rejections_per_hour"]:
+    if not getattr(runtime, "undoing", False) and runtime.store.rejections_since(now - HOUR) >= limits["rejections_per_hour"]:
         raise BudgetExhausted(["the budget of rejected requests for this hour is exhausted"], reason_details=[{"code": "budget_exhausted", "budget": "rejected_hour"}])
     if records is None:
         records = runtime.store.records()
     if len(records) >= limits["journal_records"]:
         raise BudgetExhausted(["the journal holds its maximum number of operations; archive it before new changes"], reason_details=[{"code": "budget_exhausted", "budget": "journal_records"}])
     counted = [record for record in records if "safeguard" in record or record.get("status") == "running"
-               or any(record.get("pair_transactions", ())) or record.get("kind") == "linux-guarded"
+               or any(record.get("pair_transactions", ())) or record.get("kind") == family_linux.operations().KIND
                # a ZoneFlex change has no on-device safeguard; each started change counts
-               or record.get("kind") == ZONEFLEX_KIND
+               or record.get("kind") == family_ruckus.ZONEFLEX_KIND
                or (record.get("fabric_engine_transaction") or {}).get("mode") == "account"
                or ((record.get("kind") in (*IRREVERSIBLE_KINDS, fortios_scoped_actions.QUARANTINE_KIND, certificates.KIND, *SECRET_KINDS,
                                            *EOS_INDIVIDUAL_KINDS.values())
@@ -1345,6 +1340,19 @@ def _count_rejection(runtime) -> None:
         runtime.store.note_rejection(runtime.store.budget_now())
     except (OSError, Rejected):
         pass
+
+
+def _count_preview_rejection(runtime, endpoint_impact, reason_codes) -> None:
+    """Count a refused preview, unless it named no endpoint_impact and its only refusal asks for one: that answer tells
+    the caller what to approve."""
+    if endpoint_impact is not None or set(reason_codes) != {"endpoint_impact_required"}:
+        _count_rejection(runtime)
+
+
+def _named_impact(request):
+    """endpoint_impact of a request or of the first step of a batch that names one."""
+    steps = request.changes if isinstance(getattr(request, "changes", None), tuple) else (request,)
+    return next((impact for step in steps if (impact := getattr(step, "endpoint_impact", None)) is not None), None)
 
 
 def _refuse_stale_ios_enrollment(runtime, device, previous):
@@ -1426,9 +1434,6 @@ def _expected_plan(request, expected_plan_sha256):
 
 
 FABRIC_ENGINE_KIND = "fabric-engine-guarded"
-# Ruckus ZoneFlex standalone: compensating return by Admin (zoneflex_admin.KIND, zoneflex_execution)
-ZONEFLEX = "ruckus_zoneflex"
-ZONEFLEX_KIND = "zoneflex-compensated"
 FABRIC_ENGINE_RESTART_KIND = "fabric-engine-restart-restore"
 FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
 
@@ -1508,7 +1513,14 @@ def _fabric_engine_prepared(runtime, device, request, writer, checker, *, previe
             require_empty_fabric_engine_vlan(checker, request.key)
         with plugin_host.converting():
             preview = change.preview()
-        if not preview_only:
+        if original is not None:
+            # the approval of an undo belongs to one attempt: the next attempt has another ID, so another hash
+            attempt = {"undo_of": original["change_id"], "request_id": request.request_id}
+            preview.update(attempt, plan_sha256=fabric_engine_save.digest(dict(attempt,
+                                                                               plan_sha256=change.plan_sha256)))
+            if not preview_only and preview["plan_sha256"] != expected_plan:
+                raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+        elif not preview_only:
             with plugin_host.converting():
                 change.check_approval(configs, expected_plan)
         if isinstance(change.domain_plan, (fabric_engine_accounts.AccountPlan, fabric_engine_accounts.SnmpUserPlan)):
@@ -2179,21 +2191,17 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
             return _fabric_engine_apply(runtime, device, request, expected_plan_sha256)
         expected_plan = _expected_plan(request, expected_plan_sha256)
         if device is not None and device.platform == "linux":
-            from netops_admin import linux_admin
-
             _target(runtime, device_name, request)
             if (changeset_owner is not None or expected_before is not ANY_STATE or not isinstance(request, Request)
                     or isinstance(request, ProfileBatch)):
                 raise Rejected(["Linux operations need standalone approval"], reason_codes=["action_unsupported"])
-            return linux_admin.apply(runtime, device, request, expected_plan)
-        if device is not None and device.platform == ZONEFLEX:
-            from . import zoneflex_execution
-
+            return family_linux.operations().apply(runtime, device, request, expected_plan)
+        if device is not None and device.platform == family_ruckus.ZONEFLEX:
             _target(runtime, device_name, request)
             if (changeset_owner is not None or expected_before is not ANY_STATE
                     or isinstance(request, (Transaction, ProfileBatch))):
                 raise Rejected(["ZoneFlex operations need standalone approval"], reason_codes=["action_unsupported"])
-            return zoneflex_execution.apply(runtime, device, request, expected_plan)
+            return family_ruckus.zoneflex_execution().apply(runtime, device, request, expected_plan)
         if not isinstance(request, Transaction) and getattr(request, "op", None) == "save" and expected_plan is None:
             device = runtime.config.devices.get(device_name)
             if device is not None and device.platform == "exos":
@@ -2512,26 +2520,22 @@ def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
                     _, _, plan, _ = _fabric_engine_prepared(runtime, device, request, writer, checker, preview_only=True)
             return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
         if device is not None and device.platform == "linux":
-            from netops_admin import linux_admin
-
             _target(runtime, device_name, request)
             if not isinstance(request, Request) or isinstance(request, ProfileBatch):
                 raise Rejected(["Linux operations need standalone approval"], reason_codes=["action_unsupported"])
-            return linux_admin.preview(runtime, device, request)
-        if device is not None and device.platform == ZONEFLEX:
-            from . import zoneflex_execution
-
+            return family_linux.operations().preview(runtime, device, request)
+        if device is not None and device.platform == family_ruckus.ZONEFLEX:
             if isinstance(request, (Transaction, ProfileBatch)):
                 raise Rejected(["ZoneFlex operations need standalone approval"], reason_codes=["action_unsupported"])
-            return zoneflex_execution.preview(runtime, device, request)
+            return family_ruckus.zoneflex_execution().preview(runtime, device, request)
         result, refused = _preview(runtime, device_name, request, ticket=ticket, allow_lab=allow_lab)
     except BudgetExhausted:
         raise
-    except Rejected:
-        _count_rejection(runtime)
+    except Rejected as exc:
+        _count_preview_rejection(runtime, _named_impact(request), exc.reason_codes)
         raise
     if refused:
-        _count_rejection(runtime)
+        _count_preview_rejection(runtime, _named_impact(request), result["reason_codes"])
     return result
 
 
@@ -2710,7 +2714,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
               adc_scope=None, adc_action=None, wireless_details=None):
     from netops_admin import (
         cisco_maintenance, cisco_restore, audit_gate, enrollment, exec_eos, exec_ios, exec_junos, exec_nxos,
-        exec_ruckus, ios, ios_save, prediction, admin_accounts, eos_maintenance, eos_snmp_user, oneshot,
+        ios, ios_save, prediction, admin_accounts, eos_maintenance, eos_snmp_user, oneshot,
         secret_object, cisco_accounts,
     )
     from netops_admin.access import (
@@ -2723,6 +2727,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     )
     from netops_admin.profiles import RUNTIME_TABLES, find_profile
     from netops_admin.request import ProfileBatch
+    exec_ruckus = family_ruckus.execution()
     acl = plugin_host.xt_layer("plan.exos_acl")
     exos_secrets = plugin_host.xt_layer("plan.exos_secrets")
     exos_services = plugin_host.xt_layer("plan.exos_services")
@@ -3237,7 +3242,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         "fortiadc_audit_rest_sha256", "cisco_link_was_up", junos_aaa.AUTHORIZATION, "wireless_impact",
         "ruckus_community_tag", EXOS_SAVE_MODE}.intersection(plan):
         plan["plan_sha256"] = engine.plan_digest(plan)
-    if engine.matches_legacy_ruckus_approval(plan, before_text, expected_plan):
+    if family_ruckus.matches_legacy_ruckus_approval(plan, before_text, expected_plan):
         raise Rejected(["the approved Ruckus preview used an earlier redaction form; run a new preview"],
                        reason_codes=["redaction_version_changed"])
     if earlier_save_sha256 is not None and expected_plan == earlier_save_sha256:
@@ -4930,10 +4935,10 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
 def _execute_compensating(runtime, adapter, access, record, plan, device, undo=False, *, adc_scope=None) -> dict:
     """The change on a platform without an on-device timer (FortiADC): written, read back by the write and the check
     account and confirmed; any failure after the write is returned by the inverse in this run (_compensate)."""
-    from netops_admin import exec_ruckus
     from netops_admin.fortinet_execution import (
         adc_step, exec_fortiadc, fortiadc_admin_session_scope as adc_scope_adapter,
     )
+    exec_ruckus = family_ruckus.execution()
     exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
     ft_undo = plugin_host.exports("undo")
 
@@ -5100,7 +5105,7 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     if record is not None and record.get("kind") in (FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND):
         raise Rejected(["Fabric Engine operations without a registered inverse need a separate restore or save plan"],
                        reason_codes=["undo_not_applicable"])
-    if record is not None and record.get("kind") == ZONEFLEX_KIND:
+    if record is not None and record.get("kind") == family_ruckus.ZONEFLEX_KIND:
         raise Rejected(["a ZoneFlex change is undone through its own approved inverse"],
                        reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") == eos_snmp_user.KIND:
@@ -5239,6 +5244,12 @@ def _undo_original(runtime, change_id: str) -> dict:
 
 def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, changeset_owner=None, allow_lab=False,
          endpoint_impact=None) -> dict:
+    with _undoing(runtime):
+        return _undo(runtime, change_id, reason, expected_plan_sha256, changeset_owner=changeset_owner,
+                     allow_lab=allow_lab, endpoint_impact=endpoint_impact)
+
+
+def _undo(runtime, change_id, reason, expected_plan_sha256, *, changeset_owner, allow_lab=False, endpoint_impact) -> dict:
     # expected_plan_sha256 (MCP admin_undo) binds the undo to the plan_sha256 of the approved
     # admin_undo_preview: a fresh undo plan that differs is refused with plan_changed before any write.
     # the hash is accepted only as the one of the last undo preview issued for this change, once, fresh and
@@ -5255,14 +5266,13 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             raise Rejected(["Fabric Engine pair undo requires its own approval"], reason_codes=["action_unsupported"])
         return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact,
                                        apply=True, expected=expected_plan_sha256)
-    if original.get("kind") == ZONEFLEX_KIND:
-        from . import zoneflex_execution
-
+    if original.get("kind") == family_ruckus.ZONEFLEX_KIND:
         try:
             if changeset_owner is not None:
                 raise Rejected(["ZoneFlex undo requires standalone approval"], reason_codes=["action_unsupported"])
-            return zoneflex_execution.undo(runtime, original, reason, _expected_plan(None, expected_plan_sha256),
-                                           endpoint_impact=endpoint_impact)
+            return family_ruckus.zoneflex_execution().undo(
+                runtime, original, reason, _expected_plan(None, expected_plan_sha256),
+                endpoint_impact=endpoint_impact)
         except BudgetExhausted:
             raise
         except Rejected:
@@ -5281,14 +5291,12 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             if exc.reasons == [REUSED_REQUEST]:
                 raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
             raise
-    if original.get("kind") == "linux-guarded":
-        from netops_admin import linux_admin
-
+    if original.get("kind") == family_linux.operations().KIND:
         try:
             if changeset_owner is not None:
                 raise Rejected(["Linux undo requires standalone approval"], reason_codes=["action_unsupported"])
-            return linux_admin.undo(runtime, original, reason, _expected_plan(None, expected_plan_sha256),
-                                    endpoint_impact)
+            return family_linux.operations().undo(
+                runtime, original, reason, _expected_plan(None, expected_plan_sha256), endpoint_impact)
         except BudgetExhausted:
             raise
         except Rejected as exc:
@@ -5343,6 +5351,11 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
 
     issue (MCP admin_undo_preview with mcp_undo enabled): a ready preview is recorded as the one whose plan_sha256
     admin_undo accepts."""
+    with _undoing(runtime):
+        return _preview_undo(runtime, change_id, reason, issue, allow_lab=allow_lab, endpoint_impact=endpoint_impact)
+
+
+def _preview_undo(runtime, change_id, reason, issue, *, allow_lab=False, endpoint_impact) -> dict:
     from netops_admin import secret_object
     from netops_admin.fortinet_execution import certificates
 
@@ -5351,29 +5364,27 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
         fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
         return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact, issue=issue)
-    if original.get("kind") == "linux-guarded":
-        from netops_admin import linux_admin
-
+    if original.get("kind") == family_linux.operations().KIND:
         try:
-            device, request = linux_admin.undo_request(runtime, original, reason, endpoint_impact)
+            device, request = family_linux.operations().undo_request(runtime, original, reason, endpoint_impact)
             if _known(runtime, device, request) is not None:
                 raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"])
-            return linux_admin.preview(runtime, device, request, original=original, issue=issue)
+            return family_linux.operations().preview(runtime, device, request, original=original, issue=issue)
         except BudgetExhausted:
             raise
-        except Rejected:
-            _count_rejection(runtime)
+        except Rejected as exc:
+            _count_preview_rejection(runtime, endpoint_impact, exc.reason_codes)
+            if exc.reasons == [REUSED_REQUEST]:
+                raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
             raise
-    if original.get("kind") == ZONEFLEX_KIND:
-        from . import zoneflex_execution
-
+    if original.get("kind") == family_ruckus.ZONEFLEX_KIND:
         try:
-            return zoneflex_execution.preview_undo(runtime, original, reason, issue=issue,
-                                                   endpoint_impact=endpoint_impact)
+            return family_ruckus.zoneflex_execution().preview_undo(
+                runtime, original, reason, issue=issue, endpoint_impact=endpoint_impact)
         except BudgetExhausted:
             raise
-        except Rejected:
-            _count_rejection(runtime)
+        except Rejected as exc:
+            _count_preview_rejection(runtime, endpoint_impact, exc.reason_codes)
             raise
     if original.get("kind") == FABRIC_ENGINE_KIND:
         try:
@@ -5391,8 +5402,8 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
             return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
         except BudgetExhausted:
             raise
-        except Rejected:
-            _count_rejection(runtime)
+        except Rejected as exc:
+            _count_preview_rejection(runtime, endpoint_impact, exc.reason_codes)
             raise
     if original.get("kind") == SECRET_CREATE:
         if original["plan"]["table"] == engine.cisco_snmp_profile.USER:
@@ -5403,8 +5414,8 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
             result = secret_object.preview_undo(runtime, original, reason, issue=issue, allow_lab=allow_lab)
         except BudgetExhausted:
             raise
-        except Rejected:
-            _count_rejection(runtime)
+        except Rejected as exc:
+            _count_preview_rejection(runtime, endpoint_impact, exc.reason_codes)
             raise
         if result["result"] != "ready":
             _count_rejection(runtime)
@@ -5420,7 +5431,7 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
     except BudgetExhausted:
         raise
     except Rejected as exc:
-        _count_rejection(runtime)
+        _count_preview_rejection(runtime, endpoint_impact, exc.reason_codes)
         if exc.reasons == [REUSED_REQUEST]:
             raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
         raise
@@ -5432,7 +5443,7 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
         _count_rejection(runtime)
         raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"])
     if refused:
-        _count_rejection(runtime)
+        _count_preview_rejection(runtime, endpoint_impact, result["reason_codes"])
     return dict(result, undo_of=change_id, request_id=request.request_id)
 
 
@@ -5500,11 +5511,12 @@ def _recover_fabric_engine(runtime, device, record):
 
 def recover(runtime, device_name: str) -> list:
     from netops_admin import (
-        exec_nxos, exec_ruckus, admin_accounts, eos_maintenance, eos_snmp_user, oneshot, secret_object,
+        exec_nxos, admin_accounts, eos_maintenance, eos_snmp_user, oneshot, secret_object,
         cisco_accounts,
     )
     from netops_admin.access import AccessError, operation
     from netops_admin.fortinet_execution import adc_step, certificates, exec_fortiadc, exec_fortios
+    exec_ruckus = family_ruckus.execution()
     exec_exos_acl = plugin_host.xt_layer("adapter.exec_exos_acl")
     schema_runtime = plugin_host.exports("schema_runtime")
     fortios_ntp = plugin_host.exports("fortios_ntp")
@@ -5549,20 +5561,16 @@ def recover(runtime, device_name: str) -> list:
                 else:
                     settled.append(_recover_fabric_engine(runtime, device, record))
                 continue
-            if record.get("kind") == "linux-guarded":
-                from netops_admin import linux_admin
-
+            if record.get("kind") == family_linux.operations().KIND:
                 if device.platform != "linux":
                     record.update(result="unknown", reason_codes=["plan_changed"])
                     runtime.store.save(record)
                     settled.append(record)
                 else:
-                    settled.append(linux_admin.recover(runtime, device, record))
+                    settled.append(family_linux.operations().recover(runtime, device, record))
                 continue
-            if record.get("kind") == ZONEFLEX_KIND:
-                from . import zoneflex_execution
-
-                settled.append(zoneflex_execution.recover(runtime, device, record))
+            if record.get("kind") == family_ruckus.ZONEFLEX_KIND:
+                settled.append(family_ruckus.zoneflex_execution().recover(runtime, device, record))
                 continue
             if record.get("kind") == junos_maintenance.KIND:
                 settled.append(_verify_junos_reboot(runtime, device, record))
@@ -5651,8 +5659,9 @@ def recover(runtime, device_name: str) -> list:
                                 access.recover_stage()
                 except Exception as exc:
                     _step(runtime, record, "recovery_access_failed", type(exc).__name__)
-                    if _ruckus_relay_update(adapter, plan) and "change_start" in steps and "confirm_start" not in steps:
-                        settled.append(_defer_ruckus_relay_compensation(runtime, record))
+                    if (family_ruckus._ruckus_relay_update(adapter, plan) and "change_start" in steps
+                            and "confirm_start" not in steps):
+                        settled.append(family_ruckus._defer_ruckus_relay_compensation(runtime, record))
                     else:
                         settled.append(_finish(runtime, record, "unknown", "interrupted; device unreachable"))
                     continue
@@ -5753,8 +5762,9 @@ def recover(runtime, device_name: str) -> list:
                         if is_after:
                             record["warnings"] = warnings
                 except Exception:
-                    if _ruckus_relay_update(adapter, plan) and "change_start" in steps and "confirm_start" not in steps:
-                        settled.append(_defer_ruckus_relay_compensation(runtime, record))
+                    if (family_ruckus._ruckus_relay_update(adapter, plan) and "change_start" in steps
+                            and "confirm_start" not in steps):
+                        settled.append(family_ruckus._defer_ruckus_relay_compensation(runtime, record))
                     else:
                         settled.append(_finish(runtime, record, "unknown", "interrupted; state unreadable"))
                     continue
@@ -5814,8 +5824,8 @@ def recover(runtime, device_name: str) -> list:
                         reason += ". " + warning
                     settled.append(_finish(runtime, record, result, reason))
                 elif ((is_after and _compensating(adapter)) or
-                      (_ruckus_relay_update(adapter, plan) and "change_start" in steps
-                       and _ruckus_relay_missing(plan, text.decode("utf-8")))):
+                      (family_ruckus._ruckus_relay_update(adapter, plan) and "change_start" in steps
+                       and family_ruckus._ruckus_relay_missing(plan, text.decode("utf-8")))):
                     # no on-device timer returns it: the interrupted, unconfirmed change is returned now
                     settled.append(_compensate(runtime, adapter, access, record, plan, "interrupted"))
                 elif is_after:
@@ -5844,28 +5854,8 @@ def recover(runtime, device_name: str) -> list:
                 record = runtime.store.operation(blocked["change_id"])
                 if (record and record.get("result") == "unknown"
                         and any(item["step"] == "relay_recovery_pending" for item in record.get("steps", []))):
-                    settled.append(_recover_ruckus_relay_compensation(runtime, device, record))
+                    settled.append(family_ruckus._recover_ruckus_relay_compensation(runtime, device, record))
     return settled
-
-
-def _recover_ruckus_relay_compensation(runtime, device, record):
-    from netops_admin import exec_ruckus
-    from netops_admin.access import operation
-
-    plan = _stored_plan(runtime, record)
-    _step(runtime, record, "recovery_start")
-    with ExitStack() as stack:
-        try:
-            access = stack.enter_context(operation(runtime.access_factory(device)))
-            text = _snapshot(access, exec_ruckus, plan["table"])
-            before = engine.verify(plan, text.encode("utf-8"), expect="before")
-            after = engine.verify(plan, text.encode("utf-8"), expect="after")
-        except Exception as exc:
-            _step(runtime, record, "recovery_access_failed", type(exc).__name__)
-            return record
-        if before["object_matches"] or after["object_matches"] or _ruckus_relay_missing(plan, text):
-            return _compensate(runtime, exec_ruckus, access, record, plan, "interrupted")
-    return _finish(runtime, record, "revert-failed", "DHCP relay profile differs from both planned states")
 
 
 def _recover_adc_compensation(runtime, device, record):

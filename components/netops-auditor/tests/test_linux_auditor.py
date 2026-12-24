@@ -20,9 +20,11 @@ from subprocess import CompletedProcess, TimeoutExpired
 
 import pytest
 
+from netops_core import hostkey
 from netops_core.secret_classes import BY_ID
-from netops_auditor import cli, collect, engine, l1_linux, platforms
+from netops_auditor import cli, collect, engine, platforms
 from netops_auditor.management import PolicyError, validate_intent
+from netops_auditor.plugin_host import lx_layer
 from netops_auditor.store import Store
 from netops import auditor_inputs
 from support import linux_fixtures as fx
@@ -30,6 +32,7 @@ from test_channel_events_on_failure import (
     Credential, DEVICE, HOST, KEY_BLOB, KEY_PIN, TENANT, write_inventory, write_vault,
 )
 
+l1_linux = lx_layer("audit.l1_linux")
 PLATFORM = "linux"
 RULES = {rule.id.removeprefix(PLATFORM + "."): rule for rule in engine.load_catalog(PLATFORM)}
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -76,8 +79,8 @@ class LinuxHost:
                                    keyscan=self.scan, inventory_platform=PLATFORM)
 
     def install(self, monkeypatch):
-        scan, run_command = collect.hostkey.scan, collect.ssh.run_command
-        monkeypatch.setattr(collect.hostkey, "scan", lambda *a, **kw: scan(*a, **dict(kw, run=self.scan)))
+        scan, run_command = hostkey.scan, collect.ssh.run_command
+        monkeypatch.setattr(hostkey, "scan", lambda *a, **kw: scan(*a, **dict(kw, run=self.scan)))
         monkeypatch.setattr(collect.ssh, "run_command", lambda *a, **kw: run_command(*a, **dict(kw, run=self.run)))
 
 
@@ -128,6 +131,16 @@ def _stored_runs(path):
 
 # --- catalog and fixtures -------------------------------------------------------------------------
 
+def test_the_linux_plugin_holds_the_catalogue_the_checks_and_the_steps():
+    layer = lx_layer("audit.checks_linux")
+    declared = {check.name: check for check in layer.checks()}
+    assert {rule.check for rule in RULES.values()} == set(declared) and len(declared) == len(layer.checks())
+    assert all(engine.rule_engine().checks[name] is check for name, check in declared.items())
+    assert engine.catalog_path(PLATFORM) == Path(layer.__file__).parent / "catalog/linux.json"
+    assert collect.SSH_STEPS[PLATFORM] is lx_layer("audit.linux_collect").SSH_STEPS
+    assert platforms.PLATFORMS[PLATFORM].parser is l1_linux
+
+
 def test_sources_and_fixture_commands_agree():
     assert {name: command for name, (command, _) in l1_linux.SOURCES.items()} == fx.COMMANDS
     assert list(l1_linux.SOURCES) == list(fx.COMMANDS)
@@ -165,11 +178,13 @@ def test_catalog_fixture_through_ssh_transport(suffix, case):
     # The collector issues every read. Represent a missing optional source
     # as a refused command while the offline fixture still omits its block.
     refused = {"rc": 1, "stderr": "denied", "text": ""}
-    items = {name: items.get(name, refused) for name in fx.COMMANDS}
+    items = {name: items.get(name, refused) for name in fx.COMMANDS if name not in fx.FEDORA_ONLY}
+    missing -= set(fx.FEDORA_ONLY)
     host = LinuxHost(items)
     snapshot, events = host.collect()
-    assert host.commands == [command for command, _ in l1_linux.SOURCES.values()]
-    assert len(events) == len(l1_linux.SOURCES)
+    # A host that is not Fedora gets neither the dnf commands nor their blocks.
+    assert host.commands == [command for name, (command, _) in l1_linux.SOURCES.items() if name not in fx.FEDORA_ONLY]
+    assert len(events) == len(host.commands) and "dnf" not in snapshot.text
     assert snapshot.metadata.complete and snapshot.metadata.inventory_platform == PLATFORM
     collected = l1_linux.parse(snapshot.text).sources
     offline = l1_linux.parse(fx.snapshot_text(items)).sources
@@ -683,9 +698,62 @@ def test_live_capture_through_the_ssh_collector_and_cli(tmp_path, monkeypatch, c
             if state["status"] == engine.NOT_EVALUATED} == {PLATFORM + "." + rule: reason for rule, reason in gaps.items()}
 
 
+# Fedora 44, chrony 4 (2026-12-23), addresses moved to RFC 5737: SELinux lets chronyc write to the pipe of a shell and
+# not to the one sshd gives a command. There the answer was empty, with exit status 0 and no standard error.
+CHRONY_HEADER = "MS Name/IP address         Stratum Poll Reach LastRx Last sample\n" + "=" * 79 + "\n"
+CHRONY_SOURCE = "^* 192.0.2.123                   2   6   377    12   +23us[  +45us] +/-   10ms\n"
+CHRONYC = """#!{python}
+import os, sys
+assert sys.argv[1:] == ["-n", "sources"]
+if os.fstat(1).st_ino != int(os.environ["SSHD_PIPE"]):
+    sys.stdout.write({text!r})
+sys.exit({rc})
+"""
+
+
+def _chrony_outcomes(rc, stdout, stderr):
+    items = _changed(fx.sources(), "running", ("systemd-timesyncd.service ", "chronyd.service "))
+    host = LinuxHost(items)
+    host.answers[l1_linux.SOURCES["chrony"][0]] = (rc, stdout, stderr)
+    tree = host.collect()[0].metadata.tree
+    results = (_evaluate(tree, "time.no-ntp-source", {}),
+               _evaluate(tree, "time.unexpected-server", {"ntp_servers": ["192.0.2.123"]}))
+    return [([dict(item.evidence)["state"] for item in hits], state) for hits, state in results]
+
+
+@pytest.mark.parametrize("text,rc,hits,state", [
+    (CHRONY_HEADER + CHRONY_SOURCE, 0, [], (engine.EVALUATED, "")),
+    (CHRONY_HEADER, 0, ["no-source"], (engine.EVALUATED, "")),
+    ("506 Cannot talk to daemon\n", 1, [], (engine.NOT_EVALUATED, "unproven: chrony")),
+    (None, 127, [], (engine.NOT_EVALUATED, "command-unavailable: chrony"))],
+    ids=("sources", "header-only", "failed", "not-installed"))
+def test_chrony_answer_passes_the_pipe_of_the_shell_with_its_exit_status(tmp_path, text, rc, hits, state):
+    if text is not None:
+        (tmp_path / "chronyc").write_text(CHRONYC.format(python=sys.executable, text=text, rc=rc))
+        (tmp_path / "chronyc").chmod(0o755)
+    (tmp_path / "sh").symlink_to("/bin/sh")
+    (tmp_path / "env").symlink_to(shutil.which("env"))
+    reader, writer = os.pipe()
+    with open(reader, "rb") as answer:
+        done = subprocess.run(["/bin/sh", "-c", l1_linux.remote_command("chrony")], stdout=writer,
+                              stderr=subprocess.PIPE, timeout=30,
+                              env={"PATH": str(tmp_path), "SSHD_PIPE": str(os.fstat(writer).st_ino)})
+        os.close(writer)
+        stdout = answer.read()
+    assert done.returncode == rc
+    outcomes = _chrony_outcomes(done.returncode, stdout, done.stderr)
+    assert outcomes == [(hits, state), ([], state)]
+
+
+@pytest.mark.parametrize("stdout", (b"", b"\n"))
+def test_an_empty_chrony_answer_is_not_a_missing_source(stdout):
+    gap = ([], (engine.NOT_EVALUATED, "unproven: chronyc sources"))
+    assert _chrony_outcomes(0, stdout, b"") == [gap, gap]
+
+
 def test_sources_read_files_and_name_programs_by_path():
     # cvtsudoers without an input file reads standard input: the live answer was an empty policy.
-    assert l1_linux.SOURCES["sudoers"][0] == "sudo -n /usr/bin/cvtsudoers -f sudoers /etc/sudoers"
+    assert l1_linux.SOURCES["sudoers"][0].endswith("exec sudo -n \"$p\" -f sudoers /etc/sudoers'")
     # sudo answers "a password is required" for a program it cannot find by name, which hid a
     # missing nft as a refusal; a path makes it "command not found". sbin is not on every PATH.
     for name, (command, _) in l1_linux.SOURCES.items():
@@ -775,6 +843,11 @@ def test_documented_sudoers_entry_allows_exactly_the_collector_commands():
     listed = [" ".join(item.split()) for item in SUDOERS.search(guide)[1].replace("\\\n", " ").split(",")]
     collected = [command.removeprefix("sudo -n ") for command, _ in l1_linux.SOURCES.values()
                  if command.startswith("sudo -n ")]
+    # The sudoers source finds its program first; the entry names the path, on Ubuntu 26.04 in a line of its own.
+    assert [name for name, (command, _) in l1_linux.SOURCES.items() if "sudo -n" in command
+            and not command.startswith("sudo -n ")] == ["sudoers"]
+    collected.append("/usr/bin/cvtsudoers -f sudoers /etc/sudoers")
+    assert "\nnetops-audit ALL = (root) NOPASSWD: /usr/bin/cvtsudoers.ws -f sudoers /etc/sudoers\n" in guide
     assert all(len(item.split()) > 1 for item in listed), listed
     assert sorted(item.removesuffix(' ""') for item in listed) == sorted(collected)
 
@@ -1087,7 +1160,7 @@ def test_documented_import_recipe_builds_a_redacted_snapshot(tmp_path):
     translated = {_stub_key(l1_linux.SOURCES["apt-upgradable"][0]): [0, _tool("debian-13-apt-upgradable-cs.txt"), ""]}
     (tmp_path / "translated.json").write_text(json.dumps(translated))
     answers = {_stub_key(command): [items[name]["rc"], items[name]["text"], fx.STDERR_TEXT[items[name]["stderr"]]]
-               for name, (command, _) in l1_linux.SOURCES.items()}
+               for name, (command, _) in l1_linux.SOURCES.items() if name in items}
     # sudo-rs refuses with its own text (live answer, see the stderr cases); the recipe classes it as denied.
     answers[_stub_key(l1_linux.SOURCES["chrony"][0])][2] = "sudo: I'm sorry netops-audit. I'm afraid I can't do that\n"
     (tmp_path / "answers.json").write_text(json.dumps(answers))
@@ -1130,6 +1203,29 @@ def test_documented_import_recipe_builds_a_redacted_snapshot(tmp_path):
     assert RULES["services.security-updates"].id in {item.rule_id for item in expected[0]}
     assert [item.as_dict() for item in findings] == [item.as_dict() for item in expected[0]]
     assert states == expected[1]
+
+
+@pytest.mark.parametrize("found,program", [
+    (("cvtsudoers",), "cvtsudoers"), (("cvtsudoers.ws",), "cvtsudoers.ws"),
+    (("cvtsudoers", "cvtsudoers.ws"), "cvtsudoers"), ((), None)])
+def test_the_sudoers_source_runs_the_installed_program_by_its_path(tmp_path, found, program):
+    for name in found:
+        (tmp_path / name).write_text("#!/bin/sh\n")
+    (tmp_path / "sudo").write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+    for path in tmp_path.iterdir():
+        path.chmod(0o755)
+    command = l1_linux.SOURCES["sudoers"][0]
+    # The shell is named by its path: PATH holds only the stand-ins.
+    done = subprocess.run(["/bin/sh", "-c", command.replace("sh -c", "/bin/sh -c", 1)], capture_output=True,
+                          env={"PATH": str(tmp_path)}, timeout=30)
+    if program is not None:
+        assert (done.returncode, done.stdout.decode()) == (0, "-n %s/%s -f sudoers /etc/sudoers\n" % (tmp_path, program))
+        return
+    host = LinuxHost(fx.sources())
+    host.answers[command] = (done.returncode, done.stdout, done.stderr)
+    snapshot, _ = host.collect()
+    assert _evaluate(snapshot.metadata.tree, "aaa.sudo-nopasswd-all", {}) == (
+        (), (engine.NOT_EVALUATED, "command-unavailable: sudoers"))
 
 
 def test_canonical_keeps_the_body_the_collector_keeps():

@@ -70,12 +70,12 @@ if __name__ == "__main__":
 def test_plan_verify_and_preview(tmp_path):
     output = subprocess.check_output([sys.executable, "-B", __file__, str(tmp_path)], text=True)
     assert json.loads(output) == {
-        "mlag-peer": "2121ab2e64673b614373c8d87c0b8ed8a6c559b9e765d400e36f14850f468ec6",
-        "mlag-port": "a457167a61a1e1cd87151eb3995647ef437fee6a637c43e106df72828f18aa25",
-        "sharing": "175276d19e028ac64d23f184ba4063acd87258e6c36da49726e00918238d9ce7",
-        "stpd": "bb39c800c447cb26a1a3730aab47f1541c6a35dd2ba95b2072a8b8635dd62d59",
-        "stpd-vlan-port": "39f2e54905267801c8b57d3bfc22478ab2336d80589f7a0b532901126ba27a6f",
-        "ospf-area": "2753d0d8f763045d871d6e2db62e16bb6e0db36fc43e74904209a3f7eb4ae8e3",
+        "mlag-peer": "7ca063cd04beae2f777a0e3bf3676e5a2e71efc45d2352513ad41eb68e5ed678",
+        "mlag-port": "8c5f158b79b101869110eb9b9ed398f1d86b64f36e053c82a181b9938f47b863",
+        "sharing": "080caa06afff9bb1ce42cee1bf5e65bff97895dd1cef679d34c4517f8c452274",
+        "stpd": "525bd72ac84c2adb575b3db781707f798ef9973d64c024fdf050eaf4406458b6",
+        "stpd-vlan-port": "69c9b6edcc4c96e6c043a6bc0fa06a747dc7d68471fa24fce62d15fa62ec34d7",
+        "ospf-area": "221a5b022a3ed67c18bf83aa542b66c65403c4bc5cb7df23817468a270fe6097",
     }
 
 

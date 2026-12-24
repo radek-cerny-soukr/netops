@@ -2,7 +2,8 @@ import unittest
 from types import SimpleNamespace
 
 from netops_admin import enrollment, profiles
-from netops_admin.import_state import PREDECESSOR_PROFILES, changed_profiles, enrollment_option, pending, platform
+from netops_admin.import_state import (_OWN_ENROLLMENT, PREDECESSOR_PROFILES, changed_profiles, enrollment_option, pending,
+                                       platform)
 
 
 class PendingTests(unittest.TestCase):
@@ -15,6 +16,13 @@ class PendingTests(unittest.TestCase):
         # Every Admin platform of the one table has exactly one enrollment command.
         self.assertEqual({name: enrollment_option(name) for name in profiles.PLATFORMS},
                          {name: choices.get(name, "--probe VALUE") for name in profiles.PLATFORMS})
+
+    def test_own_enrollments_bind_the_profiles_the_common_binding_leaves_out(self):
+        # import_state repeats what enrollment binds; the import summary would count devices wrongly after a change.
+        manifest = enrollment.profile_manifest()
+        own = tuple(prefix for _, prefixes in _OWN_ENROLLMENT.values() for prefix in prefixes)
+        self.assertEqual({name for name in manifest if name.startswith(own)},
+                         manifest.keys() - enrollment._bound_profiles(manifest).keys())
 
     def test_device_platform_is_an_admin_platform_of_the_table(self):
         self.assertEqual([platform(name) for name in profiles.PLATFORMS], list(profiles.PLATFORMS))

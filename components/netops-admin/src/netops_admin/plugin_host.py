@@ -181,15 +181,16 @@ def host() -> AdminHost:
 
     The configuration group is the one installed by provide_configuration; without it the group stays absent, so
     operation_context refuses a plugin call and reading host().configuration raises ConfigurationNotProvided."""
-    from . import (access, admin_accounts, audit_gate, backup, endpoint_neighbors, engine, enrollment, execute,
-                   gate, live_admin_builds, oneshot, port_guard, prediction, profiles, public_output, request, state)
+    from . import (access, admin_accounts, audit, audit_gate, backup, endpoint_neighbors, engine, enrollment, execute,
+                   gate, live_admin_builds, oneshot, port_guard, prediction, profiles, public_output, readiness,
+                   request, state)
 
-    modules = dict(access=access, admin_accounts=admin_accounts, audit_gate=audit_gate, backup=backup,
-                   configuration=_CONFIGURATION[0]() if _CONFIGURATION else None,
+    modules = dict(access=access, admin_accounts=admin_accounts, audit=audit, audit_gate=audit_gate,
+                   backup=backup, configuration=_CONFIGURATION[0]() if _CONFIGURATION else None,
                    endpoint_neighbors=endpoint_neighbors, engine=engine, enrollment=enrollment, errors=errors,
                    execute=execute, gate=gate, live_builds=live_admin_builds,
                    oneshot=oneshot, port_guard=port_guard, prediction=prediction, profiles=profiles,
-                   public_output=public_output, request=request, state=state)
+                   public_output=public_output, readiness=readiness, request=request, state=state)
     bound = _Host(**{
         name: bind_group(protocol, modules[name], renamed=RENAMED.get(name),
                          wrap=_service)
@@ -210,7 +211,7 @@ class _Host(SimpleNamespace):
 
 @cache
 def registry() -> Registry:
-    """The Admin process registry: the Fortinet plugin and the adapted families."""
+    """The Admin process registry: the native plugins and the adapted families."""
     from . import legacy
 
     return legacy.registry()
@@ -220,6 +221,8 @@ def registry() -> Registry:
 XT_WRITE_LAYERS = ("adapter", "plan")
 XT_SECRET_SYNTAX = {"exos": "disclosure.secret_syntax_exos", "fabric_engine": "disclosure.voss"}
 _XT_OBJECTS: dict[str, ConvertingObject] = {}
+# The write modules of the Linux and Ruckus plugins, one ConvertingObject per family and module name.
+_FAMILY_OBJECTS: dict[tuple[api.Family, str], ConvertingObject] = {}
 
 
 def xt_layer(name: str) -> ModuleType | ConvertingObject:
@@ -247,6 +250,31 @@ def xt_write_object(name: str, module: ModuleType) -> ConvertingObject:
         elif name == "adapter.fabric_engine_save":
             view.voss = xt_write_object(XT_SECRET_SYNTAX["fabric_engine"], module.voss)
         found = _XT_OBJECTS.setdefault(name, view)
+    return found
+
+
+def lx_layer(name: str) -> ModuleType | ConvertingObject:
+    """A layer module of the Linux plugin (P/lx) through the Core registry; write layers as stable objects."""
+    from netops_core.registry import layer
+
+    return _family_object(api.Family.LINUX, name, layer(api.Family.LINUX, name))
+
+
+def ru_layer(name: str) -> ModuleType | ConvertingObject:
+    """A layer module of the Ruckus plugin (P/ru) through the Core registry; write layers as stable objects."""
+    from netops_core.registry import layer
+
+    return _family_object(api.Family.RUCKUS, name, layer(api.Family.RUCKUS, name))
+
+
+def _family_object(family: api.Family, name: str, module: ModuleType) -> ModuleType | ConvertingObject:
+    """Plugin errors of adapter and plan functions leave as Admin errors; the other layers come unchanged."""
+    if name.partition(".")[0] not in XT_WRITE_LAYERS:
+        return module
+    found = _FAMILY_OBJECTS.get((family, name))
+    if found is None:
+        view = ConvertingObject(module, to_role, to_api=to_api, host=host, role=Role.ADMIN)
+        found = _FAMILY_OBJECTS.setdefault((family, name), view)
     return found
 
 

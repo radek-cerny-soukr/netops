@@ -143,7 +143,8 @@
       "firmware": "Ubuntu 24.04.5 LTS host01   iproute2",
       "query": "bridge_fdb",
       "table": "mac_entry",
-      "command": "bridge fdb show",
+      "command": "/usr/sbin/bridge fdb show",
+      "captured_command": "bridge fdb show",
       "rc": 0,
       "expected": {
         "status": "ok",

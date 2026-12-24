@@ -913,7 +913,7 @@ def _main(argv=None, *, require_export=True) -> int:
             return {"ready": 0, "confirmed": 0, "restarting": EXIT_NOT_CONFIRMED, "unknown": EXIT_UNKNOWN,
                     "rejected": EXIT_REJECTED}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == "ruckus-maintenance":
-            from netops_admin import ruckus_maintenance
+            from netops_admin import family_ruckus
             from netops_admin.access import DeviceAccess
             from netops_admin.config import load_config
             config = load_config(args.config)
@@ -926,7 +926,7 @@ def _main(argv=None, *, require_export=True) -> int:
                 from netops_admin.audit import AuditLog
                 audit = AuditLog(config.audit_file)
                 audit.check_writable()
-            result = ruckus_maintenance.run(
+            result = family_ruckus.maintenance().run(
                 DeviceAccess(device), args.device, args.action, scope=args.scope, server=args.server,
                 file_name=args.file_name, backup=args.backup, current_backup=args.current_backup, image=args.image,
                 target=args.target, plan=_json(args.plan, "maintenance plan") if args.plan else None,

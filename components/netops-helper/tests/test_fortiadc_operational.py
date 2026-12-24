@@ -120,6 +120,23 @@ def test_ping_follows_enrolled_interface_and_restores_options(wire):
     assert len(_calls(wire)) == 1
 
 
+@pytest.mark.parametrize("interface,status", [("", "tested"), ("port1", "untested")])
+def test_ping_with_a_source_is_not_covered_by_the_plain_ping_of_a_build(wire, interface, status):
+    baseline, selected = captured("ping-options-auto"), captured("ping-options-source")
+    system = STATUS.replace("v7.6.7,build0676", "v7.6.8,build0711")
+    _fortinet_wire(wire, {
+        STATUS_COMMAND: system, "get system interface": captured("interfaces"),
+        DISPLAY: [baseline, selected, selected, baseline],
+        f"execute ping-option source {SOURCE}": "\n",
+        f"execute ping {DESTINATION}": captured("ping").replace(SOURCE, DESTINATION),
+        "execute ping-option source auto": "\n",
+    })
+    result = engine.fortios_diagnostics(enrollment("ping"), "ping", DESTINATION, interface)
+    assert result["ok"] and result["complete"]
+    assert (result["firmware_support"]["status"], result["firmware_support"]["device_version"]) == (
+        status, "7.6.8 build0711")
+
+
 def test_ping_rejects_source_on_other_interface_before_changing_options(wire):
     _fortinet_wire(wire, {STATUS_COMMAND: STATUS, "get system interface": captured("interfaces")})
     result = engine.fortios_diagnostics(enrollment("ping"), "ping", SOURCE, "port1", source_address=DESTINATION)

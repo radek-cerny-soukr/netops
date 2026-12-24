@@ -3,3 +3,4 @@
 components/netops-core/src/netops_core/disclosure_strict/tables/*.py text eol=lf
 components/netops-core/src/netops_core/plugins/ft/disclosure/tables/*.py text eol=lf
 components/netops-core/src/netops_core/plugins/xt/disclosure/tables/*.py text eol=lf
+components/netops-core/src/netops_core/plugins/ru/disclosure/tables/*.py text eol=lf

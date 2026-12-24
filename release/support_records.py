@@ -6,6 +6,7 @@ tools read the role catalogs. No product module reads release evidence at runtim
 from __future__ import annotations
 
 import argparse
+import ast
 from datetime import date
 from functools import cache
 from hashlib import sha256
@@ -269,6 +270,25 @@ def profiles():
 
 
 @cache
+def fortiadc_reads():
+    """The FortiADC reads outside the query catalog as (function, operation), from the declared tested builds."""
+    declared = runpy.run_path(str(ROOT / "components/netops-core/src/netops_core/plugins/ft/identity/tested_builds.py"))
+    policy = ROOT / "components/netops-core/src/netops_core/plugins/ft/disclosure/config_fortiadc.py"
+    names = {node.targets[0].id: node.value for node in ast.parse(policy.read_text(encoding="utf-8")).body
+             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+    sections = {node.value for name in ("DEFAULT_OBJECT_SECTIONS", "OBJECT_SECTIONS") for node in ast.walk(names[name])
+                if isinstance(node, ast.Constant)}
+    reads = {("config_read", operation) for operation in ("full export", "full export with defaults", *sections)}
+    for os, function in declared["FUNCTIONS"]:
+        recipe = re.fullmatch(r"fortios_diagnostics (\w+) for FortiADC", function)
+        if os == "fortiadc" and recipe:
+            reads.add(("fortios_diagnostics", recipe[1]))
+        elif os == "fortiadc" and function == "triage_slb":
+            reads.add((function, "virtual server"))
+    return reads
+
+
+@cache
 def fortinet_audit_resources():
     # Tooling runs from an unpacked tree without the product or its dependencies installed.
     # Anchor resources to that tree without executing the plugin's package initializer.
@@ -286,6 +306,12 @@ def audit_rules(catalog):
     elif catalog in ("exos", "fabric-engine"):
         # the audit layer of the Extreme plugin (1025-p-xt-u2, 1025-p-xt-u4)
         path = ROOT / "components/netops-core/src/netops_core/plugins/xt/audit/catalog" / (catalog + ".json")
+    elif catalog == "linux":
+        # the audit layer of the Linux plugin
+        path = ROOT / "components/netops-core/src/netops_core/plugins/lx/audit/catalog/linux.json"
+    elif catalog == "ruckus":
+        # the audit layer of the Ruckus plugin
+        path = ROOT / "components/netops-core/src/netops_core/plugins/ru/audit/catalog/ruckus.json"
     else:
         path = ROOT / "components/netops-auditor/src/netops_auditor/catalog" / (catalog + ".json")
     return {(r["id"], r["check"]) for r in load(path)["rules"]}
@@ -311,6 +337,8 @@ def implemented(key):
                 return False
         if function == "ssh_read":
             return operation in catalog["queries"].get(profile, ())
+        if profile == "fortiadc" and function in catalog["tools"] and (function, operation) in fortiadc_reads():
+            return True
         if os == "fortiswitch":
             profile = "fortinet:managed_switch"
         return operation in catalog["tables"].get(profile, {}).get(function, ())

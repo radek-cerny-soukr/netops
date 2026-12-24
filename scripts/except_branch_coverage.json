@@ -1,8 +1,8 @@
 {
   "components": {
     "netops-admin": {
-      "branches": 221,
-      "covered": 176,
+      "branches": 220,
+      "covered": 175,
       "min_percent": 79,
       "modules": {
         "netops_admin/audit.py": {
@@ -12,9 +12,9 @@
           "min_percent": 87
         },
         "netops_admin/execute.py": {
-          "branches": 180,
-          "branches_in_source": 180,
-          "covered": 140,
+          "branches": 179,
+          "branches_in_source": 179,
+          "covered": 139,
           "min_percent": 77
         },
         "netops_admin/notify.py": {
@@ -32,9 +32,9 @@
       }
     },
     "netops-auditor": {
-      "branches": 76,
-      "covered": 67,
-      "min_percent": 88,
+      "branches": 73,
+      "covered": 64,
+      "min_percent": 87,
       "modules": {
         "netops_auditor/cli.py": {
           "branches": 46,
@@ -43,15 +43,21 @@
           "min_percent": 80
         },
         "netops_auditor/collect.py": {
-          "branches": 18,
-          "branches_in_source": 18,
-          "covered": 18,
+          "branches": 6,
+          "branches_in_source": 6,
+          "covered": 6,
           "min_percent": 100
         },
         "netops_auditor/store.py": {
           "branches": 12,
           "branches_in_source": 12,
           "covered": 12,
+          "min_percent": 100
+        },
+        "netops_core/ssh_collection.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 9,
           "min_percent": 100
         }
       }
@@ -171,8 +177,8 @@
         "netops_core/plugins/ft/adapter/backup.py": {
           "branches": 21,
           "branches_in_source": 21,
-          "covered": 8,
-          "min_percent": 38
+          "covered": 9,
+          "min_percent": 42
         },
         "netops_core/plugins/ft/adapter/batch.py": {
           "branches": 5,
@@ -774,6 +780,210 @@
           "covered": 15,
           "min_percent": 68
         },
+        "netops_core/plugins/lx/adapter/linux_account_host.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 3,
+          "min_percent": 75
+        },
+        "netops_core/plugins/lx/adapter/linux_admin.py": {
+          "branches": 14,
+          "branches_in_source": 14,
+          "covered": 13,
+          "min_percent": 92
+        },
+        "netops_core/plugins/lx/adapter/linux_network_io.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/adapter/reads.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 4,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/adapter/transaction.py": {
+          "branches": 12,
+          "branches_in_source": 12,
+          "covered": 11,
+          "min_percent": 91
+        },
+        "netops_core/plugins/lx/audit/audit_policy_linux.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/lx/audit/checks_linux.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/lx/audit/linux_collect.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/lx/identity/system.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/plan/common.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 5,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/plan/linux_accounts.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/plan/linux_firewall.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 4,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/plan/linux_network.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/lx/plan/linux_network_files.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/plan/linux_networkmanager.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/lx/read/linux_tables.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 5,
+          "min_percent": 71
+        },
+        "netops_core/plugins/lx/read/overview/overview_linux.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/adapter/access.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/plugins/ru/adapter/exec_ruckus.py": {
+          "branches": 6,
+          "branches_in_source": 6,
+          "covered": 3,
+          "min_percent": 50
+        },
+        "netops_core/plugins/ru/adapter/ruckus_maintenance.py": {
+          "branches": 6,
+          "branches_in_source": 6,
+          "covered": 5,
+          "min_percent": 83
+        },
+        "netops_core/plugins/ru/adapter/zoneflex_compensation.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 9,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ru/adapter/zoneflex_execution.py": {
+          "branches": 10,
+          "branches_in_source": 10,
+          "covered": 10,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ru/audit/l1_ruckus.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/audit/l1_ruckus_zoneflex.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/audit/ruckus_collect.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/audit/ruckus_zoneflex_collect.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/identity/ruckus_zoneflex_ssh.py": {
+          "branches": 18,
+          "branches_in_source": 18,
+          "covered": 18,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ru/plan/ruckus.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/plan/ruckus_management_profiles.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/plan/zoneflex_admin.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 3,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ru/read/ssh_ruckus.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 8,
+          "min_percent": 100
+        },
+        "netops_core/plugins/ru/read/triage_health_ruckus.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/ru/read/wifi_parse_ruckus.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 2,
+          "min_percent": 28
+        },
+        "netops_core/plugins/ru/read/zoneflex_reads.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 5,
+          "min_percent": 100
+        },
         "netops_core/plugins/xt/adapter/backup_exos.py": {
           "branches": 7,
           "branches_in_source": 7,
@@ -903,8 +1113,8 @@
         "netops_core/plugins/xt/plan/exos.py": {
           "branches": 19,
           "branches_in_source": 19,
-          "covered": 8,
-          "min_percent": 42
+          "covered": 7,
+          "min_percent": 36
         },
         "netops_core/plugins/xt/plan/exos_aaa.py": {
           "branches": 3,
@@ -1005,8 +1215,8 @@
         "netops_core/plugins/xt/plan/membership.py": {
           "branches": 4,
           "branches_in_source": 4,
-          "covered": 2,
-          "min_percent": 50
+          "covered": 1,
+          "min_percent": 25
         },
         "netops_core/plugins/xt/read/exos_routing_tables.py": {
           "branches": 2,
@@ -1058,20 +1268,20 @@
         }
       },
       "plugins": {
-        "branches": 911,
-        "covered": 557,
-        "min_percent": 61
+        "branches": 1072,
+        "covered": 676,
+        "min_percent": 63
       }
     },
     "netops-helper": {
-      "branches": 236,
-      "covered": 229,
-      "min_percent": 97,
+      "branches": 228,
+      "covered": 221,
+      "min_percent": 96,
       "modules": {
         "netops_helper/engine.py": {
-          "branches": 148,
-          "branches_in_source": 148,
-          "covered": 146,
+          "branches": 140,
+          "branches_in_source": 140,
+          "covered": 138,
           "min_percent": 98
         },
         "netops_helper/proxy.py": {

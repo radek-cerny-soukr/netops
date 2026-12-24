@@ -1,4 +1,4 @@
-"""The Auditor's host for the Fortinet plugin, and the Auditor's access to plugin capabilities through the Core registry.
+"""The Auditor's host for native plugins, and the Auditor's access to plugin capabilities through the Core registry.
 
 A role never imports a plugin. The Auditor uses the Core registry to select one variant of
 (Role.AUDITOR, OS, operation), pins it with `PluginResources` whose services are the operation context of this host
@@ -71,7 +71,7 @@ def native_registry() -> Registry:
 
 @cache
 def registry() -> Registry:
-    """The Auditor process registry: the Fortinet plugin and the adapted families."""
+    """The Auditor process registry: the native plugins and the adapted families."""
     from .legacy import start
 
     return start()
@@ -83,6 +83,20 @@ def xt_layer(name: str) -> ModuleType:
     from netops_core.registry import layer
 
     return layer(api.Family.EXTREME, name)
+
+
+def lx_layer(name: str) -> ModuleType:
+    """A layer module of the Linux plugin (P/lx) through the Core registry, as xt_layer for the Extreme plugin."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.LINUX, name)
+
+
+def ru_layer(name: str) -> ModuleType:
+    """A layer module of the Ruckus plugin (P/ru) through the Core registry, as xt_layer for the Extreme plugin."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.RUCKUS, name)
 
 
 def _refused(platform: object) -> Exception:

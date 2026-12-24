@@ -53,6 +53,15 @@ def image_identity(report, name):
     return identity
 
 
+def named_platform(name):
+    """The platform of --name: "linux/<arch>" (candidate.yml) or "<tag> linux/<arch>" (cve-daily.yml).
+
+    None when the name holds no supported platform or more than one <os>/<arch> word of any system; evaluate() then
+    applies no fix_unavailable_for exception."""
+    found = [part for part in name.split() if "/" in part]
+    return found[0] if len(found) == 1 and found[0] in ("linux/amd64", "linux/arm64") else None
+
+
 def parse_time(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -208,7 +217,7 @@ def main():
             assessments = load_assessments(args.assessments, image=image)
             applicable = [item for item in assessments if binding_problem(item, image) is None]
             result = evaluate(report, datetime.now(timezone.utc), applicable,
-                              platform=args.name, apk_index=args.apk_index)
+                              platform=named_platform(args.name), apk_index=args.apk_index)
     except (OSError, ValueError) as error:
         result = {"status": "unknown", "reason": "%s: %s" % (type(error).__name__, error)}
     result["name"] = args.name

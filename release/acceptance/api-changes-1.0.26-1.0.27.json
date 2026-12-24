@@ -1,0 +1,2083 @@
+{
+ "from": "1.0.26",
+ "to": "1.0.27",
+ "changes": [
+  {
+   "tool": "client_inventory",
+   "kind": "definition",
+   "reason": "strict_layer admits null, which the gateway returns in the standard disclosure. Before, a client that validates replies refused them. Replies are unchanged.",
+   "removed_keys": [
+    "/outputSchema/properties/strict_layer/type"
+   ],
+   "added_keys": {
+    "/outputSchema/properties/strict_layer/anyOf": {
+     "sha256": "b5b8d7d6b47abbefa95b6d44cdcc3e860d3abbec4a7b72852eb6b6b3a1df9e7e"
+    }
+   }
+  },
+  {
+   "tool": "config_backup",
+   "kind": "definition",
+   "reason": "The output schema describes the backup receipt, its retention and the failure fields. Before, it was a generic object. Replies are unchanged; extra keys stay allowed.",
+   "added_keys": {
+    "/outputSchema/description": {
+     "sha256": "fc7c00630737b4395822ae0d995782b6068438f8e26d6a92a590eb2e1e29d60c"
+    },
+    "/outputSchema/properties": {
+     "sha256": "da2b3b5c9976c0346ad744d3aaa9371fc3769fd5ce24b1705800e99a2f59ce97"
+    },
+    "/outputSchema/required": {
+     "sha256": "002ac22155e14cebf437e603e0e3b153ce2847120e260bc0d2d14906b1fffc47"
+    }
+   }
+  },
+  {
+   "tool": "history_capture",
+   "kind": "definition",
+   "reason": "The output schema describes the capture receipt: selection, devices with their units, reads and missing units, pending units and retention. Before, it was a generic object. Replies are unchanged; extra keys stay allowed.",
+   "added_keys": {
+    "/outputSchema/description": {
+     "sha256": "721c6e2fc8f36fb50eb5a16fa3b2c099eee73e34f8f83819c29b9f9e25b8b1d1"
+    },
+    "/outputSchema/properties": {
+     "sha256": "9a5f165880f5e369d7acf4eaff2e00eec171e0afa8ee57e6a42318de4b366527"
+    },
+    "/outputSchema/required": {
+     "sha256": "189b3b85790d941fbe0c620e4b3ce3c7a407c4cdaa287c61a3c6f2a1222db665"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Helper adds the queries ntp and management_access for Ruckus ZoneFlex standalone and system_support for Linux, all without parameters. The Linux query bridge_fdb names its program with the full path. The total and catalogue digest change.",
+   "added_keys": {
+    "/queries/linux/system_support": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/ruckus_zoneflex/management_access": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/ruckus_zoneflex/ntp": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/linux/system_support": {
+     "sha256": "a133d5c84f12795943aacca88a0f59919953ab242cb838045bc6684db5afa80d"
+    },
+    "/query_metadata/ruckus_zoneflex/management_access": {
+     "sha256": "e710e65a7a2feba8348a4254be3fb154d91aec0da521ba201766294c2e3983d9"
+    },
+    "/query_metadata/ruckus_zoneflex/ntp": {
+     "sha256": "0755eac8d394f1309e4981d36dd7b971ee60eed3dc740540f9ae7377a76e665e"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "7823f337339adb83030fa736f039606760b17f15bd44a2968589c327db9f4c0a",
+     "value": "babfe380af4a188732c4862dfe1491b65627e3962a6e523ed26a5c328c3bf630"
+    },
+    "/query_metadata/linux/bridge_fdb/command_template": {
+     "sha256": "ca5ef2cea54f50ab83dc305d9b3aba76c9db4fbbb7cd0018502ba6fa9be19f66",
+     "value": "/usr/sbin/bridge fdb show"
+    },
+    "/total": {
+     "sha256": "c7f4f146491d27eed1cd4d422c9b3fec37006c606b17dabbfebef85845f3cbc1",
+     "value": 1305
+    }
+   }
+  }
+ ],
+ "behavior": [
+  {
+   "operation": "admin_approve",
+   "aspect": "state",
+   "point": "notices",
+   "before": {
+    "flat_and_truncated_previews": "commands_only"
+   },
+   "after": {
+    "flat_and_truncated_previews": "commands_way_back_warnings_and_outage"
+   },
+   "reason": "The approval list and prompt show rollback_evidence, return_mechanism, warnings and service_outage of the preview on every platform, also in a truncated summary and for each step of a truncated changeset. Secrets in the warnings and the outage are masked. The approval hash is unchanged."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "config_read",
+   "aspect": "firmware_support",
+   "point": "build0711",
+   "before": {
+    "status": "untested",
+    "policy_firmware": "returned"
+   },
+   "after": {
+    "status": "tested",
+    "policy_firmware": "absent"
+   },
+   "reason": "The full export and 12 object sections were read live on FortiADC-KVM 7.6.8 build0711. load-balance content-routing, load-balance schedule-pool and system schedule-group stay untested, because the device had no such object. tested_versions of these reads names the build also in the replies of other builds."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "ssh_read",
+   "aspect": "firmware_support",
+   "point": "build0711-certificate-inventory",
+   "before": {
+    "firmware_support": "untested"
+   },
+   "after": {
+    "firmware_support": "absent"
+   },
+   "reason": "The certificate inventory was read live on this build, so its reply carries no firmware_support field, as on 7.6.7 build0676."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "triage_slb",
+   "aspect": "firmware_support",
+   "point": "build0711",
+   "before": {
+    "status": "untested"
+   },
+   "after": {
+    "status": "tested"
+   },
+   "reason": "A complete chain was read live on this build. A virtual server with a schedule, content routing, a WAF profile or a DoS profile stays untested."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "fortios_diagnostics",
+   "aspect": "firmware_support",
+   "point": "build0711",
+   "before": {
+    "measured_recipes": "untested"
+   },
+   "after": {
+    "measured_recipes": "tested"
+   },
+   "reason": "ping, traceroute, nslookup, http_probe, health_check_verify, packet_capture, disk_usage, ntp_status and admin_sessions ran live on this build; the last three then return no firmware_support field. ping and traceroute with a source, and the log and list recipes, stay untested."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "firmware_support",
+   "aspect": "firmware_support",
+   "point": "system_status",
+   "before": {
+    "rules": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676"
+     ]
+    },
+    "triage_slb": {
+     "error_code": null,
+     "failed_step": null,
+     "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": "FortiADC-KVM",
+      "platform": "FortiADC",
+      "status": "tested",
+      "tested_versions": [
+       "FortiADC-KVM 7.6.7 build0676"
+      ]
+     },
+     "first_missing": {
+      "error_code": null,
+      "reason": "local_refusal",
+      "step": "vs_config"
+     },
+     "ok": true,
+     "verdict": "incomplete"
+    }
+   },
+   "after": {
+    "rules": {
+     "device_version": "7.6.7 build0676",
+     "message": null,
+     "model": "FortiADC-KVM",
+     "platform": "FortiADC",
+     "status": "tested",
+     "tested_versions": [
+      "FortiADC-KVM 7.6.7 build0676",
+      "FortiADC-KVM 7.6.8 build0711"
+     ]
+    },
+    "triage_slb": {
+     "error_code": null,
+     "failed_step": null,
+     "firmware_support": {
+      "device_version": "7.6.7 build0676",
+      "message": null,
+      "model": "FortiADC-KVM",
+      "platform": "FortiADC",
+      "status": "tested",
+      "tested_versions": [
+       "FortiADC-KVM 7.6.7 build0676",
+       "FortiADC-KVM 7.6.8 build0711"
+      ]
+     },
+     "first_missing": {
+      "error_code": null,
+      "reason": "local_refusal",
+      "step": "vs_config"
+     },
+     "ok": true,
+     "verdict": "incomplete"
+    }
+   },
+   "reason": "tested_versions of config_read and triage_slb also names 7.6.8 build0711, which was read live. The status of 7.6.7 build0676 stays tested and its replies are otherwise unchanged."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "config_read",
+   "aspect": "rejection",
+   "point": "predefined-object",
+   "before": {
+    "without_include_defaults": "Role operation failed"
+   },
+   "after": {
+    "without_include_defaults": "object-not-visible"
+   },
+   "reason": "The reply for a predefined WAF profile, health check, certificate or certificate group says that include_defaults shows the object."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_status",
+   "aspect": "masking",
+   "point": "ifupdown2-warnings",
+   "before": {
+    "quoted_warning_value_in_stored_commands": "shown"
+   },
+   "after": {
+    "quoted_warning_value_in_stored_commands": "<REDACTED>"
+   },
+   "reason": "The stored reload commands of a Linux change repeat the tolerated warnings of the whole installed configuration. The output of admin apply and admin status masks their values as the preview does. The journal keeps the exact commands."
+  },
+  {
+   "families": [
+    "fabric_engine"
+   ],
+   "operation": "admin_approve",
+   "aspect": "state",
+   "point": "truncated-pair",
+   "before": {
+    "commands": "absent"
+   },
+   "after": {
+    "commands": "count_per_peer"
+   },
+   "reason": "A truncated approval summary of a pair names each device with its number of commands."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_doctor",
+   "aspect": "state",
+   "point": "operations",
+   "before": {
+    "operations": "absent"
+   },
+   "after": {
+    "operations": "tested_untested_unsupported"
+   },
+   "reason": "Doctor and enrollment list the operations of the Linux profiles by what a request on this host would meet. An NTP operation names the running time service, for example create@chrony."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "firmware_support",
+   "point": "system-version",
+   "before": {
+    "device_version": "13.8",
+    "evidence": "per_profile_version"
+   },
+   "after": {
+    "device_version": "debian 13.8",
+    "evidence": "per_version_network_manager_and_operation"
+   },
+   "reason": "The version names the system, also in firmware and in the accepted firmware of the Admin gate. Evidence of one operation, version or network manager does not cover another one, so an operation without its own live evidence is untested. The plan also names the network manager in network_manager, so plan_sha256 differs."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_doctor",
+   "aspect": "firmware_support",
+   "point": "table-without-operation",
+   "before": {
+    "status": "untested"
+   },
+   "after": {
+    "status": "unknown"
+   },
+   "reason": "A table without a supported operation on the host is unknown; an accepted version does not open it."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "unsupported-system",
+   "before": {
+    "rhel_with_networkmanager": "accepted"
+   },
+   "after": {
+    "rhel_with_networkmanager": "linux_system_unknown"
+   },
+   "reason": "Only Ubuntu, Debian, Fedora, Raspberry Pi OS and Proxmox VE are known systems. Missing or contradicting system facts are refused with the same new code."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "chrony",
+   "before": {
+    "chrony_running": "linux_family_unsupported"
+   },
+   "after": {
+    "chrony_running": "supported",
+    "chrony_without_confdir": "linux_chrony_include_missing"
+   },
+   "reason": "NTP servers can be changed in chrony where the system is supported. The expect value of such a plan also names service and unit. Admin does not edit the main chrony file."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "firewalld",
+   "before": {
+    "firewalld": "not_checked"
+   },
+   "after": {
+    "firewalld_running": "linux_firewalld_active"
+   },
+   "reason": "Firewall rules are supported on more systems. A host whose firewalld runs or starts at boot is refused."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "command",
+   "point": "full-paths",
+   "before": {
+    "netplan": "netplan",
+    "rsyslogd": "rsyslogd"
+   },
+   "after": {
+    "netplan": "/usr/sbin/netplan",
+    "rsyslogd": "/usr/sbin/rsyslogd"
+   },
+   "reason": "The reload commands of the plan name the tools with their full path, because an account on Debian does not find them. The prechecks of NTP and syslog plans no longer list the interfaces of the management session."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "joined-management-interface",
+   "before": {
+    "netplan_parent_or_bridge_port_of_management": "accepted"
+   },
+   "after": {
+    "netplan_parent_or_bridge_port_of_management": "linux_management_interface"
+   },
+   "reason": "The protection of interfaces joined to the management interface now covers hosts with netplan too."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "default-route-interface",
+   "before": {
+    "netplan_interface_of_a_default_route": "accepted",
+    "netplan_gateway_without_interface": "accepted"
+   },
+   "after": {
+    "netplan_interface_of_a_default_route": "linux_management_interface",
+    "netplan_gateway_without_interface": "linux_management_unknown"
+   },
+   "reason": "With netplan 1.0.26 protected only the interfaces of the SSH sessions. The interfaces of IPv4 and IPv6 default routes and the interfaces joined to them are now protected as with the other network managers."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "default-route-gateways",
+   "before": {
+    "networkd_or_ifupdown2_separate_interface": "linux_management_unknown",
+    "networkmanager_parent_of_the_interface_of_a_further_gateway": "accepted",
+    "networkmanager_gateway_without_interface": "accepted"
+   },
+   "after": {
+    "networkd_or_ifupdown2_separate_interface": "accepted",
+    "networkmanager_parent_of_the_interface_of_a_further_gateway": "linux_management_interface",
+    "networkmanager_gateway_without_interface": "linux_management_unknown"
+   },
+   "reason": "A default route with more than one gateway protects the interface of each gateway, by one rule for every network manager. Before, networkd and ifupdown2 refused every network change of such a host."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "rejection",
+   "point": "new-login",
+   "before": {
+    "confirmation": "after_readback"
+   },
+   "after": {
+    "confirmation": "after_readback_and_new_logins",
+    "write_or_check_login_fails": "linux_login_failed",
+    "sudo_lost": "linux_sudo_lost"
+   },
+   "reason": "Admin confirms only after a new login of both accounts and a check of sudo. Otherwise the safeguard returns the change. The journal has the new step linux_login_verified."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "session-lost-during-confirmation",
+   "before": {
+    "result": "unknown"
+   },
+   "after": {
+    "result": "confirmed_or_reverted_with_proof",
+    "undecided": "linux_session_lost"
+   },
+   "reason": "Admin reads the host with new logins until the safeguard is over. An undecided change stays open for admin recover."
+  },
+  {
+   "families": [
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "new-tables",
+   "before": {
+    "ntp": "zoneflex_table_unsupported",
+    "management-access": "zoneflex_table_unsupported"
+   },
+   "after": {
+    "ntp": "tested",
+    "management-access": "tested"
+   },
+   "reason": "Two new tables with the operation update, tested live on the profile firmware. They change the enrollment fingerprint of ZoneFlex, so each access point must be enrolled again."
+  },
+  {
+   "families": [
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "https",
+   "before": {
+    "https_table": "zoneflex_table_unsupported"
+   },
+   "after": {
+    "https_table": "zoneflex_change_forbidden"
+   },
+   "reason": "HTTPS access is a setting that Admin never changes on ZoneFlex."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "masking",
+   "point": "event-secrets",
+   "before": {
+    "rw_community_in_events": "shown",
+    "secret_after_a_space": "shown"
+   },
+   "after": {
+    "rw_community_in_events": "<REDACTED>",
+    "secret_after_a_space": "<REDACTED>"
+   },
+   "reason": "The queries events, events_activities and client_detail mask the values of Password, Passphrase, RO Community, RW Community and Shared Secret to the end of the line. The query clients, wifi_triage and triage_health mask event text the same way."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "account-helper",
+   "before": {
+    "helper_file": "not_checked",
+    "older_helper": "accepted"
+   },
+   "after": {
+    "helper_file": "checked_before_start",
+    "older_helper": "linux_account_helper_outdated",
+    "unsafe_file": "linux_account_helper_unsafe",
+    "no_usable_sudo_rule": "linux_account_verify_unavailable"
+   },
+   "reason": "The account helper is installed as two files, and the check account has a rule only for netops-linux-verify. Admin checks owner, mode, links and SHA-256 before it starts the helper. Doctor has the row account helper when the helper is installed."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "ssh_read",
+   "aspect": "command",
+   "point": "bridge_fdb",
+   "before": {
+    "query": "query_not_in_catalogue"
+   },
+   "after": {
+    "query": "bridge_fdb"
+   },
+   "reason": "bridge_fdb runs /usr/sbin/bridge fdb show. On Debian, Raspberry Pi OS and Proxmox VE the program is outside the PATH of an account, so the bare name exited 127. The replay looks the new command up in the old catalogue, which does not have it."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "ssh_read",
+   "aspect": "masking",
+   "point": "log-secrets",
+   "before": {
+    "ipsec_wireguard_and_radius_secrets_in_logs": "shown"
+   },
+   "after": {
+    "ipsec_wireguard_and_radius_secrets_in_logs": "<REDACTED>"
+   },
+   "reason": "service_logs_recent and service_status mask the keys of ip xfrm, WireGuard keys printed by wg and wg-quick, and the shared secret in a FreeRADIUS configuration error."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "switch_read",
+   "aspect": "state",
+   "point": "system-support",
+   "before": {
+    "system_support": "absent"
+   },
+   "after": {
+    "system_support": "system_version_network_manager_and_tested_operations"
+   },
+   "reason": "The new table names the operating system, its exact version, the network manager and the Admin operations with live evidence. It needs the enrolled query system_support."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_run",
+   "aspect": "state",
+   "point": "fedora-updates",
+   "before": {
+    "update_rules_on_fedora": "not-evaluated"
+   },
+   "after": {
+    "update_rules_on_fedora": "evaluated"
+   },
+   "reason": "services.security-updates, services.no-auto-updates and services.reboot-required are evaluated on Fedora with dnf5. Their remediation and known false positives name Fedora too."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_collect",
+   "aspect": "command",
+   "point": "package-and-sudoers-sources",
+   "before": {
+    "dnf_sources": "absent",
+    "sudoers_program": "cvtsudoers"
+   },
+   "after": {
+    "dnf_sources": "fedora_only",
+    "sudoers_program": "cvtsudoers_or_cvtsudoers.ws"
+   },
+   "reason": "The collection reads four dnf sources on Fedora only. The sudoers source also finds cvtsudoers.ws of Ubuntu 26.04."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "rejection",
+   "point": "account-ready",
+   "before": {
+    "usable_account_or_key": "not_checked"
+   },
+   "after": {
+    "unusable_account_or_key": "linux_account_not_ready"
+   },
+   "reason": "Before the confirmation the account helper checks that the changed account or key can be used. Otherwise the safeguard returns the change at once."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "unfinished-safeguard",
+   "before": {
+    "result": "unknown"
+   },
+   "after": {
+    "result": "open",
+    "reason_code": "linux_recovery_required"
+   },
+   "reason": "A change whose safeguard has not finished stays open and names admin recover. Before, it was closed as unknown."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "cancelled-before-write",
+   "before": {
+    "safeguard_not_removed": "rejected"
+   },
+   "after": {
+    "safeguard_not_removed": "open",
+    "reason_code": "linux_recovery_required"
+   },
+   "reason": "A change refused before the write is closed only after fresh reads show that its safeguard is gone. Otherwise, for example on a full disk, it stays open for admin recover."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "failed-return",
+   "before": {
+    "safeguard_on_host": "left"
+   },
+   "after": {
+    "safeguard_on_host": "removed",
+    "saved_state_of_a_removed_ssh_key": "kept"
+   },
+   "reason": "After revert-failed Admin removes the safeguard, so a new plan is possible after the repair and admin unblock. The saved state stays when only the host has the original content; the reason gives the command that removes it. The failed return is reported without a login of the check account."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "safeguard-not-started",
+   "before": {
+    "result": "unknown"
+   },
+   "after": {
+    "restore_script": "run_by_admin",
+    "script_failed_or_missing": "open_with_manual_command"
+   },
+   "reason": "When systemd does not start the safeguard, Admin runs its restore script. A change that nothing on the host can return stays open, and its reason names the cause and the manual step."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "repeated-recovery",
+   "before": {
+    "recorded_confirmation": "unknown",
+    "reasons": "absent"
+   },
+   "after": {
+    "recorded_confirmation": "proven_again",
+    "reasons": "text_of_a_refused_recovery"
+   },
+   "reason": "A repeated recovery proves a recorded confirmation again. An open change whose recovery was refused, for example because of the account helper, has the text in reasons."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "unremoved-safeguard",
+   "before": {
+    "proven_return": "unknown"
+   },
+   "after": {
+    "proven_return": "open",
+    "reason_code": "linux_recovery_required"
+   },
+   "reason": "A proven return whose safeguard cannot be removed from the host, for example on a full disk, stays open until a recovery removes it. The second failure closed it as unknown before."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "empty-status",
+   "before": {
+    "result": "revert-failed",
+    "saved_state": "removed"
+   },
+   "after": {
+    "result": "open",
+    "saved_state": "kept"
+   },
+   "reason": "An empty status of the safeguard proves nothing. The change stays open, its reason gives the manual step, and the saved state, which can hold the only copy of a removed SSH key, stays on the host."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "journal-not-saved",
+   "before": {
+    "reason_code": "linux_session_lost"
+   },
+   "after": {
+    "reason_code": "linux_recovery_required"
+   },
+   "reason": "A recovery that cannot save the journal or the local audit of Admin names that cause. The change stays open as before."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_enroll",
+   "aspect": "rejection",
+   "point": "failed-return",
+   "before": {
+    "saved_state_of_a_failed_return": "removed"
+   },
+   "after": {
+    "saved_state_of_a_failed_return": "linux_guard_pending"
+   },
+   "reason": "Enrollment keeps the saved state of a safeguard whose return failed or has an empty status. The refusal names the directory and the command that removes it."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "authorized-keys",
+   "before": {
+    "removal_without_final_newline": "accepted",
+    "new_key_over_1_mib": "accepted"
+   },
+   "after": {
+    "removal_without_final_newline": "linux_account_key_unavailable",
+    "new_key_over_1_mib": "linux_account_key_unavailable"
+   },
+   "reason": "The safeguard could not return these changes exactly."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "new-account-uid",
+   "before": {
+    "uid_that_owns_a_mail_spool": "used"
+   },
+   "after": {
+    "uid_that_owns_a_mail_spool": "skipped"
+   },
+   "reason": "A new account does not get the mail of a removed one. linux_change.expect of a new account has the optional field new_uid."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "container-interface",
+   "before": {
+    "container_interface_with_the_index_of_management": "linux_management_interface"
+   },
+   "after": {
+    "container_interface_with_the_index_of_management": "accepted"
+   },
+   "reason": "The interface index of another network namespace no longer joins a separate bridge to the management interface."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "syslog-drop-in",
+   "before": {
+    "own_file_not_loaded_by_rsyslog": "accepted"
+   },
+   "after": {
+    "own_file_not_loaded_by_rsyslog": "linux_read_incomplete"
+   },
+   "reason": "A syslog change is refused before the safeguard when rsyslog does not load the existing NetOps file."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "export",
+   "aspect": "state",
+   "point": "armed-safeguard",
+   "before": {
+    "after_new_logins_or_during_cleanup": "not_reported"
+   },
+   "after": {
+    "after_new_logins_or_during_cleanup": "reported"
+   },
+   "reason": "The export check also reports the safeguard of a Linux change that stopped in the steps login_verified and restored."
+  },
+  {
+   "families": [
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_apply",
+   "aspect": "command",
+   "point": "unsent-step",
+   "before": {
+    "step_refused_before_sending": "inverse_sent"
+   },
+   "after": {
+    "step_refused_before_sending": "no_inverse"
+   },
+   "reason": "Admin returns only the steps that were sent to the access point."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "completeness",
+   "point": "client_detail",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 217,
+      "total_bytes": 217
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 225,
+      "total_bytes": 225
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 211,
+      "total_bytes": 211
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 225,
+      "total_bytes": 225
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in client_mac_absent.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "masking",
+   "point": "client_detail",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "5878af5e7e6866b9119dd415993f1b0a928e2c787e6ef5b7a06ce7619aa97422",
+      "marks": [],
+      "secret": true,
+      "text_sha256": "85f96fc2523077ac579a960e41a4e23f8b7e700a5469cf58d8c9e156c402e587"
+     },
+     "strict": {
+      "content_sha256": "6df12da9a5f4d5f20c8c59cfef829d7664b04d49a182d224df6300188aafb2d2",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "e03b07d487fefa0fabbf8b2c696d6a16857b4ceb6509a1ce5c47f1bf97743976"
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "74c7d0a335ba15c7658febe65a2ac82aaef054d80b9f63b25dde19d576275e6e",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "399b12643e6cd0a2ec38324cfeeaae7dceca9adf079abf9ff4f25ec56e0f5fd5"
+     },
+     "strict": {
+      "content_sha256": "6df12da9a5f4d5f20c8c59cfef829d7664b04d49a182d224df6300188aafb2d2",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "e03b07d487fefa0fabbf8b2c696d6a16857b4ceb6509a1ce5c47f1bf97743976"
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in client_mac_absent.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "audit",
+   "point": "client_detail",
+   "before": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "648d9371ee33255fd505ec7e8375f0c6b795978b10ddae128d0f545030eded0c",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "648d9371ee33255fd505ec7e8375f0c6b795978b10ddae128d0f545030eded0c",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "after": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "e194168f9c6ec674be51a375c7809328d7cd73cafd234d905577db4bb74fbe41",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "e194168f9c6ec674be51a375c7809328d7cd73cafd234d905577db4bb74fbe41",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in client_mac_absent.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "completeness",
+   "point": "client_detail",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 734,
+      "total_bytes": 734
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 1225,
+      "total_bytes": 1225
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 728,
+      "total_bytes": 728
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 1225,
+      "total_bytes": 1225
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_current_active_clients_mac_CLIENT.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "masking",
+   "point": "client_detail",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "d117453ba1594bd757977ad38e5baa5d559dcd576c2dfe4115201ee868d3a0b5",
+      "marks": [],
+      "secret": true,
+      "text_sha256": "2759586352013d407ac83963be5e6ac533722bb14a1eb7551b3769d78d08ae84"
+     },
+     "strict": {
+      "content_sha256": "8f516d5d8d1f733d54683ac54369d0838f5326fa4fd318c15a013a134393a000",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "d2e4ec06b26f0e520890764bcb98e2301d45ebc7bed7533c3863c1c293a00e54"
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "03e7c40db549c7648021a5fed8090dee51c3f3ed04853a530b938915d1dda48d",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "2eb62ebecbf261f72a806e136ed3bab1ea30e12b8004c37eea919e39dcd9f516"
+     },
+     "strict": {
+      "content_sha256": "8f516d5d8d1f733d54683ac54369d0838f5326fa4fd318c15a013a134393a000",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "d2e4ec06b26f0e520890764bcb98e2301d45ebc7bed7533c3863c1c293a00e54"
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_current_active_clients_mac_CLIENT.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "audit",
+   "point": "client_detail",
+   "before": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "c6ed0b7a377e55fc650b2801068dd42d0aec29c5fbbba04ede3e9f551f24eebe",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "c6ed0b7a377e55fc650b2801068dd42d0aec29c5fbbba04ede3e9f551f24eebe",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "after": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "17c9be9eb8825bae49652d65f447b762365dd9ab793b21198f47bed374def9f0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fe5058653022c569517b2bf932ac46f84559f47a8190de652862d7c4d27ae1d0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "17c9be9eb8825bae49652d65f447b762365dd9ab793b21198f47bed374def9f0",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_current_active_clients_mac_CLIENT.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "completeness",
+   "point": "events",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 623,
+      "total_bytes": 623
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 1425,
+      "total_bytes": 1425
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 617,
+      "total_bytes": 617
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 1425,
+      "total_bytes": 1425
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_events.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "masking",
+   "point": "events",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "f39352eff062cda44bf17ccd94eebba322c2936d072756bf5e8ad48d1f154a17",
+      "marks": [],
+      "secret": true,
+      "text_sha256": "7e7e1c157e2980374d387c49156366bc428ebf53d863f981bb68e6653c8acf83"
+     },
+     "strict": {
+      "content_sha256": "e2627c4726534349a3a386b5530b94a28dd44f3c97c214ec0485ed0aa83a17c9",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "8b3248b245a8f8235c0dbb8a279a5035cd5bc6c0f6a6b90b14b0f8f97939afed"
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "f650f5f11ceced462cf3a304b9e0a7148023585576e508d2f97aa6aac8b51f2a",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "1dd8acd283806213f973f9f548a267e406d4017d7f470ba6e58f48bf3a621475"
+     },
+     "strict": {
+      "content_sha256": "e2627c4726534349a3a386b5530b94a28dd44f3c97c214ec0485ed0aa83a17c9",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "8b3248b245a8f8235c0dbb8a279a5035cd5bc6c0f6a6b90b14b0f8f97939afed"
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_events.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "audit",
+   "point": "events",
+   "before": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "0572baa553d773c9bf96e1c77d5364228da31a98eb1334d5c06c39791c5b9471",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "01bba46e738b62aba5491a13921671875bf83ed02be9f2ba6b6a60942b6a721a",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "0572baa553d773c9bf96e1c77d5364228da31a98eb1334d5c06c39791c5b9471",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "01bba46e738b62aba5491a13921671875bf83ed02be9f2ba6b6a60942b6a721a",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "after": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "0572baa553d773c9bf96e1c77d5364228da31a98eb1334d5c06c39791c5b9471",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "9e726c92b5071cf99ef24b65eccf8d9a47efd15acf607760b61fc2cf67b146fa",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "0572baa553d773c9bf96e1c77d5364228da31a98eb1334d5c06c39791c5b9471",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "9e726c92b5071cf99ef24b65eccf8d9a47efd15acf607760b61fc2cf67b146fa",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_events.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "completeness",
+   "point": "events_activities",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 999,
+      "total_bytes": 999
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 775,
+      "total_bytes": 775
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "complete": true,
+      "returned_bytes": 993,
+      "total_bytes": 993
+     },
+     "strict": {
+      "complete": true,
+      "returned_bytes": 775,
+      "total_bytes": 775
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_events-activities.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "masking",
+   "point": "events_activities",
+   "before": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "dfe40c474986c22a463bcbe9891af9501c4423278a5e57a3ca0b7de42e8c9505",
+      "marks": [],
+      "secret": true,
+      "text_sha256": "84f5283b6abff428a17aeafe589ba724e2a7d229756ebd3e508b85a3220398fd"
+     },
+     "strict": {
+      "content_sha256": "8593f7291ed7aa62f8288b5121d09e816a6b0ae09040cc8e7651a87e0e52d049",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "7b68172b5a95a1683afa02dab7376395b5badac5caaffdaec638cf7317688d0c"
+     }
+    }
+   },
+   "after": {
+    "read_probe": {
+     "standard": {
+      "content_sha256": "c38e51a703ea20b71d0a4f1b65f90804616e009c5d64d5f608c94c3dd29eeaf8",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "48bfdaf0d8951cfb2a1d057e04604594074e59d7226f8f0a0247eae254e0b851"
+     },
+     "strict": {
+      "content_sha256": "8593f7291ed7aa62f8288b5121d09e816a6b0ae09040cc8e7651a87e0e52d049",
+      "marks": [],
+      "secret": false,
+      "text_sha256": "7b68172b5a95a1683afa02dab7376395b5badac5caaffdaec638cf7317688d0c"
+     }
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_events-activities.out."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "ssh_read",
+   "aspect": "audit",
+   "point": "events_activities",
+   "before": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fb5fc51a2d9484eddb7778a8e029b58867f726cb9b05fe3dabc98aa4a2daf21d",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "bddb5c7afddaa2b6f58339e5cc387aaba8d7b0569d67aefbde50efb66cff4794",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fb5fc51a2d9484eddb7778a8e029b58867f726cb9b05fe3dabc98aa4a2daf21d",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "bddb5c7afddaa2b6f58339e5cc387aaba8d7b0569d67aefbde50efb66cff4794",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "after": {
+    "read_probe": {
+     "events": [
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fb5fc51a2d9484eddb7778a8e029b58867f726cb9b05fe3dabc98aa4a2daf21d",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "5fba17a90c594856272064649f8e156024b0cb7565ac192a76999feb006dd851",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "fb5fc51a2d9484eddb7778a8e029b58867f726cb9b05fe3dabc98aa4a2daf21d",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "platform",
+        "query",
+        "status"
+       ]
+      },
+      {
+       "event": "ssh_read",
+       "fields_sha256": "5fba17a90c594856272064649f8e156024b0cb7565ac192a76999feb006dd851",
+       "keys": [
+        "device",
+        "max_bytes",
+        "offset",
+        "operation_id",
+        "pagination_source",
+        "platform",
+        "query",
+        "result_sha256",
+        "returned_bytes",
+        "status",
+        "total_bytes",
+        "transport"
+       ]
+      }
+     ]
+    }
+   },
+   "reason": "Masking of labelled event values changes the text, its length and its digest. Measured with the synthetic lines of the replay in show_events-activities.out."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "ssh_read",
+   "aspect": "rejection",
+   "point": "journal-rights",
+   "before": {
+    "no_right_to_the_journal": "empty_log_or_failed_without_output"
+   },
+   "after": {
+    "no_right_to_the_journal": "permission_denied"
+   },
+   "reason": "service_logs_recent of an account that may not read the system journal is an error that names the group systemd-journal, also when journalctl exits 0 and prints no entries. An account with the group reads an empty log as before."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_doctor",
+   "aspect": "rejection",
+   "point": "masked-file",
+   "before": {
+    "link_to_dev_null_in_a_managed_directory": "linux_check_account_privileged"
+   },
+   "after": {
+    "link_to_dev_null_in_a_managed_directory": "accepted"
+   },
+   "reason": "A link to /dev/null masks a file and gives the check account no right to change it. A directory where the account could replace the link is still refused. The same check runs at enrollment."
+  },
+  {
+   "families": [
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "gate-basis",
+   "before": {
+    "security_modes": "absent",
+    "gate_basis": "absent"
+   },
+   "after": {
+    "security_modes": "returned",
+    "gate_basis": "returned"
+   },
+   "reason": "The preview of a change names why the Admin gate allowed it. An undo is not gated and has neither field."
+  },
+  {
+   "families": [
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_preview",
+   "aspect": "firmware_support",
+   "point": "model",
+   "before": {
+    "model": null
+   },
+   "after": {
+    "model": "model_of_the_access_point"
+   },
+   "reason": "firmware_support of a preview names the model that the access point reported."
+  },
+  {
+   "operation": "admin_undo",
+   "aspect": "rejection",
+   "point": "rejected-hour",
+   "before": {
+    "exhausted_rejections_per_hour": "budget_exhausted"
+   },
+   "after": {
+    "exhausted_rejections_per_hour": "not_applied_to_undo"
+   },
+   "reason": "An exhausted hourly limit of refused requests no longer stops an undo or its preview. Refused undo previews still count in it, except one that only asks for a missing endpoint_impact. The other limits, a blocked device and the approval apply as before."
+  },
+  {
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "endpoint-impact-question",
+   "before": {
+    "counted_in_rejections_per_hour": true
+   },
+   "after": {
+    "counted_in_rejections_per_hour": false
+   },
+   "reason": "A preview without endpoint_impact whose only refusal asks for it is not counted as a refused request."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_undo",
+   "aspect": "state",
+   "point": "returned-undo",
+   "before": {
+    "after_a_reverted_or_rejected_undo": "request_id_reused",
+    "plan_request_id": "absent"
+   },
+   "after": {
+    "after_a_reverted_or_rejected_undo": "next_attempt",
+    "request_id": "undo-CHANGE_ID-N",
+    "plan_request_id": "returned"
+   },
+   "reason": "An undo that ended reverted or rejected can run again after a new undo preview. A confirmed or open undo is not repeated; its preview is refused with undo_already_done. The approval belongs to one attempt: the undo plan names its request_id, so plan_sha256 of the next preview differs and an earlier hash is refused with plan_changed."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "journal-not-saved",
+   "before": {
+    "reason_code": "linux_session_lost",
+    "unsaved_outcome": "closed"
+   },
+   "after": {
+    "reason_code": "linux_recovery_required",
+    "unsaved_outcome": "open"
+   },
+   "reason": "A change that cannot save the journal or the local audit of Admin names that cause and stays open for admin recover, also when its outcome was known but not saved."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "repeated-return",
+   "before": {
+    "new_account_with_data_returned_twice": "revert-failed"
+   },
+   "after": {
+    "new_account_with_data_returned_twice": "reverted"
+   },
+   "reason": "The return of an account or SSH key change can run again when its result was not saved. The second run writes nothing and succeeds."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_enroll",
+   "aspect": "rejection",
+   "point": "unfinished-key-removal",
+   "before": {
+    "reason_code": "linux_guard_pending",
+    "message": "general"
+   },
+   "after": {
+    "reason_code": "linux_guard_pending",
+    "message": "directory_and_admin_recover"
+   },
+   "reason": "When the saved line of a removed SSH key is left without a status and without units, the refusal names the directory and asks to run admin recover in the instance that started the change."
+  },
+  {
+   "families": [
+    "fabric_engine",
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_undo",
+   "aspect": "state",
+   "point": "undo-attempt",
+   "before": {
+    "plan_sha256_after_a_reverted_or_rejected_undo": "same"
+   },
+   "after": {
+    "plan_sha256_after_a_reverted_or_rejected_undo": "new"
+   },
+   "reason": "The undo plan names its request_id and plan_sha256 covers it. After a second undo preview the first hash is refused with plan_changed and nothing is written. Plans of a change are the same as before."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "default-route-of-another-table",
+   "before": {
+    "netplan_networkd_or_ifupdown2_interface": "accepted",
+    "other_interfaces_of_the_vrf": "linux_management_interface"
+   },
+   "after": {
+    "netplan_networkd_or_ifupdown2_interface": "linux_management_interface",
+    "other_interfaces_of_the_vrf": "accepted"
+   },
+   "reason": "The default routes of every routing table protect their interfaces, by one read for every network manager. Before, netplan, networkd and ifupdown2 read only the main table. A VRF no longer joins its interfaces to each other."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "vlan-in-use",
+   "before": {
+    "netplan_vlan_with_ipv6_or_an_interface_on_it": "accepted",
+    "networkd_or_ifupdown2_route_of_another_table": "accepted"
+   },
+   "after": {
+    "netplan_vlan_with_ipv6_or_an_interface_on_it": "linux_vlan_in_use",
+    "networkd_or_ifupdown2_route_of_another_table": "linux_vlan_in_use"
+   },
+   "reason": "The removal of a VLAN, also by an undo, uses one rule for netplan, networkd and ifupdown2: addresses of both families beyond the link, routes of every table and interfaces on the VLAN. A link-local address does not count."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "command",
+   "point": "rsyslog-main-file",
+   "before": {
+    "check_with_another_main_file": "rsyslogd -N1"
+   },
+   "after": {
+    "check_with_another_main_file": "/usr/sbin/rsyslogd -N1 -f FILE"
+   },
+   "reason": "The check before the restart uses the main file of the rsyslog service. A service with the default file keeps its command and plan_sha256."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_recover",
+   "aspect": "state",
+   "point": "unreadable-readback",
+   "before": {
+    "result": "unknown"
+   },
+   "after": {
+    "result": "open",
+    "reason_code": "linux_recovery_required"
+   },
+   "reason": "When the check account cannot read the state after a return or a confirmation, the change stays open, in admin apply too, and a later recovery proves it. A read that shows another state still ends as unknown."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_collect",
+   "aspect": "command",
+   "point": "chrony-source",
+   "before": {
+    "chrony": "chronyc -n sources"
+   },
+   "after": {
+    "chrony": "sh -c 'out=$(chronyc -n sources); rc=$?; printf \"%s\\n\" \"$out\"; exit $rc'"
+   },
+   "reason": "SELinux on Fedora does not let chronyc write to the pipe of the SSH session. The shell of the account reads the answer through a pipe of its own and keeps the exit status."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_run",
+   "aspect": "state",
+   "point": "chrony-answer-without-header",
+   "before": {
+    "time.no-ntp-source": "finding",
+    "time.unexpected-server": "evaluated"
+   },
+   "after": {
+    "time.no-ntp-source": "not-evaluated",
+    "time.unexpected-server": "not-evaluated"
+   },
+   "reason": "chronyc prints its header also without a source. An answer without the header is no proof of an empty list, so both rules end with unproven: chronyc sources."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_doctor",
+   "aspect": "state",
+   "point": "linux-gate",
+   "before": {
+    "gate_operations": "empty",
+    "gate_of_a_table_without_operation": "refused (firmware_not_verified)"
+   },
+   "after": {
+    "gate_operations": "operations_with_live_evidence",
+    "gate_of_a_table_without_operation": "refused (linux_family_unsupported)"
+   },
+   "reason": "The doctor shows for each Linux operation with live evidence whether it passes the gate. A table without an operation on the host is refused in every mode, as in the preview; before, the warn mode showed it as allowed."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_apply",
+   "aspect": "state",
+   "point": "safeguard-deadline",
+   "before": {
+    "daemon_reload_in_the_window": "countdown_starts_again"
+   },
+   "after": {
+    "daemon_reload_in_the_window": "deadline_unchanged"
+   },
+   "reason": "A reload of systemd by another program no longer moves the return of an unconfirmed change. After a restart of the host the return starts after the network, SSH and the services that Admin restarts."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "main-version-without-evidence",
+   "before": {
+    "fedora_43": "untested"
+   },
+   "after": {
+    "fedora_43": "linux_family_unsupported"
+   },
+   "reason": "Admin offers an operation only on a main version of the system with a live test. Every other main version, for example Fedora 43 or Raspberry Pi OS 12, is refused also with an accepted version and in the warn mode."
+  }
+ ]
+}

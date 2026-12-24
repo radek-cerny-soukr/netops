@@ -1,0 +1,1 @@
+[{"dst":"default","gateway":"192.0.2.1","dev":"enp1s0","protocol":"static","flags":[]},{"dst":"198.51.100.0/24","dev":"data0","protocol":"kernel","scope":"link","prefsrc":"198.51.100.1","flags":[]},{"dst":"192.0.2.0/24","dev":"enp1s0","protocol":"kernel","scope":"link","prefsrc":"192.0.2.31","flags":[]}]

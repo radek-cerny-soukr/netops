@@ -7,11 +7,15 @@ import time
 import pytest
 
 from fake_linux import FIXTURES, FakeLinux, Killed, copy_tree
-from netops_admin import (access, enrollment, exec_linux, execute, linux_network, linux_network_files,
-                          linux_network_io, readiness)
+from netops_admin import access, enrollment, execute, plugin_host, readiness
 from netops_admin.errors import Rejected
+from netops_core.plugins.lx.plan import linux_accounts
 from test_linux_admin import DEVICE, addresses, approved, clean, device_writes, make_runtime, request
 
+lx_reads = plugin_host.lx_layer("adapter.reads")
+linux_network_io = plugin_host.lx_layer("adapter.linux_network_io")
+linux_network = plugin_host.lx_layer("plan.linux_network")
+linux_network_files = plugin_host.lx_layer("plan.linux_network_files")
 VLAN = "eth1.42"
 ADDRESS = "eth1:192.0.2.20/24"
 ROUTE = "203.0.113.192/27"
@@ -61,7 +65,7 @@ def test_native_check_account_without_sudo_is_enrolled(tmp_path, monkeypatch, ba
     assert result["enrollment"] == "valid" and result["self_test"] == "reverted"
     assert "LC_ALL=C sudo -n -l -U netops-check" in fake.log
     # the point release comes from /etc/debian_version (os-release names only VERSION_ID 13)
-    assert result["firmware"] == "13.7"
+    assert result["firmware"] == {"networkd": "debian 13.7", "ifupdown2": "proxmox-ve 9.3.1"}[backend]
     record = approved(runtime, request("ip-address", "create", ADDRESS))
     assert record["result"] == "confirmed", record.get("reason_codes")
 
@@ -78,15 +82,15 @@ def test_native_check_account_with_a_password_sudo_entry_is_refused(tmp_path, mo
     assert not device_writes(fake)
 
 
-@pytest.mark.parametrize(("table", "key", "changes"), [
-    ("ntp-server", "192.0.2.123", {}), ("syslog-host", "192.0.2.50", {"port": 514, "protocol": "udp"}),
-])
-def test_native_host_refuses_the_ubuntu_families_with_their_reason(native, table, key, changes):
-    # measured live (Debian 13.7): the NTP and syslog profiles read netplan status first, which the account cannot run
-    # there (/usr/sbin is outside its PATH), so the refusal was a failed read instead of the unsupported family
+@pytest.mark.parametrize(("table", "key"), [("local-user", "testuser"), ("ssh-key", "testuser:work")])
+def test_native_host_refuses_an_unsupported_family_with_its_reason(native, monkeypatch, table, key):
+    # measured live (Debian 13.7): a profile that reads netplan status first, which the account cannot run there
+    # (/usr/sbin is outside its PATH), was refused as a failed read instead of the unsupported family; the account
+    # tables stand for any family without support
     runtime, fake, _backend = native
+    monkeypatch.setattr(linux_accounts, "SUPPORTED", {})
     with pytest.raises(Rejected) as exc:
-        execute.preview(runtime, DEVICE, request(table, "create", key, changes))
+        execute.preview(runtime, DEVICE, request(table, "create", key))
     assert exc.value.reason_codes == ["linux_family_unsupported"]
     assert not device_writes(fake)
 
@@ -140,7 +144,7 @@ def test_ifupdown2_tools_outside_the_account_path_are_found(tmp_path, monkeypatc
     # the include proof and the candidate validation ran as the account, without sudo
     for script, label in ((linux_network_io.PROVE_INCLUDE, "netops-ifupdown-include"),
                           (linux_network_io.VALIDATE_IFUPDOWN, "netops-ifupdown-validate")):
-        assert any(command.startswith(exec_linux._sh(script, label) + " ") for command in fake.log), label
+        assert any(command.startswith(lx_reads._sh(script, label) + " ") for command in fake.log), label
     undo = execute.preview_undo(runtime, record["change_id"], "Return the address", issue=True, endpoint_impact=ADDRESS)
     undone = execute.undo(runtime, record["change_id"], "Return the address", expected_plan_sha256=undo["plan_sha256"],
                           endpoint_impact=ADDRESS)
@@ -172,8 +176,9 @@ def test_native_create_and_undo(native, table, key, changes):
     assert record["result"] == "confirmed", record.get("reason_codes")
     plan = record["plan"]
     assert plan["family"] == backend
-    # networkd is measured live on Debian 13.7; ifupdown2 is verified offline only
-    assert plan["firmware_support"]["status"] == ("tested" if backend == "networkd" else "untested")
+    assert plan["network_manager"] == backend
+    # both are measured live: networkd on Debian 13.7, ifupdown2 on Proxmox VE 9.3.1
+    assert plan["firmware_support"]["status"] == "tested"
     assert fake.read(plan["file"]) is not None
     if backend == "networkd":
         assert "networkctl reconfigure eth1" in plan["reload"]
@@ -328,7 +333,8 @@ def test_native_mixed_owner_refused(native):
                                                "NetworkFile": "/etc/systemd/network/20_eth1.network"}})
     with pytest.raises(Rejected) as exc:
         execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
-    assert exc.value.reason_codes == ["linux_mixed_ownership"]
+    # networkd that runs beside ifupdown2 is another network manager than the enrolled one
+    assert exc.value.reason_codes == ["linux_mixed_ownership" if backend == "networkd" else "enrollment_required"]
     assert not device_writes(fake)
 
 
@@ -433,20 +439,21 @@ def test_invalid_metadata_in_the_owned_native_drop_in_refuses_a_plan(native, mon
 
 
 @pytest.mark.parametrize("native", ["networkd"], indirect=True)
-def test_native_doctor_reports_untested_support_when_service_states_are_incomplete(native, monkeypatch):
+def test_native_doctor_reports_the_support_when_service_states_are_incomplete(native, monkeypatch):
     runtime, fake, _ = native
 
     def incomplete_services(address, port, login, credential, host_key_line, query, **options):
         result = fake.run_command(address, port, login, credential, host_key_line, query, **options)
-        if query == exec_linux.SERVICES:
+        if query == lx_reads.SERVICES:
             result.stdout = b"systemd-networkd=active\n"
         return result
 
     monkeypatch.setattr(access.ssh, "run_command", incomplete_services)
     report = readiness.doctor(runtime, DEVICE)
 
-    assert report["firmware"] == "13.7"
-    assert report["firmware_support"]["ip-address"]["status"] == "untested"
+    assert report["firmware"] == "debian 13.7"
+    assert "ntp-server:create" in report["operations"]["unsupported"]
+    assert report["firmware_support"]["ip-address"]["status"] == "tested"
     assert not device_writes(fake)
 
 
@@ -563,7 +570,8 @@ def test_networkd_edits_that_are_not_loaded_refuse_the_plan(native):
     assert refused.value.reason_codes == ["linux_networkd_pending"]
     assert refused.value.reasons == [
         "the systemd-networkd files have changes that are not loaded (/etc/systemd/network/20_eth0.network changed; "
-        "/etc/systemd/network/20_eth2.network.d/10-site.conf changed); load or revert them first"]
+        "/etc/systemd/network/20_eth2.network.d/10-site.conf changed); "
+        'load them with "networkctl reload" (systemd before 253: restart systemd-networkd) or revert them first']
     assert "9000" not in refused.value.reasons[0] and not device_writes(fake)
     fake.linux_command("sudo -n networkctl reload")
     record = approved(runtime, item)

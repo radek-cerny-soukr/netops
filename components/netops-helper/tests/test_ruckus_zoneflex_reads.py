@@ -10,6 +10,7 @@ import pytest
 
 from conftest import HOST_KEY_BLOB, LOGIN, PASSWORD, PORT, _relay_tool_result, _target, _write_client
 from netops_core.firmware_warnings import firmware_result
+from netops_core.plugins.ru.read import ssh_ruckus
 from netops_helper import engine, read_policy
 
 TESTS = Path(__file__).parent
@@ -19,7 +20,7 @@ Z2 = json.loads((TESTS / "fixtures/ruckus-zoneflex/pty.json").read_text())
 AUDITOR_BASELINE = TESTS.parents[1] / "netops-auditor/tests/fixtures/ruckus-zoneflex/baseline.json"
 SECURITY_FRAMES = {
     command: frame for command, frame in json.loads(AUDITOR_BASELINE.read_text()).items()
-    if command.startswith(("get encryption ", "get pmf ")) or command == "get snmpv3"
+    if command.startswith(("get encryption ", "get pmf ")) or command in ("get snmpv3", "get telnet", "get http")
 }
 COMMANDS = Z1["commands"]
 ACTIVE = ("wlan0", "wlan102", "wlan8", "wlan103")
@@ -35,6 +36,8 @@ RECIPES = {
     "radios": ["get countrycode", "get channel wifi0", "get txpower wifi0", "get channel wifi1", "get txpower wifi1"],
     "syslog": ["get syslog info"],
     "snmp": ["get snmp", "get snmpv3"],
+    "ntp": ["get ntp"],
+    "management_access": ["get telnet", "get http"],
 }
 
 FAKE_AP = r"""
@@ -117,11 +120,11 @@ def test_zoneflex_continuation_keeps_cached_metadata(monkeypatch):
     labels = {"firmware_warning": "fixture warning"}
     calls = []
 
-    def capture(auth, query, command):
+    def capture(auth, query, command, *, services):
         calls.append(query)
         return text, envelope, labels
 
-    monkeypatch.setattr(engine, "_zoneflex_capture", capture)
+    monkeypatch.setattr(ssh_ruckus, "_zoneflex_capture", capture)
     monkeypatch.setattr(engine, "_SSH_PAGE_CACHE", {})
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     auth = _target("ruckus_zoneflex", "syslog")
@@ -260,10 +263,112 @@ def test_normalized_query_from_captured_pty(wire, query):
                         {"version": "v3", "enabled": False, "trap_enabled": False, "host": None,
                          "notification_type": None, "users": [],
                          "zoneflex": {"configured_versions": "v2c and v3"}}]
+    elif query == "ntp":
+        assert rows == [{"server": "host01.example", "backup_server": "host01.example", "enabled": True,
+                         "sync_interval_minutes": 60, "zoneflex": {"device_time": "Tue Oct 17 22:44:49 2023"}}]
+    elif query == "management_access":
+        assert rows == [{"service": "telnet", "enabled": False}, {"service": "http", "enabled": False}]
 
 
 def _frame(command, output, status="OK\n"):
     return f"{command}\n{output}{status}\r\x1b[Jrkscli: "
+
+
+NTP_ROW = {"server": "host01.example", "backup_server": "host01.example", "enabled": True,
+           "sync_interval_minutes": 60, "zoneflex": {"device_time": "Tue Oct 17 22:44:49 2023"}}
+NTP_LINES = {"Device GMT time": "device_time", "Active NTP Server": "server", "Backup NTP Server": "backup_server",
+             "NTP Sync Interval": "sync_interval_minutes", "NTP enabled": "enabled"}
+
+
+@pytest.mark.parametrize("change", ["missing", "repeated", "invalid"])
+@pytest.mark.parametrize("label", NTP_LINES)
+def test_an_ntp_field_without_one_valid_value_is_null_and_incomplete(wire, label, change):
+    if (label, change) in {("Device GMT time", "invalid"), ("Active NTP Server", "invalid"),
+                           ("Backup NTP Server", "invalid")}:
+        replacement = lambda line: line.partition(":")[0] + ":"  # noqa: E731
+    else:
+        replacement = {"missing": lambda line: "", "repeated": lambda line: line + "\n" + line,
+                       "invalid": lambda line: line.partition(":")[0] + ": example"}[change]
+    lines = [replacement(line) if line.startswith(label) else line for line in COMMANDS["get ntp"].split("\n")]
+    result = _read(_ap(wire, "ntp", replacements={"get ntp": "\n".join(line for line in lines if line)}), "ntp")
+
+    expected = {**NTP_ROW, "zoneflex": dict(NTP_ROW["zoneflex"])}
+    field = NTP_LINES[label]
+    (expected["zoneflex"] if field == "device_time" else expected)[field] = None
+    assert result["normalized"]["records"] == [expected]
+    assert result["status"] == "incomplete" and not result["complete"]
+    assert result["normalized"]["sources"][-1]["status"] == "unparsed"
+
+
+@pytest.mark.parametrize(("label", "value"), [
+    *[(label, value) for label in ("Active NTP Server", "Backup NTP Server")
+      for value in ("N/A", "-", "192.0.2.999", "host_01.example", "-host.example", "host..example")],
+    *[("Device GMT time", value) for value in ("N/A", "unknown", "Mon Oct 16 25:55:34 2023", "Mon Oct 16 2023",
+                                               "2023-10-16 23:55:34")],
+])
+def test_an_unrecognized_ntp_value_is_null_and_incomplete(wire, label, value):
+    frame = "\n".join(line.partition(":")[0] + ": " + value if line.startswith(label) else line
+                      for line in COMMANDS["get ntp"].split("\n"))
+    result = _read(_ap(wire, "ntp", replacements={"get ntp": frame}), "ntp")
+
+    expected = {**NTP_ROW, "zoneflex": dict(NTP_ROW["zoneflex"])}
+    field = NTP_LINES[label]
+    (expected["zoneflex"] if field == "device_time" else expected)[field] = None
+    assert result["normalized"]["records"] == [expected]
+    assert result["status"] == "incomplete" and not result["complete"]
+    assert result["normalized"]["sources"][-1]["status"] == "unparsed"
+
+
+@pytest.mark.parametrize("value", ["192.0.2.10", "2001:db8::10", "0.0.0.0", "ntp1", "0.pool.ntp.example"])
+def test_an_address_or_a_name_is_an_ntp_server(wire, value):
+    frame = COMMANDS["get ntp"].replace("host01.example", value)
+    result = _read(_ap(wire, "ntp", replacements={"get ntp": frame}), "ntp")
+    assert result["normalized"]["records"] == [{**NTP_ROW, "server": value, "backup_server": value}]
+    assert result["ok"] and result["complete"]
+
+
+def test_an_unknown_ntp_line_is_reported_without_losing_the_row(wire):
+    frame = COMMANDS["get ntp"].replace("NTP enabled:", "NTP key: example\nNTP enabled:")
+    result = _read(_ap(wire, "ntp", replacements={"get ntp": frame}), "ntp")
+    assert result["normalized"]["records"] == [NTP_ROW] and result["status"] == "incomplete"
+
+
+@pytest.mark.parametrize(("command", "output", "left"), [
+    ("get telnet", "Telnet Service is unknown\n", "http"),
+    ("get http", "HTTP access is disabled\nHTTP access is disabled\n", "telnet"),
+])
+def test_an_unreadable_service_gets_no_row(wire, command, output, left):
+    result = _read(_ap(wire, "management_access", replacements={command: _frame(command, output)}), "management_access")
+    assert result["normalized"]["records"] == [{"service": left, "enabled": False}]
+    assert result["status"] == "incomplete" and not result["complete"]
+    assert {source["command"]: source["status"] for source in result["normalized"]["sources"]}[command] == "unparsed"
+
+
+@pytest.mark.parametrize("query", ["ntp", "management_access"])
+def test_the_new_reads_in_both_disclosure_modes(wire, monkeypatch, query):
+    from netops_helper import disclosure, read_visibility
+
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    pages = {}
+    for mode in ("standard", "strict"):
+        engine._SSH_PAGE_CACHE.clear()
+        read_visibility._VIEWS.clear()
+        with disclosure.use(disclosure.Input({"schema": "netops-security-modes-1", "disclosure": mode})):
+            pages[mode] = read_visibility.ssh_read(_ap(wire, query), "wire-test", "ruckus_zoneflex", query, None, 0,
+                                                   48_000, None)
+    standard, strict = pages["standard"], pages["strict"]
+    assert standard["ok"] and strict["ok"]
+    if query == "management_access":
+        assert strict["strict_coverage"] == "facts"
+        assert strict["untrusted_device_output"] == standard["untrusted_device_output"]
+        # the AP prints enabled or disabled, never true or false; the state belongs to the service the page names
+        assert strict["normalized"]["records"] == standard["normalized"]["records"] == [
+            {"service": "telnet", "enabled": False}, {"service": "http", "enabled": False}]
+        assert "Telnet Service is disabled" in strict["untrusted_device_output"]
+        assert "HTTP access is disabled" in strict["untrusted_device_output"]
+    else:
+        assert "host01.example" in standard["untrusted_device_output"]
+        assert strict["strict_coverage"] != "facts" and "host01.example" not in repr(strict)
 
 
 def test_invalid_wan_address_preserves_the_management_record(wire):
@@ -330,7 +435,7 @@ def test_unsealed_station_output_never_yields_empty_success(wire):
 
 
 def test_snmp_masks_communities_and_returns_contact_and_location(wire):
-    from netops_helper.zoneflex_reads import project_snmp
+    from netops_core.plugins.ru.read.zoneflex_reads import project_snmp
 
     command = "get snmp"
     communities = {"SNMPv2 ro community": "xz", "SNMPv2 rw community": "qj" * 550}

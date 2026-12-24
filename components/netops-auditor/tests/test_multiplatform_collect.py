@@ -9,6 +9,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
+from netops_core import hostkey
 from netops_core.rules import Check
 import json
 import sqlite3
@@ -72,8 +73,8 @@ class Transport:
         )
 
     def install(self, monkeypatch):
-        scan, run_command = collect.hostkey.scan, collect.ssh.run_command
-        monkeypatch.setattr(collect.hostkey, "scan", lambda *a, **kw: scan(*a, **dict(kw, run=self.scan)))
+        scan, run_command = hostkey.scan, collect.ssh.run_command
+        monkeypatch.setattr(hostkey, "scan", lambda *a, **kw: scan(*a, **dict(kw, run=self.scan)))
         monkeypatch.setattr(collect.ssh, "run_command", lambda *a, **kw: run_command(*a, **dict(kw, run=self.run)))
 
 

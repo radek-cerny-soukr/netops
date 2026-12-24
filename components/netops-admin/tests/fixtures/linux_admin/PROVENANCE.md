@@ -57,7 +57,7 @@ These forms are rendered by `fake_linux.py`, not stored as fixtures:
   an elapsed guard timer stays loaded until its unit file is removed and systemd reloaded.
 - `systemctl show -p ExecStart --value` of the rsyslog unit is derived from the systemd 255 property format
   (`{ path=… ; argv[]=… ; … }`) and the `ExecStart=/usr/sbin/rsyslogd -n -iNONE` of the Ubuntu 24.04 rsyslog
-  package; it was not captured on a running host.
+  package; the `ExecStart` of the unit has been measured on running hosts since 2026-12-22.
 - `netplan generate` writes one networkd file per definition named `10-netplan-ID` (extension `network`, and
   `netdev` for a VLAN); the names were measured with the netplan package of Ubuntu 24.04 (a validation with the
   real tools, which also showed a file with the extension `link` for an MTU), the content is a derived
@@ -87,7 +87,7 @@ as fixtures except `rsyslogd-N1-apparmor-denied.txt` (table above):
 
 ## Simulated forms added in the last review round
 
-Rendered by `fake_linux.py` and `fake_linux_l3.py`, not stored as fixtures, all derived (not captured on a host):
+Rendered by `fake_linux.py` and its command modules `fake_linux_*.py`, not stored as fixtures, all derived (not captured on a host):
 
 - `busctl get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/systemd_2dnetworkd_2eservice
   org.freedesktop.systemd1.Unit StateChangeTimestamp` prints the D-Bus type and the value, `t MICROSECONDS`

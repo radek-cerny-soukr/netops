@@ -16,7 +16,11 @@ from fake_ruckus_e23 import FakeRuckusE23
 from test_ruckus_wireless_wlans import request
 
 from netops_admin.errors import Rejected
-from netops_admin import engine, exec_ruckus, ruckus, ruckus_management_profiles as management
+from netops_admin import engine, plugin_host
+
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+ruckus = plugin_host.ru_layer("plan.ruckus")
+management = plugin_host.ru_layer("plan.ruckus_management_profiles")
 
 LEGACY_1017 = {  # (table, key of the plan, mask_disabled) -> rest digest of 1.0.17
     ("wlan", "last", True): "08f70469751a39dcb30e67bff0d130f8384e75abf6316b74de9f14cba98940de",

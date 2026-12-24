@@ -38,6 +38,7 @@ import json
 from pathlib import Path
 import re
 import runpy
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -50,7 +51,7 @@ OLD, RC = "1.0.24", "1.0.25"
 
 FIXTURES = {
     "firewall": "components/netops-auditor/tests/fixtures/fortiswitch/fg60f-7.6.9/good/ro/001-get_system_status.txt",
-    "kit-ha": "components/netops-helper/tests/fixtures/real/fortinet/fortigate80f_8.0.3_build0253/status.txt",
+    "kit-ha": "components/netops-auditor/tests/fixtures/fortiswitch/fg80f-ha-8.0.3/good/ro/001-get_system_status.txt",
     "ha": "components/netops-auditor/tests/fixtures/fortiswitch/fg80f-ha-8.0.3/good/ro/002-get_system_ha_status.txt",
     "adc": "components/netops-admin/tests/fixtures/fortiadc_767_0676/get_system_status.txt",
     "switch-engine": "components/netops-helper/tests/fixtures/real/exos/dom_33.7.1.6_20261114/sample_a-version.txt",
@@ -160,6 +161,43 @@ def later(text, errors=0):
     return re.sub(r"\(updated (\d+) seconds ago\)", lambda m: f"(updated {int(m[1]) + 1} seconds ago)", text)
 
 
+def coverage(rules, gaps=()):
+    """The coverage of a report as the product counts it (netops_core/rules.py coverage), measured on both versions:
+    a rule that the audit intent does not request (policy-not-configured) or that does not apply is counted in
+    counts.not_evaluated also when the evaluation is complete; only a required rule is a gap."""
+    outcomes = {name: list(rules.values()).count(name) for name in ("pass", "fail", "not_evaluated", "not_applicable")}
+    evaluated = outcomes["pass"] + outcomes["fail"]
+    return {"complete": not gaps, "inherent_gaps": [],
+            "actionable_gaps": [{"rule_id": rule, "reason": "port-role-unproven"} for rule in gaps],
+            "counts": {"evaluated": evaluated, "not_evaluated": len(rules) - evaluated, "unsupported": 0},
+            "rule_outcomes": dict(rules), "outcomes": outcomes,
+            "not_applicable_reasons": {k: "not-applicable" for k, v in rules.items() if v == "not_applicable"}}
+
+
+def fortinet_table(query, records, version):
+    """switch_read interface of a FortiGate or a managed switch. The product never answers coverage.complete true
+    here: the commands print no trunk and no VLAN (measured with captured output on 1.0.25)."""
+    return dict(profile="fortinet", table="interface", status="ok", captured_at=CAPTURED_AT[version], records=records,
+                unparsed=[], has_more=False, warnings=["fields_absent_in_catalogue_output"],
+                # The managed switch prints counters, so its text differs in every read; the physical interfaces do not.
+                sources=[{"query": query, "status": "ok", "content_sha256": hashlib.sha256(
+                    (query + (version if query != "physical_interfaces" else "")).encode()).hexdigest()}],
+                coverage={"complete": False, "parsed_records": len(records), "unparsed_lines": 0,
+                          "missing_fields": ["trunk", "vlan_id"], "returned": len(records)})
+
+
+def private_home(case):
+    """Temporary directory outside the candidate tree, checked by its real path before the scenario runs: the
+    output guard of the scenario refuses the candidate tree, also when TMPDIR points into it (#23 N4)."""
+    for base in (tempfile.gettempdir(), "/tmp", "/var/tmp"):
+        real = Path(base).resolve()
+        if real.is_dir() and not real.is_relative_to(ROOT):
+            tmp = tempfile.TemporaryDirectory(dir=real)
+            case.addCleanup(tmp.cleanup)
+            return tmp
+    case.fail("no temporary directory outside the candidate tree")
+
+
 def port_state(port):
     # The captured header line of fg60-port.txt (port3 of the 108E), renamed to the scenario port.
     line = next(l for l in text("port").splitlines() if l.startswith("Port("))
@@ -193,6 +231,16 @@ class Fake:
         self.journal = {}
         # lost(tool, args) -> None, "applied" (the reply is lost) or "dropped" (the request never arrives)
         self.lost = lambda tool, args: None
+        # the offline parser probes: (image, version argument of the stand-in, arguments) and an altered reply
+        self.probes = []
+        self.probed = lambda version, reply: reply
+
+    def docker(self, argv, **options):
+        """docker run of the parser probe: the answer of the image of the version."""
+        self.probes.append(argv)
+        version = OLD if "@sha256:" + "a" * 64 in argv[-6] else RC
+        reply = self.probed(version, {"version": version, "parser": "physical", "support": "tested"})
+        return subprocess.CompletedProcess(argv, 1 if reply is None else 0, json.dumps(reply), "")
 
     def __call__(self, version, endpoint):
         assert endpoint["image"].endswith(("a" if version == OLD else "b") * 64)
@@ -229,6 +277,7 @@ class Fake:
             assert policy == AUDIT_POLICY, policy
             platform, outcomes = "fortiswitch", {f"fortiswitch.{rule}": "pass" for rule in PORT_ROLE}
             outcomes["fortiswitch.services.firmware-below-minimum"] = "not_applicable"
+            outcomes["fortiswitch.logging.severity"] = "not_evaluated"  # not requested by the policy
         else:
             assert policy is None, policy
             role = self.roles[device]
@@ -238,9 +287,7 @@ class Fake:
                       snapshot_sha256=hashlib.sha256((device + version).encode()).hexdigest(),
                       rules_version=f"{platform}:27:" + ("f3eb" if version == OLD else "a48b") * 16,
                       summary={"total": 1}, findings=[{"rule_id": platform + ".fixture", "first_seen": version}],
-                      evaluation_complete=True,
-                      coverage={"complete": True, "inherent_gaps": [], "actionable_gaps": [],
-                                "rule_outcomes": outcomes})
+                      evaluation_complete=True, coverage=coverage(outcomes))
         return self.mutate(version, "auditor collect", {"device": device}, report)
 
     def role(self, args):
@@ -263,6 +310,11 @@ class Fake:
         if role in FABRIC:
             data["sources"] = [dict(source, **self.sources(version, role, source["query"])[0])
                                for source in data["sources"]]
+            if args["table"] == "interface":
+                # The records are pinned rows of another platform; Fabric Engine itself answers a complete coverage
+                # without missing_fields (measured with captured show interfaces output on 1.0.25).
+                del data["coverage"]["missing_fields"]
+                data["coverage"]["complete"] = True
             if self.disclosure.get(role, "standard") == "strict":
                 # Measured on the 5320 in strict: ok, no records, the full list counts in page.counts.
                 counts = {"records": len(data["records"]), "unparsed": len(data.get("unparsed", []))}
@@ -294,7 +346,7 @@ class Fake:
                 old, new = (dict(map(str.strip, line.split(":", 1)) for line in
                                  (ROOT / (SYS_INFO % unit)).read_text().splitlines()) for unit in (1, 2))
                 fields = dict(old, cpu_usage=new["cpu_usage"], temperature="41.500000") if value else old
-                return dict(page, fortiextender_firmware=dict(
+                return dict(page, firmware_support={"status": "tested"}, fortiextender_firmware=dict(
                     serial=args["parameters"]["serial"], image=fields["sw_version"], model_code="E11F",
                     version="8.0.1", build=58, hardware_version=fields["hw_version"],
                     modem_firmware=fields["mdmfw_version"], mac=fields["ext_mac"], ip_address=fields["ip_address"],
@@ -306,10 +358,11 @@ class Fake:
             return dict(page, untrusted_device_output="<UNVERIFIED:opaque-line>\n" * 108, strict_coverage="opaque")
         if tool == "switch_read":
             if "managed_switch" in args:
-                return dict(ok=True, target=args["target"], table=args["table"], status="ok", has_more=False,
-                            records=[port_state(f"port{n}") for n in range(1, SWITCH_PORTS[args["managed_switch"]] + 1)],
-                            captured_at=CAPTURED_AT[version],
-                            coverage={"complete": True})
+                rows = [port_state(f"port{n}") for n in range(1, SWITCH_PORTS[args["managed_switch"]] + 1)]
+                return dict(fortinet_table("managed_switch_port_stats", rows, version), ok=True, target=args["target"])
+            if args["table"] == "interface" and self.roles[args["target"]] in ("firewall", "kit-ha"):
+                rows = [{"name": name, "oper_status": state, "speed": None} for name, state in (("a", "up"), ("b", "down"))]
+                return dict(fortinet_table("physical_interfaces", rows, version), ok=True, target=args["target"])
             if args["table"] == "vlan":
                 role = self.role(args)
                 query = "vlan_summary"
@@ -335,8 +388,7 @@ class Fake:
             catalogue = "fabric-engine" if self.role(args) in FABRIC else "fortios"
             rules = {f"{catalogue}.rule-{n}": "pass" for n in range(1, 4)}
             return dict(ok=True, device=args["device"], run_id=4 + value, evaluation_complete=True,
-                        coverage={"complete": True, "counts": {"evaluated": 3, "not_evaluated": 0},
-                                  "rule_outcomes": rules})
+                        coverage=coverage(rules))
         if tool == "config_read":
             role = self.role(args)
             if role == "adc":
@@ -390,6 +442,8 @@ class Fake:
                               plan_sha256=plan)
                 return dict(result="ready", plan=fields, plan_sha256=plan, approval=approval)
             data = dict(record, result="ready", plan_sha256=plan, approval=approval)
+            if role == "firewall":
+                data.update(platform="fortios", firmware="7.6.9 build3752")
             if role == "switch-engine":
                 data["exos_save_mode"] = "running-configuration-only"
             return data
@@ -473,8 +527,8 @@ class Fake:
             return Error(OBJECT_NOT_FOUND)
         ip = self.requests["adc"]["changes"]["ip"]
         body = (f'config load-balance real-server\n  edit "{key}"\n    set ip {ip}\n  next\nend\n')
-        return dict(ok=True, target=args["target"], capture_complete=True, redaction=args["redaction"],
-                    matched_lines=body.count("\n"), next_offset=None, untrusted_device_output=body)
+        return dict(ok=True, target=args["target"], platform="fortiadc", section=args["section"],
+                    capture_complete=True, redaction=args["redaction"], next_offset=None, untrusted_device_output=body)
 
 
 class Error:
@@ -533,11 +587,13 @@ class Clock:
 class Case(unittest.TestCase):
     def setUp(self):
         self.scenario = runpy.run_path(str(SCENARIO))
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.tmp = private_home(self)
         self.config = make_config(self.tmp.name)
         self.fake = Fake(self.config)
         self.clock = Clock()
+
+    def probe(self, image, version, role):
+        return self.scenario["probe"](image, version, role, run=self.fake.docker)
 
     def prompt(self, question):
         return "approved" if "approved" in question else "undo"
@@ -547,6 +603,7 @@ class Case(unittest.TestCase):
         serial = self.scenario["Serial"](clock=self.clock, sleep=self.clock.sleep)
         options.setdefault("prompt", self.prompt)
         options.setdefault("collector", self.fake.collect)
+        options.setdefault("prober", self.probe)
         with redirect_stdout(io.StringIO()):
             try:
                 self.scenario["compare"](self.config, self.fake, protocol, serial=serial, **options)
@@ -668,18 +725,21 @@ class Parity(Case):
                 if version == RC and tool == "audit_collect":
                     result["content"][0]["text"] = json.dumps(dict(result["structuredContent"], run_id=99))
                 return result
+            call.result = inner.result
             return call
         protocol = {}
         serial = self.scenario["Serial"](clock=self.clock, sleep=self.clock.sleep)
         with self.assertRaisesRegex(ValueError, "contradicts"):
             self.scenario["compare"](self.config, factory, protocol, serial=serial, prompt=self.prompt,
-                                     collector=gateway.collect)
+                                     collector=gateway.collect, prober=self.probe)
 
     def unproven_on(self, *versions):
         def mutate(version, tool, args, data):
             if version in versions and tool == "auditor collect" and args["device"] == AUDIT_108E:
                 # The Auditor reports an unproven port role as not_evaluated (rules.coverage).
-                data["coverage"]["rule_outcomes"]["fortiswitch.l2.storm-control-off"] = "not_evaluated"
+                rule = "fortiswitch.l2.storm-control-off"
+                rules = dict(data["coverage"]["rule_outcomes"], **{rule: "not_evaluated"})
+                data.update(evaluation_complete=False, coverage=coverage(rules, [rule]))
             return data
         self.fake.mutate = mutate
 
@@ -949,7 +1009,8 @@ class InstanceCollection(Case):
     def test_a_different_coverage_is_an_undeclared_difference(self):
         def mutate(version, tool, args, data):
             if version == RC and tool == "auditor collect" and args["device"] == TARGETS["adc"]:
-                data["coverage"] = {"complete": False, "actionable_gaps": 1}
+                rule = next(iter(data["coverage"]["rule_outcomes"]))
+                data["coverage"] = coverage({rule: "fail"})
             return data
         self.fake.mutate = mutate
         protocol, error = self.run_scenario()
@@ -1501,7 +1562,7 @@ class FortiOSReadback(Case):
         protocol, error, failed = self.run_group()
         self.assertEqual(str(error), "object present")
         self.assertEqual(failed, ["firewall.before"])
-        self.assertFalse(any(c[1].startswith("admin_") for c in self.fake.calls))
+        self.assertEqual([c[:2] for c in self.fake.calls if c[1].startswith("admin_")], [(OLD, "admin_preview")])
 
     def test_text_without_the_section_proves_no_absence(self):
         for body in ("", "config firewall addrgrp\nend\n"):
@@ -1609,7 +1670,9 @@ class OneShotProof(Case):
                         return data
                     protocol, error, failed = self.run_with(group, mutate)
                     self.assertEqual(str(error), "port state")
-                    self.assertEqual(failed, [role + ".before"])
+                    # The first read of the interface table already requires the link state of every port.
+                    read = {"fortiswitch": ".fortilink", "kit-fortiswitch": ".ports"}[role]
+                    self.assertEqual(failed, [role + (read if field == "oper_status" else ".before")])
                     self.assertNotIn(role, protocol["restoration"])
 
     def test_admin_reply_about_another_port_fails(self):
@@ -1835,7 +1898,7 @@ class FabricEngineReplies(Case):
         self.fake.disclosure.update({"fabric-engine": "strict", "fabric-4220": "strict"})
         scenario = self.scenario["Scenario"](self.config, self.fake, {}, group="fabric-engine",
                                              serial=self.scenario["Serial"](clock=self.clock, sleep=self.clock.sleep),
-                                             collector=self.fake.collect)
+                                             collector=self.fake.collect, prober=self.probe)
         scenario.preflight()
         for version in (OLD, RC):
             scenario.version = version
@@ -1848,15 +1911,18 @@ class FabricEngineReplies(Case):
         def mutate(version, tool, args, data):
             if version == RC and tool == "switch_read":
                 data["page"]["counts"]["records"] += 1
+                data["coverage"]["parsed_records"] += 1
             return data
         self.fake.mutate = mutate
         with self.assertRaisesRegex(ValueError, "undeclared difference"):
             scenario.reads_fabric_engine()
         table_rows = self.scenario["table_rows"]
         with self.assertRaisesRegex(ValueError, "rows"):
-            table_rows({"status": "ok", "strict_coverage": "opaque", "page": {"counts": {"records": 0}}})
+            table_rows({"status": "ok", "strict_coverage": "opaque", "page": {"counts": {"records": 0}}, "has_more": False,
+                        "coverage": {"parsed_records": 0}})
         with self.assertRaisesRegex(ValueError, "rows"):
-            table_rows({"status": "ok", "page": {"counts": {"records": 3}}})
+            table_rows({"status": "ok", "page": {"counts": {"records": 3}}, "has_more": False,
+                        "coverage": {"parsed_records": 3}})
 
     def test_preview_reads_op_and_firmware_from_the_plan_of_fabric_engine(self):
         plan_fields = self.scenario["plan_fields"]
@@ -2011,7 +2077,7 @@ class FabricEngineSave(GroupCase):
                     return data
                 self.fake.mutate = mutate
                 protocol, error, failed = self.run_group("fabric-engine")
-                self.assertEqual((str(error), failed), ("save diff", ["fabric-engine.save-plan"]))
+                self.assertEqual((str(error), failed), ("save diff", ["fabric-engine.save-plan", "fabric-engine.undo-plan"]))
                 self.assertEqual([op for op, _ in self.operations()], ["create"])
                 self.assertEqual(protocol["restoration"], {"fabric-engine": "unverified"})
         # The diff of Admin is limited to 100 lines; changed_lines counts all of them.
@@ -2023,6 +2089,65 @@ class FabricEngineSave(GroupCase):
             return data
         self.fake.mutate = more
         self.assertEqual(str(self.run_group("fabric-engine")[1]), "save diff")
+
+    def after_save(self, name, change, tool="admin_apply"):
+        """One run whose reply to the save with the suffix name is altered after Admin has done it."""
+        self.use("fabric-engine")
+        self.fake.mutate = lambda version, t, args, data: change(data) \
+            if t == tool and args.get("request_id") == "fabric-engine-0001-" + name else data
+        return self.run_group("fabric-engine")
+
+    def test_unconfirmed_save_does_not_skip_the_undo(self):
+        """The VLAN and the save are done, only the reply to the save is wrong: undo, save and read still run."""
+        for change, message in (({"request_id": "other"}, "apply object"), ({"result": "unknown"}, "apply"),
+                                ({"differences_total": 1}, "apply differences"), ({"change_id": None}, "change id")):
+            with self.subTest(change=change):
+                protocol, error, failed = self.after_save("save", lambda d: dict(d, **change))
+                self.assertEqual((str(error), failed), (message, ["fabric-engine.save"]))
+                self.assertEqual(self.steps(protocol), self.STEPS)
+                self.assertEqual([op for op, _ in self.operations()], ["create", "save", "undo", "save"])
+                self.assertEqual((protocol["restoration"], self.fake.unsaved), ({"fabric-engine": "config_match"}, []))
+                self.assertNotIn(3991, [row["vlan_id"] for row in self.fake.vlans["fabric-engine"]])
+
+    def test_failed_save_still_tries_the_undo(self):
+        """Nothing was saved: Admin refuses the undo itself, the first problem stays the error of the run."""
+        self.use("fabric-engine")
+        self.fake.lost = lambda tool, args: "dropped" if args.get("request_id") == "fabric-engine-0001-save" \
+            and tool == "admin_apply" else None
+        protocol, error, failed = self.run_group("fabric-engine")
+        self.assertEqual((str(error), failed),
+                         ("operation not found", ["fabric-engine.save", "fabric-engine.undo-plan"]))
+        self.assertEqual(self.step(protocol, "fabric-engine.undo-plan")["reason_codes"], [BASELINE])
+        self.assertEqual(protocol["restoration"], {"fabric-engine": "unverified"})
+
+    def test_unconfirmed_save_after_the_undo_is_no_restoration(self):
+        for change in ({"request_id": "other"}, {"result": "unknown"}):
+            protocol, error, failed = self.after_save("undo-save", lambda d: dict(d, **change))
+            self.assertEqual(failed, ["fabric-engine.undo-save"])
+            self.assertEqual(self.steps(protocol)[-1], "after")
+            self.assertEqual(protocol["restoration"], {"fabric-engine": "unverified"})
+
+    def test_unconfirmed_undo_still_saves_and_reads(self):
+        for left, state, more in ((False, "unverified", []), (True, "mismatch", ["fabric-engine.after"])):
+            self.use("fabric-engine")
+            if left:
+                self.fake.after_undo["fabric-engine"] = True
+            self.fake.mutate = lambda v, tool, args, data: dict(data, request_id="other") if tool == "admin_undo" else data
+            protocol, error, failed = self.run_group("fabric-engine")
+            self.assertEqual((str(error), failed), ("apply object", ["fabric-engine.undo", *more]))
+            self.assertEqual([op for op, _ in self.operations()], ["create", "save", "undo", "save"])
+            self.assertEqual(protocol["restoration"], {"fabric-engine": state})
+
+    def test_interrupted_save_does_not_skip_the_undo(self):
+        self.use("fabric-engine")
+
+        def interrupt(question):
+            if len([a for a in self.sent("admin_apply")]) == 1:
+                raise KeyboardInterrupt
+            return self.prompt(question)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_scenario(group="fabric-engine", prompt=interrupt)
+        self.assertEqual(len(self.sent("admin_undo_preview")), 1)
 
     def test_request_id_leaves_room_for_the_saves(self):
         for request_id, message in (("a" * 55, "save request id"), ("a" * 54, None)):
@@ -2103,7 +2228,7 @@ class LostReply(GroupCase):
         with redirect_stdout(io.StringIO()):
             self.scenario["compare"](self.config, factory, protocol, prompt=self.prompt, group="fortiadc",
                                      serial=self.scenario["Serial"](clock=self.clock, sleep=self.clock.sleep),
-                                     collector=self.fake.collect)
+                                     collector=self.fake.collect, prober=self.probe)
         self.assertEqual(protocol["restoration"], {"adc": "config_match"})
         self.once()
 
@@ -2156,6 +2281,488 @@ class ExtenderLoad(GroupCase):
         self.fake.mutate = mutate
         protocol, error, failed = self.run_group("fortios-kit")
         self.assertEqual((str(error), failed), ("undeclared difference", ["kit-ha.extender_firmware.1"]))
+
+
+def drop(name, *path):
+    """A change that removes the field name of the reply, or of its part named by path."""
+    def change(data):
+        for key in path:
+            data = data[key]
+        del data[name]
+    return change
+
+
+class Inherited(GroupCase):
+    """The checks of the 1.0.24 scenario (#23 S1-S4, N4, N5) on the replies of 1.0.25."""
+
+    def reject(self, group, step, change, message=None, version=OLD):
+        """change(tool, args, data) alters the replies of both versions, so the comparison cannot find it."""
+        self.use(group)
+        self.fake.mutate = lambda v, tool, args, data: change(tool, args, data) or data
+        protocol, error, failed = self.run_group(group)
+        self.assertIsNotNone(error)
+        self.assertEqual([(r["version"], r["step"]) for r in protocol["steps"] if r["status"] == "FAIL"],
+                         [(version, step)], error)
+        if message:
+            self.assertEqual(str(error), message)
+        return protocol
+
+    def query(self, name, change):
+        return lambda tool, args, data: change(data) if args.get("query") == name else None
+
+    def tool(self, name, change):
+        return lambda tool, args, data: change(data) if tool == name else None
+
+    # S1
+    def test_conflicting_values_of_the_object(self):
+        printed, other = "    set subnet 192.0.2.248 255.255.255.252\n", "    set subnet 192.0.2.0 255.255.255.0\n"
+        for lines in (other + printed, printed + other, printed + printed):
+            with self.subTest(lines=lines):
+                protocol = self.reject("fortios-60f", "firewall.readback", self.tool("config_read", lambda d: d.update(
+                    untrusted_device_output=d["untrusted_device_output"].replace(printed, lines))), "readback", RC)
+                self.assertEqual(protocol["restoration"]["firewall"], "config_match")
+        for command in ("    unset subnet\n", "    append subnet 192.0.2.0 255.255.255.0\n"):
+            for lines in (printed + command, command + printed):
+                with self.subTest(lines=lines):
+                    self.reject("fortios-60f", "firewall.readback", self.tool("config_read", lambda d: d.update(
+                        untrusted_device_output=d["untrusted_device_output"].replace(printed, lines))), "readback", RC)
+        for first in (True, False):
+            def conflict(data, first=first):
+                if not isinstance(data, Error):
+                    ips = ["    set ip 192.0.2.99\n", "    set ip 192.0.2.10\n"]
+                    data["untrusted_device_output"] = data["untrusted_device_output"].replace(
+                        ips[1], "".join(ips if first else ips[::-1]))
+            with self.subTest(adc_first=first):
+                self.reject("fortiadc", "adc.readback", self.tool("config_read", conflict), "readback", RC)
+
+    def test_a_value_of_the_next_object_or_an_unclosed_object_is_no_proof(self):
+        printed = "    set subnet 192.0.2.248 255.255.255.252\nnext\n"
+        for text in ('next\nedit "following"\n' + printed, 'edit "following"\n' + printed,
+                     printed.replace("next\n", ""), printed + "edit accept-0001\n" + printed):
+            with self.subTest(text=text):
+                self.reject("fortios-60f", "firewall.readback", self.tool("config_read", lambda d: d.update(
+                    untrusted_device_output=d["untrusted_device_output"].replace(printed, text))), None, RC)
+
+    def test_configuration_reply_of_another_scope(self):
+        for change in ({"target": "other"}, {"platform": "fortiadc"}, {"section": "firewall addrgrp"},
+                       {"redaction": "minimal"}):
+            with self.subTest(change=change):
+                self.reject("fortios-60f", "firewall.before", self.tool("config_read", lambda d: d.update(change)),
+                            "readback scope", RC)
+
+    # S2
+    def test_ha_roles_members_and_repeated_fields(self):
+        first, second = "SSS00SSS00000001", "SSS00SSS00000002"
+        good = text("ha") + "\n"  # the capture ends with the prompt
+        role = f"Secondary: {second}, HA operating index = 1"
+        self.assertIn(role, good)
+        for body in (good.replace(role, role.replace(second, first)), good.replace(role, role.replace(second, "node03")),
+                     good.replace(role, ""), good.replace(role, f"Primary: {first}, HA operating index = 0\n" + role),
+                     good + "Mode: Standalone\n", good + "number of member: 3\n", good + "HA Health Status: ERROR\n",
+                     good.replace("Model: FortiGate-80F", "Model: FortiGate-60F"),
+                     good + "node03(updated 3 seconds ago): out-of-sync\n",
+                     good + f"{first}(updated 3 seconds ago): error\n",
+                     good + "node03(updated 3 seconds ago):\n"):
+            with self.subTest(body=body[-120:]):
+                self.assertNotEqual(body, good)
+                self.reject("fortios-kit", "kit-ha.ha", self.query("ha_status", lambda d: d.update(
+                    untrusted_device_output=body)))
+
+    def test_ha_captured_cluster_labels(self):
+        body = text("ha").replace("SSS00SSS00000001, SSS", "Primary : SSS00SSS00000001, SSS").replace(
+            "SSS00SSS00000002, SSS", "Secondary : SSS00SSS00000002, SSS")
+        self.assertIn("Primary :", body)
+        self.scenario["check_ha"](body)
+
+    # S3
+    def test_invalid_coverage(self):
+        rules = {"r.a": "pass", "r.b": "fail", "r.c": "not_evaluated", "r.d": "not_applicable"}
+        gap = [{"rule_id": "r.c", "reason": "x"}]
+
+        def invalid(change):
+            def update(data):
+                data.update(evaluation_complete=True, coverage=coverage(rules))
+                change(data, data["coverage"])
+            return update
+        cases = [lambda d, c: d.update(evaluation_complete=False), lambda d, c: d.update(evaluation_complete=1),
+                 lambda d, c: c.update(complete=1), lambda d, c: c.update(actionable_gaps=gap),
+                 lambda d, c: c.update(inherent_gaps=gap), lambda d, c: c.update(actionable_gaps=1),
+                 lambda d, c: c["rule_outcomes"].update({"r.a": "not_evaluated"}),
+                 lambda d, c: c["rule_outcomes"].update({"r.a": "unknown"}),
+                 lambda d, c: c["outcomes"].update(not_evaluated=0), lambda d, c: c.update(rule_outcomes=[]),
+                 lambda d, c: c.update(counts=None), lambda d, c: c["counts"].update(not_evaluated=1),
+                 lambda d, c: (d.update(evaluation_complete=False), c.update(complete=False)),
+                 lambda d, c: (d.update(evaluation_complete=False),
+                               c.update(complete=False, actionable_gaps=[{"rule_id": "r.a"}])),
+                 *[lambda d, c, v=v: c["counts"].update(evaluated=v) for v in (-1, True, 2.0, "2")]]
+        for index, case in enumerate(cases):
+            with self.subTest(case=index):
+                self.reject("fortios-60f", "firewall.collect", self.tool("audit_collect", invalid(case)), "coverage")
+                self.reject("fortiadc", "adc.collect", self.tool("auditor collect", invalid(case)), "coverage")
+
+    def test_counters_with_an_unchanged_sum(self):
+        """pass and not_evaluated with evaluated 1, not_evaluated 0 and unsupported 1: the sum still fits."""
+        rules = {"r.a": "pass", "r.b": "not_evaluated"}
+        for gaps in ((), ["r.b"]):
+            def moved(data, gaps=gaps):
+                data.update(evaluation_complete=not gaps, coverage=coverage(rules, gaps))
+                data["coverage"]["counts"].update(not_evaluated=0, unsupported=1)
+            with self.subTest(gaps=gaps):
+                self.reject("fortios-60f", "firewall.collect", self.tool("audit_collect", moved), "coverage")
+        # A scope gate leaves every other rule unsupported; the gate failed and is the reason of the gaps.
+        for gate in ("fortios.scope.vdom-unsupported", "fortiadc.scope.unsupported-version"):
+            data = {"evaluation_complete": False, "coverage": coverage({gate: "fail", "r.b": "not_evaluated"}, ["r.b"])}
+            data["coverage"]["counts"].update(not_evaluated=0, unsupported=1)
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                self.scenario["check_coverage"](data)
+            data["coverage"]["actionable_gaps"][0]["reason"] = gate
+            self.assertEqual(self.scenario["check_coverage"](data)["evaluation"], "partial")
+            # The other direction: a rule stopped by the gate is unsupported, never only not evaluated.
+            data["coverage"]["counts"].update(not_evaluated=1, unsupported=0)
+            with self.subTest(gate=gate), self.assertRaisesRegex(ValueError, "coverage"):
+                self.scenario["check_coverage"](data)
+
+    def test_coverage_labels(self):
+        """A rule that was not evaluated is named in the protocol, also when the evaluation is complete."""
+        for gaps, label in (((), "complete"), (["fortios.b"], "partial")):
+            self.use("fortios-60f")
+            rules = {"fortios.a": "pass", "fortios.b": "not_evaluated"}
+            self.fake.mutate = lambda v, tool, args, data: dict(
+                data, evaluation_complete=not gaps, coverage=coverage(rules, gaps)) if tool == "audit_collect" else data
+            protocol, error, _ = self.run_group("fortios-60f")
+            self.assertIsNone(error, protocol)
+            self.assertEqual([(r["evaluation"], r["not_evaluated"]) for r in protocol["steps"]
+                              if r["step"] == "firewall.collect"], [(label, 1)] * 2)
+
+    def test_incomplete_snapshot_is_a_gap_of_its_marker(self):
+        data = {"evaluation_complete": False, "coverage": coverage({"fortios.a": "pass"})}
+        data["coverage"].update(complete=False, actionable_gaps=[
+            {"rule_id": "fortios.snapshot.incomplete", "reason": "snapshot-incomplete"}])
+        self.assertEqual(self.scenario["check_coverage"](data)["evaluation"], "partial")
+        data["coverage"]["actionable_gaps"][0]["reason"] = "other"
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            self.scenario["check_coverage"](data)
+
+    def test_run_id_of_a_collection(self):
+        for value in (0, -1, True, None):
+            self.reject("fortios-60f", "firewall.collect", self.tool("audit_collect", lambda d: d.update(run_id=value)),
+                        "collect")
+
+    # S4
+    def test_invalid_interfaces(self):
+        def duplicate(data):
+            data["records"].append(dict(data["records"][0], name=" " + data["records"][0]["name"] + " "))
+            data["coverage"]["parsed_records"] += 1
+        common = [duplicate, lambda d: d["records"][0].update(name="  "), lambda d: d["records"][0].update(name=None),
+                  lambda d: d["coverage"].update(parsed_records=True), lambda d: d["coverage"].update(parsed_records="2"),
+                  lambda d: d["coverage"].update(parsed_records=float(len(d["records"]))),
+                  lambda d: d["coverage"].update(parsed_records=len(d["records"]) + 1),
+                  lambda d: d["coverage"].update(unparsed_lines=1), lambda d: d.update(unparsed=[{"line": 1}]),
+                  *[lambda d, m=m: d["coverage"].update(complete=False, missing_fields=m) for m in (
+                      [], ["oper_status"], ["trunk"], ["oper_status", "trunk", "vlan_id"])],
+                  lambda d: d.update(target="other"),
+                  lambda d: d.update(table="vlan")]
+        fortinet = [lambda d: d["sources"][0].update(status="incomplete"),
+                    lambda d: d["records"][0].update(oper_status="unknown"), lambda d: d.update(profile="exos"),
+                    lambda d: d["sources"][0].update(query="other")]
+        for group, step, cases in (("fortios-60f", "firewall.interfaces", common + fortinet),
+                                   ("fortios-kit", "kit-fortiswitch.ports", common + fortinet),
+                                   ("fabric-engine", "fabric-engine.interfaces", common)):
+            for index, case in enumerate(cases):
+                with self.subTest(step=step, case=index):
+                    self.reject(group, step, lambda tool, args, data: case(data) if tool == "switch_read" and (
+                        "managed_switch" in args) == (step == "kit-fortiswitch.ports") else None)
+        # The error counters name the port in port.
+        for case in (lambda d: d["records"][1].update(port=d["records"][0]["port"]), lambda d: d["records"][0].update(port=" "),
+                     lambda d: d["coverage"].update(parsed_records=True)):
+            self.reject("switch-engine", "switch-engine.interface_errors", self.tool("switch_read", case))
+
+    def test_parsed_records_of_an_opaque_table(self):
+        table_rows = self.scenario["table_rows"]
+        opaque = lambda parsed: dict(status="ok", has_more=False, strict_coverage="opaque", page={"counts": {"records": 3, "unparsed": 0}},
+                                     coverage={"complete": True, "parsed_records": parsed})
+        self.assertIsNone(table_rows(opaque(3)))
+        for parsed in (True, 3.0, 2, None):
+            with self.assertRaisesRegex(ValueError, "rows"):
+                table_rows(opaque(parsed))
+
+    def test_mandatory_fields_that_are_missing(self):
+        """The absence of a field, not only a wrong value (S4 and the reads of S24)."""
+        cases = [("fortios-60f", "firewall.identity", self.query("system_status", drop(name)))
+                 for name in ("ok", "target", "platform", "query", "rc", "complete", "untrusted_device_output")]
+        for group, step in (("fortios-60f", "firewall.interfaces"), ("fortios-60f", "fortiswitch.fortilink"),
+                            ("fortios-kit", "kit-ha.interfaces"), ("fortios-kit", "kit-fortiswitch.ports"),
+                            ("fabric-engine", "fabric-engine.interfaces")):
+            managed = step in ("fortiswitch.fortilink", "kit-fortiswitch.ports")
+            for change in (*map(drop, ("ok", "target", "table", "status", "has_more", "unparsed", "records", "coverage")),
+                           *(drop(name, "coverage") for name in ("complete", "parsed_records", "unparsed_lines"))):
+                cases.append((group, step, lambda tool, args, data, change=change, managed=managed: change(data)
+                              if tool == "switch_read" and ("managed_switch" in args) == managed else None))
+        for change in (drop("profile"), drop("sources"), drop("missing_fields", "coverage"), drop("query", "sources", 0),
+                       drop("status", "sources", 0), drop("name", "records", 0), drop("oper_status", "records", 0)):
+            cases.append(("fortios-60f", "firewall.interfaces", self.tool("switch_read", change)))
+        cases += [("fortiadc", "adc.identity", self.query("system_status", drop(name))) for name in ("ok", "platform")]
+        cases += [("switch-engine", "switch-engine.interface_errors", self.tool("switch_read", drop(name)))
+                  for name in ("status", "has_more")]
+        cases += [("switch-engine", "switch-engine.history", self.tool("history_capture", drop(name)))
+                  for name in ("ok", "status")]
+        cases += [("fortios-kit", "kit-ha.extender_list", self.query("extender_list", drop(name)))
+                  for name in ("status", "untrusted_device_output", "firmware_support", "fortiextender_serials")]
+        cases += [("fortios-kit", "kit-ha.extender_firmware.1", self.query("extender_firmware", change)) for change in (
+            drop("status"), drop("untrusted_device_output"), drop("firmware_support"), drop("fortiextender_firmware"),
+            *(drop(name, "fortiextender_firmware") for name in ("serial", "model_code", "identity_check", "image",
+                                                                "version", "build", "hardware_version")))]
+        cases += [("fortios-60f", "firewall.collect", self.tool("audit_collect", drop(*path))) for path in (
+            ("ok",), ("device",), ("run_id",), ("evaluation_complete",), ("coverage",), ("complete", "coverage"),
+            *((name, "coverage") for name in ("counts", "outcomes", "rule_outcomes", "inherent_gaps", "actionable_gaps")),
+            *((name, "coverage", "counts") for name in ("evaluated", "not_evaluated", "unsupported")))]
+        for index, (group, step, change) in enumerate(cases):
+            with self.subTest(step=step, case=index):
+                self.reject(group, step, change)
+        candidate = [("fortios-60f", "firewall.before", self.tool("config_read", drop(name))) for name in (
+            "ok", "target", "platform", "section", "redaction", "capture_complete", "untrusted_device_output")]
+        candidate += [("fortiadc", "adc.apply", self.tool("admin_apply", drop(name))) for name in (
+            "op", "device", "table", "key", "result", "status", "request_id", "change_id", "differences",
+            "differences_total")]
+        candidate += [("fortiadc", "adc.undo", self.tool("admin_undo", drop(name))) for name in (
+            "op", "device", "table", "key", "result", "status", "request_id", "change_id", "differences",
+            "differences_total")]
+        candidate += [("fortiadc", "adc.plan", self.tool("admin_preview", drop(name))) for name in (
+            "op", "device", "table", "key", "result", "plan_sha256", "firmware_support", "approval")]
+        candidate += [("fortios-60f", "fortiswitch.apply", lambda tool, args, data, change=drop(name): change(data)
+                       if tool == "admin_apply" and args["table"] == "port-bounce" else None)
+                      for name in ("op", "table", "key", "result", "status")]
+        for index, (group, step, change) in enumerate(candidate):
+            with self.subTest(step=step, case=index):
+                self.reject(group, step, change, version=RC)
+
+    def test_opaque_table_without_its_counts(self):
+        """The strict table of Fabric Engine has no unparsed lines, only their count."""
+        for change in (drop("unparsed", "page", "counts"), lambda d: d["page"]["counts"].update(unparsed=1),
+                       drop("counts", "page"), drop("page"), drop("has_more")):
+            self.use("fabric-engine")
+            self.fake.disclosure = {"fabric-engine": "strict"}
+            self.fake.mutate = lambda v, tool, args, data: change(data) or data if tool == "switch_read" else data
+            protocol, error, failed = self.run_group("fabric-engine")
+            self.assertEqual(failed, ["fabric-engine.interfaces"], error)
+
+    # interfaces, parser and plan of the 1.0.24 scenario on both versions
+    def test_every_step_of_the_1024_scenario_has_its_counterpart(self):
+        """The steps come from the 1.0.24 scenario itself, the counterparts from the recorded run, on the same versions."""
+        steps = runpy.run_path(str(ACCEPTANCE / "live-1.0.24" / "scenario.py"))
+        counterpart = {
+            "standalone.status": "firewall.identity", "standalone.interfaces": "firewall.interfaces",
+            "pair.status": "kit-ha.identity", "pair.interfaces": "kit-ha.interfaces", "pair.ha": "kit-ha.ha",
+            "pair.list": "kit-ha.extender_list", "pair.firmware.1": "kit-ha.extender_firmware.1",
+            "pair.firmware.2": "kit-ha.extender_firmware.2", "standalone.collect": "firewall.collect",
+            "standalone.plan": "firewall.plan", "approval": "firewall.approval", "apply": "firewall.apply",
+            "readback": "firewall.readback", "undo-plan": "firewall.undo-plan", "undo": "firewall.undo",
+            "restore-readback": "firewall.after"}
+        protocol, error = self.run_scenario()
+        self.assertIsNone(error, protocol)
+        passed = {(r["version"], r["step"]) for r in protocol["steps"] if r["status"] == "PASS"}
+        for version, names in ((OLD, steps["COMMON"]), (RC, steps["CANDIDATE"])):
+            for name in names:
+                self.assertIn((version, counterpart[name]), passed)
+        self.assertEqual(set(counterpart), set(steps["CANDIDATE"]))
+
+    def test_interfaces_of_the_pair_are_compared(self):
+        def state(version, tool, args, data):
+            if version == RC and tool == "switch_read" and "managed_switch" not in args:
+                data["records"][0]["oper_status"] = "down"
+            return data
+
+        def text_only(version, tool, args, data):
+            if version == RC and tool == "switch_read" and "managed_switch" not in args:
+                data["sources"][0]["content_sha256"] = "0" * 64
+            return data
+        for group, step in (("fortios-kit", "kit-ha.interfaces"), ("fortios-60f", "firewall.interfaces")):
+            for mutate in (state, text_only):
+                self.use(group)
+                self.fake.mutate = mutate
+                protocol, error, failed = self.run_group(group)
+                self.assertEqual((str(error), failed), ("undeclared difference", [step]))
+        calls = [c for c in self.fake.calls if c[1] == "admin_apply"]
+        self.assertEqual(calls, [])
+
+    def test_plan_of_the_standalone_firewall_is_compared(self):
+        for change in ({"plan_sha256": "f" * 64}, {"commands": ["config firewall address"]}):
+            self.use("fortios-60f")
+            self.fake.mutate = lambda v, tool, args, data: dict(data, **change) \
+                if (v, tool) == (RC, "admin_preview") and args["table"] == "firewall address" else data
+            protocol, error, failed = self.run_group("fortios-60f")
+            self.assertEqual((str(error), failed), ("undeclared difference", ["firewall.plan"]))
+            self.assertEqual(self.sent("admin_apply"), [])
+        self.assertEqual([c[1] for c in self.fake.calls if c[0] == OLD and c[1].startswith("admin_")], ["admin_preview"])
+        for name, change in (("firmware", {"firmware": "7.6.8 build3744"}), ("approval", {"approval": {}})):
+            with self.subTest(old=name):
+                self.reject("fortios-60f", "firewall.plan", self.tool("admin_preview", lambda d: d.update(change)))
+
+    def test_parser_probe(self):
+        self.use("fortios-60f")
+        protocol, error, _ = self.run_group("fortios-60f")
+        self.assertIsNone(error, protocol)
+        self.assertEqual([(r["parser"], r["support"], r["rows"]) for r in protocol["steps"]
+                          if r["step"] == "firewall.interfaces"], [("physical", "tested", 2)] * 2)
+        self.assertEqual([(a[-6], a[-3:]) for a in self.fake.probes],
+                         [(self.config[v]["image"], ["FortiGate-60F", "7.6.9", "3752"]) for v in (OLD, RC)])
+        self.assertTrue(all({"--pull=never", "--network=none", "--read-only", "--cap-drop=ALL"} <= set(a)
+                            for a in self.fake.probes))
+        for change in ({"parser": "physical_v8"}, {"support": "untested"}, {"version": "1.0.23"}, None):
+            for group, step in (("fortios-60f", "firewall.interfaces"), ("fortios-kit", "kit-ha.interfaces")):
+                self.use(group)
+                self.fake.probed = lambda v, reply: change and dict(reply, **change) if v == RC else reply
+                protocol, error, failed = self.run_group(group)
+                self.assertEqual((str(error), failed), ("parser probe", [step]))
+
+    # N5
+    def test_undo_reply_of_another_change(self):
+        for change in ({"change_id": "   "}, {"request_id": "undo-" + "3" * 32}, {"request_id": None}, {"key": "other"},
+                       {"table": "other"}, {"device": "other"}):
+            for group, role in LostReply.REVERSIBLE:
+                with self.subTest(group=group, change=change):
+                    protocol = self.reject(group, role + ".undo", self.tool("admin_undo", lambda d: d.update(change)),
+                                           None, RC)
+                    self.assertEqual(protocol["restoration"][role], "unverified")
+
+    def test_undo_reply_with_the_change_id_of_the_original(self):
+        applied = {}
+
+        def change(tool, args, data):
+            if tool == "admin_apply":
+                applied["id"] = data["change_id"]
+            elif tool == "admin_undo":
+                data["change_id"] = applied["id"]
+        protocol = self.reject("fortiadc", "adc.undo", change, "undo change", RC)
+        self.assertEqual(protocol["restoration"], {"adc": "unverified"})
+
+    def test_apply_reply_of_another_change_never_reaches_the_undo(self):
+        for change in ({"change_id": "   "}, {"request_id": "other"}, {"key": "other"}, {"device": "other"},
+                       {"op": "delete"}, {"op": None}):
+            with self.subTest(change=change):
+                protocol = self.reject("fortiadc", "adc.apply", self.tool("admin_apply", lambda d: d.update(change)),
+                                       None, RC)
+                self.assertEqual(protocol["restoration"], {"adc": "unverified"})
+                self.assertEqual(self.sent("admin_undo_preview", "admin_undo"), [])
+
+    def test_plan_of_another_object(self):
+        for change in ({"key": "other"}, {"table": "other"}, {"platform": "fortiadc"}, {"firmware": "7.6.8 build3744"}):
+            for tool, step in (("admin_preview", "firewall.plan"), ("admin_undo_preview", "firewall.undo-plan")):
+                with self.subTest(change=change, tool=tool):
+                    self.reject("fortios-60f", step, self.tool(tool, lambda d: d.update(change)), "plan object",
+                                OLD if tool == "admin_preview" else RC)
+
+    def test_approval_of_the_plan(self):
+        for approval in ({}, {"preview_id": None, "approve_command": self.scenario["APPROVE"] + "None"},
+                         {"status": "not-required"}):
+            with self.subTest(approval=approval):
+                self.reject("fortiadc", "adc.plan", self.tool("admin_preview", lambda d: d.update(
+                    approval=dict(d["approval"], **approval) if approval else {})), "approval command", RC)
+
+    # Reads
+    def test_status_of_the_fortigates(self):
+        for group, role, mode in (("fortios-60f", "firewall", "standalone"), ("fortios-kit", "kit-ha", "a-p, primary")):
+            for change in (lambda t: t + "\nCurrent HA mode: other\n",
+                           lambda t: t.replace(f"Current HA mode: {mode}", "Current HA mode: x"),
+                           lambda t: t.replace("Serial-Number:", "Serial:"),
+                           lambda t: t + "\nVersion: FortiGate-40F v7.6.9,build3752\n"):
+                with self.subTest(role=role):
+                    self.reject(group, role + ".identity", self.query("system_status", lambda d: d.update(
+                        untrusted_device_output=change(d["untrusted_device_output"]))), "identity")
+
+    def test_ssh_reply_of_another_platform_or_exit_status(self):
+        for change in ({"platform": "exos"}, {"rc": 1}, {"warnings": [{"code": "firmware_untested"}]}, {"offset": 10}):
+            with self.subTest(change=change):
+                self.reject("fortios-60f", "firewall.identity", self.query("system_status", lambda d: d.update(change)))
+
+    def test_extenders(self):
+        firmware = lambda **values: lambda d: d["fortiextender_firmware"].update(values)
+        for name, step, cases in (
+                ("extender_list", "extender_list", [
+                    lambda d: d["firmware_support"].update(status="untested"), lambda d: d.update(untrusted_device_output="x"),
+                    lambda d: d.update(fortiextender_serials=[SERIALS[0]] * 2)]),
+                ("extender_firmware", "extender_firmware.1", [
+                    lambda d: d["firmware_support"].update(status="untested"), lambda d: d.update(untrusted_device_output="x"),
+                    firmware(serial=SERIALS[1]), firmware(model_code="E21F"), firmware(identity_check="x"),
+                    firmware(version="8.0.2"), firmware(build=59), firmware(hardware_version=""), firmware(image="x")])):
+            for index, case in enumerate(cases):
+                with self.subTest(step=step, case=index):
+                    self.reject("fortios-kit", "kit-ha." + step, self.query(name, case))
+
+    def test_private_input(self):
+        for serials in ([SERIALS[0], SERIALS[1], SERIALS[1]], ["FXE11F", "X" * 16]):
+            self.use("fortios-kit")
+            self.config["devices"]["kit-ha"]["extender_serials"] = serials
+            self.assertEqual(str(self.run_group("fortios-kit")[1]), "two extenders")
+        self.use("fabric-engine")
+        self.config["devices"]["fabric-4220"]["target"] = self.config["devices"]["fabric-engine"]["target"]
+        self.assertEqual(str(self.run_group("fabric-engine")[1]), "one device in two roles")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_a_step_without_a_baseline_or_a_missing_step_fails(self):
+        protocol, error = self.run_scenario()
+        self.assertIsNone(error, protocol)
+        complete = self.scenario["Scenario"].complete
+        for version, step in ((OLD, "firewall.collect"), (RC, "adc.collect"), (RC, "fabric-engine.undo-save"),
+                              (RC, "kit-ha.extender_firmware.2"), (OLD, "fabric-engine-vm.identity")):
+            with self.subTest(step=step):
+                steps = [r for r in protocol["steps"] if (r["version"], r["step"]) != (version, step)]
+                holder = type("Holder", (), {"protocol": dict(protocol, steps=steps), "config": self.config})()
+                with self.assertRaisesRegex(ValueError, "required device without result"):
+                    complete(holder)
+        scenario = self.scenario["Scenario"](self.config, self.fake, {})
+        scenario.version = RC
+        with self.assertRaisesRegex(ValueError, "no result of 1.0.24"):
+            scenario.verify({"step": "adc.identity"}, dict(tool="ssh_read", family="fortiadc"), {})
+
+    # Last Reboot
+    def last_reboot(self, old, new):
+        self.use("fortiadc")
+        line = re.search(r"(?m)^Last Reboot:.*$", text("adc"))[0]
+        moment = re.search(r"\w{3} \w{3} .*", line)[0]
+
+        def mutate(version, tool, args, data):
+            if args.get("query") == "system_status":
+                data["untrusted_device_output"] = data["untrusted_device_output"].replace(
+                    moment, old if version == OLD else new)
+            return data
+        self.fake.mutate = mutate
+        return self.run_group("fortiadc")
+
+    def test_last_reboot_moves_by_a_second(self):
+        # Measured on FortiADC 7.6.8 without a restart: the device derives the time from its uptime.
+        for old, new in (("Tue Dec 22 02:40:33 PST 2026", "Tue Dec 22 02:40:34 PST 2026"),
+                         ("Tue Dec 22 02:40:00 PST 2026", "Tue Dec 22 02:39:59 PST 2026"),
+                         ("Tue Dec 22 02:40:33 PST 2026", "Tue Dec 22 02:40:35 PST 2026")):
+            protocol, error, _ = self.last_reboot(old, new)
+            self.assertIsNone(error, protocol)
+            self.assertEqual(len({r["sha256"] for r in protocol["steps"] if r["step"] == "adc.identity"}), 1)
+
+    def test_restart_between_the_reads_is_a_difference(self):
+        for new in ("Tue Dec 22 02:45:33 PST 2026", "Tue Dec 22 02:40:36 PST 2026", "Tue Dec 22 02:40:30 PST 2026",
+                    "Tue Dec 22 02:40:33 CET 2026", "unknown"):
+            protocol, error, failed = self.last_reboot("Tue Dec 22 02:40:33 PST 2026", new)
+            self.assertEqual((str(error), failed), ("undeclared difference", ["adc.identity"]))
+            self.assertEqual(protocol["differences"], ["adc.identity"])
+
+    def test_every_last_reboot_line_is_compared(self):
+        first, second = "Tue Dec 22 02:40:33 PST 2026", "Tue Dec 22 01:00:00 PST 2026"
+        both = first + "\nLast Reboot: "
+        for new, passes in ((both + "Tue Dec 22 01:00:02 PST 2026", True), (both + "Tue Dec 22 01:00:03 PST 2026", False),
+                            (both + "Tue Dec 22 05:00:00 PST 2026", False), (first, False)):
+            with self.subTest(new=new):
+                protocol, error, failed = self.last_reboot(both + second, new)
+                self.assertEqual((error is None, failed), (passes, [] if passes else ["adc.identity"]), error)
+
+    # N4
+    def test_temporary_directory_inside_the_candidate(self):
+        with unittest.mock.patch.object(tempfile, "tempdir", str(ROOT)):
+            self.setUp()
+        self.assertFalse(Path(self.tmp.name).resolve().is_relative_to(ROOT))
+        protocol, error = self.run_scenario()
+        self.assertIsNone(error, protocol)
+        path, _ = self.scenario["write_report"](Path(self.tmp.name) / "out", protocol, self.config)
+        self.assertTrue(path.is_file())
 
 
 if __name__ == "__main__":

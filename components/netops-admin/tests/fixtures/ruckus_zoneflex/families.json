@@ -8,7 +8,10 @@
     "get txpower wifi0": "get txpower wifi0\n wifi0 transmit power set to max \nOK\n\r\u001b[Jrkscli: ",
     "get channelavailability wifi0": "get channelavailability wifi0\n  1:        NON_DFS        AVBLE\n  2:        NON_DFS        AVBLE\n  3:        NON_DFS        AVBLE\n  4:        NON_DFS        AVBLE\n  5:        NON_DFS        AVBLE\n  6:        NON_DFS        AVBLE\n  7:        NON_DFS        AVBLE\n  8:        NON_DFS        AVBLE\n  9:        NON_DFS        AVBLE\n 10:        NON_DFS        AVBLE\n 11:        NON_DFS        AVBLE\n 12:        NON_DFS        AVBLE\n 13:        NON_DFS        AVBLE\nOK\n\r\u001b[Jrkscli: ",
     "get syslog info": "get syslog info\nSyslog is enabled\nSyslog Info:\n  Server IP         : <not specified>\n  Server Port       : 514\n  Server Protocol   : UDP\n  Network Log Level : 3\n  Local Log Level   : 7\nBusybox syslog daemon is running [176]\nOK\n\r\u001b[Jrkscli: ",
-    "get snmp": "get snmp\nSNMPv2 sys contact        : https://support.example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: "
+    "get snmp": "get snmp\nSNMPv2 sys contact        : https://support.example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: ",
+    "get ntp": "get ntp\nDevice GMT time   : Mon Oct 16 23:55:34 2023\nActive NTP Server : 192.0.2.10\nBackup NTP Server : 192.0.2.10\nNTP Sync Interval : 60 minutes\nNTP enabled: yes\nOK\n\r\u001b[Jrkscli: ",
+    "get telnet": "get telnet\nTelnet Service is enabled\nOK\n\r\u001b[Jrkscli: ",
+    "get http": "get http\nHTTP access is enabled\nOK\n\r\u001b[Jrkscli: "
   },
   "writes": {
     "set ssid wlan1 sample-ssid-after": {
@@ -68,6 +71,24 @@
     },
     "set snmp system contact https://support.example.invalid": {
       "get snmp": "get snmp\nSNMPv2 sys contact        : https://support.example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: "
+    },
+    "set ntp server 192.0.2.20": {
+      "get ntp": "get ntp\nDevice GMT time   : Mon Oct 16 23:55:34 2023\nActive NTP Server : 192.0.2.20\nBackup NTP Server : 192.0.2.20\nNTP Sync Interval : 60 minutes\nNTP enabled: yes\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set ntp server 192.0.2.10": {
+      "get ntp": "get ntp\nDevice GMT time   : Mon Oct 16 23:55:34 2023\nActive NTP Server : 192.0.2.10\nBackup NTP Server : 192.0.2.10\nNTP Sync Interval : 60 minutes\nNTP enabled: yes\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set telnet disable": {
+      "get telnet": "get telnet\nTelnet Service is disabled\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set http disable": {
+      "get http": "get http\nHTTP access is disabled\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set telnet enable": {
+      "get telnet": "get telnet\nTelnet Service is enabled\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set http enable": {
+      "get http": "get http\nHTTP access is enabled\nOK\n\r\u001b[Jrkscli: "
     }
   },
   "refused": "set state wlan1 invalid-state\nparameter error\nset state <wlan name> {up|down}\n\t\t\n\r\u001b[Jrkscli: ",
@@ -93,6 +114,17 @@
     "set snmp system contact operator@example.invalid": "set snmp system contact operator@example.invalid\nOK\n\r\u001b[Jrkscli: ",
     "set snmp system location example-location": "set snmp system location example-location\nOK\n\r\u001b[Jrkscli: ",
     "set snmp system location original-location": "set snmp system location original-location\nOK\n\r\u001b[Jrkscli: ",
-    "set snmp system contact https://support.example.invalid": "set snmp system contact https://support.example.invalid\nOK\n\r\u001b[Jrkscli: "
+    "set snmp system contact https://support.example.invalid": "set snmp system contact https://support.example.invalid\nOK\n\r\u001b[Jrkscli: ",
+    "set ntp server 192.0.2.20": "set ntp server 192.0.2.20\nOK\n\r\u001b[Jrkscli: ",
+    "set ntp server 192.0.2.10": "set ntp server 192.0.2.10\nOK\n\r\u001b[Jrkscli: ",
+    "set telnet disable": "set telnet disable\nOK\n\r\u001b[Jrkscli: ",
+    "set http disable": "set http disable\nOK\n\r\u001b[Jrkscli: ",
+    "set telnet enable": "set telnet enable\nOK\n\r\u001b[Jrkscli: ",
+    "set http enable": "set http enable\nOK\n\r\u001b[Jrkscli: "
+  },
+  "management_refused": {
+    "ntp": "Bad IP or unable to resolve server name\nUsage: set ntp {options}\n\t\t -> server <name/IP>\n\t\t -> update, synchronize time now\n\t\t -> sync_interval <1-1440>, sync to server in minute interval\n\t\t -> {enable|disable}\n\r\u001b[Jrkscli: ",
+    "telnet": "Usage: set telnet [enable|disable]\n\r\u001b[Jrkscli: ",
+    "http": "Usage:\n\tset http {enable|disable}\n\t\t\n\tset https {enable|disable}\n\t\t\n\r\u001b[Jrkscli: "
   }
 }

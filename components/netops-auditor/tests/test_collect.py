@@ -14,7 +14,6 @@ import pytest
 from netops_auditor.collect import (
     CHANNEL_FILE,
     EMPTY_SHA256,
-    ChannelEvent,
     CollectError,
     Snapshot,
     collect_file,
@@ -22,7 +21,8 @@ from netops_auditor.collect import (
     missing_sections,
 )
 from netops_auditor.findings import EVIDENCE_TYPES, Finding
-from netops_core import prompt
+from netops_core import prompt, ssh_collection
+from netops_core.audit_events import ChannelEvent
 
 CANARY = "CANARY-STRING-MUST-NOT-LEAK"
 DEVICE = "fw-example"
@@ -1260,9 +1260,9 @@ def test_ssh_fortios_pager_stops_the_collection_and_changes_nothing():
 
 @pytest.mark.parametrize(("field", "value"), [("model", "Switch-7400"), ("version", "9.6.1 build 208")])
 def test_unrecognized_diagnostic_field_omits_the_value(field, value):
-    from netops_auditor.collect import _described
+    from netops_core.ssh_collection import described
 
-    assert _described(value, field) == "an unrecognized value (%d bytes)" % len(value.encode())
+    assert described(value, field) == "an unrecognized value (%d bytes)" % len(value.encode())
 
 
 @pytest.mark.parametrize("value", [
@@ -1883,7 +1883,7 @@ def test_the_auditor_cleans_prompts_through_the_core_and_holds_no_copy():
     source = Path(collect.__file__).read_text(encoding="utf-8")
     assert "PROMPT_PREFIX" not in source
     assert "def _cleaned" not in source
-    assert collect.prompt is prompt
+    assert ssh_collection.prompt is prompt
 
 
 def test_ssh_exos_cleans_the_prompt_with_the_same_mechanism():

@@ -418,13 +418,36 @@ def successor_declaration(version):
 class DeclaredRelease(unittest.TestCase):
     """Check the declared fingerprint changes against the profiles shipped in 1.0.24."""
 
+    @staticmethod
+    def released(snapshot, profiles, declaration):
+        """The snapshot without the profiles that neither 1.0.24 (the stored fingerprints) nor 1.0.25 (its
+        declaration) shipped: a profile of a later release is no change between those two."""
+        names = set(profiles) | set(declaration)
+        return dict(snapshot, profiles={name: value for name, value in snapshot["profiles"].items() if name in names})
+
+    def test_only_a_profile_of_a_later_release_is_left_out(self):
+        profiles = {"a.json": "1", "b.json": "2", "c.json": "3"}
+        declaration = {"b.json": ["2", "4"], "d.json": [None, "5"]}
+        current = {"a.json": "1", "b.json": "4", "c.json": "3", "d.json": "5", "later.json": "6"}
+
+        def verdict(**changed):
+            new = {name: value for name, value in {**current, **changed}.items() if value is not None}
+            check = enrollment_diff.check_declared(
+                {"profiles": profiles}, self.released({"profiles": new}, profiles, declaration), declaration)
+            return check["verdict"], check["extra"], check["missing"]
+
+        self.assertEqual(verdict(), ("PASS", [], []))
+        for name in ("a.json", "b.json", "d.json"):
+            self.assertEqual(verdict(**{name: "0"}), ("FAIL", [name], []))
+        self.assertEqual(verdict(**{"c.json": None}), ("FAIL", ["c.json"], []))
+
     def test_changed_fingerprints_since_1_0_24_equal_the_declaration(self):
         # SHA-256 by basename of all Admin and Fortinet plan profile JSON files in
         # v1.0.24 (2da7c92fb), including unchanged files to catch undeclared edits.
         fixture = HERE / "fixtures" / "profile-fingerprints-1.0.24.json"
         profiles = json.loads(fixture.read_text(encoding="utf-8"))
-        new = enrollment_diff.snapshot(Tree(ROOT))
         declaration = enrollment_diff.declared(ROOT / successor_declaration("1.0.24"))
+        new = self.released(enrollment_diff.snapshot(Tree(ROOT)), profiles, declaration)
         self.assertEqual((len(profiles), len(new["profiles"])), (459, 459))
         self.assertEqual(enrollment_diff.check_declared({"profiles": profiles}, new, declaration),
                          {"verdict": "PASS", "changed": 29, "declared": 29, "extra": [], "missing": []})

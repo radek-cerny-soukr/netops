@@ -1,0 +1,117 @@
+{
+ "ap_devname_absent.out": {
+  "command": "show ap devname NoSuchAp",
+  "rc": null,
+  "bytes": 114
+ },
+ "ap_mac_absent.out": {
+  "command": "show ap mac 00:00:5e:00:53:01",
+  "rc": null,
+  "bytes": 128
+ },
+ "ap_mac_uppercase.out": {
+  "command": "show ap mac 00:00:5E:00:53:02",
+  "rc": null,
+  "bytes": 1861
+ },
+ "client_mac_absent.out": {
+  "command": "show current-active-clients mac 00:00:5e:00:53:03",
+  "rc": null,
+  "bytes": 107
+ },
+ "performance_radio24_absent.out": {
+  "command": "show performance ap-radio2-4 mac 00:00:5e:00:53:01",
+  "rc": null,
+  "bytes": 149
+ },
+ "performance_radio24_header_only.out": {
+  "command": "show performance ap-radio2-4 mac 00:00:5e:00:53:02",
+  "rc": null,
+  "bytes": 131
+ },
+ "performance_radio5_absent.out": {
+  "command": "show performance ap-radio5 mac 00:00:5e:00:53:01",
+  "rc": null,
+  "bytes": 147
+ },
+ "performance_radio5_header_only.out": {
+  "command": "show performance ap-radio5 mac 00:00:5e:00:53:02",
+  "rc": null,
+  "bytes": 127
+ },
+ "performance_station_absent.out": {
+  "command": "show performance station mac 00:00:5e:00:53:03",
+  "rc": null,
+  "bytes": 145
+ },
+ "show_ap_all.out": {
+  "command": "show ap all",
+  "rc": null,
+  "bytes": 1883
+ },
+ "show_ap_devname_NAME.out": {
+  "command": "show ap devname host01",
+  "rc": null,
+  "bytes": 1894
+ },
+ "show_ap_mac_AP.out": {
+  "command": "show ap mac 00:00:5e:00:53:02",
+  "rc": null,
+  "bytes": 2096
+ },
+ "show_current_active_clients_all.out": {
+  "command": "show current-active-clients all",
+  "rc": null,
+  "bytes": 4926
+ },
+ "show_current_active_clients_mac_CLIENT.out": {
+  "command": "show current-active-clients mac 00:00:5e:00:53:04",
+  "rc": null,
+  "bytes": 624
+ },
+ "show_events.out": {
+  "command": "show events",
+  "rc": null,
+  "bytes": 513
+ },
+ "show_performance_ap_radio2_4_mac_AP.out": {
+  "command": "show performance ap-radio2-4 mac 00:00:5e:00:53:02",
+  "rc": null,
+  "bytes": 278
+ },
+ "show_performance_ap_radio5_mac_AP.out": {
+  "command": "show performance ap-radio5 mac 00:00:5e:00:53:02",
+  "rc": null,
+  "bytes": 276
+ },
+ "show_performance_station_mac_CLIENT.out": {
+  "command": "show performance station mac 00:00:5e:00:53:04",
+  "rc": null,
+  "bytes": 172
+ },
+ "show_rogue_devices.out": {
+  "command": "show rogue-devices",
+  "rc": null,
+  "bytes": 1649
+ },
+ "show_sysinfo.out": {
+  "command": "show sysinfo",
+  "rc": null,
+  "bytes": 682
+ },
+ "show_wlan_all.out": {
+  "command": "show wlan all",
+  "rc": null,
+  "bytes": 8800
+ },
+ "show_wlan_name_WLAN.out": {
+  "command": "show wlan name ssid02",
+  "rc": null,
+  "bytes": 3034
+ },
+ "wlan_name_absent.out": {
+  "command": "show wlan name NoSuchWlan",
+  "rc": null,
+  "bytes": 117
+ }
+}

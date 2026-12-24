@@ -8,7 +8,7 @@
 - Product and document title: Switch Engine v33.7.1 Command References.
 - Reviewed version: Switch Engine 33.7.1.
 - Verification date: 2026-09-09.
-- Catalog module: `src/netops_helper/query_catalog/extreme.py`.
+- Catalog module: `components/netops-core/src/netops_core/plugins/xt/read/query_catalog/extreme.py`.
 
 The exact machine-checked templates and per-query source links are in the [generated query catalog](../query-catalog.md); the source-ID records are in [`query-sources.json`](../query-sources.json).
 

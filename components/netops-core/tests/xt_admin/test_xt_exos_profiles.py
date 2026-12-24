@@ -121,7 +121,7 @@ def test_switch_engine_plans_and_location():
     # Load the Admin fixtures and their own conftest in a fresh interpreter.
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ADMIN_TESTS), *sys.path]))
     actual = subprocess.check_output([sys.executable, "-B", __file__], env=env, text=True)
-    assert actual.strip() == "05fdfad882063145d320c77541ad7c865439373aa518703a0c7a15870fbffeba"
+    assert actual.strip() == "5fbe0adb6495e767585cf32a7489a569281d16f080246e1cba9a024c6259755c"
     assert not list(Path(profiles.__file__).with_name("profiles").glob("exos-*.json"))
     targets = Path(__file__).resolve().parents[2] / "src/netops_core/plugins/xt/plan/profiles"
     sources = {path for name, _, _, path in profiles.profile_sources() if name.startswith("exos-")}

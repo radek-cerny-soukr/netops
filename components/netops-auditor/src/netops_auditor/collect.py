@@ -3,33 +3,27 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sys
-import time
 import types
-from contextlib import ExitStack
-from dataclasses import dataclass, field, replace
-from functools import partial
+from dataclasses import replace
 
-from netops_core import completeness, firmware_warnings, hostkey, prompt, ssh
+from netops_core import completeness, ssh, ssh_collection  # noqa: F401 (ssh: the transport under collect.ssh)
 from netops_core import transport_rest as rest, transport_ssh
-from netops_core.audit_events import ChannelEvent
-from netops_core.api import Family
-from netops_core.identity import image_banners
 from netops_core.completeness import COMPLETENESS_SECTION, auxiliary_visibility as _auxiliary_visibility
-from netops_core.transport_ssh import (SSH_PORT, SSH_TIMEOUT_SECONDS, SSH_MAX_RESPONSE_BYTES, SSH_IDLE_TIMEOUT_SECONDS,
-                                       field as _field)
+from netops_core.ssh_collection import (
+    CHANNEL_FILE, CHANNEL_SSH, EMPTY_SHA256, OUTCOME_FAILED, OUTCOME_OK, Snapshot,
+    described, finished, incomplete_ssh, moment, read_exec, ssh_failure, ssh_source,
+)
+from netops_core.transport_ssh import SSH_MAX_RESPONSE_BYTES, SSH_TIMEOUT_SECONDS
 from netops_core import legacy_ssh as legacy
-from netops_core.ruckus_zoneflex import PLATFORM as ZONEFLEX_PLATFORM
 from netops_core.platforms import MANIFEST, device_identity
-from netops_core.session import SessionError
 
-from . import l1_cli, l1_junos, l1_linux, l1_ruckus, platforms
+from . import l1_cli, l1_junos, platforms
 from .platforms import (
     HIDDEN, INCOMPLETE, UNPROVEN, VISIBLE,
     SectionVisibility, SnapshotMetadata, SSHStep,
 )
 from .inputs import InputError, read_regular
-from .plugin_host import CollectError, bind_collection, capability, converting, plugin_call, xt_layer
+from .plugin_host import CollectError, bind_collection, capability, converting, lx_layer, plugin_call, ru_layer, xt_layer
 from .plugin_host import host as _host_services
 
 fabric_engine = xt_layer("identity.fabric_engine")
@@ -37,10 +31,14 @@ fabric_engine = xt_layer("identity.fabric_engine")
 # registry); they get the collection services of this host and its platform key.
 exos_collect = xt_layer("audit.exos_collect")
 l1_fabric_engine = xt_layer("audit.l1_fabric_engine")
+# The Linux steps and the snapshot format are in the audit layer of the Linux plugin.
+linux_collect = lx_layer("audit.linux_collect")
+l1_linux = lx_layer("audit.l1_linux")
+# The Ruckus snapshot format is in the audit layer of the Ruckus plugin.
+l1_ruckus = ru_layer("audit.l1_ruckus")
+ZONEFLEX_PLATFORM = ru_layer("identity.ruckus_zoneflex").PLATFORM
 
-CHANNEL_FILE = "file"
 CHANNEL_REST = "fortios-rest"
-CHANNEL_SSH = "ssh"
 PLATFORM_FORTIOS = "fortios"
 PLATFORM_EXOS = "exos"
 PLATFORM_FABRIC_ENGINE = "fabric-engine"
@@ -48,9 +46,6 @@ PLATFORM_FORTIADC = "fortiadc"
 PLATFORM_FORTISWITCH = "fortiswitch"
 PLATFORM_LINUX = "linux"
 PLATFORM_RUCKUS = "ruckus"
-OUTCOME_OK = "ok"
-OUTCOME_FAILED = "failed"
-EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 FORTIADC_MODULE_REQUIRED = "platform fortiadc needs its audit module, which is not installed"
 
@@ -62,49 +57,6 @@ def _plugin_query(platform, name, device, **request):
 
 def fortiadc_failure(error, login):
     return plugin_call("fortiadc_failure", PLATFORM_FORTIADC, dict(error=error, login=login))
-
-
-@dataclass(frozen=True)
-class Snapshot:
-    device: str
-    platform: str
-    channel: str
-    source: str
-    sha256: str = field(repr=False)
-    size_bytes: int
-    collected_at: str
-    profile: str
-    text: str = field(repr=False)
-    metadata: SnapshotMetadata | None = field(default=None, repr=False)
-
-
-def moment(clock):
-    return rest.moment(clock)
-
-
-def finished(
-    device: str,
-    request: str,
-    started_at: str,
-    clock,
-    digest: str,
-    size: int,
-    outcome: str,
-    channel: str = CHANNEL_FILE,
-) -> ChannelEvent:
-    finished_at = moment(clock)
-    if finished_at < started_at:
-        finished_at = started_at
-    return ChannelEvent(
-        device=device,
-        channel=channel,
-        request=request,
-        response_sha256=digest,
-        response_bytes=size,
-        started_at=started_at,
-        finished_at=finished_at,
-        outcome=outcome,
-    )
 
 
 @converting()
@@ -200,61 +152,8 @@ SSH_STEPS = {
         SSHStep(JUNOS_CONFIG, snapshot=True), SSHStep(JUNOS_INHERITANCE, section="inheritance"),
         SSHStep("show cli authorization", section="session role"),
     ),
-    # One fixed read-only command per source (l1_linux.SOURCES), run in the C locale; none of them is a
-    # configuration dump.
-    PLATFORM_LINUX: tuple(SSHStep(l1_linux.remote_command(name), section=name) for name in l1_linux.SOURCES),
+    PLATFORM_LINUX: linux_collect.SSH_STEPS,
 }
-
-SSH_PLATFORMS = tuple(SSH_STEPS)
-
-
-def _described(value, field) -> str:
-    if field == "output" and value == "more":
-        return "'more'"
-    return "an unrecognized value (%d bytes)" % len(value.encode("utf-8", "replace"))
-
-
-def ssh_source(login, address, port) -> str:
-    if port == SSH_PORT:
-        return "%s@%s" % (login, address)
-    return "%s@%s:%s" % (login, address, port)
-
-
-def _ssh_step(device, request, command, clock, required, execute, *, exos_read_only=False) -> tuple:
-    started_at = moment(clock)
-
-    def failed(digest=EMPTY_SHA256, size=0):
-        return finished(
-            device, request, started_at, clock, digest, size, OUTCOME_FAILED, CHANNEL_SSH
-        )
-
-    try:
-        result = execute(command)
-    except (ssh.SshError, SessionError) as error:
-        raise CollectError("%s: %s" % (request, error), failed()) from None
-    data = bytes(result.stdout)
-    # EXOS may put the SSH login banner on stderr, separately from this device reply.
-    if (exos_read_only and result.rc == 254
-            and data.strip() == b"This user does not have permissions for this command."):
-        return data, failed(hashlib.sha256(data).hexdigest(), len(data)), "permission-denied"
-    if result.rc != 0:
-        raise CollectError(
-            "%s ended with exit status %s; the auditor reads a snapshot only from a command"
-            " that reported success" % (request, result.rc),
-            failed(),
-        )
-    digest = hashlib.sha256(data).hexdigest()
-    if required and not data:
-        raise CollectError("%s returned an empty answer" % request, failed(digest, len(data)))
-    return data, finished(
-        device, request, started_at, clock, digest, len(data), OUTCOME_OK, CHANNEL_SSH
-    ), ""
-
-
-def _incomplete_ssh(device, platform, inventory_platform, source, login, reason, event):
-    return Snapshot(device, platform, CHANNEL_SSH, source, event.response_sha256,
-                    event.response_bytes, event.finished_at, login, "",
-                    SnapshotMetadata(inventory_platform, integrity_reason=reason))
 
 
 def check_delegated_target(record, section, credential) -> None:
@@ -341,20 +240,21 @@ def collect_ssh(
         return _plugin_query(
             platform, "collect_ssh", device, address=address, port=port, credential=credential,
             host_key_fingerprint=host_key_fingerprint, legacy_ssh=legacy_ssh, timeout=timeout, now=now,
-            read_exec=_read_exec, auxiliary_visibility=_auxiliary_visibility, described=_described,
+            read_exec=read_exec, auxiliary_visibility=_auxiliary_visibility, described=described,
             host_key=host_key, session=session, inventory_platform=inventory_platform,
             max_response_bytes=max_response_bytes, before_open=before_open,
         )
     if platform == PLATFORM_RUCKUS:
-        from .ruckus_collect import collect_unleashed
-        from .ruckus_zoneflex_collect import collect_zoneflex
         rest.checked_credential(credential)
         inventory_platform = inventory_platform or "ruckus_unleashed"
         target = types.SimpleNamespace(platform=inventory_platform, address=address, port=port, legacy_ssh=legacy_ssh,
                                        host_key_fingerprint=host_key_fingerprint, host_key=host_key)
-        adapter = collect_zoneflex if inventory_platform == ZONEFLEX_PLATFORM else collect_unleashed
+        # The collectors of the Ruckus plugin's audit layer; their errors become this module's CollectError.
+        adapter = (ru_layer("audit.ruckus_zoneflex_collect").collect_zoneflex if inventory_platform == ZONEFLEX_PLATFORM
+                   else ru_layer("audit.ruckus_collect").collect_unleashed)
         snapshot, events = adapter(device, target, credential, rest.checked_timeout(timeout),
-                                   rest.checked_budget(max_response_bytes), rest.clock(now), before_open, inventory_platform)
+                                   rest.checked_budget(max_response_bytes), rest.clock(now), before_open, inventory_platform,
+                                   PLATFORM_RUCKUS)
         tree = snapshot.metadata.tree if snapshot.metadata else None
         fields = tree.section("identity") if tree is not None else None
         if not fields or not fields.get("version") or not fields.get("model"):
@@ -376,262 +276,27 @@ def collect_ssh(
                                          rest.checked_budget(max_response_bytes), rest.clock(now), before_open,
                                          delegated, inventory_platform or fabric_engine.PLATFORM,
                                          _host_services().collect, PLATFORM_FABRIC_ENGINE)
-    modern = platform in EXEC_PLATFORMS or platform == PLATFORM_LINUX
-    remaining = rest.checked_budget(max_response_bytes)
-    seconds = rest.checked_timeout(timeout)
-    rest.checked_credential(credential)
-    try:
-        profile = legacy.checked(legacy_ssh)
-    except legacy.LegacySshError as error:
-        raise CollectError(str(error)) from None
-    login = getattr(credential, "login", None)
-    source = ssh_source(login, address, port)
-    clock = rest.clock(now)
-    started_at = moment(clock)
-
-    def failed():
-        return finished(
-            device,
-            "%s %s" % (source, steps[0].command),
-            started_at,
-            clock,
-            EMPTY_SHA256,
-            0,
-            OUTCOME_FAILED,
-            CHANNEL_SSH,
-        )
-
-    deadline = time.monotonic() + seconds
-    with ExitStack() as stack:
-        readback_session = None
-        try:
-            if platform in (PLATFORM_LINUX, PLATFORM_EXOS) and host_key is not None:
-                # ExtremeXOS too: the scan asks one key type per ssh-keyscan connection, and a switch with only an
-                # RSA host key logs every other type as a failed key exchange (exsshd.RejctConnKeyExchgFail,
-                # measured on X435-8P-4S); the enrolled key builds the known-hosts line without contacting it.
-                host_key_line = hostkey.pinned_line(address, port, host_key_fingerprint, host_key)
-            else:
-                host_key_line = hostkey.scan(
-                    address, port, host_key_fingerprint, seconds, run=keyscan, legacy=profile
-                )
-        except hostkey.HostKeyError as error:
-            raise CollectError(str(error), failed()) from None
-
-        def execute(command, *, readback=False):
-            nonlocal remaining, readback_session
-            if remaining <= 0:
-                raise ssh.OutputLimitError()
-            available = deadline - time.monotonic()
-            if available <= 0:
-                raise ssh.SshError("SSH collection timeout")
-            idle = min(available, SSH_IDLE_TIMEOUT_SECONDS)
-            try:
-                if platform == PLATFORM_LINUX and before_open is not None:
-                    before_open()
-                if readback and readback_session is None:
-                    try:
-                        readback_session = stack.enter_context(ssh.command_session(
-                            remaining=lambda: deadline - time.monotonic(),
-                        ))
-                    except OSError:
-                        raise ssh.SshError("cannot open SSH readback session") from None
-                result = ssh.run_command(
-                    address, port, login, credential, host_key_line, command, legacy_ssh=profile,
-                    timeout_seconds=available, idle_timeout_seconds=idle, capture_max_bytes=remaining,
-                    suppress_login_banner=modern or readback,
-                    separate_client_log=modern or readback, session=readback_session if readback else None,
-                    run=run,
-                )
-            except ssh.SshError as error:
-                remaining -= error.response_bytes
-                raise
-            used = getattr(result, "transcript_bytes", None)
-            if used is None:
-                used = len(result.stdout)
-            remaining -= used
-            if remaining < 0:
-                raise ssh.OutputLimitError()
-            if result.rc != 255:
-                firmware_warnings.observe_cli(device, inventory_platform or platform, command, result.rc, result.stdout)
-            return result
-
-        if platform == PLATFORM_LINUX:
-            return _collect_linux(device, inventory_platform or platform, steps, source, login, clock, execute)
-        if modern:
-            return _collect_exec(device, platform, inventory_platform or platform, steps,
-                                 source, login, clock, execute)
-        return _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute,
-                                  exos_intent or {}, partial(execute, readback=True))
-
-
-def _collect_linux(device, inventory_platform, steps, source, login, clock, execute) -> tuple:
-    """Run the fixed Linux reads and build a redacted snapshot (l1_linux).
-
-    A non-zero exit status is part of the answer: the snapshot keeps it with the class of the
-    standard error, never its text. A refused required read creates no audit; a timeout or the
-    byte budget leaves an incomplete snapshot.
-    """
-    events, blocks = [], []
-    for step in steps:
-        started = moment(clock)
-        request = "%s %s" % (source, step.command)
-        try:
-            result = execute(step.command)
-        except (ssh.SshError, SessionError) as error:
-            reason = ssh_failure(error)
-            event = finished(device, request, started, clock, EMPTY_SHA256, 0, OUTCOME_FAILED, CHANNEL_SSH)
-            events.append(event)
-            if reason in ("output-limit", "timeout"):
-                return _incomplete_ssh(device, PLATFORM_LINUX, inventory_platform, source, login, reason,
-                                       event), tuple(events)
-            raise CollectError("%s: %s" % (request, reason), event, events) from None
-        try:
-            text = result.stdout.decode("utf-8").replace("\r\n", "\n")
-        except UnicodeDecodeError:
-            event = finished(device, request, started, clock, EMPTY_SHA256, 0, OUTCOME_FAILED, CHANNEL_SSH)
-            events.append(event)
-            return _incomplete_ssh(device, PLATFORM_LINUX, inventory_platform, source, login, "invalid-utf8",
-                                   event), tuple(events)
-        accepted = result.rc in l1_linux.SOURCES[step.section][1]
-        stderr = l1_linux.classify_stderr(result.rc, getattr(result, "stderr", b""))
-        block = l1_linux.block(step.section, result.rc, stderr, text)
-        body = block.partition("\n")[2].encode("utf-8")
-        event = finished(device, request, started, clock, hashlib.sha256(body).hexdigest(), len(body),
-                          OUTCOME_OK if accepted else OUTCOME_FAILED, CHANNEL_SSH)
-        events.append(event)
-        if step.section in l1_linux.REQUIRED and not accepted:
-            raise CollectError("%s: the host refused a required read (exit status %s, %s); no audit was recorded"
-                               % (request, result.rc, stderr), event, events)
-        if l1_linux.has_marker(text):
-            raise CollectError("%s: the answer holds a line that reads like a snapshot section header" % request,
-                               event, events)
-        blocks.append(block)
-    text = l1_linux.compose(blocks)
-    try:
-        tree = l1_linux.parse(text)
-    except l1_linux.ParseError as error:
-        raise CollectError("the Linux snapshot cannot be read: %s" % error, events[-1], events) from None
-    identity = tree.identity
-    auxiliary = {"identity": {"distribution": identity.distribution, "version": identity.version,
-                              "family": identity.family, "kernel": identity.kernel}}
-    metadata = SnapshotMetadata(inventory_platform, {}, auxiliary, complete=True, tree=tree,
-                                identity=device_identity("linux", identity.version))
-    body = text.encode("utf-8")
-    return Snapshot(device, PLATFORM_LINUX, CHANNEL_SSH, source, hashlib.sha256(body).hexdigest(), len(body),
-                    events[-1].finished_at, login, text, metadata), tuple(events)
-
-
-def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, exos_intent,
-                       execute_readback) -> tuple:
-    events, payload, taken, marked = [], b"", None, False
-    answers, visibility = {}, {}
-    exos_operational_readbacks = platform == PLATFORM_EXOS and (
-        exos_intent.get("compare_saved") is True or bool(xt_layer("audit.exos_readback").poe_ports(exos_intent))
-    )
-    for step in steps:
-        if platform == PLATFORM_EXOS and step.section == "model":
-            version = answers.get("version", "")
-            # the release numbers of the image banners (the Core identity interface): one, and no model in them
-            releases = {banner.number for banner in image_banners(Family.EXTREME, version) if banner.number}
-            if len(releases) != 1 or exos_collect.MODEL.search(version):
-                continue
-        request = "%s %s" % (source, transport_ssh.checked_command(step.command))
-        if step.section and not step.snapshot:
-            started = moment(clock)
-            data, answer, reason = _read_exec(execute, step.command)
-            events.append(finished(device, request, started, clock, hashlib.sha256(data).hexdigest(), len(data),
-                                    OUTCOME_FAILED if reason else OUTCOME_OK, CHANNEL_SSH))
-            if not reason:
-                answers[step.section] = answer
-            visibility[step.section] = _auxiliary_visibility(reason)
-            continue
-        exos_read_only = step.snapshot and exos_operational_readbacks
-        try:
-            data, event, reason = _ssh_step(device, request, step.command, clock, step.snapshot, execute,
-                                            exos_read_only=exos_read_only)
-        except CollectError as error:
-            raise CollectError(str(error), error.event, tuple(events) + (error.event,)) from None
-        if reason:
-            snapshot = _incomplete_ssh(device, platform, platform, source, login, reason, event)
-            events.append(event)
-            if exos_read_only and reason == "permission-denied":
-                auxiliary = {}
-                exos_collect.readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
-                                       auxiliary, events, _host_services().collect)
-                snapshot = replace(snapshot, metadata=replace(snapshot.metadata, sections=visibility,
-                                                               auxiliary=auxiliary))
-            return snapshot, tuple(events)
-        if step.field:
-            answer = data.decode("utf-8", "replace")
-            if step.prompt:
-                answer = prompt.cleaned(answer, platform)
-            seen = _field(answer, step.field)
-            refused = replace(event, outcome=OUTCOME_FAILED)
-            if seen is None:
-                raise CollectError(
-                    "cannot read %s of %s from %r" % (step.field, source, step.command),
-                    refused,
-                    tuple(events) + (refused,),
-                )
-            if seen != step.expect:
-                raise CollectError(
-                    "%s reports %s %s instead of %r; the auditor does not change device"
-                    " configuration - %s"
-                    % (source, step.field, _described(seen, step.field), step.expect, step.remedy),
-                    refused,
-                    tuple(events) + (refused,),
-                )
-        events.append(event)
-        if step.snapshot:
-            payload, taken, marked = data, event, step.prompt
-    if taken is None:
-        marker = failed()
-        raise CollectError(
-            "platform %r has no step that takes a snapshot" % (platform,), marker, tuple(events) + (marker,)
-        )
-    try:
-        text = payload.decode("utf-8")
-        if marked:
-            text = prompt.cleaned(text, platform)
-    except UnicodeDecodeError as error:
-        refused = replace(taken, outcome=OUTCOME_FAILED)
-        raise CollectError(
-            "snapshot is not valid UTF-8 (%s): %s" % (source, error.reason),
-            refused,
-            tuple(refused if item is taken else item for item in events),
-        )
-    body = text.encode("utf-8")
-    snapshot = Snapshot(
-        device=device,
-        platform=platform,
-        channel=CHANNEL_SSH,
-        source=source,
-        sha256=hashlib.sha256(body).hexdigest(),
-        size_bytes=len(body),
-        collected_at=taken.finished_at,
-        profile=login,
-        text=text,
-    )
     if platform == PLATFORM_EXOS:
-        metadata = exos_collect.metadata(text, answers, _host_services().collect, PLATFORM_EXOS)
-        auxiliary = {}
-        if metadata.complete:
-            exos_collect.readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
-                                   auxiliary, events, _host_services().collect)
-        snapshot = replace(snapshot, metadata=replace(metadata, sections={**metadata.sections, **visibility},
-                                                       auxiliary=auxiliary))
-    return snapshot, tuple(events)
+        return ssh_collection.collect_ssh(
+            {PLATFORM_EXOS: exos_collect}, device, platform, address, port, credential, host_key_fingerprint,
+            legacy_ssh=legacy_ssh, timeout=timeout, run=run, keyscan=keyscan, now=now, host_key=host_key,
+            inventory_platform=inventory_platform, max_response_bytes=max_response_bytes, exos_intent=exos_intent,
+        )
+    linux = platform == PLATFORM_LINUX
+    with ssh_collection.open_channel(
+        device, inventory_platform or platform, address, port, credential, host_key_fingerprint, steps[0].command,
+        legacy_ssh_profile=legacy_ssh, timeout=timeout, max_response_bytes=max_response_bytes, run=run,
+        keyscan=keyscan, now=now, host_key=host_key if linux else None, separate_log=True,
+        before_open=before_open if linux else None,
+    ) as opened:
+        reading = opened.source, opened.login, opened.clock, opened.execute
+        if linux:
+            return linux_collect._collect_linux(device, inventory_platform or platform, steps, *reading,
+                                                PLATFORM_LINUX)
+        return _collect_exec(device, platform, inventory_platform or platform, steps, *reading)
 
 
 EXEC_PLATFORMS = frozenset({"cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos"})
-ANSI = re.compile(r"\[[0-9;]*[A-Za-z]")
-PAGER = re.compile(r"(?:^|[\r\n]) *--[ \t]*More[ \t]*--(?=[ \t]*(?:[\r\n\x08]|$))", re.I | re.M)
-UNAVAILABLE = re.compile(r"^(?:% (?:Invalid input|Incomplete command|Ambiguous command|Invalid command)"
-                         r"|(?:syntax error|unknown command|invalid command)\b)", re.I)
-DENIED = re.compile(r"^(?:(?:% )?(?:permission denied|access denied|authorization failed"
-                    r"|command authorization failed|not authorized)|Cmd exec error\.|"
-                    r"Line has invalid autocommand|error: (?:permission|access) denied)", re.I)
-JUNOS_PROMPT = re.compile(r"[\w.-]+@[\w.:-]+>")
 IOS_HEADER = re.compile(r"Building configuration\.\.\.\s*\n\s*Current configuration\s*:\s*[1-9][0-9]* bytes[ \t]*\n")
 EOS_HEADER = re.compile(r"! Command: show running-config(?: at line 1)?")
 
@@ -673,53 +338,6 @@ def _run_auxiliary(step, platform, tree, answers):
     if step.section == "inheritance":
         return bool(tree.inheritance)
     return True
-
-
-def ssh_failure(error):
-    if isinstance(error, SessionError):
-        return {"output_limit": "output-limit", "page_limit": "pager", "idle_timeout": "timeout",
-                "command_timeout": "timeout", "timeout": "timeout", "auth": "authentication-failed"
-                }.get(error.code, "transport-error")
-    if isinstance(error, ssh.OutputLimitError):
-        return "output-limit"
-    if error.rc == ssh.CLIENT_FAILURE_CODE and ssh.reason(error.final) in (ssh.AUTH_REFUSED, ssh.AUTH_UNSUPPORTED):
-        return "authentication-failed"
-    return "timeout" if re.search(r"timeout|within|idle", str(error), re.I) else "transport-error"
-
-
-def _read_exec(execute, command, *, configuration=False, clean_stderr=False):
-    try:
-        result = execute(command)
-    except (ssh.SshError, SessionError) as error:
-        return b"", "", ssh_failure(error)
-    data = result.stdout
-    if getattr(result, "refusal", None) == "device_cli_error":
-        # The Fortinet session drops the refusal text; only its class is kept. FortiOS words a
-        # path outside the access profile like a path the device lacks, so the cause is open.
-        return data, "", "command-rejected"
-    try:
-        answer = data.decode("utf-8").replace("\r\r\n", "\n").replace("\r\n", "\n")
-    except UnicodeDecodeError:
-        return data, "", "invalid-utf8"
-    stdout = [line.strip() for line in answer.split("\n") if line.strip()]
-    # Device diagnostics may echo arbitrary secrets. Only classify their shape.
-    error_lines = result.stderr.decode("utf-8", "replace").splitlines()
-    first = next((line for line in stdout if line != "> " + command), "")
-    if not configuration or not first.startswith(("Building configuration", "!", "set ", "## ", "inactive:")):
-        error_lines.extend(stdout)
-    if PAGER.search(ANSI.sub("", answer)) or "\x08" in answer:
-        return data, "", "pager"
-    if any(DENIED.match(line.strip()) for line in error_lines):
-        return data, "", "permission-denied"
-    if any(UNAVAILABLE.match(line.strip()) for line in error_lines):
-        return data, "", "command-unavailable"
-    if result.rc or clean_stderr and result.stderr.strip():
-        return data, "", "transport-error"
-    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r", answer):
-        return data, "", "truncated"
-    if command.startswith("show configuration |") and stdout and JUNOS_PROMPT.fullmatch(stdout[-1]):
-        answer = answer.rstrip().rpartition("\n")[0] + "\n"
-    return data, answer, ""
 
 
 # A complete snapshot read in a session whose full role the device reports, with a readable
@@ -862,7 +480,7 @@ def _collect_exec(device, platform, inventory_platform, steps, source, login, cl
         if not step.snapshot and not _run_auxiliary(step, platform, tree, answers):
             continue
         started = moment(clock)
-        data, answer, reason = _read_exec(execute, step.command,
+        data, answer, reason = read_exec(execute, step.command,
                                           configuration=step.snapshot or step.section == "inheritance")
         if not reason and step.snapshot:
             parsed = parser.parse(answer)
@@ -884,7 +502,7 @@ def _collect_exec(device, platform, inventory_platform, steps, source, login, cl
         events.append(event)
         if step.snapshot:
             if reason in ("pager", "truncated", "unknown-end-format"):
-                snapshot = _incomplete_ssh(device, platform, inventory_platform, source, login, reason, event)
+                snapshot = incomplete_ssh(device, platform, inventory_platform, source, login, reason, event)
                 return snapshot, tuple(events)
             if reason:
                 raise CollectError("%s: %s" % (step.command, reason), event, events)
@@ -956,4 +574,4 @@ completeness_finding = converting()(completeness.completeness_finding)
 
 
 # Only a process that imports collection supplies device services to the plugin.
-bind_collection(sys.modules[__name__])
+bind_collection(ssh_collection)

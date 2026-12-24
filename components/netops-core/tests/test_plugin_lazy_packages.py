@@ -32,13 +32,15 @@ def test_a_layer_of_the_extreme_plugin_does_not_load_the_fortinet_plugin(name):
     assert loaded_plugins(body) == "['xt']"
 
 
-def test_the_fortinet_plugin_does_not_load_the_extreme_layers():
+def test_the_native_families_load_no_layer_of_the_other_plugins():
     body = ("from netops_core import plugins, registry\n"
             "from netops_core.api import Family\n"
-            "assert registry.native_families() == {Family.FORTINET, Family.EXTREME}\n"
-            "assert [p.FAMILY for p in plugins.PACKAGES] == [Family.FORTINET, Family.EXTREME]\n")
-    assert loaded_plugins(body + "assert not any(n.startswith('netops_core.plugins.xt.') for n in sys.modules)\n") == (
-        "['ft', 'xt']")
+            "assert registry.native_families() == {Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS}\n"
+            "assert [p.FAMILY for p in plugins.PACKAGES] == [\n"
+            "    Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS]\n")
+    prefixes = "('netops_core.plugins.xt.', 'netops_core.plugins.lx.', 'netops_core.plugins.ru.')"
+    assert loaded_plugins(body + f"assert not any(n.startswith({prefixes}) for n in sys.modules)\n") == (
+        "['ft', 'lx', 'ru', 'xt']")
 
 
 def test_the_registry_reads_a_replaced_tuple(monkeypatch):

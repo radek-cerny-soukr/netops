@@ -86,8 +86,8 @@ def _linux(platform, text):
     """A Linux snapshot is stored redacted like a collected one, also when --platform is omitted."""
     if platform is not None:
         return platform == "linux"
-    from netops_auditor.l1_linux import MAGIC
-    return text.split("\n", 1)[0].rstrip("\r") == MAGIC
+    from netops_auditor.plugin_host import lx_layer
+    return text.split("\n", 1)[0].rstrip("\r") == lx_layer("audit.l1_linux").MAGIC
 
 
 def _publish_snapshot_disclosure(descriptor, snapshot_name):
@@ -135,13 +135,15 @@ def _publish(directory, arguments, stream):
             from netops_core.registry import snapshot_parser
             text = snapshot_parser("fortios", "without_utf8_bom")(text)
         if not policy and options.platform == "ruckus":
-            from netops_auditor import l1_ruckus
+            from netops_auditor.plugin_host import ru_layer
+            l1_ruckus = ru_layer("audit.l1_ruckus")
             try:
                 data = l1_ruckus.parse(text).text().encode("utf-8")
             except l1_ruckus.ParseError:
                 raise ImportRefused("Invalid Ruckus audit snapshot") from None
         elif not policy and _linux(options.platform, text):
-            from netops_auditor import l1_linux
+            from netops_auditor.plugin_host import lx_layer
+            l1_linux = lx_layer("audit.l1_linux")
             try:
                 data = l1_linux.canonical(text).encode("utf-8")
             except l1_linux.ParseError:

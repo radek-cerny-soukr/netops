@@ -248,6 +248,34 @@ def test_undo_preview_after_the_undo_counts_against_the_rejection_budget(tmp_pat
     assert "new-host" not in device.addresses
 
 
+def test_refused_requests_do_not_block_the_undo_but_every_other_limit_does(tmp_path):
+    device = FakeFortiOS()
+    runtime = make_runtime(tmp_path, device, limits=limited(rejections_per_hour=1))
+    first = approved_apply(runtime, "lab", request(op="update", key="spare-host", changes={"comment": "mine"}))
+    runtime.store.note_rejection(runtime.store.budget_now())
+    with pytest.raises(BudgetExhausted) as caught:
+        approved_apply(runtime, "lab", request(request_id="req-after-refusals"))
+    assert caught.value.reason_details == [{"code": "budget_exhausted", "budget": "rejected_hour"}]
+    assert execute.preview_undo(runtime, first["change_id"], "investigated")["result"] == "ready"
+
+    for name, budget in (("changes_per_device_per_hour", "device_hour"), ("changes_per_day", "global_day"),
+                         ("journal_records", "journal_records")):
+        allowed, runtime.config.limits[name] = runtime.config.limits[name], 1
+        with pytest.raises(BudgetExhausted) as caught:
+            execute.undo(runtime, first["change_id"], "investigated")
+        assert caught.value.reason_details == [{"code": "budget_exhausted", "budget": budget}]
+        runtime.config.limits[name] = allowed
+    runtime.store.block("lab", None, "investigation")
+    with pytest.raises(Rejected) as caught:
+        execute.undo(runtime, first["change_id"], "investigated")
+    assert caught.value.reason_codes == ["device_blocked"]
+    assert runtime.store.unblock("lab", runtime.store.blocked("lab"))
+    assert execute.undo(runtime, first["change_id"], "investigated")["result"] == "confirmed"
+    # the exemption ends with the undo
+    with pytest.raises(BudgetExhausted):
+        approved_apply(runtime, "lab", request(request_id="req-after-the-undo"))
+
+
 def test_undo_preview_writes_nothing_to_device_journal_or_notification(tmp_path):
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)

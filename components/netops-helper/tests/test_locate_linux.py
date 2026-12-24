@@ -24,7 +24,7 @@ def setup(tmp_path, monkeypatch, queries=QUERIES, types=('router', 'switch'), fd
     target['helper']['device_types'] = list(types)
     outputs = {'uname -a': (REAL.parent / 'identity/linux.txt').read_text(),
                'ip neigh show': CAPTURES['neighbors'] if neighbors is None else neighbors,
-               'bridge fdb show': CAPTURES['bridge_fdb'] if fdb is None else fdb,
+               '/usr/sbin/bridge fdb show': CAPTURES['bridge_fdb'] if fdb is None else fdb,
                'ip -brief link': CAPTURES['links']}
     return configure(tmp_path, monkeypatch, [target], {'linux': outputs})
 
@@ -40,7 +40,7 @@ def test_live_linux_neighbor_is_returned_without_claiming_an_edge(tmp_path, monk
                for r in result['neighbors_l3']), result
     assert not result['findings'] and not result['coverage']['complete']
     calls = [json.loads(line)['command'] for line in wire.read_text().splitlines()]
-    assert set(calls) == {'uname -a', 'ip neigh show', 'bridge fdb show'}
+    assert set(calls) == {'uname -a', 'ip neigh show', '/usr/sbin/bridge fdb show'}
     assert result['reads'] == len(calls) == 3
     assert result['limits']['target_reads'] == {'linux': 7}
 
@@ -52,7 +52,7 @@ def test_linux_host_without_bridge_reader_retains_neighbor_interface(tmp_path, m
     assert result['verdict'] == 'incomplete', result
     assert any(r['mac'] == MAC and r['interface'] == 'eno1' for r in result['neighbors_l3'])
     assert {'vantage': None, 'table': 'mac_entry', 'reason': 'no_enrolled_switch_reader'} in result['missing']
-    assert 'bridge fdb show' not in wire.read_text()
+    assert '/usr/sbin/bridge fdb show' not in wire.read_text()
 
 
 @pytest.mark.parametrize('endpoint', [IP, MAC])
@@ -111,7 +111,7 @@ def mixed_outputs(*, switch=True, edge=False, absent=False):
     devices = [linux, router]
     outputs = {
         'linux': {'uname -a': (REAL.parent / 'identity/linux.txt').read_text(),
-                  'ip neigh show': CAPTURES['neighbors'], 'bridge fdb show': CAPTURES['bridge_fdb']},
+                  'ip neigh show': CAPTURES['neighbors'], '/usr/sbin/bridge fdb show': CAPTURES['bridge_fdb']},
         'router': {'show version': identity, 'show ip arp': (root / 'arp_table.txt').read_text()},
     }
     if switch:
@@ -133,7 +133,7 @@ def mixed_outputs(*, switch=True, edge=False, absent=False):
 def test_linux_neighbor_without_bridge_port_keeps_other_switch_located(tmp_path, monkeypatch, unknown):
     devices, outputs = mixed_outputs(edge=True)
     if unknown:
-        outputs['linux']['bridge fdb show'] += 'NEW UNKNOWN LINE\n'
+        outputs['linux']['/usr/sbin/bridge fdb show'] += 'NEW UNKNOWN LINE\n'
     # Only Linux resolves this IP; IOSvL2 independently supplies the matching MAC port.
     proxy, _, wire = configure(tmp_path, monkeypatch, devices, outputs)
     result = locate(proxy, IP, [d['name'] for d in devices])
@@ -145,7 +145,7 @@ def test_linux_neighbor_without_bridge_port_keeps_other_switch_located(tmp_path,
                for o in result['neighbors_l3'])
     finding, = result['findings']
     assert (finding['vantage'], finding['port'], finding['edge']) == ('sw', 'GigabitEthernet0/2', True)
-    assert 'bridge fdb show' in wire.read_text()
+    assert '/usr/sbin/bridge fdb show' in wire.read_text()
 
 
 @pytest.mark.parametrize('mode,arp_expected', [('absent', False), ('transit', True), ('no_switch', True)])

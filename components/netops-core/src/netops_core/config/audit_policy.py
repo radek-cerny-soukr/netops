@@ -15,9 +15,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import policy as shared_policy
+from ..api import Family
 from ..platforms import AUDITOR_RULES
 from .policy import PolicyError, _intent_list, _names, _prefix, _require
 from ..port_protection import EXOS_PORT as PORT, FABRIC_ENGINE_PORT, valid_protected_port, vlan_identifier
+from ..registry import layer
 
 # The management rules of Switch Engine (EXOS) that a policy may name (the Auditor's management checks).
 EXOS_RULES = ("vlan-empty", "vlan-policy", "port-policy", "port-native", "port-description")
@@ -40,12 +42,6 @@ EXOS_INTENT = frozenset({"compare_saved", "lag_members"})
 FABRIC_ENGINE_FLAGS = frozenset({"ntp_synchronization_required", "routing_required", "vist_required"})
 FABRIC_ENGINE_ROLES = frozenset({"ro", "l1", "l2", "l3", "rw", "rwa"})
 FABRIC_ENGINE_INTENT = FABRIC_ENGINE_FLAGS | {"login_role", "minimum_lockout_seconds", "mlt_members", "static_routes"}
-LINUX_FLAGS = frozenset({"ssh_root_key_login_allowed", "ssh_password_auth_allowed"})
-LINUX_INTENT = LINUX_FLAGS | {"account_baseline", "sudo_nopasswd_accounts", "ntp_servers", "allowed_listeners",
-                              "host_roles"}
-LINUX_HOST_ROLES = ("router", "hypervisor", "container-host")
-LINUX_ACCOUNT = re.compile(r"%?[A-Za-z_][A-Za-z0-9_.-]{0,63}\$?")
-LINUX_LISTENER = re.compile(r"(?:tcp|udp)/[1-9][0-9]{0,4}(?::[A-Za-z0-9_.@-]{1,64})?")
 # FortiSwitch (through its FortiLink controller): ports are named per switch as `SERIAL:portN`, the names
 # D1 proved on the 108E and 224E-POE. `dhcp_snooping_vlans` and `syslog_severity` are shared fields.
 FORTISWITCH_FLAGS = frozenset({"dot1x_required", "ip_source_guard_required", "loop_guard_required", "lldp_access_tx"})
@@ -72,14 +68,20 @@ def policy_fields(facts: PolicyFacts) -> dict:
     return {**POLICY_FIELDS, "fortiadc": {facts.certificate_field}}
 
 
+def _linux():
+    """The Linux fields of audit_intent and their checks, in the audit layer of the Linux plugin. Taken on use: the
+    Extreme plugin imports this module and must not load another plugin."""
+    return layer(Family.LINUX, "audit.audit_policy_linux")
+
+
 def _platform_intent(intent, platform, serial):
     _require(platform == "exos" or not EXOS_INTENT & intent.keys(), "Switch Engine audit_intent fields require the Extreme Switch Engine (EXOS) platform")
     _require(platform == "fabric_engine" or not FABRIC_ENGINE_INTENT & intent.keys(),
              "Fabric Engine audit_intent fields require Fabric Engine")
-    _require(platform == "linux" or not LINUX_INTENT & intent.keys(), "Linux audit_intent fields require Linux")
+    _require(platform == "linux" or not _linux().LINUX_INTENT & intent.keys(), "Linux audit_intent fields require Linux")
     _require(platform == "fortiswitch" or not FORTISWITCH_INTENT & intent.keys(),
              "FortiSwitch audit_intent fields require FortiSwitch")
-    _validate_linux(intent)
+    _linux()._validate_linux(intent)
     _validate_fortiswitch(intent, serial)
     if "login_role" in intent:
         _require(isinstance(intent["login_role"], str)
@@ -133,42 +135,6 @@ def _platform_intent(intent, platform, serial):
         _require(type(intent[field]) is bool, "audit_intent " + field + " must be boolean")
 
 
-def _linux_server(value):
-    """An IP address literal (also ::1) or a DNS name."""
-    if not isinstance(value, str):
-        return False
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", value) is not None
-
-
-def _validate_linux(intent):
-    for field in LINUX_FLAGS & intent.keys():
-        _require(type(intent[field]) is bool, "audit_intent " + field + " must be boolean")
-    if "account_baseline" in intent:
-        baseline = intent["account_baseline"]
-        _require(isinstance(baseline, dict) and baseline and set(baseline) <= {"login_accounts", "sudo_accounts"},
-                 "invalid audit_intent account_baseline")
-        for field, value in baseline.items():
-            _intent_list(value, lambda name: isinstance(name, str) and LINUX_ACCOUNT.fullmatch(name) is not None,
-                         "account_baseline " + field)
-    if "sudo_nopasswd_accounts" in intent:
-        _intent_list(intent["sudo_nopasswd_accounts"],
-                     lambda name: isinstance(name, str) and LINUX_ACCOUNT.fullmatch(name) is not None,
-                     "sudo_nopasswd_accounts")
-    if "ntp_servers" in intent:
-        _intent_list(intent["ntp_servers"], _linux_server, "ntp_servers")
-        _require(intent["ntp_servers"], "audit_intent ntp_servers must not be empty")
-    if "allowed_listeners" in intent:
-        _intent_list(intent["allowed_listeners"],
-                     lambda item: isinstance(item, str) and LINUX_LISTENER.fullmatch(item) is not None
-                     and int(item.split("/")[1].split(":")[0]) <= 65535, "allowed_listeners")
-    if "host_roles" in intent:
-        _intent_list(intent["host_roles"], lambda role: role in LINUX_HOST_ROLES, "host_roles")
-
-
 def _fortiswitch_port(value, pattern):
     """A port of one switch, `SERIAL:portN`."""
     if not isinstance(value, str):
@@ -213,8 +179,6 @@ def _exos_port(value):
 
 
 class PolicyAdapter:
-    intent_fields = EXOS_INTENT | FABRIC_ENGINE_INTENT | LINUX_INTENT | FORTISWITCH_INTENT
-
     def __init__(self, platform, facts: PolicyFacts):
         self.platform = platform
         self.facts = facts
@@ -226,6 +190,10 @@ class PolicyAdapter:
         self.protected_port_error = "invalid protected port list"
         if platform == "fortios":
             self.protected_port_error += "; FortiOS protected_ports requires a nonempty list of unique FortiSwitch SERIAL:portN keys"
+
+    @property
+    def intent_fields(self):
+        return EXOS_INTENT | FABRIC_ENGINE_INTENT | _linux().LINUX_INTENT | FORTISWITCH_INTENT
 
     def validate_policy(self, data):
         facts = self.facts

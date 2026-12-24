@@ -1,0 +1,37 @@
+{
+ "mesh_topology_vendor.out": {
+  "command": "show mesh topology",
+  "rc": null,
+  "bytes": 328
+ },
+ "show_ap_all.out": {
+  "command": "show ap all",
+  "rc": null,
+  "bytes": 1811
+ },
+ "show_ethinfo.out": {
+  "command": "show ethinfo",
+  "rc": null,
+  "bytes": 257
+ },
+ "show_events-activities.out": {
+  "command": "show events-activities",
+  "rc": null,
+  "bytes": 889
+ },
+ "show_mesh_topology.out": {
+  "command": "show mesh topology",
+  "rc": null,
+  "bytes": 45
+ },
+ "show_rogue-devices.out": {
+  "command": "show rogue-devices",
+  "rc": null,
+  "bytes": 475
+ },
+ "show_sysinfo.out": {
+  "command": "show sysinfo",
+  "rc": null,
+  "bytes": 647
+ }
+}

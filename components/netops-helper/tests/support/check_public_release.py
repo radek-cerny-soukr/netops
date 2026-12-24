@@ -426,6 +426,13 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         "exos_routing_tables.py", "read_exos_services.py", "exos_stack.py", "overview/overview_exos.py",
         "switch_mlag_exos.py", "log_exos.py", "fabric_engine_reads.py", "fabric_engine_tables.py",
         "overview/overview_fabric_engine.py")}
+    # The Ruckus read and disclosure modules that moved from this role into the Ruckus plugin.
+    ruckus = root.parent / "netops-core/src/netops_core/plugins/ru"
+    plugins |= {ruckus / name for name in (
+        "disclosure/sanitize_ruckus.py", "read/overview/overview_ruckus.py", "read/query_catalog/catalog_ruckus.py",
+        "read/query_catalog/catalog_ruckus_zoneflex.py", "read/read_policy_ruckus.py", "read/ruckus_profile.py",
+        "read/ssh_ruckus.py", "read/triage_health_ruckus.py", "read/triage_wifi_ruckus.py",
+        "read/wifi_parse_ruckus.py", "read/zoneflex_reads.py")}
     source_paths.extend(sorted(path for path in plugins - {adc_plugin} if path.is_file()))
     if adc_plugin.is_file():
         source_paths.append(adc_plugin)
@@ -578,10 +585,10 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         ("netops-core/src/netops_core/plugins/ft/disclosure/config_fortios.py", "show full-configuration"): 1,
         # WIRELESS-NETWORK-SERVICES: the one Unleashed `show config` template and its exact read-policy admission; the engine
         # passes only the allowlisted sections with secrets redacted (tests/test_wireless_network_services_ruckus.py).
-        ("src/netops_helper/query_catalog/ruckus.py", "show configuration"): 1,
+        ("netops-core/src/netops_core/plugins/ru/read/query_catalog/catalog_ruckus.py", "show configuration"): 1,
         ("src/netops_helper/read_policy.py", "show configuration"): 1,
     }
-    zoneflex_path = source_root / "query_catalog/ruckus_zoneflex.py"
+    zoneflex_path = ruckus / "read/query_catalog/catalog_ruckus_zoneflex.py"
     if zoneflex_path in source_trees:
         reviewed = {
             "get uptime", "get device-name", "get eth", "get interface",
@@ -589,7 +596,7 @@ def _phase1_surface_errors(root: Path) -> list[str]:
             "get encryption {wlan}", "get pmf {wlan}",
             "get station {wlan} list all", "get countrycode",
             "get channel wifi0", "get channel wifi1", "get txpower wifi0", "get txpower wifi1",
-            "get syslog info", "get snmp", "get snmpv3",
+            "get syslog info", "get snmp", "get snmpv3", "get ntp", "get telnet", "get http",
         }
         commands = {node.value for node in ast.walk(source_trees[zoneflex_path])
                     if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("get ")}

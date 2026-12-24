@@ -2,7 +2,7 @@
 
 from functools import cache
 
-from .. import normalization, plugin_host, wifi_parse
+from .. import normalization, plugin_host
 
 
 _EXOS_SCOPE = ("vlans", "vlan")
@@ -54,7 +54,7 @@ def cli_rows(kind, result):
     text = result["text"]
     if kind == "user_devices":
         return plugin_host.plugin_call("clients.cli_rows", "fortinet", dict(text=text, vdom_mode=result.get("vdom_mode")))
-    parsed = wifi_parse.parse_ruckus_clients(text)
+    parsed = plugin_host.ru_layer("read.wifi_parse_ruckus").parse_ruckus_clients(text)
     rows = [{**row, "ap": row["ap_mac"], "ssid": row["wlan"]} for row in parsed["records"]]
     complete = not parsed["incomplete"] and not parsed["unparsed_count"]
     status = ("ok" if rows else "empty") if complete else "incomplete"

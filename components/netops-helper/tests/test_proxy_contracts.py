@@ -778,7 +778,7 @@ def check_query_authority_and_typed_pre_auth(
         "fortiadc": "fortiadc",
     }
     expected_counts = {
-        "linux": 16,
+        "linux": 17,
         "fortinet": 161,
         "exos": 119,
         "fabric_engine": 97,
@@ -789,7 +789,7 @@ def check_query_authority_and_typed_pre_auth(
         "juniper_junos": 93,
         "juniper_junos_els": 99,
         "ruckus_unleashed": 24,
-        "ruckus_zoneflex": 8,
+        "ruckus_zoneflex": 10,
         "fortiadc": 43,
     }
     assert module.PLATFORM_MAP == expected_aliases
@@ -802,9 +802,10 @@ def check_query_authority_and_typed_pre_auth(
         for platform, names in sorted(module.READ_QUERY_NAMES.items())
         for name in sorted(names)
     )
-    # The Switch Engine names carry the profile exos since 1.0.25 (xt-id); the query names are unchanged.
+    # The Switch Engine names carry the profile exos since 1.0.25 (xt-id); 1.0.27 adds two ZoneFlex reads and Linux
+    # system_support.
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "ab5b6c7c4ac792b5badfee67fee2e3552b4943e7c39d8f1d6ca0867aeb447c11"
+        "1bc8aa91def016813277db95fc6b966739978b163cdffafc0fab1091dd673ba9"
     )
 
     # The slot tables as they were before the proxy derived them from the catalogue: platform, query, slot,
@@ -818,7 +819,7 @@ def check_query_authority_and_typed_pre_auth(
     assert hashlib.sha256(slot_contract.encode()).hexdigest() == (
         "3180080ee5db042d3d5e713eb4beac06bd0051e3f72aeadc03b00f1b5a02cf72"
     )
-    assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1301
+    assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1304
     # The fixed Linux overview read is declared in the catalogue but is not a general query name of the proxy.
     from netops_helper.query_catalog import READ_QUERIES
     assert "overview_link_statistics" in READ_QUERIES["linux"]
@@ -2194,7 +2195,7 @@ def test_proxy_keeps_legacy_zoneflex_snmp_readable():
 
 def test_proxy_passes_ruckus_config_read_v2_fixture_canaries_masked():
     """Positive pass of a version 2 Unleashed config_read through the Proxy, with fixture canaries."""
-    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+    from netops_helper.sanitize import ruckus_config_allowlist
 
     capture = (Path(__file__).parents[2] / "netops-auditor/tests/fixtures/ruckus-unleashed-live/show_config.out"
                ).read_text()

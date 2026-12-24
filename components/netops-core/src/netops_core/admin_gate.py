@@ -15,6 +15,7 @@ GATED = "gated"
 NOT_GATED = "not-gated"
 ALLOWED = "allowed"
 REFUSED = "refused (" + CODE + ")"
+UNSUPPORTED = "refused (linux_family_unsupported)"  # only in the doctor report
 BASIS_TESTED = "tested"
 BASIS_ACCEPTED = "operator-accepted"
 BASIS_NOT_APPLIED = "not-applied"
@@ -168,10 +169,28 @@ def check(op_kind, firmware_support, modes, accept, *, platform=None, device=Non
     return {"gate": REFUSED, "gate_basis": None, "refusal": detail}
 
 
+def _measured_operations(platform, firmware, supports) -> dict:
+    """The Linux operations with live evidence on this host, named as in the operations of the doctor. The support of
+    a table is tested only when all its operations are, but a preview decides by the evidence of its own operation."""
+    if platform != "linux":
+        return {}
+    from .registry import tested_identities
+
+    found = {}
+    for row in tested_identities():
+        table, _, operation = (row.function or "").removeprefix("admin_profile:").partition(":")
+        support = supports.get(table)
+        if (row.os, row.build) == (platform, firmware) and support and support["status"] != tested.UNKNOWN \
+                and row.model == support["model"]:
+            found["%s:%s" % (table, operation)] = (CHANGE, tested.identity_support(
+                platform, firmware, row.model, row.function))
+    return found
+
+
 def doctor(platform, device, firmware, supports, operations=None, *, value=DEFAULT, commands=None) -> dict:
     """The gate report of the doctor: the mode and, for each table (a change) and for each operation with a firmware
     support of its own (operations: {name: (kind, firmware_support)}, a field such as PoE, a one-shot action, a
-    scoped clear), whether it would pass the gate."""
+    scoped clear, a Linux operation with live evidence), whether it would pass the gate."""
     effective = modes(device, value)
     report = {AXIS: effective[AXIS], AXIS + "_source": effective[AXIS + "_source"]}
     if effective.get("config_error"):
@@ -187,7 +206,15 @@ def doctor(platform, device, firmware, supports, operations=None, *, value=DEFAU
         accept = accepted(platform, _observed(support) or firmware, device, value)
         return check(kind, support, effective, accept, commands=commands)["gate"]
 
-    report["gate"] = {table: decided(CHANGE, support) for table, support in supports.items()}
+    def table_gate(support):
+        if platform == "linux" and support["status"] == tested.UNKNOWN:
+            # the version is known, so Admin has no operation of the table on this host (or cannot name the one
+            # running time service): the preview refuses it in every mode, also with an accepted version
+            return UNSUPPORTED
+        return decided(CHANGE, support)
+
+    operations = {**(operations or {}), **_measured_operations(platform, firmware, supports)}
+    report["gate"] = {table: table_gate(support) for table, support in supports.items()}
     report["gate_operations"] = {name: decided(kind, support)
-                                 for name, (kind, support) in sorted((operations or {}).items())}
+                                 for name, (kind, support) in sorted(operations.items())}
     return report

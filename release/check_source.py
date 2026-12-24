@@ -242,6 +242,9 @@ def decoded_json_strings(value):
 def privacy_text_once(rules, relative, text, domains=True):
     checked = re.sub(r"(?i)\braspberry\s+pi\s+os(?:\s+64)?\b", "Supported ARM operating system", text)
     checked = re.sub(r"(?i)\braspberry\s+pi\s+[0-9]+\b", "Supported ARM board model", checked)
+    # exactly the Admin name of that system, the file that identifies it and the key of its read; not part of a longer name
+    checked = re.sub(r"(?<![\w.-])(?:raspberry-pi-os|rpi_issue)(?![\w-]|\.\w)|/etc/rpi-issue(?![\w-]|\.\w)",
+                     "supported-arm-system", checked)
     errors = []
     if any(marker.search(relative) for marker in rules.PRIVATE_MARKERS):
         errors.append("private marker in path: " + relative)

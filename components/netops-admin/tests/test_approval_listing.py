@@ -15,7 +15,11 @@ import netops_admin.config  # noqa: E402
 from netops_admin import approval, enrollment, mcp_server  # noqa: E402
 from netops_admin.config import ADMIN_PLATFORMS  # noqa: E402
 
+import test_changeset as changesets  # noqa: E402
+import test_e15_fortios_webfilter as webfilter  # noqa: E402
 import test_fabric_engine_mcp_workflows as fabric  # noqa: E402
+import test_fortiadc_adc_pool_members as adc  # noqa: E402
+import test_fortiadc_admin_runtime as adc_runtime  # noqa: E402
 import test_linux_admin as linux  # noqa: E402
 import test_ruckus_wireless_wlans as ruckus  # noqa: E402
 import test_zoneflex_admin as zf  # noqa: E402
@@ -32,8 +36,11 @@ from fake_junos import FakeJunos  # noqa: E402
 from fake_ruckus import FakeRuckus  # noqa: E402
 from test_admin_approval import (  # noqa: E402,F401
     enforced, maintenance, maintenance_enforced, operator, pair_enforced)
+from test_af34_secrets import lab as fortios_lab  # noqa: E402,F401
+from test_changeset import document, lab as changeset_lab  # noqa: E402,F401
 from test_fabric_engine_mcp_workflows import admin  # noqa: E402,F401
 from test_fortios_maintenance import bench, request as maintenance_request  # noqa: E402,F401
+from test_fortios_tables_registry import runtime_for  # noqa: E402,F401
 from test_linux_admin import enrolled, fake, runtime  # noqa: E402,F401
 from test_mcp_server import call  # noqa: E402
 from test_plan_required_every_table import CASES  # noqa: E402
@@ -41,7 +48,7 @@ from test_zoneflex_admin import zoneflex  # noqa: E402,F401
 
 SECRET = "FictitiousNtpKey77"
 FLAT_FIELDS = ("platform", "firmware", "table", "op", "key", "commands", "predicted", "return_mechanism",
-               "operation", "steps", "firmware_support")
+               "operation", "steps", "firmware_support", "rollback_evidence", "warnings", "service_outage")
 
 
 @pytest.fixture
@@ -106,8 +113,104 @@ def test_ruckus_zoneflex_lists_its_commands(zoneflex, listed):  # noqa: F811
 def check_flat(listed, context, body):
     answer, summary = listed(context, "admin_preview", body)
     assert answer["commands"] and "plan" not in answer
+    assert summary["rollback_evidence"] == answer["rollback_evidence"] and summary["rollback_evidence"]
     assert summary.pop("request") == {name: value for name, value in body.items() if name != "request_id"}
     assert summary == {name: answer[name] for name in FLAT_FIELDS if name in answer}
+
+
+def shadowed_entry(fortios_lab):  # noqa: F811
+    context = fortios_lab(webfilter.device(entries={"9": {"url": "*.example.org", "type": "wildcard", "action": "block"}}))
+    changes = {"url": "test.example.org", "type": "simple", "action": "allow"}
+    return context, "admin_preview", request_body("lab", webfilter.ask(webfilter.ENTRIES, "915:4", "create", changes))
+
+
+def test_fortios_lists_the_warning_of_a_shadowed_web_filter_entry(fortios_lab, listed):  # noqa: F811
+    answer, summary = listed(*shadowed_entry(fortios_lab))
+    warning, = summary["warnings"]
+    assert summary["warnings"] == answer["warnings"]
+    assert (warning["code"], warning["earlier_entry"]) == ("fortios_webfilter_shadowed", "915:9")
+    assert summary["rollback_evidence"] == answer["rollback_evidence"]
+
+
+@pytest.mark.parametrize("limit", [None, 100])
+def test_a_secret_in_a_warning_is_masked_in_the_listing_and_in_the_stored_preview(
+        fortios_lab, listed, monkeypatch, limit):  # noqa: F811
+    # derived: no warning of the product quotes a configuration line; this one does
+    from netops_admin import plugin_host
+
+    warning = {"code": "derived_warning", "message": "entry 915:9 is hidden: set password %s" % SECRET,
+               "earlier_entry": "915:9"}
+    monkeypatch.setattr(plugin_host.exports("fortios_tab_webfilter"), "preview_warnings", lambda *_a: [warning])
+    if limit is not None:
+        monkeypatch.setattr(approval, "MAX_SUMMARY_BYTES", limit)
+    context, tool, body = shadowed_entry(fortios_lab)
+    answer, summary = listed(context, tool, body)
+    assert answer["warnings"] == [warning]  # the MCP answer does not change
+    shown, = summary["warnings"]
+    assert shown == dict(warning, message="entry 915:9 is hidden: set password [REDACTED]")
+    assert SECRET not in json.dumps(summary) and SECRET not in stored_previews(context)
+
+
+def adc_outage(tmp_path):
+    wire = adc.Wire(before={"show " + adc.VS: adc.capture("vs-smtp-baseline")})
+    item = adc_runtime.request(table=adc.VS, key=adc.SMTP, changes={"status": "maintain"})
+    return adc_runtime.make_runtime(tmp_path, wire), "admin_preview", request_body("adc", item)
+
+
+def test_fortiadc_lists_the_service_outage(tmp_path, listed):
+    answer, summary = listed(*adc_outage(tmp_path))
+    assert summary["service_outage"] == answer["service_outage"] == [adc.SMTP]
+    assert summary["rollback_evidence"] == answer["rollback_evidence"]
+    assert summary["return_mechanism"] == answer["return_mechanism"]
+
+
+def test_a_summary_over_the_limit_keeps_the_outage_and_the_way_back(tmp_path, listed, monkeypatch):
+    monkeypatch.setattr(approval, "MAX_SUMMARY_BYTES", 100)
+    answer, summary = listed(*adc_outage(tmp_path))
+    assert summary["truncated"] is True and "predicted" not in summary
+    for name in ("service_outage", "rollback_evidence", "return_mechanism"):
+        assert summary[name] == answer[name]
+
+
+def test_a_changeset_over_the_limit_keeps_the_way_back_of_each_step(
+        changeset_lab, document, enforced, capsys, monkeypatch):  # noqa: F811
+    answer = changesets.preview(document)
+    _code, output = operator(capsys, "approve", "--list")
+    assert output["previews"][0]["summary"]["steps"] == answer["steps"]
+    monkeypatch.setattr(approval, "MAX_SUMMARY_BYTES", 100)
+    answer = changesets.preview(document)
+    _code, output = operator(capsys, "approve", "--list")
+    shown, = [item["summary"] for item in output["previews"]
+              if item["preview_id"] == answer["approval"]["preview_id"]]
+    assert shown["truncated"] is True
+    names = ("index", "device", "rollback_evidence", "return_mechanism", "warnings", "service_outage")
+    assert shown["steps"] == [{name: step[name] for name in names if name in step} for step in answer["steps"]]
+    assert [step["device"] for step in shown["steps"]] == ["lab", "sw"]
+    assert all(step["rollback_evidence"] for step in shown["steps"])
+
+
+def test_the_masking_changes_no_rollback_evidence_of_a_profile():
+    from netops_admin.execute import load_profiles
+
+    texts = {profile.rollback_evidence for profile in load_profiles().values()}
+    assert texts
+    for text in texts:
+        assert approval._summary("admin_apply", {}, {"rollback_evidence": text})["rollback_evidence"] == text
+
+
+def test_a_preview_stored_without_the_notices_is_still_listed_and_approved(tmp_path, listed, capsys):
+    context, tool, body = adc_outage(tmp_path)
+    answer, _summary = listed(context, tool, body)
+    preview_id = answer["approval"]["preview_id"]
+    path = context.store.root / "approvals" / (preview_id + ".json")
+    stored = json.loads(path.read_text())
+    for name in ("rollback_evidence", "service_outage"):
+        stored["summary"].pop(name, None)
+    path.write_text(json.dumps(stored))
+    code, output = operator(capsys, "approve", "--list")
+    assert code == 0 and output["previews"][0]["summary"] == stored["summary"] and "unreadable" not in output
+    code, output = operator(capsys, "approve", preview_id)
+    assert code == 0 and output["result"] == "approved"
 
 
 def test_every_admin_platform_has_a_listing_case():
@@ -165,7 +268,7 @@ NOT_LISTED = {
     "format", "admin_version", "device", "devices", "plan_sha256", "snapshot_input", "audit_coverage", "family",
     "startup_sha256", "running_sha256", "vist_readback", "peers",
     "changes", "before_sha256", "after_sha256", "expect", "netplan_files_sha256", "netplan_pending",
-    "other_files_sha256", "rsyslog_config",
+    "other_files_sha256", "rsyslog_config", "network_manager",
     "before", "configuration_checksum", "gates",
 }
 
@@ -174,6 +277,17 @@ def complete(plan, summary):
     missing = {name for name, value in plan.items() if value is not None} - set(summary) - NOT_LISTED
     assert not missing, missing
     assert all(summary[name] == plan[name] for name in set(summary) & set(plan) - {"peers"})
+
+
+def test_a_fabric_engine_pair_over_the_limit_keeps_the_number_of_commands_of_each_peer(
+        pair_enforced, listed, monkeypatch):  # noqa: F811
+    _lab, context, body, names = pair_enforced
+    monkeypatch.setattr(approval, "MAX_SUMMARY_BYTES", 100)
+    answer, summary = listed(context, "admin_fabric_engine_pair_preview", body)
+    counts = [len(peer["commands"]) for peer in answer["plan"]["peers"]]
+    assert summary["truncated"] is True and all(counts)
+    assert summary["peers"] == [{"device": name, "commands": count} for name, count in zip(names, counts, strict=True)]
+    assert summary["commands"] == sum(counts)
 
 
 def test_fabric_engine_pair_lists_commands_and_diff_of_both_peers(pair_enforced, listed):  # noqa: F811
@@ -205,10 +319,13 @@ def test_linux_lists_its_commands_and_drop_in(runtime, listed):  # noqa: F811
     item = linux.request("ip-address", "create", "eth1:192.0.2.20/24")
     answer, summary = listed(runtime, "admin_preview", request_body(linux.DEVICE, item))
     plan = answer["plan"]
-    assert summary["reload"] == plan["reload"] == ["netplan generate", "netplan apply"]
+    assert summary["reload"] == plan["reload"] == ["/usr/sbin/netplan generate", "/usr/sbin/netplan apply"]
     assert summary["file"] == plan["file"]
     assert summary["drop_in"] == plan["drop_in"] and "192.0.2.20/24" in json.dumps(summary["drop_in"]["after"])
     assert summary["safeguard"]["on_active_seconds"] and summary["prechecks"]
+    assert summary["firmware"] == plan["firmware"] == "ubuntu 24.04.5"
+    # the listing names the network manager with the evidence it belongs to
+    assert summary["firmware_support"]["model"] == plan["network_manager"] == "netplan"
     complete(plan, summary)
 
 

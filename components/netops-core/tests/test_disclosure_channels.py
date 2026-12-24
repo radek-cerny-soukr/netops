@@ -205,6 +205,14 @@ def test_a_synthetic_secret_does_not_leave_through_the_result_metadata():
     page = channels.normalized_page(normalized, "hostname core count 2 true")
     assert page == {"identity": {"hostname": "core"}, "count": 2, "flags": [True]}
     assert _leaks(page) == []
+    # A boolean that the device prints in its own words stays only where the rule of the query finds its statement.
+    rows = {"records": [{"name": "core", "up": False, "note": SECRET}, {"name": SECRET, "up": True}], "ok": False}
+    assert channels.normalized_page(rows, "core is down") == {"records": [{"name": "core"}]}
+
+    def stated(record, text):
+        return ("up",) if "%s is %s" % (record["name"], "up" if record["up"] else "down") in text else ()
+    assert channels.normalized_page(rows, "core is down", stated) == {"records": [{"name": "core", "up": False}]}
+    assert channels.normalized_page(rows, "core is up", stated) == {"records": [{"name": "core"}]}
 
 
 def test_a_stored_view_is_dropped_when_a_session_value_learned_later_occurs_in_it():

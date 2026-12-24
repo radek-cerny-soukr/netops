@@ -137,13 +137,11 @@ def _fortiadc_snmp(text: str) -> str:
 
 
 def _ruckus_wlan(text: str) -> str:
-    from netops_admin import ruckus
-    return ruckus.redact(text)
+    return plugin_host.ru_layer("plan.ruckus").redact(text)
 
 
 def _ruckus_management(text: str) -> str:
-    from netops_admin import ruckus_management_profiles
-    return ruckus_management_profiles.redact(text)
+    return plugin_host.ru_layer("plan.ruckus_management_profiles").redact(text)
 
 
 def _voss(text: str) -> str:
@@ -244,7 +242,10 @@ def test_the_admin_matrix_covers_every_admin_platform():
 
 
 def test_ruckus_fixture_secrets_stay_out_of_admin_preview(monkeypatch):
-    from netops_admin import exec_ruckus, ruckus_management_profiles
+    from netops_core.plugins.ru.adapter import exec_ruckus as plugin
+
+    exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+    ruckus_management_profiles = plugin_host.ru_layer("plan.ruckus_management_profiles")
 
     components = Path(__file__).resolve().parents[2]
     wlan = components / "netops-admin/tests/fixtures/ruckus_wireless_wlans"
@@ -260,7 +261,7 @@ def test_ruckus_fixture_secrets_stay_out_of_admin_preview(monkeypatch):
     replies = {"show sysinfo": (wlan / "show_sysinfo.out").read_text(),
                "show wlan all": fixtures["Passphrase"] + public + "      Dynamic PSK = Disabled\n",
                "show config": fixtures["RO Community"]}
-    monkeypatch.setattr(exec_ruckus, "read", lambda _, command: replies[command])
+    monkeypatch.setattr(plugin, "read", lambda _, command: replies[command])
     preview = exec_ruckus.snapshot(SimpleNamespace(query=None)) + ruckus_management_profiles.compose(
         replies["show config"], fixtures["Shared Secret"] + public)
     for label, canary in canaries.items():
@@ -310,11 +311,11 @@ def test_exos_radius_plan_input_keeps_the_server_and_omits_the_secret_from_state
                                     host_key_fingerprint="fixture", legacy_ssh=None)
     handle.credential = object()
 
-    def collect_ssh(name, platform, address, port, credential, fingerprint, **options):
-        assert platform == "exos" and credential is handle.credential
+    def collect_ssh(layers, name, platform, address, port, credential, fingerprint, **options):
+        assert platform == "exos" and platform in layers and credential is handle.credential
         return SimpleNamespace(text=running), ()
 
-    monkeypatch.setattr(access.collect, "collect_ssh", collect_ssh)
+    monkeypatch.setattr(access.ssh_collection, "collect_ssh", collect_ssh)
     entry = exos.load(handle.snapshot(), "33.7.1.6").entries(exos_aaa.RADIUS)["mgmt-access-primary"]
     assert entry.unsupported == []
     assert entry.attributes == {"server": "192.0.2.50", "port": "1812", "client-ip": "192.0.2.2", "vr": "VR-Mgmt"}

@@ -34,13 +34,16 @@ PROFILE_ORDER = (
     "ruckus_zoneflex",
     "fortiadc",
 )
-# Recorded query declarations of the native plugins (profile -> directory under tests/fixtures/real). The Extreme
-# recordings are kept outside the capture directories, whose entries the capture tests enumerate.
+# Recorded query declarations of the native plugins (profile -> directory under tests/fixtures/real). The Extreme,
+# Linux and Ruckus recordings are kept outside the capture directories, whose entries the capture tests enumerate.
 RECORDED_CATALOGUES = {
     "fortinet": "fortinet",
     "fortiadc": "fortiadc",
     "exos": "extreme_exos_catalogue",
     "fabric_engine": "fabric_engine_catalogue",
+    "linux": "linux_catalogue",
+    "ruckus_unleashed": "ruckus_unleashed_catalogue",
+    "ruckus_zoneflex": "ruckus_zoneflex_catalogue",
 }
 COMMUNITY_HOST = "community.fortinet.com"
 LOGIN_PROFILES = ("ruckus_unleashed",)

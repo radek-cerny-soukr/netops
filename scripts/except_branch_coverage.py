@@ -8,7 +8,8 @@ as entered when the first statement of its body ran. The run fails when the cove
 module or of the component falls below the floor recorded in except_branch_coverage.json,
 keeping the Core security-state floor separate from the additional disclosure and plugin
 modules so neither group can dilute the other. Core also runs Helper and Admin, measuring
-only plugins from Core during those suites. A joint run reuses the Helper and Admin measurements.
+only plugins from Core during those suites. The Auditor suite also measures the SSH collection
+that lives in Core (netops_core/ssh_collection.py). A joint run reuses the Helper and Admin measurements.
 --min overrides the component floor, --report-only prints
 without judging and --write-baseline records the measured floors. --jobs N (or
 NETOPS_EXCEPT_COVERAGE_JOBS) runs the test modules of a component in N pytest processes under
@@ -61,7 +62,8 @@ finally:
 
 BASELINE = Path(__file__).with_suffix(".json")
 SECURITY_MODULES = {
-    "netops-auditor": ("netops_auditor/collect.py", "netops_auditor/store.py", "netops_auditor/cli.py"),
+    "netops-auditor": ("netops_auditor/collect.py", "netops_auditor/store.py", "netops_auditor/cli.py",
+                       "netops_core/ssh_collection.py"),
     "netops-admin": ("netops_admin/execute.py", "netops_admin/notify.py", "netops_admin/state.py", "netops_admin/audit.py"),
     "netops-helper": ("netops_helper/proxy.py", "netops_helper/engine.py"),
     "netops-core": ("netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py",
@@ -74,7 +76,8 @@ JOBS_ENVIRONMENT = "NETOPS_EXCEPT_COVERAGE_JOBS"
 # exceed: they run after the other modules of their component, one at a time.
 ALONE = {
     "netops-helper": ("tests/test_cli_closed_output.py", "tests/test_proxy_contracts.py"),
-    "netops-admin": ("tests/test_malformed_inputs.py", "tests/test_storage_and_notification.py"),
+    "netops-admin": ("tests/test_malformed_inputs.py", "tests/test_storage_and_notification.py",
+                     "tests/test_resource_limits.py"),
     "netops-auditor": ("tests/test_resource_limits.py", "tests/test_fortiadc_collect.py"),
 }
 # Suites of other components that also exercise the Core plugins (the Admin layers moved into plugins/xt among
@@ -136,6 +139,20 @@ MODULES = dict(SECURITY_MODULES)
 MODULES["netops-core"] += discovered_modules(ROOT / "components/netops-core/src/netops_core")
 
 
+def module_path(component: str, module: str) -> Path:
+    """The source file of a measured module; a component may also measure modules of the shared Core package."""
+    owner = "netops-core" if module.startswith("netops_core/") else component
+    return ROOT / "components" / owner / "src" / module
+
+
+def _source_path() -> str:
+    """PYTHONPATH of the measured suites: a Python process started by a test must import the measured sources,
+    not the product installed in the engine image, or its handlers are not counted."""
+    paths = [ROOT / "src", *sorted((ROOT / "components").glob("*/src"))]
+    inherited = os.environ.get("PYTHONPATH")
+    return os.pathsep.join([*map(str, paths), *([inherited] if inherited else [])])
+
+
 def _coverage_config(directory: Path, *sources: Path) -> Path:
     import coverage
 
@@ -150,13 +167,12 @@ def _coverage_config(directory: Path, *sources: Path) -> Path:
 def read_parallel_data(component: str, directories: list[Path], data: Path) -> list[ModuleResult]:
     import coverage
 
-    component_root = ROOT / "components" / component
     measured = coverage.Coverage(config_file=False, data_file=str(data))
     measured.combine(data_paths=[str(path) for path in directories], keep=True, strict=True)
     measured_files = measured.get_data().measured_files()
     results = []
     for relative in MODULES[component]:
-        path = component_root / "src" / relative
+        path = module_path(component, relative)
         if str(path) not in measured_files:
             raise coverage.exceptions.NoDataError("no measurements for %s" % relative)
         result = ModuleResult(relative, branches_of(path.read_text(encoding="utf-8")))
@@ -254,7 +270,8 @@ def _run_suite(component: str, pytest_args: list[str], log_path: Path | None, jo
     package = component_root / "src" / MODULES[component][0].split("/", 1)[0]
     data = workspace / ".coverage"
     rc = _coverage_config(workspace, package, *extra_sources)
-    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", COVERAGE_RCFILE=str(rc), COVERAGE_FILE=str(data))
+    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=_source_path(),
+                       COVERAGE_RCFILE=str(rc), COVERAGE_FILE=str(data))
     command = [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", str(rc), *PYTEST, *pytest_args]
     if jobs > 1:
         with open(log_path or os.devnull, "w", encoding="utf-8") as log:
@@ -279,7 +296,10 @@ def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs:
     with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
         workspace = Path(directory).resolve()
         directories = [workspace / component]
-        status, failures = _run_suite(component, pytest_args, log_path, jobs, directories[0])
+        shared = []
+        if component != "netops-core" and any(path.startswith("netops_core/") for path in MODULES[component]):
+            shared.append(ROOT / "components/netops-core/src/netops_core")
+        status, failures = _run_suite(component, pytest_args, log_path, jobs, directories[0], *shared)
         if component == "netops-core" and any(path.startswith("netops_core/plugins/") for path in MODULES[component]):
             plugins = ROOT / "components/netops-core/src/netops_core/plugins"
             for suite in (name for name in PLUGIN_SUITES if name in MODULES):

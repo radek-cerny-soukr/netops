@@ -193,9 +193,10 @@ def _catalog_paths(root: Path):
     if not directory.is_dir():
         return None
     audit = root.parent / "netops-core/src/netops_core/plugins/ft/audit"
-    xt = root.parent / "netops-core/src/netops_core/plugins/xt/audit/catalog"
+    plugins = root.parent / "netops-core/src/netops_core/plugins"
     return sorted([*directory.glob("*.json"), audit / "fortios.json", *(audit / "catalog").glob("*.json"),
-                   *xt.glob("*.json")])
+                   *(path for family in ("xt", "lx", "ru")
+                     for path in (plugins / family / "audit/catalog").glob("*.json"))])
 
 
 def _catalog_documents(root: Path):
@@ -494,7 +495,7 @@ def gate_core_stdlib(root: Path) -> list:
         return ["package directory is missing: src/%s" % PACKAGE]
     allowed = set(sys.stdlib_module_names) | {PACKAGE, CORE_PACKAGE}
     errors = []
-    modules = sorted(directory.glob("*.py"))
+    modules = sorted(directory.rglob("*.py"))
     if not modules:
         return ["package directory holds no module: src/%s" % PACKAGE]
     for path in modules:

@@ -219,8 +219,14 @@ def test_junos_management_gate_accepts_only_reviewed_leaves(tmp_path, replacemen
 
 
 def test_zoneflex_gate_refuses_a_different_station_recipe(tmp_path):
-    source, original = _session_source(tmp_path, "query_catalog/ruckus_zoneflex.py")
+    # The catalogue is in the Ruckus plugin (P/ru read layer), next to this role's component directory.
+    root = tmp_path / "netops-helper"
+    _session_source(root, "read_policy.py")
+    relative = "netops-core/src/netops_core/plugins/ru/read/query_catalog/catalog_ruckus_zoneflex.py"
+    source, original = tmp_path / relative, (ROOT.parent / relative).read_text()
+    source.parent.mkdir(parents=True)
+    source.write_text(original)
     gate = _load_gate()
-    assert gate._phase1_surface_errors(tmp_path) == []
+    assert gate._phase1_surface_errors(root) == []
     source.write_text(original.replace("get station {wlan} list all", "get station {wlan} stats all"))
-    assert any("ZoneFlex catalogue differs" in error for error in gate._phase1_surface_errors(tmp_path))
+    assert any("ZoneFlex catalogue differs" in error for error in gate._phase1_surface_errors(root))

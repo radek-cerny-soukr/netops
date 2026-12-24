@@ -517,7 +517,8 @@ def _fortiadc_monitoring(services, auth, recipe, address, interface, count, time
               "content_sha256": services.digest_text(text), "total_bytes": len(data),
               "returned_bytes": len(returned.encode("utf-8")), "truncated": truncated,
               "untrusted_device_output": returned,
-              **services.config_firmware_fields(config_fortiadc, result["identity"])}
+              **services.config_firmware_fields(config_fortiadc, result["identity"],
+                                                function="fortios_diagnostics " + recipe + " for FortiADC")}
     if state == "permission_denied" and recipe == adc_monitoring.ADMIN_SESSIONS:
         answer.update(error_code="permission_denied", reason="diagnose_not_permitted",
                       error="FortiADC administrator SSH sessions require a system administrator account.")
@@ -628,5 +629,6 @@ def _fortiadc_diagnostics(services, auth, recipe, address, interface, count, tim
             "cleanup": "verified" if recipe == "ping" and source_selected else "not_required",
             "total_bytes": len(cleaned.encode("utf-8")),
             "returned_bytes": len(returned.encode("utf-8")), "truncated": truncated,
-            **services.firmware_fields(config_fortiadc.firmware_support(identity, "fortios_diagnostics " + recipe + " for FortiADC")),
+            **services.firmware_fields(config_fortiadc.firmware_support(
+                identity, "fortios_diagnostics " + recipe + (" with a source" if source_selected else "") + " for FortiADC")),
             "untrusted_device_output": returned}

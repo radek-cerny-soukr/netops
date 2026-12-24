@@ -74,6 +74,14 @@ diagnose, and `audit.policy` is the path that `auditor import-policy --platform 
 `audit_intent` with the complete uplink list `fortiswitch_uplink_ports` of the 108E. Without that list the
 port roles stay unproven (`not_evaluated`) and the candidate fails.
 
+The FortiOS groups start an offline container of each `image` (`docker run --pull=never --network=none`) to read
+which parser of the physical interfaces and which firmware support the version selects. They must run on a host
+with Docker and both images; a local image works when `image` names its local tag and the digest that
+`docker image ls --digests` prints or its image ID (containerd image store).
+
+The plan of `firewall` is compared between the versions, so the 60F must be enrolled in the Admin of 1.0.24 too.
+There the scenario only previews; it never approves or writes on 1.0.24.
+
 On 1.0.25 every Admin device must be enrolled on the candidate instance (`admin enroll`). An import does
 not transfer enrollments, and a 1.0.24 enrollment that binds the changed `exos-*` profiles is refused.
 A refused plan or write records only its reason codes, for example `enrollment_required`, and the run prints what
@@ -114,12 +122,17 @@ counts, but the VLAN readback has no records and fails with `readback opaque`. T
 `started_at`/`finished_at` of the source records (`sources[*]`) are volatile, as are `cpu_usage`, `mem_usage`
 and `temperature` of `extender_firmware`.
 
+FortiADC derives `Last Reboot` from its uptime, so the time moves by a second between two reads. The scenario
+accepts a shift of at most two seconds; a larger one is a restart and an undeclared difference. Every printed
+`Last Reboot` line is compared this way.
+
 ### Inputs outside `input.json`
 
 Measured in the V6 live runs; without them a group fails although the scenario is right:
 
 - Helper, FortiGate: the public `host_key` of every FortiOS target, not only its fingerprint
   (`host_key_mismatch` otherwise).
+- Helper, FortiGate: `physical_interfaces` in `enabled_queries` of both `firewall` and `kit-ha`.
 - Helper, Switch Engine: `enabled_queries` of the identity read hold `version` and `switch`; without `switch`
   the identity is `unparsed`. `vlan_summary` for the readback.
 - Helper, Fabric Engine: `version`, `port_state` and `vlan_summary`; disclosure `standard` (above).
@@ -154,11 +167,12 @@ the private input only and never part of this tree.
 ## Steps
 
 On both versions, in this order: FG-60F identity, interfaces, `dhcp_reservations`, FortiLink
-ports of the 108E, the delegated `collect` of the FG-60F and the instance `collect` of the 108E with the
+ports of the 108E, the delegated `collect` of the FG-60F, its Admin plan (the preview of `request`; on 1.0.25 after
+the read of the restoration proof) and the instance `collect` of the 108E with the
 six port-role rules (confirmed live on both versions. The candidate must evaluate them: 1.0.24
 outcomes are only recorded, an unevaluated rule on 1.0.25 fails, and an outcome that differs from
 1.0.24 fails unless the declaration explains it);
-IT kit identity, HA, `extender_list`, `extender_firmware` (serial only) and `extender_modem_status`
+IT kit identity, interfaces of the HA pair, HA, `extender_list`, `extender_firmware` (serial only) and `extender_modem_status`
 (serial and modem `1`) for each extender, AP status, 224E ports and `collect`; FortiADC identity, interfaces and
 `collect`; X440G2 identity (Helper names the platform `extreme_exos` in 1.0.24 and `exos` in 1.0.25; the declared
 rename explains the identity difference only when renaming the platform removes it),
@@ -170,9 +184,37 @@ state `exos_save_mode`) and 5320 (an isolated VLAN without ports): read of the r
 (`readback` above), plan, approval at the prompt, apply, readback, undo plan, `undo` at the prompt and a
 second read. The operation passes only when both reads are equal.
 
+### What a reply must prove
+
+These checks run on each version before the comparison, so two equally wrong replies fail:
+
+- FortiGate identity: one `Version` line with the expected build, one `Current HA mode` and a serial number.
+- HA: one health state, model and mode, exactly two members, both in sync, and the roles `Primary` and
+  `Secondary` held by these two different members.
+- Interface and counter tables: `parsed_records` is an integer equal to the number of rows, every port has a
+  name and no name repeats. `coverage.complete` is false for FortiOS interface tables, because the device prints no
+  trunk and no VLAN there; the reply must then name exactly `trunk` and `vlan_id` as missing. No line is unparsed.
+- FortiGate physical interfaces: the image of the version selects the parser `physical` and the status `tested`. The
+  digest of the device text is compared too, because this output has no counters.
+- Mandatory fields: a reply without a field that the check reads fails; no default value stands in for it.
+- Auditor: `evaluation_complete`, the gaps, the counters and the rule results agree. The protocol holds
+  `evaluation` (`complete` or `partial`) and `not_evaluated`, the number of rules without a result. A rule that
+  the audit intent does not request has no result also in a complete evaluation, so read this number.
+  `unsupported` rules exist only when a scope gate (a failed rule) stopped the evaluation and the gaps name it.
+- FortiExtender: tested firmware and the serial number, model, version and build that its image names.
+- Readback: one closed object with exactly one command on each requested attribute, the requested `set`.
+- Admin: every plan and result names the requested object. An apply result names the `request_id` of the
+  request; an undo result names `undo-<change_id>` of the original change and has its own `change_id`.
+
+A run passes only when every step of each configured device passed on both versions, in the documented order.
+
 Fabric Engine plans an undo only while the running and startup configuration agree
 (`fabric_engine_baseline_unverified` otherwise). On the 5320 the scenario therefore saves through Admin twice:
-after the readback, also when the readback failed, and after the undo, before the second read. Each save
+after the readback, also when the readback failed, and after the undo, before the second read. A failed or
+unconfirmed save never skips the undo: the scenario still asks for the undo, the second save and the read, and the
+run fails with the first problem. If nothing was saved, Admin itself refuses the undo. `restoration` is
+`config_match` only after a confirmed undo and a confirmed second save; otherwise it stays `unverified`, or
+`mismatch` when the read differs. Each save
 (`table` and `key` `startup-config`, `op` `save`) has its own plan, its own approval at the prompt and its own
 `request_id`, `<request_id>-save` and `<request_id>-undo-save`, so the `request_id` of the request has 8 to 54
 characters. The plan of a save must change exactly one line, the requested VLAN; any other unsaved change fails

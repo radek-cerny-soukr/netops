@@ -7,6 +7,7 @@ capture, the snapshot paging and the transport errors to the Core and the plugin
 this change). The scenarios run through the real engine, the real stream redactor, the real snapshot store and the
 substituted OpenSSH client of conftest.py; `NETOPS_PARITY_RECORD=<file>` writes a recording instead of comparing.
 """
+import copy
 from dataclasses import replace
 import hashlib
 import json
@@ -118,6 +119,18 @@ def _scenarios():
 SCENARIOS = _scenarios()
 
 
+def _with_added_builds(recorded):
+    """The recording with the one declared difference: 7.6.8 build0711 is a tested build of the FortiADC read."""
+    recorded = copy.deepcopy(recorded)
+    for step in recorded["steps"]:
+        value = step.get("value") if isinstance(step, dict) else None
+        support = value.get("firmware_support") if isinstance(value, dict) else None
+        if support and support["platform"] == "FortiADC":
+            assert support["tested_versions"] == ["FortiADC-KVM 7.6.7 build0676"]
+            support["tested_versions"].append("FortiADC-KVM 7.6.8 build0711")
+    return recorded
+
+
 def _scrub(value, ids):
     """The recording without what differs between two runs: snapshot ids, capture times and the history record."""
     text = json.dumps(plain(value), sort_keys=True)
@@ -192,7 +205,7 @@ def test_config_reads_match_the_reference(scenario, wire, tmp_path, monkeypatch)
         data[scenario[0]] = got
         path.write_text(json.dumps(data, indent=1, sort_keys=True))
         return
-    assert got == RECORDED[scenario[0]]
+    assert got == _with_added_builds(RECORDED[scenario[0]])
 
 
 @pytest.mark.parametrize("device_text, refusal", [

@@ -165,6 +165,18 @@ def test_engine_runs_only_fixed_reads_and_requires_enrollment(wire_monitor, reci
     assert not wire_monitor.commands
 
 
+@pytest.mark.parametrize('recipe', ['disk_usage', 'ntp_status'])
+def test_monitoring_support_has_its_own_entry(wire_monitor, monkeypatch, recipe):
+    from netops_core.plugins.ft.identity.tested_builds import FUNCTIONS
+    auth = replace(_target('fortiadc', 'system_status'), read_inventory={'diagnostic_recipes': (recipe,)})
+    wire_monitor.answers[m.STATUS] = wire_monitor.answers[m.STATUS].replace('v7.6.7,build0676', 'v7.6.8,build0711')
+    assert 'firmware_support' not in engine.fortios_diagnostics(auth, recipe, '', '', 3, 10, 16000)
+    # Without the entry of the recipe the build is untested, also when the configuration read was tested on it.
+    monkeypatch.delitem(FUNCTIONS, ('fortiadc', f'fortios_diagnostics {recipe} for FortiADC'))
+    support = engine.fortios_diagnostics(auth, recipe, '', '', 3, 10, 16000)['firmware_support']
+    assert (support['status'], support['device_version']) == ('untested', '7.6.8 build0711')
+
+
 def test_ntp_keeps_server_and_key_id_in_output_and_masks_the_key(wire_monitor):
     config, runtime = m.COMMANDS['ntp_status']
     peer = '2001:0db8:0000:0000:0000:0000:0000:0001'

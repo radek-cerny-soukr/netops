@@ -107,7 +107,7 @@ def command_inputs(args: argparse.Namespace) -> None:
 
 
 def command_project(args: argparse.Namespace) -> None:
-    from netops_helper import wifi_parse
+    from netops_core.plugins.ru.read import wifi_parse_ruckus as wifi_parse
     from netops_helper.engine import _cli_refused
     from netops_helper.sanitize import redact_response, redact_ruckus_secrets, ruckus_config_allowlist
 

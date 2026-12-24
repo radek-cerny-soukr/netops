@@ -18,7 +18,7 @@ from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
 from netops_core.read import overview as core_overview
-from netops_helper import audit, engine, proxy, server
+from netops_helper import audit, engine, overview, proxy, server
 from netops_core.plugins.ft.read import wifi_rest
 from netops_helper.overview import model, runner
 from conftest import FORTIOS_STATUS, HOST_KEY_BLOB, HOST_KEY_PIN
@@ -87,7 +87,7 @@ def setup(tmp_path, monkeypatch):
         rc, answer = answer if isinstance(answer, tuple) else (0, answer)
         return ssh.Result(rc, answer.encode(), "", "", "")
 
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux", overview_fake_linux)
+    monkeypatch.setitem(overview._LOADERS, "linux", lambda: overview_fake_linux)
     monkeypatch.setattr(engine.core_hostkey, "scan", lambda *args, **kwargs: "test-pinned-key")
     monkeypatch.setattr(engine.core_ssh, "run_command", transport)
     audit_path = tmp_path / "operations.jsonl"
@@ -259,8 +259,8 @@ def test_adapter_recognized_answers_change_only_unparsed_captures(setup, monkeyp
         elif lines == []:
             facts.answered_reads = {"links": "empty"}
         return facts
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
-                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=recognizing))
+    monkeypatch.setitem(overview._LOADERS, "linux",
+                        lambda: SimpleNamespace(plan=overview_fake_linux.plan, assemble=recognizing))
     rows = {row["target"]: row for row in setup.call({})["structuredContent"]["devices"]}
     links = {target: next(read for read in row["reads"] if read["id"] == "links") for target, row in rows.items()}
     assert links["a-absent"]["status"] == "empty"
@@ -286,8 +286,8 @@ def test_unknown_answer_kind_is_invalid_adapter_output(setup, monkeypatch):
         facts = overview_fake_linux.assemble(scope, reads)
         facts.answered_reads = {"links": "ok"}
         return facts
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
-                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=wrong))
+    monkeypatch.setitem(overview._LOADERS, "linux",
+                        lambda: SimpleNamespace(plan=overview_fake_linux.plan, assemble=wrong))
     row, = setup.call({})["structuredContent"]["devices"]
     assert model.missing("device", "unparsed") in row["missing"] and row["status"] == "partial"
 
@@ -349,8 +349,8 @@ def test_output_limits_preserve_aliases_and_findings_references(setup, monkeypat
             {"name": "p" * 500 + str(index), "read_ids": ["links"]} for index in range(100)
         ]
         return facts
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
-                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=large))
+    monkeypatch.setitem(overview._LOADERS, "linux",
+                        lambda: SimpleNamespace(plan=overview_fake_linux.plan, assemble=large))
     result = setup.call({})["structuredContent"]
     assert [row["target"] for row in result["devices"]] == [alias, "other"]
     for row in result["devices"]:
@@ -575,8 +575,8 @@ def test_invalid_adapter_output_stays_in_its_own_row(setup, monkeypatch, damage)
         return facts
 
     selective.calls = 0
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
-                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=selective))
+    monkeypatch.setitem(overview._LOADERS, "linux",
+                        lambda: SimpleNamespace(plan=overview_fake_linux.plan, assemble=selective))
     monkeypatch.setattr(model, "MAX_PARALLEL", 1)
     answer = setup.call({})
     assert not answer["isError"], answer
@@ -610,8 +610,8 @@ def test_free_value_of_an_adapter_missing_entry_never_reaches_the_page(setup, mo
         facts.missing.append(dict(entry))
         return facts
 
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
-                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=leaky))
+    monkeypatch.setitem(overview._LOADERS, "linux",
+                        lambda: SimpleNamespace(plan=overview_fake_linux.plan, assemble=leaky))
     answer = setup.call({})
     assert not answer["isError"], answer
     assert SECRET not in json.dumps(answer)
@@ -626,7 +626,7 @@ import sys, time
 from unittest.mock import patch
 
 from netops_core import ssh
-from netops_helper import engine, server
+from netops_helper import engine, overview, server
 
 identity, overrun = open(sys.argv[1]).read(), float(sys.argv[2])
 sys.path.insert(0, sys.argv[3])
@@ -639,7 +639,7 @@ def transport(host, port, login, credential, pin, command, *, timeout_seconds, *
     time.sleep(timeout_seconds + overrun)
     raise TimeoutError()
 
-sys.modules["netops_helper.overview.linux"] = overview_fake_linux
+overview._LOADERS["linux"] = lambda: overview_fake_linux
 engine.core_ssh.run_command = transport
 from netops_helper import disclosure
 # The server process has no gateway input: the page is checked in the standard view.
@@ -710,8 +710,8 @@ def test_null_declared_field_without_cause_keeps_the_row_partial(setup, monkeypa
         facts = overview_fake_linux.assemble(scope, reads)
         facts.fields.pop("version", None)  # the parser dropped the identity without stating why
         return facts
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
-                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=silent))
+    monkeypatch.setitem(overview._LOADERS, "linux",
+                        lambda: SimpleNamespace(plan=overview_fake_linux.plan, assemble=silent))
     rows = setup.call({})["structuredContent"]["devices"]
     for row in rows:
         assert row["version"] is None
@@ -721,7 +721,7 @@ def test_null_declared_field_without_cause_keeps_the_row_partial(setup, monkeypa
         assert next(read for read in row["reads"] if read["id"] == "kernel")["status"] == "ok"
         assert row["status"] == "partial"
     # The unchanged adapter still completes the same rows.
-    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux", overview_fake_linux)
+    monkeypatch.setitem(overview._LOADERS, "linux", lambda: overview_fake_linux)
     assert [row["status"] for row in setup.call({})["structuredContent"]["devices"]] == ["complete", "complete"]
 
 

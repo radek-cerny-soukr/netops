@@ -194,7 +194,8 @@ def xt_verdict(results, unknown, declared):
         return [] if step["import_rc"] == 2 and step["written_files"] == 0 else ["unknown platform ID not refused"]
     found = []
     imported, admin = results["xt-import"], results["xt-admin"]
-    if imported["changed_profiles"] != declared:
+    # Without a matching import summary the list is empty, which must not pass for an empty declaration.
+    if imported["changed_profiles"] != declared or imported.get("summary_matches") is False:
         found.append("changed fingerprints differ from the declaration")
     helper, auditor = imported["helper_platforms"], imported["auditor_platforms"]
     if (helper.get("switch-engine") != "exos" or auditor.get("fabric-engine") != "fabric_engine"

@@ -32,7 +32,7 @@ from netops_core.disclosure_strict import markers
 from netops_core.disclosure_strict.projection import Projection, Provenance, split_lines
 from netops_core.platforms import normalize as core_platform
 
-from . import disclosure
+from . import disclosure, plugin_host
 from .query_catalog import READ_QUERIES
 from .query_catalog.model import VISIBILITY_CLASSES
 from netops_core.read.policy import normalize_platform
@@ -54,6 +54,13 @@ def visibility(profile: str, query: str) -> str | None:
     entry = READ_QUERIES.get(profile, {}).get(query)
     value = getattr(entry, "visibility", None)
     return value if value in VISIBILITY_CLASSES else None
+
+
+def stated_flags(profile: str, query: str) -> Callable[[Mapping, str], Any] | None:
+    """The rule that the plugin declares beside a query whose device prints a boolean in its own words."""
+    if profile != "ruckus_zoneflex":
+        return None
+    return plugin_host.ru_layer("read.query_catalog.catalog_ruckus_zoneflex").STATED_FLAGS.get(query)
 
 
 def _hidden(platform: str, text: str, coverage: str, reason: str) -> Projection:
@@ -114,14 +121,20 @@ def _metadata(result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-def _normalized_page(value: Any, text: str) -> Any:
-    """Keep the parsed values supported by this page of the delivered text."""
+def _normalized_page(value: Any, text: str, stated: Callable[[Mapping, str], Any] | None = None, *,
+                     row: bool = False) -> Any:
+    """Keep the parsed values supported by this page of the delivered text.
+
+    ``stated`` is the rule of a query whose device prints a boolean in its own words: it names the fields of a record
+    whose value the page states. Without a rule a boolean is kept only as printed (true, false)."""
     if isinstance(value, dict):
-        return {key: child for key, item in value.items()
-                if (child := _normalized_page(item, text)) is not None}
+        flags = stated(value, text) if row and stated is not None else ()
+        found = {key: item if key in flags else _normalized_page(item, text, stated, row=key == "records")
+                 for key, item in value.items()}
+        return {key: child for key, child in found.items() if child is not None}
     if isinstance(value, (list, tuple)):
         return [child for item in value
-                if (child := _normalized_page(item, text)) is not None and child not in ({}, [])]
+                if (child := _normalized_page(item, text, stated, row=row)) is not None and child not in ({}, [])]
     if isinstance(value, str):
         return value if value and value in text else None
     if type(value) in (bool, int, float) and json.dumps(value) in text:
@@ -188,7 +201,8 @@ def ssh_read(
         result = read(auth, platform, query, parameters, offset, max_bytes, content_sha256)
         response = {**result, "strict_layer": disclosure_strict.strict_layer(), "strict_coverage": FACTS}
         if "normalized" in result:
-            response["normalized"] = _normalized_page(result["normalized"], result.get("untrusted_device_output") or "")
+            response["normalized"] = _normalized_page(
+                result["normalized"], result.get("untrusted_device_output") or "", stated_flags(profile, query))
         return response
     offset, max_bytes = engine._validate_pagination(offset, max_bytes)
     if offset:

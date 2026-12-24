@@ -1,0 +1,446 @@
+{
+  "linux": {
+    "": {
+      "schema_version": 1,
+      "profile": "linux",
+      "status": "ok",
+      "identity": null,
+      "sources": [
+        {
+          "query": "links",
+          "content_sha256": "b324870fb54ff9fd5f4ff6a5f7dc7587d2a96e918b4b460789cddc063b194b43",
+          "status": "ok"
+        }
+      ],
+      "coverage": {
+        "complete": true,
+        "parsed_records": 7,
+        "unparsed_lines": 0,
+        "missing_fields": []
+      },
+      "warnings": [],
+      "ok": true,
+      "table": "interface",
+      "records": [
+        {
+          "name": "lo",
+          "description": null,
+          "admin_status": "down",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:00:00:00:00",
+          "mtu": null
+        },
+        {
+          "name": "sit0",
+          "description": null,
+          "admin_status": "down",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": null,
+          "mtu": null
+        },
+        {
+          "name": "dummy0",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "unknown",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:04",
+          "mtu": null
+        },
+        {
+          "name": "dummy1",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "unknown",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:05",
+          "mtu": null
+        },
+        {
+          "name": "lanbr0",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "unknown",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:03",
+          "mtu": null
+        },
+        {
+          "name": "lanbr1",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:00:00:00:00",
+          "mtu": null
+        },
+        {
+          "name": "vxlan42",
+          "description": null,
+          "admin_status": "down",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:03",
+          "mtu": null
+        }
+      ],
+      "unparsed": []
+    },
+    "\nNEW UNRECOGNIZED OUTPUT\n": {
+      "schema_version": 1,
+      "profile": "linux",
+      "status": "unparsed",
+      "identity": null,
+      "sources": [
+        {
+          "query": "links",
+          "content_sha256": "0a99ebef6078d72288abc1f2e959427cb16a2215f3ae14ef1e6aea26ffc03d08",
+          "status": "unparsed"
+        }
+      ],
+      "coverage": {
+        "complete": false,
+        "parsed_records": 7,
+        "unparsed_lines": 1,
+        "missing_fields": []
+      },
+      "warnings": [
+        "unrecognized_output_lines"
+      ],
+      "ok": false,
+      "table": "interface",
+      "records": [
+        {
+          "name": "lo",
+          "description": null,
+          "admin_status": "down",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:00:00:00:00",
+          "mtu": null
+        },
+        {
+          "name": "sit0",
+          "description": null,
+          "admin_status": "down",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": null,
+          "mtu": null
+        },
+        {
+          "name": "dummy0",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "unknown",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:04",
+          "mtu": null
+        },
+        {
+          "name": "dummy1",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "unknown",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:05",
+          "mtu": null
+        },
+        {
+          "name": "lanbr0",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "unknown",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:03",
+          "mtu": null
+        },
+        {
+          "name": "lanbr1",
+          "description": null,
+          "admin_status": "up",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:00:00:00:00",
+          "mtu": null
+        },
+        {
+          "name": "vxlan42",
+          "description": null,
+          "admin_status": "down",
+          "oper_status": "down",
+          "speed": null,
+          "vlan_id": null,
+          "trunk": null,
+          "mac": "00:00:5e:00:53:03",
+          "mtu": null
+        }
+      ],
+      "unparsed": [
+        {
+          "line": 9,
+          "text": "NEW UNRECOGNIZED OUTPUT"
+        }
+      ]
+    },
+    "None": {
+      "schema_version": 1,
+      "profile": "linux",
+      "status": "transport_error",
+      "identity": null,
+      "sources": [
+        {
+          "query": "links",
+          "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "status": "transport_error"
+        }
+      ],
+      "coverage": {
+        "complete": false,
+        "parsed_records": 0,
+        "unparsed_lines": 0,
+        "missing_fields": []
+      },
+      "warnings": [],
+      "ok": false,
+      "table": "interface",
+      "records": [],
+      "unparsed": []
+    },
+    "truncated": {
+      "schema_version": 1,
+      "profile": "linux",
+      "status": "truncated",
+      "identity": null,
+      "sources": [
+        {
+          "query": "links",
+          "content_sha256": "b324870fb54ff9fd5f4ff6a5f7dc7587d2a96e918b4b460789cddc063b194b43",
+          "status": "truncated"
+        }
+      ],
+      "coverage": {
+        "complete": false,
+        "parsed_records": 0,
+        "unparsed_lines": 0,
+        "missing_fields": []
+      },
+      "warnings": [],
+      "ok": false,
+      "table": "interface",
+      "records": [],
+      "unparsed": []
+    },
+    "refused": {
+      "schema_version": 1,
+      "profile": "linux",
+      "status": "transport_error",
+      "identity": null,
+      "sources": [
+        {
+          "query": "links",
+          "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "status": "transport_error"
+        }
+      ],
+      "coverage": {
+        "complete": false,
+        "parsed_records": 0,
+        "unparsed_lines": 0,
+        "missing_fields": []
+      },
+      "warnings": [],
+      "ok": false,
+      "table": "interface",
+      "records": [],
+      "unparsed": []
+    }
+  },
+  "ruckus_unleashed": {
+    "records": [
+      {
+        "mac": "00:00:5e:00:53:02",
+        "name": "host01",
+        "model": "r610",
+        "role": "Master",
+        "approved": true,
+        "location": "1stFloor",
+        "ip": "192.0.2.5",
+        "gateway": "192.0.2.1",
+        "mesh": "Disabled",
+        "netmask": "255.255.255.0",
+        "ip_mode": "Manual",
+        "protocol_mode": "IPv4-Only",
+        "lldp_status": "Use Parent Setting",
+        "radios": [
+          {
+            "radio": "a/n",
+            "band": "5g",
+            "channel": 56,
+            "width_mhz": 40,
+            "tx_power": "Full",
+            "wlan_enabled": true
+          },
+          {
+            "radio": "b/g/n",
+            "band": "2.4g",
+            "channel": 11,
+            "width_mhz": 20,
+            "tx_power": "Full",
+            "wlan_enabled": true
+          }
+        ],
+        "lan_ports": [
+          {
+            "port": 0,
+            "interface": "eth0",
+            "logical_link": "Up",
+            "physical_link": "Up 1000Mbps full",
+            "label": "10/100/1000 PoE Port1",
+            "dot1x": "None"
+          },
+          {
+            "port": 1,
+            "interface": "eth1",
+            "logical_link": "Down",
+            "physical_link": "Down",
+            "label": "10/100/1000 Port2",
+            "dot1x": "None"
+          }
+        ],
+        "poe_mode": "802.3at"
+      }
+    ],
+    "unparsed": [],
+    "unparsed_count": 0,
+    "ap_count": 1,
+    "incomplete": false
+  },
+  "ruckus_zoneflex": {
+    "rows": [
+      {
+        "interface": "eth0",
+        "port": 4,
+        "oper_status": "up",
+        "physical_link": "up",
+        "logical_link": "up",
+        "speed": "1000Mbps",
+        "duplex": "full",
+        "vlan_id": 1,
+        "admin_status": null,
+        "zoneflex": {
+          "dot1x": "None",
+          "label": "POE IN, LAN5/UPLINK",
+          "forwarding": "wan",
+          "port_type": "vlan-trunk",
+          "vlans": "1-4094"
+        }
+      },
+      {
+        "interface": "eth1",
+        "port": 0,
+        "oper_status": "down",
+        "physical_link": "down",
+        "logical_link": "down",
+        "speed": null,
+        "duplex": null,
+        "vlan_id": 1,
+        "admin_status": null,
+        "zoneflex": {
+          "dot1x": "None",
+          "label": "LAN1",
+          "forwarding": "wan",
+          "port_type": "access",
+          "vlans": "1"
+        }
+      },
+      {
+        "interface": "eth2",
+        "port": 1,
+        "oper_status": "down",
+        "physical_link": "down",
+        "logical_link": "down",
+        "speed": null,
+        "duplex": null,
+        "vlan_id": 1,
+        "admin_status": null,
+        "zoneflex": {
+          "dot1x": "None",
+          "label": "LAN2",
+          "forwarding": "wan",
+          "port_type": "access",
+          "vlans": "1"
+        }
+      },
+      {
+        "interface": "eth3",
+        "port": 2,
+        "oper_status": "down",
+        "physical_link": "down",
+        "logical_link": "down",
+        "speed": null,
+        "duplex": null,
+        "vlan_id": 1,
+        "admin_status": null,
+        "zoneflex": {
+          "dot1x": "None",
+          "label": "LAN3",
+          "forwarding": "wan",
+          "port_type": "access",
+          "vlans": "1"
+        }
+      },
+      {
+        "interface": "eth4",
+        "port": 3,
+        "oper_status": "down",
+        "physical_link": "down",
+        "logical_link": "down",
+        "speed": null,
+        "duplex": null,
+        "vlan_id": 1,
+        "admin_status": null,
+        "zoneflex": {
+          "dot1x": "None",
+          "label": "LAN4",
+          "forwarding": "wan",
+          "port_type": "access",
+          "vlans": "1"
+        }
+      }
+    ],
+    "issues": [],
+    "calls": [
+      "get eth",
+      "get interface"
+    ]
+  }
+}

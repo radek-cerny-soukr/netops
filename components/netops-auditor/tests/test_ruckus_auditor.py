@@ -11,14 +11,17 @@ import pytest
 
 from fastmcp import Client
 from netops import auditor_inputs
-from netops_auditor import cli, collect, engine, l1_ruckus, mcp_server, ruckus_collect
+from netops_auditor import cli, collect, disclosure, engine, mcp_server, platforms
 from netops_auditor.management import validate_policy
 from netops_auditor.state import coverage
 from netops_auditor.mcp_server import ReadOnlyStore
+from netops_auditor.plugin_host import ru_layer
 from netops_core.session import SessionError
 
 from fortiadc_fake import KEY_PIN, PUBLIC_KEY
 
+l1_ruckus = ru_layer("audit.l1_ruckus")
+ruckus_collect = ru_layer("audit.ruckus_collect")
 HERE = Path(__file__).parent
 COMPONENTS = HERE.parent.parent
 DOCS = HERE.parent / "docs"
@@ -38,6 +41,18 @@ PASSWORD = "AUDIT_TEST_PASSWORD"
 COMMUNITY = "AUDIT_TEST_COMMUNITY"
 TOKEN = "AUDIT_TEST_TOKEN"
 PRIVATE = (b"AUDIT_TEST_", b"FAKE-SECRET", b"host01")
+
+
+def test_the_ruckus_plugin_holds_the_catalogue_the_checks_and_the_parser():
+    layer = ru_layer("audit.checks_ruckus")
+    declared = {check.name: check for check in layer.checks()}
+    assert {rule.check for rule in engine.load_catalog("ruckus")} == set(declared)
+    assert len(declared) == len(layer.checks()) == 19
+    assert all(engine.rule_engine().checks[name] is check for name, check in declared.items())
+    assert engine.catalog_path("ruckus") == Path(layer.__file__).parent / "catalog/ruckus.json"
+    assert platforms.PLATFORMS["ruckus"].parser is l1_ruckus
+    assert collect.SECTION_PARSERS[collect.PLATFORM_RUCKUS] is l1_ruckus.parse
+    assert not hasattr(disclosure, "_ruckus_value") and ru_layer("audit.disclosure_ruckus")._ruckus_value
 
 
 def _responses():

@@ -15,10 +15,12 @@ from test_mcp_server import call
 from test_ruckus_wireless_wlans import Shell, make_runtime
 
 from netops_core import transport_session
-from netops_admin import access, engine, exec_ruckus, execute, mcp_server, ruckus_maintenance
+from netops_admin import access, engine, execute, mcp_server, plugin_host
 from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.request import parse_request
 
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+ruckus_maintenance = plugin_host.ru_layer("adapter.ruckus_maintenance")
 FIXTURES = Path(__file__).with_name("fixtures") / "ruckus_management_live"
 WLAN = "host02"
 USER = "user01"
@@ -489,7 +491,9 @@ print("      Password= " + sys.argv[1], flush=True)
         connection.query("show user name " + USER)
     assert USER_PASSWORD not in str(caught.value)
     assert caught.value.__suppress_context__
-    assert caught.value.__context__.transcript_bytes > len(USER_PASSWORD)
+    # the plugin's api error stands between the Admin error and the SSH error
+    refusal = caught.value.__cause__
+    assert refusal.__suppress_context__ and refusal.__context__.transcript_bytes > len(USER_PASSWORD)
 
 
 @pytest.mark.parametrize("prompt,verified", [(b"\nruckus>", True), (exec_ruckus.LOGIN_PROMPT, False)])

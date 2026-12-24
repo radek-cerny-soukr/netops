@@ -23,6 +23,7 @@ import re
 import secrets
 import unicodedata
 
+from netops.redaction import redact as core_redact
 from netops_admin import plugin_host
 from netops_admin import state
 from netops_admin.errors import Rejected, StateUnreadable
@@ -177,6 +178,10 @@ SUMMARY_FIELDS = ("platform", "firmware", "table", "op", "key", "commands", "pre
                   "operation", "steps", "firmware_support")
 # the target, the backup and what cannot be returned: short, kept also in a summary over MAX_SUMMARY_BYTES
 NOTICE_FIELDS = ("selected", "backup", "boot", "rollback_evidence", "return_note", "rescue", "timer_minutes")
+# the same of a preview without a plan document (every other platform) and of each step of a changeset
+PREVIEW_NOTICES = ("rollback_evidence", "return_mechanism", "warnings", "service_outage")
+# built from data of the device; the way back is text of the product, which the masking would damage
+DEVICE_NOTICES = ("warnings", "service_outage")
 RETURN_FIELDS = ("inverse", "recovery_command", "safeguard")
 PLAN_FIELDS = (*SUMMARY_FIELDS, *NOTICE_FIELDS, *RETURN_FIELDS, "diff", "changed_lines", "security_modes",
                # Linux
@@ -192,6 +197,18 @@ PEER_FIELDS = ("device", "commands", "diff", "changed_lines", "boot", "timer_min
 def _fields(document, names):
     return {name: document[name] for name in names
             if name in document and isinstance(document[name], (str, int, list, tuple, dict))}
+
+
+def _notices(preview):
+    """The way back, the warnings and the service outage of a preview, with secrets masked in the device data."""
+    return {name: core_redact(value)[0] if name in DEVICE_NOTICES else value
+            for name, value in _fields(preview, PREVIEW_NOTICES).items()}
+
+
+def _step_notices(steps):
+    """The notices of each changeset step, for a summary over the limit; the steps of another plan have none."""
+    shown = [{**_fields(step, ("index", "device")), **_notices(step)} for step in steps if _notices(step)]
+    return {"steps": shown} if shown else {}
 
 
 def _cycle(preview):
@@ -210,12 +227,21 @@ def _summary(tool, body, preview):
         if isinstance(plan.get("peers"), list):
             summary["peers"] = [_fields(peer, PEER_FIELDS) for peer in plan["peers"]]
     summary.update(_fields(preview, SUMMARY_FIELDS))
+    summary.update(_notices(preview))
     summary.update(_cycle(preview))
+    steps = [step for step in summary.get("steps") or () if isinstance(step, dict)]
+    if steps:
+        summary["steps"] = [{**step, **_notices(step)} for step in steps]
     if len(json.dumps(summary, ensure_ascii=True, default=str)) > MAX_SUMMARY_BYTES:
         commands = summary.get("commands")
+        # a pair has its commands under each peer
+        peers = [{"device": peer.get("device"), "commands": len(peer.get("commands") or ())}
+                 for peer in summary.get("peers", ())]
         summary = {"request": summary["request"], "truncated": True,
-                   "commands": len(commands) if isinstance(commands, list) else None,
-                   **_fields(summary, NOTICE_FIELDS)}
+                   "commands": len(commands) if isinstance(commands, list) else
+                   sum(peer["commands"] for peer in peers) if peers else None,
+                   **({"peers": peers} if peers else {}),
+                   **_fields(summary, NOTICE_FIELDS), **_notices(summary), **_step_notices(steps)}
     return summary
 
 

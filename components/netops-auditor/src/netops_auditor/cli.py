@@ -36,11 +36,12 @@ except ImportError as error:
 else:
     from . import (
         collect, inventory, jsontext, l1_cli,
-        l1_linux, l1_ruckus, management, sarif,
+        management, sarif,
     )
     from .disclosure import requested_mode
-    from .plugin_host import capability, plugin_call, xt_layer
-    from .engine import NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required, load_catalog_digest
+    from .plugin_host import capability, lx_layer, plugin_call, ru_layer, xt_layer
+    from .engine import (NOT_EVALUATED, POLICY_NOT_CONFIGURED, CatalogError, CheckError, evaluate, is_required,
+                         load_catalog_digest)
     from .findings import Finding, FingerprintError, checked_component
     from .inputs import InputError, read_regular
     from .state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, classify
@@ -52,6 +53,10 @@ else:
     checks_fortiadc = capability("checks_fortiadc", "fortiadc")
     # The Switch Engine (EXOS) parser of the Extreme plugin, through the registry.
     l1_exos = xt_layer("audit.l1_exos")
+    # The Linux snapshot format of the Linux plugin, the same way.
+    l1_linux = lx_layer("audit.l1_linux")
+    # The Ruckus snapshot format of the Ruckus plugin, the same way.
+    l1_ruckus = ru_layer("audit.l1_ruckus")
     # The FortiOS syntax (parser and its errors) of the Fortinet plugin, through the registry.
     l1_fortios = capability("fortiadc_audit", "fortiadc").l1_fortios
     PLATFORMS = platforms.PLATFORMS
@@ -289,7 +294,7 @@ def _rule_status(platform, rules, states, policy, context=None) -> dict:
         optional_source = (rule.id == checks_fortiadc.CERTIFICATE_RULE
                            and reason == checks_fortiadc.CERTIFICATE_UNAVAILABLE
                            and checks_fortiadc.CERTIFICATE_WARNING_FIELD not in (policy or {}))
-        optional_policy = platform == collect.PLATFORM_FABRIC_ENGINE and reason == management.POLICY_NOT_CONFIGURED
+        optional_policy = platform == collect.PLATFORM_FABRIC_ENGINE and reason == POLICY_NOT_CONFIGURED
         not_applicable = is_not_applicable(reason)
         result[rule.id] = {"status": state, "reason": reason,
                            "required": (name is None or name in required) and not (optional_source or optional_policy)

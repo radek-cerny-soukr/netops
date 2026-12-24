@@ -120,3 +120,48 @@ def unmeasured_key(platform, table, key, *, keys) -> bool:
     """A change of this key has a firmware support of its own (UNMEASURED_KEYS; the doctor reports it apart)."""
     family = keys.get((platform, table))
     return family is not None and isinstance(key, str) and family[1](key)
+
+
+# The parts of an execution adapter whose platform has no on-device safeguard, no extra prechecks and no separate save.
+def safeguard_label(change_id: str) -> str:
+    return "compensation-%s" % change_id[:12]
+
+
+def prechecks(access, device, snapshot_text, spec) -> list:
+    return []
+
+
+def ports(access, table):
+    return None
+
+
+def leftovers(access) -> list:
+    return []
+
+
+def install_safeguard(access, record, plan, device, spec) -> list:
+    return []
+
+
+def remove_safeguard(access, record, spec) -> bool:
+    return True
+
+
+def safeguard_absent(access, record) -> bool:
+    return True
+
+
+def remove_remaining(access, record, spec) -> bool:
+    return True
+
+
+def safeguard_disarmed(access, record) -> bool:
+    return False
+
+
+def safeguard_fired(access, record) -> bool:
+    return False
+
+
+def persist(access, spec) -> bool:
+    return False

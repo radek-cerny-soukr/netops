@@ -117,8 +117,9 @@ CODE_PATTERNS = (
 
 
 # The native plugin packages whose plan and adapter layers raise the Admin refusals (1.0.25: the Extreme
-# plan moved from netops_admin.exos to netops_core.plugins.xt.plan, the FortiOS layers to netops_core.plugins.ft).
-PLUGIN_PACKAGES = ("ft", "xt")
+# plan moved from netops_admin.exos to netops_core.plugins.xt.plan, the FortiOS layers to netops_core.plugins.ft;
+# 1.0.27: the Linux and Ruckus layers to lx and ru).
+PLUGIN_PACKAGES = ("ft", "xt", "lx", "ru")
 
 
 def _source_roots() -> list:

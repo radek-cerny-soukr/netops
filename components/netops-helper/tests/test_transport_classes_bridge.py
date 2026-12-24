@@ -18,7 +18,7 @@ from unittest.mock import patch
 from conftest import FORTIADC_STATUS, HOST_KEY_BLOB, _fortinet_wire
 from netops import worker
 from netops.files import write_private
-from netops_core import ruckus_zoneflex_ssh
+from netops_core.plugins.ru.identity import ruckus_zoneflex_ssh
 from netops_core.plugins.xt.identity import fabric_engine_ssh
 from netops_core.audit import Recorder
 from netops_core.hostkey import fingerprint_of

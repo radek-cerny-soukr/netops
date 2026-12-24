@@ -52,8 +52,8 @@ def test_family_is_native_and_the_registry_is_unchanged():
     """The family has left the adapted set. The operations remain unchanged."""
     assert xt.FAMILY is Family.EXTREME
     assert Family.EXTREME.adapted is False
-    assert plugins.PACKAGES == (plugins.ft, xt)
-    assert registry.native_families() == frozenset({Family.FORTINET, Family.EXTREME})
+    assert plugins.PACKAGES == (plugins.ft, xt, plugins.lx, plugins.ru)
+    assert registry.native_families() == frozenset({Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS})
 
 
 def test_package_import_builds_no_layer():
@@ -101,7 +101,10 @@ def test_native_profiles_are_counted_per_family():
     assert len(extreme) == 94 + 37
     fortinet = {op for op in profiles if op.os in ("fortios", "fortiadc")}
     assert len(fortinet) == len(list((PACKAGE.parent / "ft/plan/profiles").glob("*.json")))
-    assert profiles == extreme | fortinet
+    # Linux and ZoneFlex have step adapters instead.
+    ruckus = {op for op in profiles if op.os == "ruckus_unleashed"}
+    assert len(ruckus) == 15
+    assert profiles == extreme | fortinet | ruckus
 
 
 @pytest.mark.parametrize("role,entry", [

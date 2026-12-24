@@ -99,9 +99,69 @@ class UntestedFirmwareConfiguration(TestCase):
                 status = ADC_STATUS.replace('7.6.7', version).replace('0676', build)
                 result = self.read('fortiadc', status)
                 self.assert_untested(result, 'fortiadc', version, build, '7.6.7')
-                self.assertEqual(result['firmware_support']['tested_versions'], ['FortiADC-KVM 7.6.7 build0676'])
+                self.assertEqual(result['firmware_support']['tested_versions'],
+                                 ['FortiADC-KVM 7.6.7 build0676', 'FortiADC-KVM 7.6.8 build0711'])
                 self.assertEqual(result['redaction_profile'], config_fortiadc._policy(policy_type=config_host.FullConfigPolicy).identifier)
                 self.assertIsNone(result['firmware_support']['message'])
+
+    def test_every_build_with_a_live_configuration_read_is_tested(self):
+        for version, build in (('7.6.7', '0676'), ('7.6.8', '0711')):
+            with self.subTest(version=version, build=build):
+                c._SNAPSHOTS.clear()
+                result = self.read('fortiadc', ADC_STATUS.replace('7.6.7', version).replace('0676', build))
+                self.assertTrue(result['ok'])
+                support = result['firmware_support']
+                self.assertEqual((support['status'], support['device_version'], support['model']),
+                                 ('tested', version + ' build' + build, 'FortiADC-KVM'))
+                self.assertNotIn('policy_firmware', result)
+
+    def test_a_fortiadc_section_without_a_live_object_on_a_build_is_untested_there(self):
+        untested = ('load-balance content-routing', 'load-balance schedule-pool', 'system schedule-group')
+        for version, build in (('7.6.7', '0676'), ('7.6.8', '0711')):
+            status = ADC_STATUS.replace('7.6.7', version).replace('0676', build)
+            for family in sorted(config_fortiadc.OBJECT_SECTIONS - {config_fortiadc.TLS_GET_FAMILY}):
+                with self.subTest(build=build, family=family):
+                    c._SNAPSHOTS.clear()
+
+                    def wire(auth, wire_platform, command, **kwargs):
+                        if command == 'get system status':
+                            return 0, status
+                        self.assertEqual(command, 'show full-configuration ' + family + ' OBJ')
+                        kwargs['stdout_consumer'](live('config ' + family + '\n  edit OBJ\n  next\nend\n').encode())
+                        return 0, ''
+                    with mock.patch.object(engine, 'read_from_device', side_effect=wire):
+                        result = engine.config_read(self.auth('fortiadc'), 'fortiadc', family + ' OBJ', redaction='full',
+                                                    include_defaults=True)
+                    expected = 'untested' if build == '0711' and family in untested else 'tested'
+                    self.assertEqual(result['firmware_support']['status'], expected)
+                    self.assertEqual('policy_firmware' in result, expected == 'untested')
+
+    def test_show_of_a_predefined_fortiadc_object_points_to_the_defaults_view(self):
+        # 7.6.8 build0711 answers `show security waf profile High-Level-Security` with the empty section.
+        for family in ('security waf profile', 'system health-check', 'system certificate local_cert_group',
+                       'system certificate local'):
+            with self.subTest(family=family):
+                def wire(auth, wire_platform, command, **kwargs):
+                    if command == 'get system status':
+                        return 0, ADC_STATUS
+                    kwargs['stdout_consumer'](live('config ' + family + '\nend\n').encode())
+                    return 0, ''
+                with mock.patch.object(engine, 'read_from_device', side_effect=wire):
+                    with self.assertRaisesRegex(ValueError, 'not visible in show; retry with include_defaults=true'):
+                        engine.config_read(self.auth('fortiadc'), 'fortiadc', family + ' OBJ', redaction='full')
+
+    def test_a_fortiadc_function_without_a_live_record_does_not_inherit_the_configuration_read(self):
+        identity = ('FortiADC-KVM', '7.6.8', '0711')
+        self.assertEqual(config_fortiadc.firmware_support(identity)['status'], 'tested')
+        for function in ('triage_slb', 'fortios_diagnostics ping for FortiADC'):
+            self.assertEqual(config_fortiadc.firmware_support(identity, function)['status'], 'tested')
+        for function in ('triage_slb with an extended chain', 'fortios_diagnostics ping with a source for FortiADC',
+                         'fortios_diagnostics system_event_logs for FortiADC',
+                         'fortios_diagnostics session_list for FortiADC'):
+            with self.subTest(function=function):
+                support = config_fortiadc.firmware_support(identity, function)
+                self.assertEqual((support['status'], support['tested_versions']),
+                                 ('untested', ['FortiADC-KVM 7.6.7 build0676']))
 
     def test_untested_fortiadc_model_is_reported_as_untested(self):
         result = self.read('fortiadc', ADC_STATUS.replace('FortiADC-KVM', 'FortiADC-VM'))

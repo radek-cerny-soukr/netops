@@ -14,6 +14,9 @@ import json
 
 from netops_core.api import AccessError, AuditSessionLost, Rejected, SnapshotRejected, SNAPSHOT_UNREADABLE
 from netops_core.host import AdminHost
+from netops_core.plan_state import (  # noqa: F401  (members of the execution adapter)
+    install_safeguard, leftovers, ports, prechecks, remove_remaining, remove_safeguard, safeguard_absent,
+    safeguard_disarmed, safeguard_fired, safeguard_label)
 from ..plan import fortiadc, fortiadc_certificate_import, fortiadc_plan
 from ..plan import fortiadc_counter_actions as counters
 from ..plan import fortiadc_ha_action as ha
@@ -37,10 +40,6 @@ CERT_NAMES_QUERY = "get " + fortiadc.CERT_TABLE
 
 def prompt_spec(hostname: str):
     return fortiadc.prompt_spec(hostname)
-
-
-def safeguard_label(change_id: str) -> str:
-    return "compensation-%s" % change_id[:12]
 
 
 def snapshot(access) -> str:
@@ -186,19 +185,7 @@ def accounts_check(access, device, snapshot_text) -> str:
     return hashlib.sha256(json.dumps(kept, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def prechecks(access, device, snapshot_text, spec) -> list:
-    return []
-
-
 verify_ha_sync = fortiadc.verify_ha_sync
-
-
-def ports(access, table):
-    return None
-
-
-def leftovers(access) -> list:
-    return []
 
 
 def _require_clear_unprotected(protected, keys):
@@ -719,30 +706,6 @@ def _plan_prechecks(access, device, plan, snapshot_text, undo, *, host: snmp.Snm
             raise _outage(vs)
     plan["prechecks"].append("every virtual server using the pool keeps a healthy enabled member (vs_stat)")
     return []
-
-
-def install_safeguard(access, record, plan, device, spec) -> list:
-    return []
-
-
-def remove_safeguard(access, record, spec) -> bool:
-    return True
-
-
-def safeguard_absent(access, record) -> bool:
-    return True
-
-
-def remove_remaining(access, record, spec) -> bool:
-    return True
-
-
-def safeguard_disarmed(access, record) -> bool:
-    return False
-
-
-def safeguard_fired(access, record) -> bool:
-    return False
 
 
 # FortiADC also keeps a CLI change at the end of its block without a separate save.

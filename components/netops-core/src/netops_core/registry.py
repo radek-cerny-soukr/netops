@@ -63,6 +63,144 @@ def strict_grammars():
     return tuple(grammar for package in plugins.PACKAGES for grammar in package.strict_grammars())
 
 
+def _linux_layer(name: str) -> ModuleType:
+    """The literal branches of the Linux plugin (P/lx) for layer()."""
+    if name == "adapter.linux_account_host":
+        import netops_core.plugins.lx.adapter.linux_account_host as found
+    elif name == "adapter.linux_admin":
+        import netops_core.plugins.lx.adapter.linux_admin as found
+    elif name == "adapter.linux_network_io":
+        import netops_core.plugins.lx.adapter.linux_network_io as found
+    elif name == "adapter.ntp_io":
+        import netops_core.plugins.lx.adapter.ntp_io as found
+    elif name == "adapter.reads":
+        import netops_core.plugins.lx.adapter.reads as found
+    elif name == "adapter.syslog_io":
+        import netops_core.plugins.lx.adapter.syslog_io as found
+    elif name == "adapter.transaction":
+        import netops_core.plugins.lx.adapter.transaction as found
+    elif name == "audit.audit_policy_linux":
+        import netops_core.plugins.lx.audit.audit_policy_linux as found
+    elif name == "audit.checks_linux":
+        import netops_core.plugins.lx.audit.checks_linux as found
+    elif name == "audit.l1_linux":
+        import netops_core.plugins.lx.audit.l1_linux as found
+    elif name == "audit.linux_collect":
+        import netops_core.plugins.lx.audit.linux_collect as found
+    elif name == "disclosure.sanitize_linux":
+        import netops_core.plugins.lx.disclosure.sanitize_linux as found
+    elif name == "identity.system":
+        import netops_core.plugins.lx.identity.system as found
+    elif name == "identity.tested_builds":
+        import netops_core.plugins.lx.identity.tested_builds as found
+    elif name == "plan.common":
+        import netops_core.plugins.lx.plan.common as found
+    elif name == "plan.linux_accounts":
+        import netops_core.plugins.lx.plan.linux_accounts as found
+    elif name == "plan.linux_firewall":
+        import netops_core.plugins.lx.plan.linux_firewall as found
+    elif name == "plan.linux_network":
+        import netops_core.plugins.lx.plan.linux_network as found
+    elif name == "plan.linux_network_files":
+        import netops_core.plugins.lx.plan.linux_network_files as found
+    elif name == "plan.linux_networkmanager":
+        import netops_core.plugins.lx.plan.linux_networkmanager as found
+    elif name == "plan.netplan":
+        import netops_core.plugins.lx.plan.netplan as found
+    elif name == "plan.ntp":
+        import netops_core.plugins.lx.plan.ntp as found
+    elif name == "plan.support":
+        import netops_core.plugins.lx.plan.support as found
+    elif name == "plan.syslog":
+        import netops_core.plugins.lx.plan.syslog as found
+    elif name == "read.linux_tables":
+        import netops_core.plugins.lx.read.linux_tables as found
+    elif name == "read.overview.overview_linux":
+        import netops_core.plugins.lx.read.overview.overview_linux as found
+    elif name == "read.query_catalog.catalog_linux":
+        import netops_core.plugins.lx.read.query_catalog.catalog_linux as found
+    elif name == "read.query_catalog.catalog_overview_linux":
+        import netops_core.plugins.lx.read.query_catalog.catalog_overview_linux as found
+    elif name == "read.read_policy_linux":
+        import netops_core.plugins.lx.read.read_policy_linux as found
+    else:
+        raise KeyError((Family.LINUX, name))
+    return found
+
+
+def _ruckus_layer(name: str) -> ModuleType:
+    """The literal branches of the Ruckus plugin (P/ru) for layer()."""
+    if name == "adapter.access":
+        import netops_core.plugins.ru.adapter.access as found
+    elif name == "adapter.exec_ruckus":
+        import netops_core.plugins.ru.adapter.exec_ruckus as found
+    elif name == "adapter.ruckus_maintenance":
+        import netops_core.plugins.ru.adapter.ruckus_maintenance as found
+    elif name == "adapter.zoneflex_compensation":
+        import netops_core.plugins.ru.adapter.zoneflex_compensation as found
+    elif name == "adapter.zoneflex_execution":
+        import netops_core.plugins.ru.adapter.zoneflex_execution as found
+    elif name == "audit.checks_ruckus":
+        import netops_core.plugins.ru.audit.checks_ruckus as found
+    elif name == "audit.disclosure_ruckus":
+        import netops_core.plugins.ru.audit.disclosure_ruckus as found
+    elif name == "audit.l1_ruckus":
+        import netops_core.plugins.ru.audit.l1_ruckus as found
+    elif name == "audit.l1_ruckus_zoneflex":
+        import netops_core.plugins.ru.audit.l1_ruckus_zoneflex as found
+    elif name == "audit.ruckus_collect":
+        import netops_core.plugins.ru.audit.ruckus_collect as found
+    elif name == "audit.ruckus_zoneflex_collect":
+        import netops_core.plugins.ru.audit.ruckus_zoneflex_collect as found
+    elif name == "disclosure.grammar_ruckus":
+        import netops_core.plugins.ru.disclosure.grammar_ruckus as found
+    elif name == "disclosure.ruckus_redaction":
+        import netops_core.plugins.ru.disclosure.ruckus_redaction as found
+    elif name == "disclosure.sanitize_ruckus":
+        import netops_core.plugins.ru.disclosure.sanitize_ruckus as found
+    elif name == "disclosure.tables.table_ruckus":
+        import netops_core.plugins.ru.disclosure.tables.table_ruckus as found
+    elif name == "identity.ruckus_zoneflex":
+        import netops_core.plugins.ru.identity.ruckus_zoneflex as found
+    elif name == "identity.ruckus_zoneflex_ssh":
+        import netops_core.plugins.ru.identity.ruckus_zoneflex_ssh as found
+    elif name == "identity.tested_builds":
+        import netops_core.plugins.ru.identity.tested_builds as found
+    elif name == "plan.ruckus":
+        import netops_core.plugins.ru.plan.ruckus as found
+    elif name == "plan.ruckus_management_profiles":
+        import netops_core.plugins.ru.plan.ruckus_management_profiles as found
+    elif name == "plan.ruckus_radio_profiles":
+        import netops_core.plugins.ru.plan.ruckus_radio_profiles as found
+    elif name == "plan.ruckus_users":
+        import netops_core.plugins.ru.plan.ruckus_users as found
+    elif name == "plan.zoneflex_admin":
+        import netops_core.plugins.ru.plan.zoneflex_admin as found
+    elif name == "read.overview.overview_ruckus":
+        import netops_core.plugins.ru.read.overview.overview_ruckus as found
+    elif name == "read.query_catalog.catalog_ruckus":
+        import netops_core.plugins.ru.read.query_catalog.catalog_ruckus as found
+    elif name == "read.query_catalog.catalog_ruckus_zoneflex":
+        import netops_core.plugins.ru.read.query_catalog.catalog_ruckus_zoneflex as found
+    elif name == "read.read_policy_ruckus":
+        import netops_core.plugins.ru.read.read_policy_ruckus as found
+    elif name == "read.ruckus_profile":
+        import netops_core.plugins.ru.read.ruckus_profile as found
+    elif name == "read.ssh_ruckus":
+        import netops_core.plugins.ru.read.ssh_ruckus as found
+    elif name == "read.triage_health_ruckus":
+        import netops_core.plugins.ru.read.triage_health_ruckus as found
+    elif name == "read.triage_wifi_ruckus":
+        import netops_core.plugins.ru.read.triage_wifi_ruckus as found
+    elif name == "read.wifi_parse_ruckus":
+        import netops_core.plugins.ru.read.wifi_parse_ruckus as found
+    elif name == "read.zoneflex_reads":
+        import netops_core.plugins.ru.read.zoneflex_reads as found
+    else:
+        raise KeyError((Family.RUCKUS, name))
+    return found
+
+
 def layer(family: Family, name: str) -> ModuleType:
     """A layer module of a registered family package, imported on first use.
 
@@ -71,7 +209,14 @@ def layer(family: Family, name: str) -> ModuleType:
     registry loads). The registry serves the identity, disclosure, read, audit and plan layers.
     The disclosure, audit and plan modules are imported by their full name, so setting a module's entry
     in sys.modules to None raises ModuleNotFoundError for that name. Loading a layer does not build declarations.
+
+    The Linux and Ruckus layers are served without reading PACKAGES, so a direct lookup imports no other package.
+    An empty module of either package is the reserved target of a pending move.
     """
+    if family is Family.LINUX:
+        return _linux_layer(name)
+    if family is Family.RUCKUS:
+        return _ruckus_layer(name)
     from . import plugins
 
     # Every literal branch below is a module of P/xt. Until plugins.PACKAGES is bound, P/xt stands for its entry

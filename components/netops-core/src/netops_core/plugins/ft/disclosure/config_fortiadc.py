@@ -13,6 +13,8 @@ SAFE_FORTIADC_OBJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,34}")
 # Every FortiADC configuration read, triage_slb and diagnostic can run on another model or build.
 # The per-operation firmware_support field reports "untested". Core reports connection-level warnings.
 # Capture masks secret values. The strict view also filters fields and object names through an allowlist.
+# SUPPORTED is the build of the field policy. TESTED applies to a function without its own entry in
+# identity/tested_builds.py.
 SUPPORTED = ('FortiADC-KVM', '7.6.7', '0676')
 TESTED = (SUPPORTED,)
 DEFAULTS_EXPORT_COMMAND = 'show full-configuration'
@@ -200,26 +202,32 @@ def verify_identity(status):
     return identity, {'product': identity[0], 'version': identity[1], 'build': identity[2]}
 
 
-def firmware_support(identity, function='config_read for FortiADC'):
-    """firmware_support (netops_core.tested) of a verified FortiADC identity (model, version, build)."""
+def firmware_support(identity, function='config_read', *, section='all'):
+    """firmware_support (netops_core.tested) of a verified FortiADC identity (model, version, build).
+
+    A configuration section with its own entry in identity/tested_builds.py uses it instead of the function's."""
     from netops_core import tested
+    from ..identity.tested_builds import FUNCTIONS
 
     def shown(item):
         return item[1] + ' build' + item[2]
 
-    return tested.support('FortiADC', shown(identity), [(item[0], shown(item)) for item in TESTED],
-                          model=identity[0], function=function)
+    family = section if section == 'all' else object_section(section)[0]
+    entries = (FUNCTIONS.get(('fortiadc', function + ':' + family)) or FUNCTIONS.get(('fortiadc', function)) or
+               [(item[0], shown(item)) for item in TESTED])
+    return tested.support('FortiADC', shown(identity), entries, model=identity[0], function=function)
 
 
+# Sections with predefined objects: show prints the empty section for such an object.
 DEFAULT_OBJECT_SECTIONS = frozenset(('load-balance persistence', 'load-balance profile',
-                                     'load-balance real-server-ssl-profile'))
+                                     'load-balance real-server-ssl-profile', 'security waf profile',
+                                     'system health-check', 'system certificate local_cert_group',
+                                     'system certificate local'))
 OBJECT_SECTIONS = DEFAULT_OBJECT_SECTIONS | frozenset(('load-balance virtual-server', 'load-balance pool',
                              'load-balance real-server',
-                             'system health-check', 'security waf profile',
-                             'system certificate local_cert_group',
                              'load-balance client-ssl-profile',
                              'load-balance schedule-pool', 'system schedule-group',
-                             'load-balance content-routing', 'system interface', 'system certificate local'))
+                             'load-balance content-routing', 'system interface'))
 
 # Measured on FortiADC-KVM 7.6.7 build 0676 (FortiADC-KVM 7.6.7, 2026-11-14, verification; show full-configuration system
 # schedule-group, CLI help of schedule-member): the schedule fields live in the member table, which the schema lists one level higher.

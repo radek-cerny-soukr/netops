@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 
 from netops_core.audit import Recorder
+from netops_core.plugins.ru.read import ssh_ruckus
 import pytest
 
 from conftest import FORTIOS_STATUS, _target
@@ -117,7 +118,7 @@ def test_other_platforms_keep_the_line_ends_the_device_prints(monkeypatch, platf
 def test_pty_secret_is_redacted_after_carriage_returns_are_removed(monkeypatch, audit_log, secret):
     target = _target("ruckus_unleashed", "system_info", secret=secret)
     command = engine.READ_QUERIES["ruckus_unleashed"]["system_info"].command
-    prompt = engine._RUCKUS_ENABLE_PROMPT
+    prompt = ssh_ruckus._RUCKUS_ENABLE_PROMPT
     output = command.encode() + b"\r\necho " + secret.encode() + b"\r\n" + prompt
 
     class Terminal:

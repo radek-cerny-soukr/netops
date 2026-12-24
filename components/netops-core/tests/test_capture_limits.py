@@ -326,10 +326,16 @@ LEAVES_A_CHILD = "\n".join(
         "sys.exit(0)",
     )
 )
+# The parent ends as soon as the marker exists and the grandchild is stopped right after that: the marker must appear
+# together with the PID in it.
+NAMES_ITSELF = (
+    "__import__('pathlib').Path(sys.argv[1] + '.new').write_text(str(os.getpid()))",
+    "os.replace(sys.argv[1] + '.new', sys.argv[1])",
+)
 OUTLIVES_ITS_PARENT = "\n".join(
     (
         "import os, sys, time",
-        "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
+        *NAMES_ITSELF,
         "time.sleep(300)",
     )
 )
@@ -437,8 +443,7 @@ def test_run_command_refuses_a_client_that_closes_its_streams_and_stays(tmp_path
     marker = tmp_path / "pid"
     binary = tmp_path / "ssh-stub"
     binary.write_text(
-        "#!/bin/sh\nexec %s %s %s\n"
-        % (sys.executable, _program(tmp_path, DEAF_BUT_ALIVE), marker),
+        "#!/bin/sh\nexec /bin/sh %s %s\n" % (_program(tmp_path, DEAF_BUT_ALIVE_SH, "child.sh"), marker),
         encoding="utf-8",
     )
     binary.chmod(0o755)
@@ -510,9 +515,9 @@ LEAVES_A_QUIET_CHILD = "\n".join(
 QUIET_GRANDCHILD = "\n".join(
     (
         "import os, sys, time",
-        "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
         "os.close(1)",
         "os.close(2)",
+        *NAMES_ITSELF,
         "time.sleep(300)",
     )
 )
@@ -535,7 +540,7 @@ def test_a_finished_client_leaves_no_child_of_its_own_behind(tmp_path, monkeypat
     )
     grandchild = _pid_of(marker)
     assert result.rc == 0
-    assert _ended(grandchild)
+    assert _ended_within(grandchild)
 
 
 def _stub(tmp_path, monkeypatch, script, name="ssh-stub"):

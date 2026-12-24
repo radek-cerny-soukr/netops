@@ -35,6 +35,7 @@ COMPONENTS = ROOT / "components"
 AUDIT = fortinet_audit_resources().relative_to(COMPONENTS).as_posix()
 FT = "netops-core/src/netops_core/plugins/ft"
 XT = "netops-core/src/netops_core/plugins/xt"
+RU = "netops-core/src/netops_core/plugins/ru"
 TESTED = COMPONENTS / "netops-core/src/netops_core/tested.py"
 RECORDS = ROOT / "release/support-records.json"
 
@@ -75,7 +76,7 @@ INVENTORY = {
     f"{AUDIT}/checks_fortiadc.py": ('TESTED', 'FULL_READ_VERIFIED'),
     "netops-auditor/src/netops_auditor/disclosure.py": ('FORTI_FIRMWARE',),
     f"{AUDIT}/fortiswitch_audit.py": ('TESTED_SWITCH_FIRMWARE',),
-    "netops-auditor/src/netops_auditor/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
+    f"{RU}/audit/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
     "netops-helper/src/netops_helper/config_arista_eos_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_ios_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_nxos_adapter.py": ('TESTED',),
@@ -84,7 +85,7 @@ INVENTORY = {
     f"{FT}/disclosure/config_fortiadc.py": ('SUPPORTED', 'TESTED'),
     f"{FT}/disclosure/config_fortios.py": ('_BUILDS',),
     "netops-helper/src/netops_helper/config_junos_adapter.py": ('TESTED',),
-    "netops-helper/src/netops_helper/engine.py": ('TESTED_RUCKUS',),
+    f"{RU}/read/ssh_ruckus.py": ('TESTED_RUCKUS',),
     f"{FT}/read/fortios_diagnostics.py": ('IDENTITIES', 'TUPLE_IDENTITIES', 'RANGE_TUPLE_IDENTITIES', 'PREFIX_RANGE_IDENTITIES', 'TIMESTAMP_IDENTITIES', 'G09_IDENTITIES', 'RECIPE_IDENTITIES', 'IPV6_TARGET_IDENTITIES', 'NAME_TARGET_IDENTITIES', 'SOURCE_IDENTITIES', 'G10_IDENTITIES'),
     f"{FT}/read/fortios_monitoring.py": ('_UNAVAILABLE_FORMS',),
     "netops-helper/src/netops_helper/overview/cisco.py": ('IOS_TESTED', 'XE_TESTED', 'NXOS_TESTED'),
@@ -94,7 +95,7 @@ INVENTORY = {
     "netops-helper/src/netops_helper/triage_health.py": ('XE_HEALTH_QUERIES', 'C9800_HA_QUERIES', 'EXOS_HEALTH_TESTED'),
     "netops-helper/src/netops_helper/triage_routing.py": ('CISCO_RUNBOOK_TESTED',),
     f"{FT}/read/triage_vpn.py": ('DETAIL_IDENTITIES',),
-    "netops-helper/src/netops_helper/triage_wifi.py": ('RUCKUS_IDENTITIES',),
+    f"{RU}/read/triage_wifi_ruckus.py": ('RUCKUS_IDENTITIES',),
     "netops-core/src/netops_core/c9800.py": ('DOCUMENTED_RELEASES',),
 }
 
@@ -106,8 +107,8 @@ NO_IDENTITIES = {
     (f"{XT}/disclosure/config_exos_adapter.py", "BACKUP_IDENTITIES"): "joins TESTED and TESTED_VM of the module",
     (f"{FT}/disclosure/config_fortiadc.py", "TESTED"): "joins SUPPORTED of the module",
     (f"{FT}/identity/tested_builds.py", "FUNCTIONS"): "joins _FORTIADC_LIVE and _IPSEC_LIVE of the module",
-    ("netops-helper/src/netops_helper/engine.py", "TESTED_RUCKUS"): "release and build come from the constants of wifi_parse",
-    ("netops-helper/src/netops_helper/triage_wifi.py", "RUCKUS_IDENTITIES"): "release and build come from the constants of wifi_parse",
+    (f"{RU}/read/ssh_ruckus.py", "TESTED_RUCKUS"): "release and build come from the constants of wifi_parse",
+    (f"{RU}/read/triage_wifi_ruckus.py", "RUCKUS_IDENTITIES"): "release and build come from the constants of wifi_parse",
     (f"{FT}/read/fortios_diagnostics.py", "RECIPE_IDENTITIES"): "per recipe the G09_IDENTITIES of the module",
     (f"{FT}/read/fortios_diagnostics.py", "IPV6_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
     (f"{FT}/read/fortios_diagnostics.py", "NAME_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
@@ -164,7 +165,7 @@ SCOPES = {
     (XT_BUILDS, "FE_VERIFIED"): ("exact", ("fabric_engine.5320", "fabric_engine.4220")),
     (XT_BUILDS, "SE_X440"): ("within", ("x435", "x440-g2")),
     (XT_BUILDS, "CONNECTION"): ("within", ("x435", "x440-g2")),
-    ("netops-auditor/src/netops_auditor/ruckus_zoneflex_collect.py", "TESTED_BUILDS"): ("exact", ('ruckus-zoneflex',)),
+    (f"{RU}/audit/ruckus_zoneflex_collect.py", "TESTED_BUILDS"): ("exact", ('ruckus-zoneflex',)),
     (XT_BUILDS, "SE_VM"): ("exact", ('exos-vm',)),
     (XT_BUILDS, "SE_UNIVERSAL"): ("exact", ('exos.5320', 'exos.4220')),
     (f"{FT}/plan/fortios.py", "SESSION_FIRMWARE"): ("within", ('fortigate-60f',)),
@@ -203,7 +204,7 @@ ALIASES = {
     "5520-24T": (("fabric_engine.vm",), "docs/admin-configuration.md: the virtual Fabric Engine 9.3.1.0 (5520-24T, build FEGNS3.9.3.1.0.GA)"),
     "5320-48T-8XE-SwitchEngine": (("exos.5320",), "plugins/xt/identity/tested_builds.py SE_UNIVERSAL: the System Type of show switch"),
     "4220-12P-4X-SwitchEngine": (("exos.4220",), "plugins/xt/identity/tested_builds.py SE_UNIVERSAL: the System Type of show switch"),
-    "7055": (("ruckus-zoneflex",), "netops_core/tested.py RUCKUS_ZONEFLEX_CORE_BUILDS: the model of the Ruckus ZoneFlex 7055"),
+    "7055": (("ruckus-zoneflex",), "plugins/ru/identity/tested_builds.py RUCKUS_ZONEFLEX_CORE_BUILDS: the model of the Ruckus ZoneFlex 7055"),
 }
 
 VERSION = re.compile(r"[A-Z]*\d+\.\d+[\w.\-]*(?:\([^)]*\))?[\w.\-]*")
@@ -309,9 +310,8 @@ class Catalogue:
         return {(key, identity) for key in (self.platforms(model) if model else keys)} & self.pairs(keys)
 
 
-# Builds whose live runs cover identity, interfaces, certificates, collection and the eleven Admin profiles of
-# _FORTIADC_LIVE, but not the operations of the other local lists. The local lists of other
-# operations must not name them; the connection and Admin profile lists of TESTED_SCOPE must.
+# Builds whose live runs cover the eleven Admin profiles, the Auditor collection and the operations declared in
+# identity/tested_builds.py. The local lists of other operations must not name them; the lists of TESTED_SCOPE must.
 PARTLY_MEASURED = {("fortiadc-kvm", "7.6.8 build0711")}
 TESTED_SCOPE = ((f"{FT}/identity/tested_builds.py", "CONNECTION"), (f"{FT}/identity/tested_builds.py", "_FORTIADC_LIVE"),
                 (f"{AUDIT}/checks_fortiadc.py", "FULL_READ_VERIFIED"))

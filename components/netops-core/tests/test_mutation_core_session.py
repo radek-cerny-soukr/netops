@@ -1,6 +1,7 @@
 import fcntl
 import os
 import pty
+import select
 import signal
 import stat
 import subprocess
@@ -44,22 +45,19 @@ CHILD = "\n".join(
         "sys.stdin.readline()",
     )
 )
+# A client names itself once its signal handlers are in place.
+READY = "__import__('pathlib').Path(%r).write_text(str(os.getpid()))"
 QUIET = "\n".join(("import sys, time", "sys.stdout.write('noise')", "sys.stdout.flush()", "time.sleep(5)"))
-def two_bursts(first, second, rest=1.0, linger=0.0):
-    return "\n".join(
-        (
-            "import sys, time",
-            "sys.stdout.write('READY')",
-            "sys.stdout.flush()",
-            "time.sleep(0.2)",
-            "sys.stdout.write(%r)" % first,
-            "sys.stdout.flush()",
-            "time.sleep(%r)" % rest,
-            "sys.stdout.write(%r)" % second,
-            "sys.stdout.flush()",
-            "time.sleep(%r)" % linger,
-        )
-    )
+
+
+def two_bursts(first, second, gates, linger=0.0):
+    """Each burst waits for its gate file, so the test decides when it comes, not the load of the machine."""
+    def burst(gate, text):
+        return ("while not os.path.exists(%r):" % str(gate), "    time.sleep(0.01)",
+                "sys.stdout.write(%r)" % text, "sys.stdout.flush()")
+
+    return "\n".join(("import os, sys, time", "sys.stdout.write('READY')", "sys.stdout.flush()",
+                      *burst(gates[0], first), *burst(gates[1], second), "time.sleep(%r)" % linger))
 
 
 class Credential:
@@ -139,6 +137,11 @@ def pid_in(marker, seconds=50.0):
         except (OSError, ValueError):
             time.sleep(0.02)
     raise AssertionError("no pid in %s" % marker)
+
+
+def output_waits(handle, seconds=50.0):
+    """Wait until the client has written something the session has not read yet."""
+    assert select.select([handle._fd], [], [], seconds)[0], "the client wrote nothing"
 
 
 def kill_quietly(pid):
@@ -389,6 +392,7 @@ def test_a_closed_session_says_so_naming_the_device():
 
 
 def test_after_a_timeout_the_next_expect_starts_from_new_output(terminal):
+    output_waits(terminal)
     with pytest.raises(SessionError) as caught:
         terminal.expect(["never"], 2.0)
     assert caught.value.transcript_bytes == len(b"Please login: ")
@@ -401,10 +405,11 @@ def test_after_a_timeout_the_next_expect_starts_from_new_output(terminal):
 
 
 def test_seen_bytes_add_up_over_two_timeouts(terminal):
+    output_waits(terminal)
     with pytest.raises(SessionError) as first:
         terminal.expect(["never"], 2.0)
     terminal.send("operator")
-    time.sleep(0.3)
+    output_waits(terminal)
     with pytest.raises(SessionError) as second:
         terminal.expect(["never"], 0.6)
     assert first.value.transcript_bytes > 0
@@ -414,12 +419,16 @@ def test_seen_bytes_add_up_over_two_timeouts(terminal):
                     "%d byte(s) seen" % first.value.transcript_bytes)
 
 
-def test_seen_bytes_add_up_over_a_timeout_and_the_end_of_the_session():
-    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 20, rest=1.0)))
+def test_seen_bytes_add_up_over_a_timeout_and_the_end_of_the_session(tmp_path):
+    gates = tmp_path / "first", tmp_path / "second"
+    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 20, gates)))
     try:
         handle.expect(["READY"], 10.0)
+        gates[0].touch()
+        output_waits(handle)
         with pytest.raises(SessionError) as first:
             handle.expect(["never"], 0.6)
+        gates[1].touch()
         with pytest.raises(SessionError) as second:
             handle.expect(["never"], 10.0)
         assert first.value.transcript_bytes == 10
@@ -431,12 +440,16 @@ def test_seen_bytes_add_up_over_a_timeout_and_the_end_of_the_session():
         handle.close()
 
 
-def test_seen_bytes_add_up_over_a_timeout_and_an_overflow():
-    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 100, rest=1.0, linger=5.0)), capture_max_bytes=50)
+def test_seen_bytes_add_up_over_a_timeout_and_an_overflow(tmp_path):
+    gates = tmp_path / "first", tmp_path / "second"
+    handle = opened(spawn=PtySpawn(two_bursts("A" * 10, "B" * 100, gates, linger=5.0)), capture_max_bytes=50)
     try:
         handle.expect(["READY"], 10.0)
+        gates[0].touch()
+        output_waits(handle)
         with pytest.raises(SessionError) as first:
             handle.expect(["never"], 0.6)
+        gates[1].touch()
         with pytest.raises(SessionError) as second:
             handle.expect(["never"], 10.0)
         assert first.value.transcript_bytes == 10
@@ -501,35 +514,40 @@ def test_an_interrupt_that_is_not_taken_is_reported(terminal, monkeypatch):
 
 def test_close_asks_the_client_to_terminate_before_killing_it(tmp_path, monkeypatch):
     monkeypatch.setattr(session_module, "KILL_AFTER_SECONDS", 0.3)
-    marker = tmp_path / "terminated"
+    marker, ready = tmp_path / "terminated", tmp_path / "ready"
+    script = "\n".join(
+        (
+            "import os, signal, time",
+            "marker = os.open(%r, os.O_WRONLY | os.O_CREAT, 0o600)" % str(marker),
+            "signal.signal(signal.SIGHUP, signal.SIG_IGN)",
+            "signal.signal(signal.SIGTERM, lambda *_: (os.write(marker, b'TERM'), os._exit(0)))",
+            READY % str(ready),
+            "time.sleep(30)",
+        )
+    )
+    spawn = PtySpawn(script)
+    handle = opened(spawn=spawn)
+    pid_in(ready)  # the handlers are installed
+    handle.close()
+    # close() signals the process group and the process, so the handler may run twice before it exits.
+    assert marker.read_text(encoding="utf-8") in ("TERM", "TERMTERM")
+
+
+def test_close_kills_and_reaps_a_client_that_ignores_hangup_and_terminate(tmp_path, monkeypatch):
+    ready = tmp_path / "ready"
+    monkeypatch.setattr(session_module, "KILL_AFTER_SECONDS", 0.3)
     script = "\n".join(
         (
             "import os, signal, time",
             "signal.signal(signal.SIGHUP, signal.SIG_IGN)",
-            "signal.signal(signal.SIGTERM, lambda *_: (__import__('pathlib').Path(%r).write_text('TERM'), os._exit(0)))" % str(marker),
-            "time.sleep(30)",
-        )
-    )
-    spawn = PtySpawn(script)
-    handle = opened(spawn=spawn)
-    time.sleep(0.5)
-    handle.close()
-    assert marker.read_text(encoding="utf-8") == "TERM"
-
-
-def test_close_kills_and_reaps_a_client_that_ignores_hangup_and_terminate(monkeypatch):
-    monkeypatch.setattr(session_module, "KILL_AFTER_SECONDS", 0.3)
-    script = "\n".join(
-        (
-            "import signal, time",
-            "signal.signal(signal.SIGHUP, signal.SIG_IGN)",
             "signal.signal(signal.SIGTERM, signal.SIG_IGN)",
+            READY % str(ready),
             "time.sleep(30)",
         )
     )
     spawn = PtySpawn(script)
     handle = opened(spawn=spawn)
-    time.sleep(0.5)
+    pid_in(ready)  # the signals are ignored
     try:
         handle.close()
         with pytest.raises(ChildProcessError):

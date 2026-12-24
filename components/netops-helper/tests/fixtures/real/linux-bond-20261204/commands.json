@@ -1,0 +1,67 @@
+{
+ "ip-brief-link.txt": {
+  "command": "ip -brief link",
+  "rc": 0,
+  "bytes": 664
+ },
+ "ip-d-link.txt": {
+  "command": "ip -d link",
+  "rc": 0,
+  "bytes": 5236
+ },
+ "ip-details-link-show-dev-bdum0.txt": {
+  "command": "ip -details link show dev bdum0",
+  "rc": 0,
+  "bytes": 541
+ },
+ "ip-details-link-show-dev-bdum1.txt": {
+  "command": "ip -details link show dev bdum1",
+  "rc": 0,
+  "bytes": 528
+ },
+ "ip-details-link-show-dev-bdum2.txt": {
+  "command": "ip -details link show dev bdum2",
+  "rc": 0,
+  "bytes": 719
+ },
+ "ip-details-link-show-dev-bond7.txt": {
+  "command": "ip -details link show dev bond7",
+  "rc": 0,
+  "bytes": 843
+ },
+ "ip-details-link-show-dev-bond8.txt": {
+  "command": "ip -details link show dev bond8",
+  "rc": 0,
+  "bytes": 914
+ },
+ "ip-details-link-show-dev-bond9.txt": {
+  "command": "ip -details link show dev bond9",
+  "rc": 0,
+  "bytes": 806
+ },
+ "ip-details-link-show-dev-ens18.txt": {
+  "command": "ip -details link show dev ens18",
+  "rc": 0,
+  "bytes": 489
+ },
+ "ip-j-addr.json": {
+  "command": "ip -j addr",
+  "rc": 0,
+  "bytes": 3223
+ },
+ "ip-j-d-link.json": {
+  "command": "ip -j -d link",
+  "rc": 0,
+  "bytes": 6934
+ },
+ "ip-s-d-j-link-show-vlan-bridge.json": {
+  "command": "ip -s -d -j link show",
+  "rc": null,
+  "bytes": 13415
+ },
+ "ip-s-d-j-link-show.json": {
+  "command": "ip -s -d -j link show",
+  "rc": 0,
+  "bytes": 8411
+ }
+}

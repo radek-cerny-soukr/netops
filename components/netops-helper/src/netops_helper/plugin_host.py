@@ -1,4 +1,4 @@
-"""The Helper's host for the Fortinet plugin, and the Helper's access to plugin capabilities through the Core registry.
+"""The Helper's host for native plugins, and the Helper's access to plugin capabilities through the Core registry.
 
 A role never imports a plugin. The Helper reaches a plugin capability only through its process registry
 (`legacy.build_registry`, the Core `Registry` with the adapted families): it selects the one variant of
@@ -46,13 +46,14 @@ ENGINE_MEMBERS = ("read_from_device", "cli_refused", "transport_cause", "transpo
 def host() -> HelperHost:
     """The Helper host: every group of HelperHost bound to its Helper module."""
     from . import (configuration, engine, inventory, normalization, port_errors, port_vlan, read_policy,
-                   read_visibility, sanitize, tables, triage_health, triage_routing, wifi_common, wifi_parse)
+                   read_visibility, sanitize, tables, triage_health, triage_routing, triage_wifi, wifi_common,
+                   wifi_parse)
     from .overview import model as overview
 
     modules = dict(configuration=configuration, inventory=inventory, normalization=normalization, overview=overview,
                    port_errors=port_errors, port_vlan=port_vlan, read_policy=read_policy,
                    read_visibility=read_visibility, sanitize=sanitize, tables=tables, triage_health=triage_health,
-                   triage_routing=triage_routing, wifi_common=wifi_common, wifi_parse=wifi_parse)
+                   triage_routing=triage_routing, triage_wifi=triage_wifi, wifi_common=wifi_common, wifi_parse=wifi_parse)
     sources = dict.fromkeys(ENGINE_MEMBERS, engine)
     return SimpleNamespace(**{
         name: bind_group(protocol, modules[name], sources=sources if name == "configuration" else None,
@@ -77,7 +78,7 @@ def _api_errors(function):
 
 @cache
 def registry() -> Registry:
-    """The Helper process registry: the Fortinet plugin and the adapted families."""
+    """The Helper process registry: the native plugins and the adapted families."""
     from .legacy import build_registry
 
     return build_registry()
@@ -89,6 +90,20 @@ def xt_layer(name: str) -> ModuleType:
     from netops_core.registry import layer
 
     return layer(api.Family.EXTREME, name)
+
+
+def lx_layer(name: str) -> ModuleType:
+    """A layer module of the Linux plugin (P/lx) through the Core registry, as xt_layer for the Extreme plugin."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.LINUX, name)
+
+
+def ru_layer(name: str) -> ModuleType:
+    """A layer module of the Ruckus plugin (P/ru) through the Core registry, as xt_layer for the Extreme plugin."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.RUCKUS, name)
 
 
 def _refused(platform: object) -> ValueError:

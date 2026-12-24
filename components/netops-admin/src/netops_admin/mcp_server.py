@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from netops_admin import plugin_host
+from netops_admin import family_ruckus, plugin_host
 import functools
 import json
 import os
@@ -270,7 +270,7 @@ def summary(record) -> dict[str, Any]:
            if record.get("kind") == execute.FABRIC_ENGINE_KIND and record.get("fabric_engine_transaction") else {}),
         **({"transaction_phase": record["zoneflex_transaction"]["phase"],
             "recovery_required": record.get("status") == "running"}
-           if record.get("kind") == execute.ZONEFLEX_KIND and record.get("zoneflex_transaction") else {}),
+           if record.get("kind") == family_ruckus.ZONEFLEX_KIND and record.get("zoneflex_transaction") else {}),
         **({"peers": record["pair_devices"], "recovery_required": record.get("status") == "running"
             and record.get("result") == "unknown"} if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else {}),
         **({"safeguard_cleanup": instruction} if instruction else {}),

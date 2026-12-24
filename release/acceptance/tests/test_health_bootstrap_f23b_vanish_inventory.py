@@ -2817,12 +2817,34 @@ class RetryEmptyCommand(unittest.TestCase):
     def test_observed_key_exe_or_parent_mismatch_is_child_changed(self):
         other = (200, 10101)
         cases = {"key-before": dict(stats=((other, 95), (RETRY_KEY, 95))), "key-after": dict(stats=((RETRY_KEY, 95), (other, 95))),
-                 "exe-before": dict(exe=((88, 1003), (88, 1002))), "exe-after": dict(exe=((88, 1002), (88, 1003))),
-                 "parent": dict(stats=((RETRY_KEY, 95), (RETRY_KEY, 90)))}
+                 "exe-before": dict(exe=((88, 1003), (88, 1002))), "exe-both": dict(exe=((88, 1003), (88, 1003))),
+                 "foreign-parent": dict(stats=((RETRY_KEY, 95), (RETRY_KEY, 96)))}
         for name, kwargs in cases.items():
             with self.subTest(case=name):
                 self.refused("runtime-parent-retry-child-changed", **kwargs)
                 self.assertEqual(self.fresh_reads, [])
+
+    def test_exec_or_handover_between_the_reads_is_read_again_in_full(self):
+        """exe already replaced, or the child already handed to the shim, while the command line is still empty."""
+        for name, kwargs in (("exe-after", dict(exe=((88, 1002), (88, 1003)))),
+                             ("parent", dict(stats=((RETRY_KEY, 95), (RETRY_KEY, 90)))),
+                             ("first-read", dict(commands=(EMPTY,)))):
+            with self.subTest(case=name):
+                with raises(self, col.RuntimeExecTransition) as caught:
+                    self.retry(**kwargs)
+                self.assertEqual(caught.exception.args, ("runtime-exec-transition-empty-command", {
+                    "key": list(RETRY_KEY), "cgroup": RETRY_CGROUP, "first_argv": ["runc", "init"], "empty": True}))
+                for fresh in (((200, 10101), RETRY_CGROUP), (RETRY_KEY, "/foreign")):
+                    with raises(self, col.EvidenceError) as caught:
+                        self.retry(fresh=fresh, **kwargs)
+                    self.assertNotIsInstance(caught.exception, col.RuntimeExecTransition)
+
+    def test_handover_to_the_shim_during_a_read_starts_the_next_read(self):
+        result = self.retry(commands=(RUNC,), stats=((RETRY_KEY, 95), (RETRY_KEY, 90)))
+        self.assertEqual(result[:3], (90, (90, 900), None))
+        self.assertEqual(len(result[3]["reads"]), 1)
+        self.refused("runtime-parent-retry-child-changed", commands=(RUNC,), stats=((RETRY_KEY, 95), (RETRY_KEY, 96)))
+        self.refused("runtime-parent-retry-exhausted", commands=(RUNC,), stats=((RETRY_KEY, 95), (RETRY_KEY, 90)) * 3)
 
     def test_fresh_key_or_cgroup_mismatch_keeps_empty_error(self):
         for fresh in (((200, 10101), RETRY_CGROUP), (RETRY_KEY, "/foreign")):
@@ -2830,10 +2852,8 @@ class RetryEmptyCommand(unittest.TestCase):
                 self.refused("empty-process-command", fresh=fresh)
                 self.assertEqual(self.fresh_reads, [RETRY_KEY[0]])
 
-    def test_empty_after_other_first_read_or_on_first_read_keeps_error(self):
+    def test_empty_after_other_first_read_keeps_error(self):
         self.refused("empty-process-command", commands=(HEALTH_ARGV, EMPTY))
-        self.assertEqual(self.fresh_reads, [])
-        self.refused("empty-process-command", commands=(EMPTY,))
         self.assertEqual(self.fresh_reads, [])
 
     def test_other_command_error_is_unchanged(self):
@@ -4043,7 +4063,7 @@ class ZombieInFinalInventory(unittest.TestCase):
     in the final stable inventory; its parent reaps it only later in the same snapshot."""
 
     def collect(self, phases, *, prior_change=None, binding_change=False, persists=False, other_empty=None,
-                exits_plainly=False, budget_left=None):
+                exits_plainly=False, budget_left=None, start="leader-zombie"):
         trace = zombie_trace()
         before, current = trace["samples"][16], trace["samples"][17]
         now, key = current["time"], (200, 10100)
@@ -4057,7 +4077,7 @@ class ZombieInFinalInventory(unittest.TestCase):
         rows = {row["key"][0]: row for row in current["processes"]}
         mapping = next(item for item in before["scope"]["inventories"][-1]["mappings"] if item["key"] == list(key))
         template = current["scope"]["inventories"][-1]
-        state = {"phase": "leader-zombie", "schedule": list(phases), "waits": [], "fd_waits": {}, "inventories": 0}
+        state = {"phase": start, "schedule": list(phases), "waits": [], "fd_waits": {}, "inventories": 0}
         ticks = [now - .2 + budget_left] if budget_left is not None else []
         test = self
 
@@ -4173,6 +4193,23 @@ class ZombieInFinalInventory(unittest.TestCase):
         self.assertEqual(actual["scope"]["capture_passes"], 2)
         self.assertEqual([len(entry.get("vanished", [])) for entry in actual["scope"]["inventories"]], [0, 0, 1, 0])
         self.assertIs(assessed(trace, require_scope=True)["passed"], True)
+
+    def test_zombie_already_in_the_first_inventory_is_waited_for_too(self):
+        trace, actual, state = self.collect(["reaped"], start="zombie")
+        self.assertEqual(actual["failures"], [])
+        self.assertIs(actual["scope"]["closed"], True)
+        self.assertEqual(state["waits"], [20])
+        self.assertEqual(actual["exited"], [[200, 10100]])
+        self.assertIs(assessed(trace, require_scope=True)["passed"], True)
+        trace, actual, state = self.collect([], start="zombie")
+        self.assertEqual(state["waits"], [20, 20, 20])
+        self.assertIn("known-health-zombie-not-reaped", [item["reason"] for item in actual["failures"]])
+        self.assertIs(assessed(trace, require_scope=True)["passed"], False)
+        for options in ({"binding_change": True}, {"prior_change": {"uids": [0] * 4, "gids": [0] * 4}}):
+            with self.subTest(options=options):
+                trace, actual, state = self.collect(["reaped"], start="zombie", **options)
+                self.assertEqual(state["waits"], [])
+                self.assertIs(assessed(trace, require_scope=True)["passed"], False)
 
     def test_persistent_zombie_fails_after_at_most_three_waits(self):
         for phases in ([], ["zombie"], ["zombie", "zombie", "zombie"]):

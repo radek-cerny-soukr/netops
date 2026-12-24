@@ -86,7 +86,8 @@ class AuditorImports(unittest.TestCase):
         self.assert_clean_staging()
 
     def test_linux_snapshot_is_stored_redacted_and_invalid_one_is_refused(self):
-        from netops_auditor import l1_linux
+        from netops_auditor.plugin_host import lx_layer
+        l1_linux = lx_layer("audit.l1_linux")
         blocks = [l1_linux.block("os-release", 0, "none", 'ID=debian\nVERSION_ID="13"\n'),
                   l1_linux.block("sshd", 0, "none", "permitrootlogin no\n"),
                   l1_linux.block("passwd", 0, "none", "root:x:0:0::/root:/bin/sh\nop:$6$%s:1000:1000::/home/op:/bin/sh" % CANARY)]

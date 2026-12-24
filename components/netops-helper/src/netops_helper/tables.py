@@ -29,6 +29,8 @@ _catalogue = plugin_host.read_catalogue()
 _family = _catalogue.family
 _link = _catalogue.link
 FIELDS = _tables.fields(port_vlan.FIELDS)
+FIELDS['system_support'] = ('system', 'version', 'major', 'base', 'build', 'network_manager', 'problem',
+                            'admin_support', 'tested_operations')
 # Parser bindings reference catalogue names, never CLI strings or permissions.
 BINDINGS = {}
 IOS_FORWARDING_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
@@ -558,7 +560,9 @@ PROFILE_OPTIONAL_FIELDS = {'fortinet': {'ip_interface_v6': {'admin_status', 'ope
                            'fortiadc': {'neighbor_l3': {'vlan_id'}},
                            'linux': {'interface': {'vlan_id', 'trunk'},
                                     'ip_interface': {'admin_status'},
-                                    'neighbor_l3': {'vlan_id'}}}
+                                    'neighbor_l3': {'vlan_id'},
+                                    'system_support': {'system', 'version', 'major', 'base', 'build',
+                                                       'network_manager', 'problem'}}}
 
 
 def optional_fields(profile, table):
@@ -2075,8 +2079,9 @@ _port_errors.register(FIELDS, OPTIONAL_FIELDS, BINDINGS, TABLE_PARSERS)
 from . import cdp as _cdp
 _cdp.register(FIELDS, OPTIONAL_FIELDS, BINDINGS, QUERY_PARSERS)
 
-from . import linux_tables as _linux_tables
-_linux_tables.register(BINDINGS, PARSERS, QUERY_PARSERS)
+from . import normalization as _normalization
+_linux_tables = plugin_host.lx_layer('read.linux_tables')
+_linux_tables.register(__import__(__name__, fromlist=['']), normalization=_normalization)
 
 
 for _query in ('ipv6_route_table', 'ipv6_route_table_vr'):

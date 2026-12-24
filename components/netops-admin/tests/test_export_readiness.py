@@ -1,4 +1,6 @@
 """Offline inspection of the same durable journal used by admin recover."""
+import inspect
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +8,7 @@ import pytest
 from netops_admin import execute
 from netops_admin.export_state import ready
 from netops_admin.state import Store
+from netops_core.plugins.lx.adapter import linux_admin, transaction
 from test_changeset import lab, document
 from test_execute import FakeFortiOS, approved_apply, make_runtime, request
 from test_fabric_engine_pair import _interrupted_pair
@@ -50,6 +53,23 @@ def test_linux_timer(tmp_path, runtime, fake):
     restarted, running = _killed_apply(tmp_path, runtime, fake, "netops-write")
     assert fake.guard_units()
     assert issues(restarted.config) == [("unfinished", running["device"]), ("armed", running["device"])]
+
+
+def test_linux_change_stopped_in_each_phase(tmp_path, runtime, fake):
+    # the phases come from the executor itself, so a new open phase has to be added to the export as well
+    journaled = set(re.findall(r'\b_set\(tx, "([a-z_-]+)"', inspect.getsource(transaction.Executor)))
+    final = set(linux_admin.FINAL)
+    assert final < journaled and {"staging", "login_verified", "restored"} < journaled
+    restarted, running = _killed_apply(tmp_path, runtime, fake, "netops-write")
+    armed = set()
+    for phase in journaled | {transaction.Transaction.phase}:
+        running["linux_transaction"]["phase"] = phase
+        restarted.store.save(running)
+        found = issues(restarted.config)
+        assert found[0] == ("unfinished", running["device"]), phase
+        if ("armed", running["device"]) in found:
+            armed.add(phase)
+    assert armed == journaled - final
 
 
 def test_zoneflex_interruption_needs_compensation_without_a_timer(zoneflex):

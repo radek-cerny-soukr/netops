@@ -18,7 +18,9 @@ from support.rule_engine import substitute
 TENANT = "tenant"
 DEVICE = "device"
 CANARY = "private-finding-value"
-SYSTEMS = {spec.os: spec.auditor for spec in MANIFEST.values() if spec.vendor == "extreme" or Family[spec.vendor.upper()].adapted}
+SYSTEMS = {spec.os: spec.auditor for spec in MANIFEST.values()
+           if spec.vendor in ("extreme", "linux", "ruckus")
+           or Family[spec.vendor.upper()].adapted}
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 RESOURCES = PluginResources(DEVICE)
 
@@ -42,7 +44,7 @@ def test_exact_bindings_and_separate_roles(registry):
                 for name in ("disclosure", *(r.id for r in engine.load_catalog(key)))}
     actual = {op for op in registry.operations if op.os in SYSTEMS}
     adapted = catalog_map.auditor({key: engine.load_catalog(key) for key in SYSTEMS.values()})
-    assert not {"exos", "fabric-engine"} & adapted.keys()
+    assert not {"exos", "fabric-engine", "linux", "ruckus"} & adapted.keys()
     assert len(expected) == 238 + 11
     assert actual == expected
     assert all(callable(registry.select(op).handler) for op in expected)
@@ -54,7 +56,7 @@ def test_exact_bindings_and_separate_roles(registry):
 def test_incomplete_or_extra_binding_fails_start(monkeypatch):
     from netops_auditor import legacy
 
-    rule = engine.load_catalog("linux")[0]
+    rule = engine.load_catalog("cisco-ios")[0]
     with monkeypatch.context() as patch:
         substitute(patch, check=replace(engine.rule_engine().checks[rule.check], function=None))
         with pytest.raises(ValueError):
@@ -67,7 +69,7 @@ def test_incomplete_or_extra_binding_fails_start(monkeypatch):
 
     def missing_declaration(catalogs):
         declared = original(catalogs)
-        declared["linux"] = declared["linux"][1:]
+        declared["cisco-ios"] = declared["cisco-ios"][1:]
         return declared
 
     monkeypatch.setattr(catalog_map, "auditor", missing_declaration)
@@ -105,8 +107,9 @@ def test_rule_engine_matches_original_findings_and_states(registry, os):
 def test_rule_called_once_even_on_error(monkeypatch):
     from netops_auditor import legacy
 
-    rule = engine.load_catalog("linux")[0]
+    rule = engine.load_catalog("cisco-ios")[0]
     check = engine.rule_engine().checks[rule.check]
+    assert check.audit_context or check.contextual
     calls = []
 
     def counted(*args):
@@ -117,7 +120,7 @@ def test_rule_called_once_even_on_error(monkeypatch):
     view = legacy.start()
     request = legacy.RuleRequest(None, rules.AuditContext())
     with pytest.raises(AttributeError):
-        invoke(view, "linux", rule.id, request)
+        invoke(view, "cisco_ios", rule.id, request)
     assert calls == [(None, request.argument)]
 
 
@@ -136,3 +139,36 @@ def test_disclosure_preserves_projection_and_refuses_missing_binding(registry, o
     with pytest.raises(MissingOperation) as error:
         invoke(view, os, "disclosure", request)
     assert CANARY not in str(error.value)
+
+
+def test_native_linux_disclosure_covers_every_evidence_field(registry):
+    from netops_auditor import legacy
+
+    fields = {*disclosure.EVIDENCE_CLASSES["linux"], disclosure.l1_linux.RAW_FILE_EVIDENCE, "unknown-field"}
+    fields.update(field for rule in engine.load_catalog("linux") for field in rule.evidence_fields)
+    for rule in engine.load_catalog("linux"):
+        finding = {"rule_id": rule.id}
+        for field in fields:
+            for value in ("", CANARY, "first line\nsecond line\n"):
+                projected = invoke(registry, "linux", "disclosure", legacy.DisclosureRequest(finding, field, value))
+                assert projected == disclosure.project_value("linux", finding, field, value), (rule.id, field)
+
+
+@pytest.mark.parametrize("os", ["ruckus_unleashed", "ruckus_zoneflex"])
+def test_native_ruckus_disclosure_covers_every_evidence_field(registry, os):
+    from netops_auditor import legacy
+
+    catalog = engine.load_catalog("ruckus")
+    fields = {*disclosure.EVIDENCE_CLASSES["ruckus"], "unknown-field"}
+    fields.update(field for rule in catalog for field in rule.evidence_fields)
+    assert fields == {"code", "unknown-field"}
+    shown = set()
+    for rule in catalog:
+        for section in ("management", "identity", "wlan", "snmp", "unknown", None):
+            finding = {"rule_id": rule.id, "section": section}
+            for field in fields:
+                for value in ("", CANARY, "telnet-enabled", "[section withheld] WLAN", "Name= x", "one\ntwo\n"):
+                    projected = invoke(registry, os, "disclosure", legacy.DisclosureRequest(finding, field, value))
+                    assert projected == disclosure.project_value("ruckus", finding, field, value), (rule.id, section)
+                    shown.add(projected.provenance[0].reason if projected.provenance else None)
+    assert len(shown) > 1

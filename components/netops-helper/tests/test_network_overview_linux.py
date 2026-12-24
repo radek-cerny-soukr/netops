@@ -10,8 +10,9 @@ from conftest import HOST_KEY_BLOB, HOST_KEY_PIN
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
+from netops_core.plugins.lx.read import read_policy_linux
+from netops_core.plugins.lx.read.query_catalog.catalog_overview_linux import QUERIES
 from netops_helper import audit, auth, engine, inventory, proxy, query_catalog, read_policy, server
-from netops_helper.query_catalog.overview_linux import QUERIES
 from test_proxy_contracts import _device, _egress, _egress_policy, _inventory, _write
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -67,7 +68,7 @@ def active_linux(monkeypatch):
     pending = {name: query for name, query in QUERIES.items() if name not in base["linux"]}
     # Exercise the independent CPU, uptime and model declarations before their activation.
     commands = frozenset(query.command for query in pending.values())
-    monkeypatch.setattr(read_policy, "_LINUX_COMMANDS", read_policy._LINUX_COMMANDS | commands)
+    monkeypatch.setattr(read_policy_linux, "_LINUX_COMMANDS", read_policy_linux._LINUX_COMMANDS | commands)
     merged = query_catalog.compose({"linux": pending})
     assert merged["linux"]["version"] is base["linux"]["kernel"]
     read_policy._validate_query_catalogs(merged)

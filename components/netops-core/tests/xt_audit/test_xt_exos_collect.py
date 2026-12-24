@@ -5,14 +5,14 @@ A fake transport replays real relations: the anonymised show configuration dumps
 show version and show switch answers of the same switches, the readbacks of the audit intent and the read-only
 account's refusal. Everything else runs as in the product: the Auditor's collection (``collect.collect_ssh`` with the
 operator's audit intent), the evaluation of the whole catalogue with the live audit context, the completeness check
-(``collect.missing_sections``) and the Admin's snapshot (``DeviceAccess.snapshot``, which calls the Auditor's
-collector in its own process and maps its error to ``AccessError``). The sent commands and their order, the snapshot,
+(``collect.missing_sections``) and the Admin's snapshot (``DeviceAccess.snapshot``, which calls the same
+Core collector and maps its error to ``AccessError``). The sent commands and their order, the snapshot,
 its metadata and sections, the channel events, the findings and every refusal (empty answer, exit status, invalid
 UTF-8, transport error) must equal the values measured on the base commit before the split (``EXPECTED``, the JSON
 file beside this test, computed by the same functions).
 
 The moved names no longer import from the Auditor's collector, the registry gives the plugin module that holds them,
-a process that imports only the Admin's access module has the collection services the steps call, and the removal
+a process that imports only the Admin's access module loads no Auditor, and the removal
 gate fails an original that defines or imports a moved name again.
 """
 
@@ -231,9 +231,9 @@ def _error(error):
 def _still_clock(monkeypatch):
     """The collection deadline on a clock that stands still: the time left that a timeout prints is the configured
     limit (Auditor 120 s, Admin 180 s), whatever the speed of the run."""
-    from netops_auditor import collect
+    from netops_core import ssh_collection
 
-    monkeypatch.setattr(collect, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(ssh_collection, "time", SimpleNamespace(monotonic=lambda: 1000.0))
 
 
 def _events(events):
@@ -403,26 +403,44 @@ def test_the_registry_gives_the_plugin_module_with_the_moved_names():
     assert collect.SECTION_HEADERS["exos"] == module.SECTION_HEADER == ("# Module ", " configuration.")
 
 
-def test_a_process_of_the_admin_has_the_collection_services():
-    """The Admin imports the Auditor's collector (access.py) and calls it in its own process: importing the access
-    module binds the Auditor's collection services, so the steps get them there too."""
+def test_a_process_of_the_admin_loads_no_auditor():
+    """The Admin collects through Core (ssh_collection) with the steps of the plugin layer: importing the access and
+    the audit gate modules loads neither the Auditor nor the Helper, and both roles run one collector."""
     program = (
-        "import json\n"
-        "from netops_admin import access\n"
-        "from netops_auditor import plugin_host\n"
+        "import json, sys\n"
+        "from netops_admin import access, audit_gate\n"
+        "roles = sorted(name for name in sys.modules if name.startswith(('netops_auditor', 'netops_helper')))\n"
+        "from netops_auditor import collect, management, plugin_host\n"
         "from netops_core.host import AuditorHost, missing_members\n"
-        "services = plugin_host.host()\n"
-        "print(json.dumps({'missing': missing_members(AuditorHost, services), 'collect': access.collect.__name__,\n"
-        "                  'error': access.collect.CollectError is plugin_host.CollectError,\n"
-        "                  'members': sorted(vars(services.collect))}))\n")
+        "print(json.dumps({'roles': roles, 'layers': {k: v.__name__ for k, v in access.COLLECT_LAYERS.items()},\n"
+        "                  'missing': missing_members(AuditorHost, plugin_host.host()),\n"
+        "                  'collector': access.ssh_collection is collect.ssh_collection,\n"
+        "                  'coverage': type(audit_gate.MANAGEMENT) is type(management.MANAGEMENT)}))\n")
     sources = [str(REPOSITORY / "src")] + [str(path) for path in sorted(COMPONENTS.glob("netops-*/src"))]
     result = subprocess.run([sys.executable, "-B", "-c", program], capture_output=True, text=True, timeout=120,
                             env=dict(os.environ, PYTHONPATH=os.pathsep.join(sources)), cwd=TESTS)
     assert result.returncode == 0, result.stderr[-4000:]
-    found = json.loads(result.stdout.splitlines()[-1])
-    assert found["missing"] == [] and found["collect"] == "netops_auditor.collect" and found["error"] is True
-    assert {"CHANNEL_SSH", "DENIED", "OUTCOME_FAILED", "OUTCOME_OK", "PAGER", "finished", "moment",
-            "read_exec"} <= set(found["members"])
+    assert json.loads(result.stdout.splitlines()[-1]) == {
+        "roles": [], "layers": {"exos": PLUGIN}, "missing": [], "collector": True, "coverage": True}
+
+
+def test_the_refusal_of_a_platform_names_the_platforms_of_the_auditor():
+    """An Admin device without collection steps gets the text of the Auditor's collector, in the same order."""
+    from netops_admin import access
+    from netops_auditor import collect
+    from netops_core import ssh_collection
+
+    assert ssh_collection.SSH_PLATFORMS == tuple(collect.SSH_STEPS)
+    for platform in ("fabric_engine", "ruckus_zoneflex"):
+        with pytest.raises(collect.CollectError) as auditor:
+            collect.collect_ssh(DEVICE, platform, HOST, 22, _Credential(), KEY_PIN)
+        reader = object.__new__(access.DeviceAccess)
+        reader.device = SimpleNamespace(name=DEVICE, platform=platform, address=HOST, port=22, legacy_ssh=None,
+                                        host_key_fingerprint=KEY_PIN, host_key=None)
+        reader.credential = _Credential()
+        with pytest.raises(access.AccessError) as admin:
+            reader.snapshot()
+        assert str(admin.value) == "snapshot collection failed: %s" % auditor.value
 
 
 def _gates():

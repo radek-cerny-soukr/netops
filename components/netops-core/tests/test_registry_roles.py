@@ -43,21 +43,27 @@ IDENTITY = {"has_hostname", "dialog", "https.management", "https.login", "certif
             "fortios.parse", "CONFIG_HEADER", "SWITCH_PORT_HEADER"}
 
 
+# The families whose declaration keeps one disclosure entry per other role, with their systems.
+SYSTEMS = {Family.EXTREME: ["exos", "fabric_engine"], Family.LINUX: ["linux"],
+           Family.RUCKUS: ["ruckus_unleashed", "ruckus_zoneflex"]}
+
+
 def test_role_declaration_holds_only_identity_entries_of_other_roles():
     for role in Role:
         for plugin in plugins.declarations(role):
-            if plugin.id is Family.EXTREME:
-                continue  # its own test below: one disclosure entry per other role
+            if plugin.id in SYSTEMS:
+                continue  # their own test below: one disclosure entry per other role
             for system in plugin.systems:
                 foreign = {cap.operation for cap in system.capabilities if cap.role is not role}
                 assert foreign <= IDENTITY, (role, system.name)
 
 
-def test_extreme_declaration_gives_other_roles_exactly_their_disclosure():
-    # netops_core.plugins.xt.declaration: a role not asked for keeps only its disclosure entry (no identity entries).
+@pytest.mark.parametrize("family", SYSTEMS)
+def test_declaration_gives_other_roles_exactly_their_disclosure(family):
+    # netops_core.plugins.{xt,lx,ru}.declaration: a role not asked for keeps only its disclosure entry.
     for role in Role:
-        (plugin,) = [plugin for plugin in plugins.declarations(role) if plugin.id is Family.EXTREME]
-        assert [system.name for system in plugin.systems] == ["exos", "fabric_engine"]
+        (plugin,) = [plugin for plugin in plugins.declarations(role) if plugin.id is family]
+        assert [system.name for system in plugin.systems] == SYSTEMS[family]
         for system in plugin.systems:
             foreign = [cap for cap in system.capabilities if cap.role is not role]
             assert [cap.role for cap in foreign] == [other for other in Role if other is not role], (role, system.name)

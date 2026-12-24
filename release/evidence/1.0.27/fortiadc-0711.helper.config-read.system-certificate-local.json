@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "0676752e7fe454e46f667858c7a5a6d38d1edda7",
+  "controller": null,
+  "date": "2026-12-22",
+  "device": {
+    "build": "0711",
+    "model": "FortiADC-KVM",
+    "os": "fortiadc",
+    "version": "7.6.8"
+  },
+  "digest": null,
+  "function": "config_read",
+  "id": "fortiadc-0711.helper.config-read.system-certificate-local",
+  "kind": "read",
+  "limits": null,
+  "operation": "system certificate local",
+  "origin": "device",
+  "release": "1.0.27",
+  "result": "success",
+  "role": "Helper",
+  "run": "fortiadc-reads-20261222",
+  "scope": {
+    "access": "direct",
+    "ha": "standalone",
+    "permissions": "read-only",
+    "vdom": "root"
+  }
+}

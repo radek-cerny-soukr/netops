@@ -16,12 +16,16 @@ import pytest
 from fake_ruckus_e23 import AAA_CREATED, AAA_LOADED, AAA_SAVED, RESTORE_FAILED, RESTORE_PROGRESS, SNMP_UPDATED, FakeRuckusE23
 from test_ruckus_wireless_wlans import make_runtime, names, request, steps
 
-from netops_admin import engine, exec_ruckus, execute, ruckus, ruckus_maintenance, ruckus_management_profiles as management
-from netops_admin import ruckus_radio_profiles as radio
+from netops_admin import engine, execute, plugin_host
 from netops_admin.audit import AuditLog
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile
 
+exec_ruckus = plugin_host.ru_layer("adapter.exec_ruckus")
+ruckus = plugin_host.ru_layer("plan.ruckus")
+ruckus_maintenance = plugin_host.ru_layer("adapter.ruckus_maintenance")
+management = plugin_host.ru_layer("plan.ruckus_management_profiles")
+radio = plugin_host.ru_layer("plan.ruckus_radio_profiles")
 FIXTURES = Path(__file__).with_name("fixtures") / "ruckus_e23"
 REFERENCE = (FIXTURES / "vendor_cli_reference.txt").read_text(encoding="utf-8")
 WLAN = "host02"

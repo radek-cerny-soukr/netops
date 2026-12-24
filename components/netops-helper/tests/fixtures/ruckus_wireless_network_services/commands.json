@@ -1,0 +1,72 @@
+{
+ "show_aaa_all.out": {
+  "command": "show aaa all",
+  "rc": null,
+  "bytes": 129
+ },
+ "show_config.out": {
+  "command": "show config",
+  "rc": null,
+  "bytes": 15612
+ },
+ "show_dhcp_all.out": {
+  "command": "show dhcp all",
+  "rc": null,
+  "bytes": 49
+ },
+ "show_l2acl_all.out": {
+  "command": "show l2acl all",
+  "rc": null,
+  "bytes": 2343
+ },
+ "show_l3acl_all.out": {
+  "command": "show l3acl all",
+  "rc": null,
+  "bytes": 15
+ },
+ "show_l3acl_bare_unrecognized.out": {
+  "command": "show l3acl",
+  "rc": null,
+  "bytes": 145
+ },
+ "show_mgmt_acl_all.out": {
+  "command": "show mgmt-acl all",
+  "rc": null,
+  "bytes": 34
+ },
+ "show_static_route_all.out": {
+  "command": "show static-route all",
+  "rc": null,
+  "bytes": 36
+ },
+ "vendor_aaa.out": {
+  "command": "show aaa all",
+  "rc": null,
+  "bytes": 844
+ },
+ "vendor_dhcp.out": {
+  "command": "show dhcp all",
+  "rc": null,
+  "bytes": 147
+ },
+ "vendor_l3_acl.out": {
+  "command": "show l3acl all",
+  "rc": null,
+  "bytes": 459
+ },
+ "vendor_mgmt_acl.out": {
+  "command": "show mgmt-acl all",
+  "rc": null,
+  "bytes": 188
+ },
+ "vendor_static_route.out": {
+  "command": "show static-route all",
+  "rc": null,
+  "bytes": 105
+ },
+ "vendor_wlan.out": {
+  "command": "show wlan all",
+  "rc": null,
+  "bytes": 171
+ }
+}
